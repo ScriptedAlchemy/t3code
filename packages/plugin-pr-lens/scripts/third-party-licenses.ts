@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The build plugin reads the installed dependency tree from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- The build plugin reads the installed dependency tree from disk.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the eval owns a server subprocess and a scratch workspace.
+// oxlint-disable effecttsgo/node-builtin-import -- the eval owns a server subprocess and a scratch workspace.
 /**
  * An isolated T3 server for one device run. Its only provider is `evalbot`, an Fx instance
  * backed by `fake-fx.ts`, so every reply is scripted. State lives under the run's `--out`.
@@ -94,6 +94,7 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
   child: Pick<ChildProcessSpawner.ChildProcessHandle, "pid" | "exitStatus" | "isRunning">,
   baseDir: string,
   port: number,
+  watch: typeof NodeFS.watch = NodeFS.watch,
 ) => {
   const directory = NodePath.join(baseDir, "userdata");
   const statePath = NodePath.join(directory, "server-runtime.json");
@@ -124,7 +125,7 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
     yield* Effect.acquireRelease(
       Effect.try({
         try: () =>
-          NodeFS.watch(directory, (_event, filename) => {
+          watch(directory, (_event, filename) => {
             if (filename === null || filename === "server-runtime.json") check();
           }).once("error", (cause) => fail(`Watching server readiness failed: ${cause.message}.`)),
         catch: (cause) =>

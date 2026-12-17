@@ -17,8 +17,8 @@ import {
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
-  type VcsStatusStreamEvent,
   type AuthEnvironmentScope,
+  type VcsStatusStreamEvent,
   type ModelSelection,
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
@@ -70,7 +70,9 @@ const descriptor = {
     repositoryIdentity: true,
     sideChats: true,
     freshContext: true,
+    worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
+    threadStop: true,
   },
 };
 const auth = {
@@ -557,7 +559,14 @@ const client = new Proxy(handlers, {
 
 const sessionClosers = new Set<Deferred.Deferred<never, ConnectionAttemptError>>();
 
-/** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
+type OpenSession = (
+  session: EnvironmentConnectionLease["session"],
+) => Effect.Effect<EnvironmentConnectionLease["session"]>;
+
+const openDefaultSession: OpenSession = Effect.succeed;
+let openSession = openDefaultSession;
+
+/** ConnectionDriver for browser tests using the environment fixtures. */
 export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
@@ -571,6 +580,17 @@ export const fakeDriver = {
         }),
         (closer) => Effect.sync(() => sessionClosers.delete(closer)),
       );
+      const connectedSession = yield* openSession({
+        client: client as unknown as WsRpcProtocolClient,
+        initialConfig: Effect.sync(serverConfig),
+        subscribeServerConfig: subscribeConfig,
+        ready: Effect.void,
+        probe: Effect.void,
+        inboundFrames: Effect.succeed(0),
+        awaitingReply: Effect.succeed(false),
+        closed: Deferred.await(closed),
+      });
+      yield* connectedSession.ready;
       return {
         prepared: {
           environmentId: ENVIRONMENT_ID,
@@ -580,20 +600,11 @@ export const fakeDriver = {
           httpAuthorization: null,
           target: entry.target,
         },
-        session: {
-          client: client as unknown as WsRpcProtocolClient,
-          initialConfig: Effect.sync(serverConfig),
-          subscribeServerConfig: subscribeConfig,
-          ready: Effect.void,
-          probe: Effect.void,
-          inboundFrames: Effect.succeed(0),
-          awaitingReply: Effect.succeed(false),
-          closed: Deferred.await(closed),
-        },
+        session: connectedSession,
         refusedRouteIds: [],
       };
     }),
-  preflight: () => Effect.succeed(true),
+  preflight: () => Effect.succeed("ready" as const),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
 export type FakeDriver = typeof fakeDriver;
@@ -625,15 +636,17 @@ export function installFakeEnvironment(
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
+    readonly openSession?: OpenSession;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly sessionScopes?: () => ReadonlyArray<AuthEnvironmentScope>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
     readonly capabilities?: Partial<ServerConfig["environment"]["capabilities"]>;
-    readonly sessionScopes?: () => ReadonlyArray<AuthEnvironmentScope>;
   },
 ): Disposable {
   threads = fixtures;
+  openSession = options?.openSession ?? openDefaultSession;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
@@ -684,6 +697,7 @@ export function installFakeEnvironment(
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      openSession = openDefaultSession;
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
       dispatched = [];
       acceptCommands = false;

@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Owns Metro and serializes native startup diagnostic observations.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Owns Metro and serializes native startup diagnostic observations.
+
 /**
  * One device's run state, shared by mobile:behavior and mobile:metrics: an isolated server with a
  * long settled thread, a Metro serving a checkout with the behavior probe, and the dev client opened
