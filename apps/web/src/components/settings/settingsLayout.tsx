@@ -240,6 +240,7 @@ export function SettingsSection({
   variant?: "grouped" | "plain";
   children: ReactNode;
 }) {
+  const fallbackId = useId();
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
   const settingsScope = useOptionalSettingsScope();
   const target =
@@ -285,7 +286,7 @@ export function SettingsSection({
             environmentId: target?.environmentId ?? null,
             projectId: target?.projectId ?? null,
           }}
-          data={{ sectionId: sectionProps.id ?? title }}
+          data={{ sectionId: sectionProps.id ?? (typeof title === "string" ? title : fallbackId) }}
         >
           {children}
         </HostViewSurface>

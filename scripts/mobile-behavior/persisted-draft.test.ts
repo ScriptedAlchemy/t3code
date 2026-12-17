@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off -- Observes actual fs.watch lifetime and checks natural child-process exit.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Observes actual fs.watch lifetime and checks natural child-process exit.
+import * as NodeModule from "node:module";
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -14,8 +15,6 @@ import { vi } from "vite-plus/test";
 
 import { waitPersistedDraft } from "./persisted-draft.ts";
 
-vi.mock("node:fs", { spy: true });
-
 const expected = { text: "Keep this original native draft.", context: null };
 const key = "environment:retained-thread";
 
@@ -26,10 +25,11 @@ const fixture = Effect.fn("persistedDraft.fixture")(function* () {
   const draftDirectory = path.join(directory, "Documents/composer-drafts");
   yield* fs.makeDirectory(draftDirectory, { recursive: true });
   const watches: Array<{ watcher: NodeFS.FSWatcher; closed: boolean }> = [];
-  const { watch } = yield* Effect.promise(() => vi.importActual<typeof NodeFS>("node:fs"));
+  const nativeFS: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
+  const { watch } = nativeFS;
   yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      vi.mocked(NodeFS.watch).mockImplementation((...args) => {
+    Effect.sync(() => {
+      const spy = vi.spyOn(nativeFS, "watch").mockImplementation((...args) => {
         const watcher = watch(...args);
         const observation = { watcher, closed: false };
         const close = watcher.close.bind(watcher);
@@ -39,12 +39,15 @@ const fixture = Effect.fn("persistedDraft.fixture")(function* () {
         };
         watches.push(observation);
         return watcher;
-      }),
-    ),
+      });
+      NodeModule.syncBuiltinESMExports();
+      return spy;
+    }),
     (spy) =>
       Effect.sync(() => {
         for (const observation of watches) observation.watcher.close();
-        spy.mockImplementation(watch);
+        spy.mockRestore();
+        NodeModule.syncBuiltinESMExports();
       }),
   );
   return {

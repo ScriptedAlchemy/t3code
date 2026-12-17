@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Exercises the inspector and native command transport with local fixtures.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Exercises the inspector and native command transport with local fixtures.
 import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import * as NodeProcess from "node:process";

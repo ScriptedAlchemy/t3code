@@ -43,7 +43,7 @@ import "~/components/ChatView";
 import { isCommandPaletteMounted } from "~/commandPaletteStore";
 import { ComposerControl } from "~/components/chat/ComposerControl";
 import { ComposerExtensionProvider } from "~/components/chat/ComposerExtensionSurface";
-import { RightPanelSurfaceContent } from "~/components/chat/RightPanelSurfaceContent";
+import { previewBridge } from "~/components/preview/previewBridge";
 import {
   addPreparingComposerImages,
   joinPreparedImagesToDraft,
@@ -53,7 +53,6 @@ import {
   composerTargetKey,
   queuedRunEditDraftId,
   useComposerDraftStore,
-  type ComposerImageAttachment,
 } from "~/composerDraftStore";
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
 import { installUiComposition } from "~/federation/uiComposition";
@@ -141,23 +140,39 @@ async function desktopViewport(): Promise<AsyncDisposable> {
   };
 }
 
-function requireAnnotationSend() {
-  const send = vi.mocked(RightPanelSurfaceContent).mock.calls.at(-1)?.[0].onSendAnnotation;
-  if (!send) throw new Error("The real preview must supply its annotation send callback.");
-  return send;
-}
-
-async function openAnnotationPanel(threadId: ThreadId) {
+function installAnnotationPicker(threadId: ThreadId, annotation: PreviewAnnotationPayload) {
+  if (!previewBridge) throw new Error("Expected the native preview fixture.");
+  const bridge = previewBridge;
   const ref = { environmentId: ENVIRONMENT_ID, threadId };
-  await act(() => useRightPanelStore.getState().openBrowser(ref, null));
-  await expect
-    .element(page.getByRole("button", { name: "Add panel surface", exact: true }))
-    .toBeVisible();
+  const tabId = "composer-annotation";
+  const picker = {
+    setAnnotationSendEnabled: async () => {},
+    pickElement: async () => ({ annotation, submission: "send" as const }),
+    cancelPickElement: async () => {},
+    annotationVoice: { onEvent: () => () => {}, update: async () => {} },
+  } satisfies Pick<
+    typeof bridge,
+    "setAnnotationSendEnabled" | "pickElement" | "cancelPickElement" | "annotationVoice"
+  >;
+  const previous = Object.getOwnPropertyDescriptors(bridge);
+  Object.assign(bridge, picker);
+  vi.stubGlobal("desktopBridge", { preview: bridge, onMenuAction: () => () => {} });
+  return {
+    async send() {
+      await act(() => useRightPanelStore.getState().openBrowser(ref, tabId));
+      await page.getByRole("button", { name: "Annotate preview", exact: true }).click();
+    },
+    [Symbol.dispose]() {
+      vi.unstubAllGlobals();
+      for (const key of Object.keys(picker)) {
+        const descriptor = previous[key];
+        if (descriptor) Object.defineProperty(bridge, key, descriptor);
+        else Reflect.deleteProperty(bridge, key);
+      }
+    },
+  };
 }
 
-// Preserve the real component and read its render arguments. A factory awaiting importOriginal
-// can deadlock this module's ChatView -> SideThreadPane -> ChatView import cycle.
-vi.mock(import("~/components/chat/RightPanelSurfaceContent"), { spy: true });
 function acceptAttachmentUploads(): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "composer-ui-image", relativeUrl: "/upload", expiresAt: 0 }),
@@ -776,7 +791,6 @@ it.each([false, true])(
     await using _viewport = {
       [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
     };
-    vi.mocked(RightPanelSurfaceContent).mockClear();
     createTestFederationHost();
     const installed = await initializeFederatedUiPlugins({
       format: 1,
@@ -803,9 +817,6 @@ it.each([false, true])(
     await expect.element(editor).toHaveTextContent("Keep the user's draft");
     const data =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-    const file = new File([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], "crop.png", {
-      type: "image/png",
-    });
     const annotation: PreviewAnnotationPayload = {
       id: `annotation-intent-${withScreenshot}`,
       pageUrl: "http://localhost:5173/",
@@ -825,26 +836,9 @@ it.each([false, true])(
         : null,
       createdAt: "2026-10-16T00:00:00.000Z",
     };
-    const image: ComposerImageAttachment | null = withScreenshot
-      ? {
-          type: "image",
-          id: annotation.id,
-          name: file.name,
-          mimeType: file.type,
-          sizeBytes: file.size,
-          file,
-          previewUrl: `data:image/png;base64,${data}`,
-        }
-      : null;
     const target = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
-    await openAnnotationPanel(thread.id);
-    const send = requireAnnotationSend();
-    await act(() => {
-      // This is the bridge's ordering: write first, then send before a composer render.
-      useComposerDraftStore.getState().addPreviewAnnotation(target, annotation);
-      if (image) useComposerDraftStore.getState().addImages(target, [image]);
-      send(annotation, image);
-    });
+    using picker = installAnnotationPicker(thread.id, annotation);
+    await picker.send();
 
     await expect
       .element(
@@ -957,25 +951,23 @@ it.each(["ordinary", "deferred", "annotation"] as const)(
       .element(page.getByRole("button", { name: "Remove retained.txt", exact: true }))
       .toBeVisible();
 
-    if (mode === "annotation") {
-      const annotation: PreviewAnnotationPayload = {
-        id: "queued-count-annotation",
-        pageUrl: "http://localhost:5173/",
-        pageTitle: "Preview",
-        comment: "Keep this annotation",
-        elements: [],
-        regions: [],
-        strokes: [],
-        styleChanges: [],
-        screenshot: null,
-        createdAt: "2026-10-16T00:00:00.000Z",
-      };
-      await openAnnotationPanel(thread.id);
-      const send = requireAnnotationSend();
-      await act(() => {
-        useComposerDraftStore.getState().addPreviewAnnotation(target, annotation);
-        send(annotation, null);
-      });
+    using picker =
+      mode === "annotation"
+        ? installAnnotationPicker(thread.id, {
+            id: "queued-count-annotation",
+            pageUrl: "http://localhost:5173/",
+            pageTitle: "Preview",
+            comment: "Keep this annotation",
+            elements: [],
+            regions: [],
+            strokes: [],
+            styleChanges: [],
+            screenshot: null,
+            createdAt: "2026-10-16T00:00:00.000Z",
+          })
+        : null;
+    if (picker) {
+      await picker.send();
     } else if (mode === "deferred") {
       const id = "queued-count-preparing-image";
       const key = composerTargetKey(target);
