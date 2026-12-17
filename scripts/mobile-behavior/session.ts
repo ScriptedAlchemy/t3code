@@ -181,9 +181,10 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
   readonly observed: NativeStartupObservation;
 }) {
   const { device, platform, metro, launchUrl, diagnostics, observed } = input;
+  const launch = { appId: APP_ID, url: launchUrl, promptState: { openAttempted: false } };
   const acceptLaunch = (phase: string) => {
     const inspect = phase === "ready" ? acceptIosOpenPrompt : acceptIosOpenPromptOnce;
-    return inspect(device, { appId: APP_ID, url: launchUrl }).pipe(
+    return inspect(device, launch).pipe(
       Effect.tap((observation) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;

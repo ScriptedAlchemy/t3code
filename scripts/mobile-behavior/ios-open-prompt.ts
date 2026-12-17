@@ -35,7 +35,11 @@ const alertAbsent = (error: DeviceError) => error.message.includes("ALERT_NOT_FO
 /** A ready JS route can be covered by the OS confirmation, including after a public link. */
 export const acceptIosOpenPromptOnce = Effect.fn("device.acceptIosOpenPrompt")(function* (
   device: Pick<Device, "runOnce">,
-  launch: { readonly appId: string; readonly url: string },
+  launch: {
+    readonly appId: string;
+    readonly url: string;
+    readonly promptState?: { openAttempted: boolean };
+  },
   target?: { readonly label: string; readonly enabled: boolean },
 ) {
   if (launch.appId !== APP_ID || URL.parse(launch.url)?.protocol !== `${SCHEME}:`)
@@ -52,6 +56,7 @@ export const acceptIosOpenPromptOnce = Effect.fn("device.acceptIosOpenPrompt")(f
       now < deadline ? Effect.succeed(deadline - now) : Effect.fail(timeoutError),
     ),
   );
+  const promptState = launch.promptState ?? { openAttempted: false };
   const observations: Array<AlertReading | null> = [];
   let openRef: string | undefined;
   // SpringBoard owns the confirmation. XCTest can time out reading it while the app launches.
@@ -76,14 +81,16 @@ export const acceptIosOpenPromptOnce = Effect.fn("device.acceptIosOpenPrompt")(f
         return yield* new DeviceError({
           message: "The T3 Code Dev launch alert has unexpected or ambiguous controls.",
         });
-      if (openRef !== undefined)
+      const timeout = yield* remaining;
+      if (promptState.openAttempted)
         return yield* new DeviceError({
           message: "The accepted iOS launch alert reappeared; Open will not be replayed.",
         });
 
+      promptState.openAttempted = true;
       openRef = "Open";
       // A pool transport failure may follow a successful native touch. Never retry this mutation.
-      yield* device.runOnce(["alert", "accept"], yield* remaining);
+      yield* device.runOnce(["alert", "accept"], timeout);
       const after = yield* getAlert;
       if (after?.message === TITLE)
         return yield* new DeviceError({
