@@ -270,6 +270,29 @@ describe("paired feature release admission", () => {
     ]) {
       expect(() => decode(invalid)).toThrow();
     }
+    const commandTool = {
+      localId: "record",
+      access: "command",
+      domainId: domain.localId,
+      commandId: domain.commands[0]!.localId,
+      commandVersion: domain.commands[0]!.version,
+      effects: "data",
+      title: "Record result",
+      description: "Record a result in the feature domain.",
+    } as const;
+    const writable = {
+      ...extended,
+      format: 24,
+      tools: [tool, commandTool],
+    } satisfies FeaturePluginRelease;
+    expect(decode(writable).plugins[0]?.release).toEqual(writable);
+    for (const invalid of [
+      { ...writable, format: 21 },
+      { ...writable, tools: [{ ...commandTool, domainId: "missing" }] },
+      { ...writable, tools: [{ ...commandTool, commandVersion: "2" }] },
+      { ...writable, tools: [commandTool, { ...tool, localId: commandTool.localId }] },
+    ])
+      expect(() => decode(invalid)).toThrow();
   });
 
   it("requires the domain manifest format and exact versioned server capabilities", () => {

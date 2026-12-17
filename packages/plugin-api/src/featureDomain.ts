@@ -212,6 +212,7 @@ export type FeatureTaskClaim = typeof FeatureTaskClaim.Type;
 
 export interface FeatureDomainDecisionInput<Input = unknown> {
   readonly command: Input;
+  readonly principal?: { readonly sessionId: string };
   readonly snapshot: FeatureDomainSnapshot;
   readonly logicalTime: string;
   readonly allocatedIds: ReadonlyArray<string>;

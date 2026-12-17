@@ -5,7 +5,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  AuthNativeInputScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   EnvironmentId,
@@ -36,9 +35,17 @@ import { acquirePreviewArtifacts } from "../../../packages/plugin-thread-context
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../src/mcp/McpInvocationContext.ts";
+import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
+import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
+import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
+import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as DomainCommit from "../src/plugins/DomainCommit.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
 import * as FeaturePreviews from "../src/plugins/FeaturePreviews.ts";
@@ -104,9 +111,15 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     FeatureStateStore.layer,
     DomainStore.layer,
+    EffectOutbox.layer,
+    CommandReceiptStore.layer,
+    EventStore.layer,
+    ThreadViewers.layer,
+    TurnItemPositionStore.layer,
   ).pipe(Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(directory, "state.sqlite"))));
   const infrastructure = Layer.mergeAll(
     stores,
+    EventSink.layerFromStoresWithDomains.pipe(Layer.provide(stores)),
     DomainRegistry.layer,
     TaskRegistry.layer,
     SecureRandom.layerWebCrypto,
@@ -131,6 +144,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       return loaded;
     },
   ).pipe(Layer.provideMerge(previews));
+  const commands = DomainCommit.layer.pipe(Layer.provideMerge(runtime));
 
   yield* Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
@@ -200,22 +214,28 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       McpHttpServer.layerFeatureToolkit.pipe(
         McpHttpServer.withFeatureRuntime,
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => threads.getThreadShell(id).pipe(Effect.orDie),
+          }),
+        ),
       ),
     );
     const clientInfo = { name: "preview-proof", version: "1" };
-    const result = yield* Context.get(mcp, McpServer.McpServer)
-      .callTool({
-        name: features.tools[0]!.name,
-        arguments: { threadId, input: { sourceSessionId: "preview-proof-source" } },
-      })
-      .pipe(
+    const server = Context.get(mcp, McpServer.McpServer);
+    const call = (
+      name: string,
+      input: Record<string, Schema.Json>,
+      access: "read-only" | "full-access" = "read-only",
+    ) =>
+      server.callTool({ name, arguments: input }).pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           environmentId,
           capabilities: new Set(["orchestration"] as const),
           issuedAt: 0,
           requestNamespace: "preview-proof",
           thread: undefined,
-          client: { sessionId: principal.sessionId, label: "Preview proof", access: "read-only" },
+          client: { sessionId: principal.sessionId, label: "Preview proof", access },
         }),
         Effect.provideService(
           McpSchema.McpServerClient,
@@ -229,6 +249,10 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
           }),
         ),
       );
+    const result = yield* call(features.tools[0]!.name, {
+      threadId,
+      input: { sourceSessionId: "preview-proof-source" },
+    });
     const [text, image] = result.content;
     if (text?.type !== "text" || image?.type !== "image") {
       return yield* new PreviewProofError({
@@ -249,6 +273,8 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.deepStrictEqual(frame.observation, opened.observation);
       NodeAssert.equal(image.mimeType, frame.contentType);
       NodeAssert.deepStrictEqual(image.data, frame.bytes);
+      NodeAssert.deepStrictEqual(JSON.parse(text.text).geometry, frame.image.geometry);
+      NodeAssert.equal(text.text.includes("receipt"), false);
       NodeAssert.equal(frame.bytes[0], 137);
       if (peekabooWindow === undefined) {
         NodeAssert.equal(frame.observation.width, 640);
@@ -269,19 +295,21 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     const coords = point ?? (peekabooWindow === undefined ? ["0", "0"] : undefined);
     if (coords) {
       const request = {
-        ...input,
+        ...opened.handle,
+        threadId,
         mediaId: opened.observation.mediaId,
         x: Number(coords[0]),
         y: Number(coords[1]),
       };
-      const operator = { scopes: [AuthNativeInputScope] };
-      const denied = yield* Effect.flip(registry.click(request, principal));
-      yield* registry.click(request, operator);
-      const replay = yield* Effect.flip(registry.click(request, operator));
+      const denied = yield* call("t3_feature_preview_click", request);
+      const clicked = yield* call("t3_feature_preview_click", request, "full-access");
+      const replay = yield* call("t3_feature_preview_click", request, "full-access");
       const after = yield* registry.frame(input, principal);
       yield* assert("one-click-and-reobservation", () => {
-        NodeAssert.equal(denied.code, "forbidden");
-        NodeAssert.equal(replay.code, "unavailable");
+        NodeAssert.equal(denied.isError, true);
+        NodeAssert.notEqual(clicked.isError, true);
+        NodeAssert.equal(replay.isError, true);
+        NodeAssert.match(JSON.stringify(replay.content), /unavailable/);
         NodeAssert.notEqual(after.observation.mediaId, opened.observation.mediaId);
         NodeAssert.equal(after.observation.purpose, "viewer");
         NodeAssert.equal(after.bytes[0], 137);
@@ -317,7 +345,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       yield* checkPairedViewer(selected, source.bytes, directory);
       yield* registry.stop(selected, { scopes: [AuthPreviewOperateScope] });
     }
-  }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(Effect.provide(commands), Effect.scoped);
   yield* Console.log(
     "Independent preview artifact: exact host bindings, checked agent tool, real SQLite scope, shared agent/viewer image, bounded private media, metadata-only subscription and journal, authorization and code-independent Stop passed.",
   );

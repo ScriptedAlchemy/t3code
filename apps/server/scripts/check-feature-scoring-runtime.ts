@@ -83,6 +83,7 @@ import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
@@ -466,6 +467,7 @@ const expectedResult = (target: Fixture) => ({
 
 const checkMcp = Effect.fn("ScoringProof.checkMcp")(function* (target: Fixture) {
   const runtime = yield* FeatureRuntime.FeatureRuntime;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const ui = yield* read(target, "scoring-ui-result");
   const before = yield* DomainCommit.DomainCommit.pipe(
     Effect.flatMap((domain) => domain.snapshot(target.identity)),
@@ -507,6 +509,9 @@ const checkMcp = Effect.fn("ScoringProof.checkMcp")(function* (target: Fixture) 
           Layer.mergeAll(
             Layer.succeed(FeatureRuntime.FeatureRuntime, runtime),
             SecureRandom.layerWebCrypto,
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
+            }),
           ),
         ),
       ),

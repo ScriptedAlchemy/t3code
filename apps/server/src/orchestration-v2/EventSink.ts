@@ -41,6 +41,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
+import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -56,6 +57,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -2544,6 +2546,7 @@ const layerBase: Layer.Layer<
               reason: "invalid-scope",
             });
           }
+          const modeLimit = yield* DispatchModeLimit;
           for (const { threadId } of input.write.coreRevisions) {
             const thread = yield* projectionStore.findThread(threadId);
             if (
@@ -2555,6 +2558,23 @@ const layerBase: Layer.Layer<
                 operation: "commit",
                 reason: "invalid-scope",
               });
+            }
+            if (threadId === input.write.scope.threadId && modeLimit !== undefined) {
+              const exceeded = exceededDispatchModeLimit(modeLimit, thread);
+              if (exceeded !== undefined) {
+                if (modeLimit.refused !== undefined) {
+                  yield* Ref.set(modeLimit.refused, {
+                    threadId,
+                    mode: exceeded,
+                    runtimeMode: thread.runtimeMode,
+                    interactionMode: thread.interactionMode,
+                  });
+                }
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "refused",
+                });
+              }
             }
           }
           for (const effect of input.effects) {

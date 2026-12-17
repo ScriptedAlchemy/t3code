@@ -10,6 +10,8 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  PluginCommandResult,
+  PluginOperationResult,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -28,6 +30,7 @@ import {
   transactionDomain,
   transactionIdentity,
   transactionRelease,
+  transactionNotesRead,
   transactionProjectRead,
 } from "@t3tools/plugin-thread-context/transaction-metadata";
 import * as Console from "effect/Console";
@@ -41,10 +44,15 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as McpSchema from "effect/ai/McpSchema";
+// oxlint-disable-next-line t3code/no-raw-mcp-registration -- This proof calls only the checked toolkit registered by McpHttpServer below.
+import * as McpServer from "effect/ai/McpServer";
 import * as Command from "effect/cli/Command";
 
 import { acquireTransactionArtifacts } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../src/mcp/McpInvocationContext.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
@@ -54,6 +62,7 @@ import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
+import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as DomainCommit from "../src/plugins/DomainCommit.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
@@ -74,11 +83,21 @@ const assert = (stage: string, check: () => void) =>
     try: check,
     catch: (cause) => new DomainProofError({ stage, cause }),
   });
+const decodeCommandResult = Schema.decodeUnknownEffect(Schema.fromJsonString(PluginCommandResult));
+const decodeNotesResult = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      requestId: PluginOperationResult.fields.requestId,
+      value: transactionNotesRead.output,
+    }),
+  ),
+);
 
 const environmentId = EnvironmentId.make("domain-proof-environment");
 const projectId = ProjectId.make("domain-proof-project");
 const threadId = ThreadId.make("domain-proof-thread");
 const companionId = ThreadId.make("domain-proof-companion");
+const mcpThreadId = ThreadId.make("domain-proof-mcp");
 const scope = { environmentId, projectId, threadId };
 const identity = {
   pluginId: transactionIdentity.pluginId,
@@ -147,7 +166,7 @@ const seed = Effect.gen(function* () {
     },
   });
   yield* sink.write({
-    events: [threadId, companionId].map((id) => ({
+    events: [threadId, companionId, mcpThreadId].map((id) => ({
       id: EventId.make(`created-${id}`),
       type: "thread.created" as const,
       threadId: id,
@@ -450,6 +469,122 @@ const checkFeatureDomainRuntime = Effect.gen(function* () {
   }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, undefined, loader))), Effect.scoped);
   yield* Console.log(
     "Emitted transaction fixture: restored task committed with its lease; kernel Stop cancelled work without plugin code.",
+  );
+  for (const replayed of [false, true]) {
+    yield* Effect.gen(function* () {
+      const runtime = yield* FeatureRuntime.FeatureRuntime;
+      const commits = yield* DomainCommit.DomainCommit;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const tool = runtime.tools.find((tool) => tool.declaration.localId === "remember")!;
+      const readTool = runtime.tools.find((tool) => tool.declaration.localId === "read-notes")!;
+      const mcp = yield* Layer.build(
+        McpHttpServer.layerFeatureToolkit.pipe(
+          McpHttpServer.withFeatureRuntime,
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(SecureRandom.layerWebCrypto),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
+            }),
+          ),
+        ),
+      );
+      const server = Context.get(mcp, McpServer.McpServer);
+      const client = McpSchema.McpServerClient.of({
+        clientId: 1,
+        protocolVersion: "2025-06-18",
+        clientCapabilities: {},
+        clientInfo: { name: "domain-proof", version: "1" },
+        initializePayload: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "domain-proof", version: "1" },
+        },
+        getClient: Effect.die("This proof does not request client work"),
+      });
+      const call = (
+        access: "read-only" | "approval-required",
+        name: string,
+        args: Readonly<Record<string, unknown>>,
+      ) =>
+        server
+          .callTool({
+            name,
+            arguments: args,
+          })
+          .pipe(
+            Effect.provideService(McpSchema.McpServerClient, client),
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              environmentId,
+              capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+              issuedAt: 0,
+              requestNamespace: "domain-proof-mcp",
+              thread: undefined,
+              client: { sessionId: "domain-proof-agent", label: "Domain proof", access },
+            }),
+          );
+      const readNotes = () =>
+        call("read-only", readTool.name, { threadId: companionId, input: {} }).pipe(
+          Effect.flatMap((response) =>
+            decodeNotesResult(response.content.find((item) => item.type === "text")?.text),
+          ),
+          Effect.map((response) => response.value),
+        );
+      const before = yield* readNotes();
+      const args = {
+        threadId: mcpThreadId,
+        commandId: "remember-one-note",
+        expectedRevision: 0,
+        input: { note: "Use project conventions.", projectRevision: 0 },
+      };
+      const denied = yield* call("read-only", tool.name, args);
+      const accepted = yield* call("approval-required", tool.name, args);
+      const content = accepted.content.find((item) => item.type === "text");
+      const result = yield* decodeCommandResult(content?.text);
+      const stale = yield* call("approval-required", tool.name, {
+        ...args,
+        commandId: "remember-stale-note",
+        expectedRevision: 1,
+        input: { note: "A stale write must not replace the note.", projectRevision: 0 },
+      });
+      const shared = yield* readNotes();
+      const snapshot = yield* commits.snapshot({
+        ...identity,
+        scope: { ...scope, threadId: mcpThreadId },
+      });
+      yield* assert("mcp-command", () => {
+        NodeAssert.equal(denied.isError, true);
+        NodeAssert.equal(stale.isError, true);
+        NodeAssert.notEqual(accepted.isError, true);
+        NodeAssert.equal(before.revision, replayed ? 1 : 0);
+        if (!replayed) NodeAssert.equal(before.record, null);
+        NodeAssert.deepStrictEqual(shared, {
+          revision: 1,
+          record: {
+            key: "current",
+            schemaVersion: 1,
+            value: { note: "Use project conventions.", actor: "domain-proof-agent" },
+          },
+        });
+        NodeAssert.equal(result.replayed, replayed);
+        NodeAssert.equal(result.commandId, "remember-one-note");
+        NodeAssert.equal(result.revision, 1);
+        NodeAssert.deepStrictEqual(result.value, {
+          note: "Use project conventions.",
+          actor: "domain-proof-agent",
+        });
+        NodeAssert.deepStrictEqual(snapshot.state, {
+          count: 0,
+          completed: 0,
+          note: "Use project conventions.",
+          recordedBy: "domain-proof-agent",
+        });
+        NodeAssert.equal(snapshot.revision, 1);
+      });
+    }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+  }
+  yield* Console.log(
+    "Emitted transaction fixture: authorized MCP command atomically saved a shared project note; cross-thread reads, stale-write refusal and replay survived host restart.",
   );
 });
 

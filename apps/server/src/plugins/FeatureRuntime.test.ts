@@ -67,6 +67,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import * as FeatureSubscriptions from "./FeatureSubscriptions.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
+import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
@@ -1149,6 +1150,7 @@ describe("feature activation and operations", () => {
             Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
             Layer.provide(Layer.succeed(FeatureRuntime, runtime)),
             Layer.provide(SecureRandom.layerWebCrypto),
+            Layer.provide(makeMcpTestBaseLayer({ name: "feature-runtime-tools" })),
           ),
         );
         const server = Context.get(mcp, McpServer.McpServer);

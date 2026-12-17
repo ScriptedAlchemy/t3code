@@ -48,6 +48,7 @@ export class DomainCommit extends Context.Service<
     readonly execute: (
       input: PluginCommandInput,
       principal: FeaturePrincipal,
+      options?: { readonly effects: "data" | "host" },
     ) => Effect.Effect<PluginCommandResult, PluginCommandError>;
     readonly snapshot: (
       identity: DomainStore.DomainIdentity,
@@ -217,7 +218,7 @@ export const layer = Layer.effect(
       });
 
     const execute: DomainCommit["Service"]["execute"] = Effect.fn("DomainCommit.execute")(
-      function* (input, principal) {
+      function* (input, principal, options) {
         const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
         const commandId = isCommandId(input.commandId)
           ? input.commandId
@@ -235,7 +236,11 @@ export const layer = Layer.effect(
             try: () => DomainPlanner.copyCommandInput(request.input),
             catch: (cause) => fail("decode", "invalid-input", cause),
           });
-          const fingerprint = commandFingerprint({ ...request, input: wireInput });
+          const commandKey = commandFingerprint({ ...request, input: wireInput });
+          const fingerprint =
+            options?.effects === "data"
+              ? DomainPlanner.canonicalJson({ commandKey, effects: "data" })
+              : commandKey;
           const previous = yield* store.receipt(
             request.pluginId,
             request.domainId,
@@ -295,6 +300,7 @@ export const layer = Layer.effect(
                 try: () => {
                   const decision = command.decide({
                     command: DomainPlanner.freezeDecodedInput(commandInput),
+                    principal: Object.freeze({ sessionId: principal.sessionId }),
                     snapshot,
                     logicalTime,
                     allocatedIds,
@@ -319,6 +325,8 @@ export const layer = Layer.effect(
                 });
               }
               const plan = yield* Effect.fromResult(decision.success);
+              if (options?.effects === "data" && (plan.intents.length > 0 || plan.jobs.length > 0))
+                return yield* wireError("forbidden");
               yield* codecs
                 .output(plan.result)
                 .pipe(Effect.mapError((cause) => fail("plan", "invalid-input", cause)));
