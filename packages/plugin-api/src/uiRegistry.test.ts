@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { ProviderInstanceId } from "@t3tools/contracts";
 
 import { createComposerController, type ComposerIntent, type UiPlugin } from "./ui.ts";
 import { createComposerUiRegistry } from "./uiRegistry.ts";
@@ -73,6 +74,57 @@ const policyRelease = () =>
   });
 
 describe("composer UI composition registry", () => {
+  it("publishes collection policy ownership and restores the host list on unload", () => {
+    const selected = release({
+      contributions: [
+        {
+          localId: "collection",
+          kind: "sidebar.collection",
+          fields: ["visibility", "order"],
+          order: 0,
+        },
+      ],
+    });
+    const duplicate = release({ ...selected, pluginId: "example/second" });
+    expect(() => createComposerUiRegistry(selection([selected, duplicate]))).toThrow(
+      "both own ordering",
+    );
+    const registry = createComposerUiRegistry(selection([selected]));
+    expect(registry.getSnapshot().sidebarCollections).toEqual([]);
+    const unregister = registry.register(
+      selected,
+      moduleFor(selected, {
+        contributions: [
+          {
+            localId: "collection",
+            kind: "sidebar.collection",
+            select: ({ threads }) => ({ hiddenKeys: threads.map(({ key }) => key) }),
+          },
+        ],
+      }),
+    );
+    expect(registry.getSnapshot().sidebarCollections).toHaveLength(1);
+    const input = {
+      threads: [
+        {
+          key: "routed",
+          environmentId: "env",
+          projectId: "project",
+          threadId: "thread",
+          title: "Routed",
+          parentThreadId: null,
+          policy: { pluginId: "plugin", localId: "worker" },
+        },
+      ],
+      protectedKeys: [],
+      hasUnloadedSettledThreads: true,
+    };
+    expect([...registry.selectSidebarCollection(input).hiddenKeys]).toEqual(["routed"]);
+    unregister();
+    expect(registry.getSnapshot().sidebarCollections).toEqual([]);
+    expect(registry.selectSidebarCollection(input).hiddenKeys.size).toBe(0);
+    registry.dispose();
+  });
   it("keeps view ownership, selection and ordering scoped to the declared surface", () => {
     const views = release({
       contributions: [
@@ -505,6 +557,10 @@ describe("retained composer controller", () => {
       runId: "run-a",
       runtimeMode: "auto" as const,
       availableRuntimeModes: ["auto", "full-access"] as const,
+      interactionMode: "default" as const,
+      availableInteractionModes: ["default", "plan"] as const,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "known" },
+      availableModels: [{ instanceId: "codex", model: "known" }],
     };
     const calls: unknown[] = [];
     const owner = createComposerController(initial, {
@@ -528,6 +584,14 @@ describe("retained composer controller", () => {
         calls.push(["mode", ...args]);
         return true;
       },
+      requestInteractionMode: (...args) => {
+        calls.push(["interaction", ...args]);
+        return true;
+      },
+      requestModelSelection: (...args) => {
+        calls.push(["model", ...args]);
+        return true;
+      },
       removeContext: (...args) => {
         calls.push(["remove", ...args]);
         return true;
@@ -540,6 +604,8 @@ describe("retained composer controller", () => {
     expect(actions.requestSubmit({ ...stale, dispatchMode: "restart" })).toBe(false);
     expect(actions.requestCancel(stale)).toBe(false);
     expect(actions.requestRuntimeMode("full-access", stale)).toBe(false);
+    expect(actions.requestInteractionMode("plan", stale)).toBe(false);
+    expect(actions.requestModelSelection(initial.modelSelection, stale)).toBe(false);
     expect(actions.removeContext("wrong-context", stale)).toBe(false);
     expect(calls).toEqual([]);
 
@@ -548,18 +614,28 @@ describe("retained composer controller", () => {
     expect(actions.replaceText("replacement", current)).toBe(true);
     expect(actions.requestSubmit({ ...current, dispatchMode: "queue" })).toBe(true);
     expect(actions.requestRuntimeMode("full-access", current)).toBe(true);
+    expect(actions.requestInteractionMode("plan", current)).toBe(true);
+    expect(actions.requestModelSelection(initial.modelSelection, current)).toBe(true);
     expect(actions.removeContext("context-a", current)).toBe(true);
     expect(calls).toEqual([
       ["append", " suffix", current],
       ["replace", "replacement", current],
       ["submit", { ...current, dispatchMode: "queue" }],
       ["mode", "full-access", current],
+      ["interaction", "plan", current],
+      ["model", initial.modelSelection, current],
       ["remove", "context-a", current],
     ]);
     expect(() =>
       Object.assign(owner.controller.getSnapshot().availableRuntimeModes!, {
         0: "auto-accept-edits",
       }),
+    ).toThrow(TypeError);
+    expect(() =>
+      Object.assign(owner.controller.getSnapshot().modelSelection!, { model: "other" }),
+    ).toThrow(TypeError);
+    expect(() =>
+      Object.assign(owner.controller.getSnapshot().availableModels![0]!, { model: "other" }),
     ).toThrow(TypeError);
 
     owner.publish({ ...initial, revision: 2, runId: "run-b" });
@@ -569,8 +645,10 @@ describe("retained composer controller", () => {
     owner.dispose();
     expect(actions.requestCancel()).toBe(false);
     expect(actions.requestRuntimeMode("auto")).toBe(false);
+    expect(actions.requestInteractionMode("plan")).toBe(false);
+    expect(actions.requestModelSelection(initial.modelSelection)).toBe(false);
     expect(actions.requestSubmit()).toBe(false);
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(8);
   });
 
   it("keeps immutable snapshots and rejects stale actions until the owner reconnects", () => {
@@ -588,6 +666,10 @@ describe("retained composer controller", () => {
     const firstSnapshot = owner.controller.getSnapshot();
     expect(owner.controller.actions.requestCancel()).toBe(false);
     expect(owner.controller.actions.requestRuntimeMode("auto")).toBe(false);
+    expect(owner.controller.actions.requestInteractionMode("plan")).toBe(false);
+    expect(
+      owner.controller.actions.requestModelSelection({ instanceId: "codex", model: "known" }),
+    ).toBe(false);
     let changes = 0;
     const unsubscribe = owner.controller.subscribe(() => {
       changes++;

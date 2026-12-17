@@ -1,5 +1,6 @@
 import { uiCommandFields } from "./uiCommandMetadata.ts";
 import { ComposerIntentField } from "./uiIntent.ts";
+import { SidebarCollectionField } from "./uiCollections.ts";
 import * as Schema from "effect/Schema";
 
 import { FeatureProvidedService, FeatureServiceDependency } from "./featureServices.ts";
@@ -69,6 +70,11 @@ export const COMPOSER_LAYOUT_SLOTS = [
 export type ComposerLayoutSlot = (typeof COMPOSER_LAYOUT_SLOTS)[number];
 
 export const UiContributionDeclaration = Schema.Union([
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("sidebar.collection"),
+    fields: Schema.NonEmptyArray(SidebarCollectionField).check(Schema.isMaxLength(2)),
+  }),
   Schema.Struct({ ...orderFields, kind: UiViewKind, surface: UiViewName }),
   Schema.Struct({ ...orderFields, ...uiCommandFields }),
   Schema.Struct({

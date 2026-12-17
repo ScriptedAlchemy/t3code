@@ -63,6 +63,7 @@ export function useOlderSettledShelf(input: {
   const loaded = shelfScopes.filter(({ pages }) => pages > 0);
   return {
     environments: shelf,
+    hasUnloadedSettledThreads: [...shelf.values()].some(({ pages }) => pages.frontier !== null),
     visibleCount: input.expanded ? input.visibleCount : 0,
     pages,
     grow: (next: ReadonlyMap<EnvironmentId, number>) => setRequested({ scopeKey, pages: next }),
