@@ -21,7 +21,8 @@ import {
   type OrchestrationV2ProviderThread,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
-import type { ProviderOwnership, ProviderPluginRelease } from "@t3tools/plugin-api/release";
+import { PluginArtifactLock } from "@t3tools/plugin-api/artifacts";
+import { ProviderPluginRelease, type ProviderOwnership } from "@t3tools/plugin-api/release";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
@@ -47,6 +48,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { preparePluginArtifacts } from "../../../scripts/lib/plugin-artifact-staging.ts";
+import * as ArtifactStore from "../src/plugins/ArtifactStore.ts";
 import { serveFixtureArtifacts } from "../../../packages/provider-fixture/scripts/artifacts.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as ServerConfig from "../src/config.ts";
@@ -754,8 +757,75 @@ export const checkProviderFederation = Effect.gen(function* () {
   }
 });
 
-if (import.meta.main) {
-  checkProviderFederation.pipe(
+const decodeInstalledRelease = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ release: ProviderPluginRelease, lock: PluginArtifactLock }),
+  ),
+);
+
+// CI invokes each matrix cell in a fresh process from the selected host checkout.
+if (import.meta.main && process.argv[2] === "--prepare-release") {
+  const [, , , store, producer, version, descriptor] = process.argv;
+  if (!store || !producer || !descriptor || (version !== "v1" && version !== "v2"))
+    throw new Error("Expected store, producer directory, v1 or v2, and descriptor output.");
+  const release = fixtureRelease(
+    "http://127.0.0.1:1/unavailable/mf-manifest.json",
+    "/unavailable/mf-manifest.json",
+  );
+  const v2 = version === "v2";
+  const prepared = await preparePluginArtifacts({
+    release: v2
+      ? {
+          ...release,
+          releaseId: "fixture-v2",
+          artifacts: {
+            node: { ...release.artifacts.node, expose: "./provider-v2" },
+            web: { ...release.artifacts.web, expose: "./provider-v2" },
+          },
+        }
+      : release,
+    files: producer,
+    store,
+    platforms: ["linux", "darwin", "win32"],
+    architectures: ["x64", "arm64"],
+    targets: { node: "node/mf-manifest.json", web: "web/mf-manifest.json" },
+  });
+  FileSystem.FileSystem.use((fs) =>
+    fs.writeFileString(descriptor, JSON.stringify(prepared), { flag: "wx" }),
+  ).pipe(Effect.provide(NodeServices.layer), NodeRuntime.runMain);
+} else if (import.meta.main) {
+  const check =
+    process.argv[2] === "--installed-account"
+      ? Effect.gen(function* () {
+          const [, , , baseDir, descriptor, mode] = process.argv;
+          if (!baseDir || !descriptor || (mode !== "create" && mode !== "reopen"))
+            return yield* new ProviderFederationCheckError({
+              detail: "Expected account directory, descriptor and create/reopen.",
+            });
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { release, lock } = yield* decodeInstalledRelease(
+            yield* fs.readFileString(descriptor),
+          );
+          yield* checkRestart({
+            release,
+            enabled: true,
+            available: true,
+            save: mode === "create",
+            owners: [],
+          }).pipe(
+            Effect.provide(
+              Layer.merge(
+                settingsLayer(baseDir),
+                ArtifactStore.layerFromLock(path.join(baseDir, "store"), lock),
+              ),
+            ),
+            Effect.scoped,
+          );
+          yield* Console.log(`Verified saved account on installed release ${release.releaseId}.`);
+        })
+      : checkProviderFederation;
+  check.pipe(
     Effect.scoped,
     Effect.provide(
       Layer.mergeAll(
