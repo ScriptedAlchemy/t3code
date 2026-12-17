@@ -1050,6 +1050,20 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
+  it("keeps ACP compaction cancellation distinct from failure", () => {
+    const cancelled = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "compaction_update",
+        compactionId: "compact-cancelled",
+        status: "cancelled",
+      },
+    } satisfies EffectAcpSchema.SessionNotification);
+    const event = cancelled.events[0];
+    if (event?._tag !== "ToolCallUpdated") throw new Error("expected a compaction tool call");
+    expect(event.toolCall.status).toBe("cancelled");
+  });
+
   it("projects ACP v2 compaction lifecycle and prompt usage", () => {
     const compacting = parseSessionUpdateEvent({
       sessionId: "session-1",

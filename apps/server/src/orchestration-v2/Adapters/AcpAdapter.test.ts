@@ -246,7 +246,7 @@ const u = {
     }) as EffectAcpSchema.SessionUpdate,
   compact: (
     compactionId: string,
-    status: "in_progress" | "completed",
+    status: "in_progress" | "completed" | "cancelled" | "failed",
     extra: Record<string, unknown> = {},
   ) =>
     ({
@@ -1271,6 +1271,26 @@ describe("AcpAdapter", () => {
           yield* run("Continue after the focused compact."),
           "Continue after the focused compact.",
         );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["cancelled", "failed"] as const)(
+    "distinguishes %s ACP compaction in turn evidence",
+    (status) =>
+      Effect.gen(function* () {
+        const acp = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("interruptedCompact.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(u.compact("compact-interrupted", status));
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acp.thread.turn("Continue the task.");
+        const outcomes = acp
+          .items()
+          .flatMap((item) => (item.type === "compaction" ? [item.status] : []));
+        assert.deepEqual(outcomes, [status === "cancelled" ? "interrupted" : "failed"]);
       }).pipe(Effect.provide(layerTest)),
   );
 

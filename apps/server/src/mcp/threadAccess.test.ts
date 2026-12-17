@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
   ThreadPolicyRefusal,
 } from "@t3tools/contracts";
@@ -163,3 +164,29 @@ it.effect("tells callers when an environmentId was passed as threadId", () =>
     expect(error.message).not.toContain("t3_environment_links");
   }),
 );
+
+it("tells an agent a thread cannot take its message when a question or its provider blocks it", () => {
+  const commandId = CommandId.make("command:send");
+  const blocked = new Orchestrator.OrchestratorSteerBlockedByQuestionError({
+    commandId,
+    threadId: bareId,
+    requestIds: [RuntimeRequestId.make("request:question")],
+  });
+  const readOnly = new Orchestrator.OrchestratorSubagentThreadReadOnlyError({
+    commandId,
+    threadId: bareId,
+  });
+
+  expect(dispatchFailure(blocked).code).toBe("thread_not_sendable");
+  expect(dispatchFailure(readOnly).code).toBe("thread_not_sendable");
+  // A dispatch failure that names its reason still reports that reason.
+  expect(
+    dispatchFailure(
+      new Orchestrator.OrchestratorDispatchError({
+        commandId,
+        commandType: "thread.turn.start",
+        cause: "Command produced no domain events.",
+      }),
+    ),
+  ).toMatchObject({ code: "orchestration_error", message: "Command produced no domain events." });
+});
