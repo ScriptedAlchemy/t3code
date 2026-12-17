@@ -16,6 +16,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -24,10 +25,13 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
-import type {
-  FeatureEvidenceRecord,
-  FeatureProjectEvidence,
+import type { FeatureContextDeclaration } from "@t3tools/plugin-api/feature-context";
+import {
+  FeatureEvidence,
+  type FeatureEvidenceRecord,
+  type FeatureProjectEvidence,
 } from "@t3tools/plugin-api/feature-evidence";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -37,6 +41,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -46,8 +51,10 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
+import * as ContextCoordinator from "./ContextCoordinator.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import * as ContextRegistry from "./ContextRegistry.ts";
+import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("evidence-environment"),
@@ -744,6 +751,188 @@ describe("scope-bound canonical feature evidence", () => {
         }
       }).pipe(Effect.provide(fileLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("resyncs a caught-up v2 project cursor once when pruning lands on that cursor", () =>
+    Effect.gen(function* () {
+      const laterId = ThreadId.make("prune-floor-later");
+      yield* createProject(scope.projectId);
+      yield* commit([
+        {
+          id: EventId.make("prune-floor-thread"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "thread.created",
+          payload: thread(),
+        },
+        {
+          id: EventId.make("prune-floor-later-thread"),
+          threadId: laterId,
+          occurredAt: now,
+          type: "thread.created",
+          payload: thread(laterId),
+        },
+        {
+          id: EventId.make("prune-floor-later-message"),
+          threadId: laterId,
+          occurredAt: now,
+          type: "message.updated",
+          payload: message("prune-floor-later-message", "Activity after the quiet thread", laterId),
+        },
+      ]);
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const bind = (workerId: string, version: "1" | "2") =>
+        host.bindProject({
+          projectId: scope.projectId,
+          workerId,
+          version,
+          isCurrent: Effect.succeed(true),
+        });
+      const catchUp = (worker: FeatureProjectEvidence["Service"]) =>
+        Effect.gen(function* () {
+          const opened = yield* worker.readChanges({ limit: 100 });
+          expect(opened.completeness).toBe("resync-required");
+          let page = yield* worker.readChanges({ cursor: opened.cursor, limit: 100 });
+          while (page.completeness === "more")
+            page = yield* worker.readChanges({ cursor: page.cursor, limit: 100 });
+          expect(page.completeness).toBe("complete");
+          expect(page.items).toEqual([]);
+          return page;
+        });
+      const current = bind("prune-floor", "2");
+      const legacy = bind("prune-floor-v1", "1");
+      const owner = bind("prune-floor-owner", "2");
+      const settled = yield* catchUp(current);
+      const legacySettled = yield* catchUp(legacy);
+      const ownerSettled = yield* catchUp(owner);
+      const quiet = yield* current.thread(scope.threadId);
+      const before = yield* quiet.readWorkspace;
+      expect(before.watermark).toBe(settled.watermark);
+      expect(before.revision).not.toBe(
+        `core:${OrchestrationEventStore.THREAD_METADATA_VERSION}:${settled.watermark}`,
+      );
+      yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_metadata(projection_name, schema_version, last_sequence, updated_at)
+          VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 1, ${settled.watermark}, ${DateTime.formatIso(now)})`;
+      expect(yield* events.prunedThroughSequence).toBe(settled.watermark);
+      expect(yield* events.executionEvidenceCoveredAfter).toBe(0);
+      const canonical = yield* quiet.readWorkspace;
+      expect(canonical.watermark).toBe(settled.watermark);
+      expect(canonical.revision).toBe(
+        `core:${OrchestrationEventStore.THREAD_METADATA_VERSION}:${settled.watermark}`,
+      );
+      expect(canonical.revision).not.toBe(before.revision);
+
+      const reset = yield* current.readChanges({ cursor: settled.cursor, limit: 100 });
+      expect(reset.completeness).toBe("resync-required");
+      expect(reset.items).toEqual([]);
+      expect((yield* current.awaitChange(settled.cursor).pipe(Effect.flip)).reason).toBe("stale");
+      const bound = yield* current.readChanges({ cursor: reset.cursor, limit: 100 });
+      expect(bound.completeness).toBe("complete");
+      expect(bound.items).toEqual([]);
+      const sameFloor = yield* current.readChanges({ cursor: bound.cursor, limit: 100 });
+      expect(sameFloor.completeness).toBe("complete");
+      expect(sameFloor.items).toEqual([]);
+      expect(sameFloor.cursor).toBe(bound.cursor);
+      expect((yield* quiet.readWorkspace).revision).toBe(canonical.revision);
+
+      const fresh = bind("prune-floor-fresh", "2");
+      const freshOpen = yield* fresh.readChanges({ limit: 100 });
+      expect(freshOpen.completeness).toBe("resync-required");
+      const freshSettled = yield* fresh.readChanges({ cursor: freshOpen.cursor, limit: 100 });
+      expect(freshSettled.completeness).toBe("complete");
+      expect(freshSettled.items).toEqual([]);
+      expect((yield* (yield* fresh.thread(scope.threadId)).readWorkspace).revision).toBe(
+        canonical.revision,
+      );
+
+      const issued = JSON.parse(bound.cursor) as Record<string, unknown>;
+      expect(issued.prunedThrough).toBe(settled.watermark);
+      delete issued.prunedThrough;
+      const upgraded = yield* current.readChanges({
+        cursor: JSON.stringify(issued),
+        limit: 100,
+      });
+      expect(upgraded.completeness).toBe("resync-required");
+      expect(upgraded.items).toEqual([]);
+      const upgradedAgain = yield* current.readChanges({ cursor: upgraded.cursor, limit: 100 });
+      expect(upgradedAgain.completeness).toBe("complete");
+      expect(upgradedAgain.cursor).toBe(bound.cursor);
+
+      const legacyPage = yield* legacy.readChanges({ cursor: legacySettled.cursor, limit: 100 });
+      expect(legacyPage.completeness).toBe("complete");
+      expect(legacyPage.items).toEqual([]);
+      const waiting = yield* current.awaitChange(bound.cursor).pipe(Effect.forkChild);
+      const legacyWaiting = yield* legacy.awaitChange(legacyPage.cursor).pipe(Effect.forkChild);
+      yield* commit([
+        {
+          id: EventId.make("prune-floor-follow-up-a"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "message.updated",
+          payload: message("prune-floor-follow-up-a", "First follow-up"),
+        },
+        {
+          id: EventId.make("prune-floor-follow-up-b"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "message.updated",
+          payload: message("prune-floor-follow-up-b", "Second follow-up"),
+        },
+      ]);
+      yield* Fiber.join(waiting);
+      yield* Fiber.join(legacyWaiting);
+      const firstPage = yield* current.readChanges({ cursor: bound.cursor, limit: 1 });
+      expect(firstPage.completeness).toBe("more");
+      expect(firstPage.items).toMatchObject([
+        { eventType: "message.updated", threadId: scope.threadId, membership: "present" },
+      ]);
+      const secondPage = yield* current.readChanges({ cursor: firstPage.cursor, limit: 1 });
+      expect(secondPage.completeness).toBe("complete");
+      expect(secondPage.items).toMatchObject([
+        { eventType: "message.updated", threadId: scope.threadId, membership: "present" },
+      ]);
+      expect(
+        (yield* legacy.readChanges({ cursor: legacyPage.cursor, limit: 100 })).items,
+      ).toMatchObject([
+        { eventType: "message.updated", membership: "present" },
+        { eventType: "message.updated", membership: "present" },
+      ]);
+
+      const replayed = yield* owner.readChanges({ cursor: ownerSettled.cursor, limit: 100 });
+      expect(replayed.completeness).toBe("complete");
+      expect(replayed.items.map((item) => item.eventType)).toEqual([
+        "message.updated",
+        "message.updated",
+      ]);
+      const elsewhere = ProjectId.make("prune-floor-elsewhere");
+      yield* createProject(elsewhere);
+      const retained = { ...thread(laterId), title: "Still in the pruned project" };
+      yield* commit([
+        {
+          id: EventId.make("prune-floor-retitle"),
+          threadId: laterId,
+          occurredAt: now,
+          type: "thread.metadata-updated",
+          payload: retained,
+        },
+        {
+          id: EventId.make("prune-floor-move"),
+          threadId: laterId,
+          occurredAt: now,
+          type: "thread.metadata-updated",
+          payload: { ...retained, projectId: elsewhere },
+        },
+      ]);
+      const removal = yield* owner.readChanges({ cursor: replayed.cursor, limit: 100 });
+      expect(removal.completeness).toBe("resync-required");
+      expect(removal.items).toEqual([]);
+      const ownerBound = yield* owner.readChanges({ cursor: removal.cursor, limit: 100 });
+      expect(ownerBound.completeness).toBe("complete");
+      expect(ownerBound.items).toEqual([]);
+      expect((yield* owner.thread(laterId).pipe(Effect.flip)).reason).toBe("invalid-scope");
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect(
@@ -1520,5 +1709,276 @@ describe("scope-bound canonical feature evidence", () => {
         expect(refreshed.source.revision).not.toBe(cache.revision);
         expect(yield* deliveries.checkSources([refreshed.source])).toEqual([]);
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each(["required", "optional", "fresh"] as const)(
+    "delivers change-feed context from the scope revision captured by that read (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const otherProjectId = ProjectId.make("change-feed-other");
+        const streamId = ThreadId.make("change-feed-stream");
+        yield* createProject(scope.projectId);
+        yield* createProject(otherProjectId);
+        yield* commit([
+          {
+            id: EventId.make(`thread-a:${mode}`),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "thread.created",
+            payload: thread(),
+          },
+          {
+            id: EventId.make(`thread-c:${mode}`),
+            threadId: streamId,
+            occurredAt: now,
+            type: "thread.created",
+            payload: { ...thread(streamId), projectId: otherProjectId },
+          },
+        ]);
+        const provider: OrchestrationV2ProviderThread = {
+          id: ProviderThreadId.make("change-feed-provider"),
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId,
+          providerSessionId: null,
+          appThreadId: scope.threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const providerEvent = (id: string, payload: OrchestrationV2ProviderThread) =>
+          commit([
+            {
+              id: EventId.make(id),
+              threadId: streamId,
+              occurredAt: now,
+              type: "provider-thread.updated",
+              payload,
+            },
+          ]);
+        yield* providerEvent(`provider-attached:${mode}`, provider);
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const built = yield* Layer.build(
+          ContextCoordinator.layer.pipe(
+            Layer.provideMerge(ContextRegistry.layer),
+            Layer.provide(Layer.succeed(ContextDeliveryStore.ContextDeliveryStore, deliveries)),
+            Layer.provide(
+              Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(scope.environmentId),
+              }),
+            ),
+          ),
+        );
+        const registry = Context.get(built, ContextRegistry.ContextRegistry);
+        const coordinator = Context.get(built, ContextCoordinator.ContextCoordinator);
+        const marker = "Evidence from the change feed.";
+        const independent = "Independent contribution.";
+        let citation = "";
+        let callbacks = 0;
+        const reached = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const lifetime = yield* Effect.scope;
+        const declaration = (
+          localId: string,
+          order: number,
+          policy: FeatureContextDeclaration["policy"],
+        ): FeatureContextDeclaration => ({
+          localId,
+          version: 1,
+          order,
+          policy,
+          maxTokens: 4_096,
+          phases: ["start"],
+        });
+        const release = (pluginId: string, context: FeatureContextDeclaration) => ({
+          format: 6 as const,
+          pluginId,
+          releaseId: "context-v1",
+          hostApiVersion: "1" as const,
+          effectVersion: "4.1.6",
+          reactVersion: "19.2.4",
+          operations: [],
+          contributions: [],
+          contexts: [context] satisfies [FeatureContextDeclaration],
+          artifacts: {
+            node: {
+              entry: "https://plugins.example.test/context/mf-manifest.json",
+              expose: "./context",
+            },
+          },
+        });
+        const invocation = {
+          scope,
+          readDomainSnapshot: () => Effect.die("This fixture has no domain reads."),
+          readDeliveries: Effect.succeed([]),
+          readNativeSession: Effect.succeed({
+            id: "native-session:change-feed",
+            continuityEpoch: 0,
+            retention: "unknown" as const,
+          }),
+          queryDeliveries: () =>
+            Effect.succeed({
+              items: [],
+              watermark: 0,
+              nextCursor: null,
+              coverage: "complete" as const,
+            }),
+          readDeliveryObservations: () =>
+            Effect.succeed({ items: [], watermark: 0, cursor: "", hasMore: false }),
+        };
+        const firstId = "example/changes";
+        const secondId = "example/later";
+        const firstDeclaration = declaration(
+          "source",
+          0,
+          mode === "optional" ? "optional" : "required",
+        );
+        const secondDeclaration = declaration("later", 1, "required");
+        yield* registry.configure({
+          format: 1,
+          plugins: [
+            { enabled: true, release: release(firstId, firstDeclaration) },
+            { enabled: true, release: release(secondId, secondDeclaration) },
+          ],
+        });
+        const first = yield* Scope.fork(lifetime);
+        yield* registry
+          .register({
+            pluginId: firstId,
+            releaseId: "context-v1",
+            generation: firstId,
+            evidenceVersion: "3",
+            evidence: (bound, isCurrent) => host.bind({ scope: bound, version: "3", isCurrent }),
+            declaration: firstDeclaration,
+            implementation: {
+              declaration: firstDeclaration,
+              collect: () =>
+                Effect.gen(function* () {
+                  const evidence = yield* FeatureEvidence;
+                  const page = yield* evidence.readChanges({ afterSequence: 0, limit: 100 });
+                  expect(page.completeness).toBe("complete");
+                  expect(
+                    page.items.some((item) => item.eventType === "execution-evidence.invalidated"),
+                  ).toBe(true);
+                  citation = String(page.throughSequence);
+                  return [
+                    {
+                      localId: "source",
+                      sourceId: "fixture-citation",
+                      sourceRevision: citation,
+                      text: marker,
+                    },
+                  ];
+                }),
+              revalidate: () => Effect.succeed(true),
+            },
+            invocation: () => invocation,
+            isCurrent: () => true,
+          })
+          .pipe(Scope.provide(first));
+        const second = yield* Scope.fork(lifetime);
+        yield* registry
+          .register({
+            pluginId: secondId,
+            releaseId: "context-v1",
+            generation: secondId,
+            declaration: secondDeclaration,
+            implementation: {
+              declaration: secondDeclaration,
+              collect: () =>
+                Effect.succeed([
+                  {
+                    localId: "independent",
+                    sourceId: "independent",
+                    sourceRevision: "1",
+                    text: independent,
+                  },
+                ]),
+              revalidate: () =>
+                Effect.suspend(() => {
+                  callbacks += 1;
+                  if (callbacks !== 2) return Effect.succeed(true);
+                  return Deferred.succeed(reached, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                    Effect.as(true),
+                  );
+                }),
+            },
+            invocation: () => invocation,
+            isCurrent: () => true,
+          })
+          .pipe(Scope.provide(second));
+        yield* registry.finish;
+        const sent: string[] = [];
+        const result = yield* coordinator
+          .deliver(
+            {
+              turn: {
+                projectId: scope.projectId,
+                threadId: scope.threadId,
+                runId: RunId.make(`run:${mode}`),
+                attemptId: RunAttemptId.make(`attempt:${mode}`),
+                messageId: MessageId.make(`message:${mode}`),
+                providerThreadId: provider.id,
+                phase: "start",
+                text: "Use the admitted evidence.",
+              },
+              budgetBytes: 65_536,
+              isCurrent: Effect.succeed(true),
+            },
+            (value) =>
+              Effect.sync(() => {
+                sent.push(value);
+              }),
+            () => "uncertain",
+          )
+          .pipe(Effect.result, Effect.forkChild);
+        yield* Deferred.await(reached).pipe(Effect.timeout("5 seconds"));
+        if (mode === "fresh") {
+          yield* commit([
+            {
+              id: EventId.make(`unrelated:${mode}`),
+              threadId: streamId,
+              occurredAt: now,
+              type: "message.updated",
+              payload: message(`unrelated:${mode}`, "Unrelated fixture traffic.", streamId),
+            },
+          ]);
+        } else {
+          yield* providerEvent(`provider-advanced:${mode}`, { ...provider, lastRunOrdinal: 2 });
+        }
+        yield* Deferred.succeed(resume, undefined);
+        const outcome = yield* Fiber.join(result);
+        const pinned = yield* host
+          .bind({ scope, version: "3", isCurrent: Effect.succeed(true) })
+          .readChanges({ afterSequence: 0, throughSequence: Number(citation), limit: 100 });
+        expect(pinned.throughSequence).toBe(Number(citation));
+        expect(pinned.items.every((item) => item.sequence <= Number(citation))).toBe(true);
+        const receipts = yield* deliveries.read(scope);
+        const accepted = receipts.find((receipt) => receipt.status === "accepted");
+        if (mode === "required") {
+          expect(Result.isFailure(outcome) && outcome.failure).toMatchObject({ reason: "stale" });
+          expect(sent).toEqual([]);
+          expect(receipts.some((receipt) => receipt.status === "unsent")).toBe(true);
+          expect(accepted).toBeUndefined();
+          return;
+        }
+        expect(Result.isSuccess(outcome)).toBe(true);
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).toContain(independent);
+        expect(sent[0]?.includes(marker)).toBe(mode === "fresh");
+        const changeFeed = accepted?.plan.find((entry) => entry.pluginId === firstId);
+        expect(
+          changeFeed?.items.map(({ sourceId, sourceRevision }) => [sourceId, sourceRevision]),
+        ).toEqual(mode === "fresh" ? [["fixture-citation", citation]] : undefined);
+        expect(accepted?.plan.some((entry) => entry.pluginId === secondId)).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

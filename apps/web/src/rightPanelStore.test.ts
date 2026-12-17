@@ -30,6 +30,7 @@ beforeEach(() => {
     terminalObservationsByThreadKey: {},
     userActionRevisionByThreadKey: {},
     closeRevisionByThreadKey: {},
+    returnSurfaceByThreadKey: {},
   });
 });
 
@@ -555,6 +556,45 @@ describe("rightPanelStore", () => {
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(panel.surfaces.map((surface) => surface.id)).toEqual(["thread:child", "diff"]);
     expect(panel.activeSurfaceId).toBe("thread:child");
+  });
+
+  it("returns a closed thread tab to the panel that opened it only for the thread that opened it", () => {
+    const store = useRightPanelStore.getState();
+    const child = ThreadId.make("child");
+    const active = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).activeSurfaceId;
+    for (const ref of [refA, refB]) {
+      store.openPluginPanel(ref, "agents", "Agents");
+      store.openFile(ref, "src/math.ts");
+      store.activateSurface(ref, "plugin-panel:agents");
+    }
+    store.openThread(refA, child, "plugin-panel:agents");
+    store.openThread(refB, child);
+    store.closeSurface(refB, "thread:child");
+    expect(active(refB)).toBe("file:src/math.ts");
+    store.closeSurface(refA, "thread:child");
+    expect(active(refA)).toBe("plugin-panel:agents");
+  });
+
+  it("forgets the return panel once the user selects another tab or the panel closes", () => {
+    const store = useRightPanelStore.getState();
+    const child = ThreadId.make("child");
+    const active = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).activeSurfaceId;
+    store.openPluginPanel(refA, "agents", "Agents");
+    store.openFile(refA, "src/math.ts");
+    store.activateSurface(refA, "plugin-panel:agents");
+    store.openThread(refA, child, "plugin-panel:agents");
+    store.activateSurface(refA, "file:src/math.ts");
+    store.activateSurface(refA, "thread:child");
+    store.closeSurface(refA, "thread:child");
+    expect(active()).toBe("file:src/math.ts");
+
+    store.activateSurface(refA, "plugin-panel:agents");
+    store.openThread(refA, child, "plugin-panel:agents");
+    store.closeSurface(refA, "plugin-panel:agents");
+    store.closeSurface(refA, "thread:child");
+    expect(active()).toBe("file:src/math.ts");
   });
 
   // regression: #56014 a starting subagent switched an active side chat to the Subagents tab

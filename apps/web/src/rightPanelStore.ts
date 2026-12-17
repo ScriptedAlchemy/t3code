@@ -227,6 +227,11 @@ export interface ThreadRightPanelState {
   proactivePullRequestsKey?: string;
 }
 
+interface ReturnSurface {
+  surfaceId: string;
+  originId: string;
+}
+
 export interface ThreadPanelVisibility {
   inlineOpen: boolean;
   popoverOpen: boolean;
@@ -240,6 +245,7 @@ interface RightPanelStoreState {
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
   userActionRevisionByThreadKey: Record<string, number>;
   closeRevisionByThreadKey: Record<string, number>;
+  returnSurfaceByThreadKey: Record<string, ReturnSurface>;
   /** Panel terminals the server last listed, per thread and terminal manager snapshot. */
   terminalObservationsByThreadKey: Record<string, PanelTerminalObservation>;
   getUserActionRevision: (ref: ScopedThreadRef) => number;
@@ -274,8 +280,7 @@ interface RightPanelStoreState {
       | "plugin-panel"
     >,
   ) => void;
-  /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
-  openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
+  openThread: (ref: ScopedThreadRef, threadId: ThreadId, returnToSurfaceId?: string) => void;
   openPluginPanel: (ref: ScopedThreadRef, contributionId: string, title: string) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
@@ -684,9 +689,13 @@ const automaticUpdate = (
   state: RightPanelStoreState,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
-): Partial<RightPanelStoreState> => ({
-  ...updateThread(state, threadKey, updater),
-});
+): Partial<RightPanelStoreState> => {
+  const updated = updateThread(state, threadKey, updater);
+  return {
+    ...updated,
+    returnSurfaceByThreadKey: keepActiveReturnTargets(state, updated.byThreadKey, threadKey),
+  };
+};
 
 // A side chat pane has no panel of its own, so its panel actions open in its parent's panel.
 const panelHosts = new Map<string, ScopedThreadRef>();
@@ -704,6 +713,24 @@ export function hostRightPanel(guest: ScopedThreadRef, host: ScopedThreadRef): (
 export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {
   return panelHosts.get(scopedThreadKey(ref)) ?? ref;
 }
+
+const keepActiveReturnTargets = (
+  state: RightPanelStoreState,
+  byThreadKey: Record<string, ThreadRightPanelState>,
+  threadKey: string,
+): Record<string, ReturnSurface> => {
+  const target = state.returnSurfaceByThreadKey[threadKey];
+  if (target === undefined) return state.returnSurfaceByThreadKey;
+  const thread = byThreadKey[threadKey];
+  if (
+    thread?.activeSurfaceId === target.surfaceId &&
+    thread.surfaces.some((surface) => surface.id === target.originId)
+  ) {
+    return state.returnSurfaceByThreadKey;
+  }
+  const { [threadKey]: _settled, ...rest } = state.returnSurfaceByThreadKey;
+  return rest;
+};
 
 const userAction = (
   state: RightPanelStoreState,
@@ -753,6 +780,7 @@ const userActionOnThread = (
   return {
     byThreadKey: updated.byThreadKey,
     threadPanelVisibilityByThreadKey,
+    returnSurfaceByThreadKey: keepActiveReturnTargets(state, updated.byThreadKey, threadKey),
     userActionRevisionByThreadKey: {
       ...state.userActionRevisionByThreadKey,
       [threadKey]: (state.userActionRevisionByThreadKey[threadKey] ?? 0) + 1,
@@ -771,6 +799,7 @@ const userActionOnThread = (
 const withoutSurfaces = (
   current: ThreadRightPanelState,
   closing: ReadonlySet<string>,
+  returnTarget?: ReturnSurface,
 ): ThreadRightPanelState => {
   const surfaces = current.surfaces.filter((surface) => !closing.has(surface.id));
   if (surfaces.length === current.surfaces.length) return current;
@@ -780,7 +809,12 @@ const withoutSurfaces = (
     const fallbackIndex = current.surfaces
       .slice(0, activeIndex)
       .filter((surface) => !closing.has(surface.id)).length;
-    activeSurfaceId = surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? null;
+    activeSurfaceId =
+      (returnTarget?.surfaceId === activeSurfaceId
+        ? surfaces.find((surface) => surface.id === returnTarget.originId)?.id
+        : undefined) ??
+      surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ??
+      null;
   }
   return {
     ...current,
@@ -1147,6 +1181,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       threadPanelVisibilityByThreadKey: {},
       userActionRevisionByThreadKey: {},
       closeRevisionByThreadKey: {},
+      returnSurfaceByThreadKey: {},
       terminalObservationsByThreadKey: {},
       getUserActionRevision: (ref) =>
         get().userActionRevisionByThreadKey[scopedThreadKey(ref)] ?? 0,
@@ -1298,14 +1333,26 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             );
           }),
         ),
-      openThread: (ref, threadId) =>
-        set((state) =>
-          rightPanelHostRef(ref).threadId === threadId
-            ? state
-            : userAction(state, scopedThreadKey(ref), (current) =>
-                upsertSurface(current, threadSurface(threadId)),
-              ),
-        ),
+      openThread: (ref, threadId, returnToSurfaceId) =>
+        set((state) => {
+          if (rightPanelHostRef(ref).threadId === threadId) return state;
+          const hostKey = scopedThreadKey(rightPanelHostRef(ref));
+          const surface = threadSurface(threadId);
+          const next = userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, surface),
+          );
+          const origin = (next.byThreadKey ?? state.byThreadKey)[hostKey]?.surfaces.find(
+            (entry) => entry.id === returnToSurfaceId,
+          );
+          if (origin === undefined || origin.id === surface.id) return next;
+          return {
+            ...next,
+            returnSurfaceByThreadKey: {
+              ...next.returnSurfaceByThreadKey,
+              [hostKey]: { surfaceId: surface.id, originId: origin.id },
+            },
+          };
+        }),
       openLinkedThread: (ref, target) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1616,9 +1663,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       closeSurface: (ref, surfaceId) => get().closeSurfaces(ref, [surfaceId]),
       closeSurfaces: (ref, surfaceIds) => {
         const closing = new Set(surfaceIds);
-        set((state) =>
-          closeAction(state, scopedThreadKey(ref), (current) => withoutSurfaces(current, closing)),
-        );
+        set((state) => {
+          const returnTarget =
+            state.returnSurfaceByThreadKey[scopedThreadKey(rightPanelHostRef(ref))];
+          return closeAction(state, scopedThreadKey(ref), (current) =>
+            withoutSurfaces(current, closing, returnTarget),
+          );
+        });
       },
       closeOtherSurfaces: (ref, surfaceId) =>
         set((state) =>
@@ -1880,6 +1931,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             state.userActionRevisionByThreadKey;
           const { [threadKey]: _closeRevision, ...closeRevisionByThreadKey } =
             state.closeRevisionByThreadKey;
+          const { [threadKey]: _returnSurface, ...returnSurfaceByThreadKey } =
+            state.returnSurfaceByThreadKey;
           const { [threadKey]: _observation, ...terminalObservationsByThreadKey } =
             state.terminalObservationsByThreadKey;
           return {
@@ -1887,6 +1940,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             threadPanelVisibilityByThreadKey,
             userActionRevisionByThreadKey,
             closeRevisionByThreadKey,
+            returnSurfaceByThreadKey,
             terminalObservationsByThreadKey,
           };
         }),

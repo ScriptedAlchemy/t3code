@@ -206,6 +206,7 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
         binding.declaration.access === "command" && binding.declaration.effects === "host",
       )
       .annotate(PeerForwarding.RetainEnvironmentTarget, linkedEnvironments)
+      .annotate(McpToolAccess.ForwardedPeerOperation, operation)
       .annotate(
         McpSchema.EnabledWhen,
         () =>
@@ -235,6 +236,7 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
         if (invocation.client?.linked === true) {
           if (binding.declaration.linkedEnvironments !== true)
             return yield* featureUnavailableToLink;
+          if (input.peerOperation !== operations[index]) return yield* featureUnavailableToLink;
           if (invocation.linkedEnvironments === false)
             return yield* PeerForwarding.linkedEnvironmentsOff;
           if (input.threadId === undefined) return yield* linkedThreadRequired;

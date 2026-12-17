@@ -222,7 +222,7 @@ function WorkspacePanelInstance(props: {
     appAtomRegistry.set(pendingRequestNavigationAtom, destination);
     if (ownThread) panels.close(props.threadRef);
     else if (popout) revealThreadPopout(target);
-    else if (inPanel) panels.openThread(props.threadRef, target.threadId);
+    else if (inPanel) panels.openThread(props.threadRef, target.threadId, origin?.id);
     else void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(target) });
     const selector = `[data-chat-thread-key="${CSS.escape(scopedThreadKey(target))}"] [data-runtime-request-id="${CSS.escape(request.id)}"]`;
     requestWorkspaceFocus(

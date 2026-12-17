@@ -2674,6 +2674,26 @@ const layerBase: Layer.Layer<
             input.taskClaim?.taskId,
           );
           const receipt = yield* featureDomains.persist(input.write, coreSequence);
+          for (const intent of input.write.plan.intents) {
+            if (intent.type !== "context-source.erase") continue;
+            if (contextDeliveries === undefined)
+              return yield* new DomainStore.DomainError({
+                operation: "erase-context",
+                reason: "unavailable",
+              });
+            yield* contextDeliveries
+              .eraseProjectSource(input.write.scope, input.write.pluginId, intent.sourceId)
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new DomainStore.DomainError({
+                      operation: "erase-context",
+                      reason: "storage",
+                      cause,
+                    }),
+                ),
+              );
+          }
           if (fence !== undefined && !(yield* effectOutbox.succeedFenced(fence))) {
             return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
           }

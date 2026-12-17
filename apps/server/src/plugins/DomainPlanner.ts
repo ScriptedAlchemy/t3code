@@ -156,6 +156,19 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       (input.sessionId === undefined && input.taskClaim === undefined))
   )
     throw new Error("Project collection writes require a host command or task commit boundary.");
+  for (const intent of plan.intents) {
+    if (intent.type !== "receipt.erase" && intent.type !== "context-source.erase") continue;
+    if (input.sessionId === undefined || input.taskClaim !== undefined)
+      throw new Error("Erasure requires a user command.");
+    if (
+      intent.type === "receipt.erase" &&
+      !writes.some(
+        (write) =>
+          write.collectionId === intent.collectionId && intent.revision <= write.expectedRevision,
+      )
+    )
+      throw new Error("Receipt erasure requires a write to an already committed revision.");
+  }
   const projectWrites =
     writes.length === 0
       ? undefined

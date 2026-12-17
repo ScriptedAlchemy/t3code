@@ -1,4 +1,8 @@
-import type { OrchestrationV2StoredEvent, PluginOperationScope } from "@t3tools/contracts";
+import {
+  ThreadId,
+  type OrchestrationV2StoredEvent,
+  type PluginOperationScope,
+} from "@t3tools/contracts";
 import {
   FeatureContextDeliveryObservation,
   FeatureContextDeliveryQuery,
@@ -128,6 +132,11 @@ export class ContextDeliveryStore extends Context.Service<
       query: FeatureContextObservationQuery,
     ) => Effect.Effect<FeatureContextObservationPage, ContextDeliveryError>;
     readonly eraseSource: (
+      scope: PluginOperationScope,
+      pluginId: string,
+      sourceId: string,
+    ) => Effect.Effect<void, ContextDeliveryError>;
+    readonly eraseProjectSource: (
       scope: PluginOperationScope,
       pluginId: string,
       sourceId: string,
@@ -506,6 +515,20 @@ export const layer = Layer.effect(
       Effect.mapError(storageError),
     );
 
+    const eraseProjectSource = Effect.fn("ContextDeliveryStore.eraseProjectSource")(
+      function* (scope: PluginOperationScope, pluginId: string, sourceId: string) {
+        const threads = yield* sql<{ thread_id: string }>`
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE project_id = ${scope.projectId}
+          UNION SELECT thread_id FROM plugin_context_deliveries
+            WHERE environment_id = ${scope.environmentId} AND project_id = ${scope.projectId}
+          UNION SELECT ${scope.threadId}`;
+        for (const { thread_id } of threads)
+          yield* eraseSource({ ...scope, threadId: ThreadId.make(thread_id) }, pluginId, sourceId);
+      },
+      (effect) => sql.withTransaction(effect),
+      Effect.mapError(storageError),
+    );
+
     const recordHostEvents = Effect.fn("ContextDeliveryStore.recordHostEvents")(
       function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
         for (const { event, sequence } of events) {
@@ -605,6 +628,7 @@ export const layer = Layer.effect(
       query,
       observations,
       eraseSource,
+      eraseProjectSource,
       recordHostEvents,
       hasPrior: Effect.fn("ContextDeliveryStore.hasPrior")(function* (request) {
         const rows =

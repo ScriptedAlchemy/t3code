@@ -136,7 +136,7 @@ on:
       - apps/web/src/threadPopoutStore.ts
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ThreadPolicyApprovalCard*
-      - apps/web/src/components/chat/MessagesTimeline.logic*
+      - apps/web/src/components/chat/MessagesTimeline*
       - apps/web/src/components/chat/TimelineWorkEntryRow*
       - apps/web/src/state/threadPolicyApprovals.ts
       - apps/mobile/src/features/threads/ThreadPolicyApprovalCard*
@@ -499,6 +499,7 @@ jobs:
           src/plugins/FeatureProjectWorkers.test.ts
           src/plugins/FeatureWorkerResources.test.ts
           src/plugins/DomainCommit.test.ts
+          src/plugins/DomainErasure.test.ts
           src/plugins/DomainStore.test.ts
           src/plugins/FeatureSubscriptions.test.ts
           src/plugins/FeatureResources.test.ts
@@ -649,7 +650,7 @@ jobs:
       - name: Verify exact native browser credential delivery
         run: node apps/server/scripts/check-browser-credential.ts
 
-      - name: Verify provider settings and discovery against connected environments
+      - name: Verify provider settings, workspace panels and request navigation
         working-directory: apps/web
         timeout-minutes: 5
         run: >-
@@ -662,6 +663,7 @@ jobs:
           src/components/files/FilePreviewPanel.browser.test.tsx
           src/components/chat/ComposerPendingUserInputPanel.browser.test.tsx
           src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx
+          src/components/chat/MessagesTimeline.browser.test.tsx
           src/components/chat/useQueuedRunEdit.browser.test.tsx
 
       - name: Verify sidebar and composer behavior hooks

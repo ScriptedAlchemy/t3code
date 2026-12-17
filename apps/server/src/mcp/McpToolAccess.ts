@@ -447,6 +447,11 @@ const linksUnavailable = new OrchestratorMcpFailure({
   message: "This environment cannot reach linked environments.",
 });
 
+export const ForwardedPeerOperation = Context.Reference<string | undefined>(
+  "t3/mcp/ForwardedPeerOperation",
+  { defaultValue: () => undefined },
+);
+
 const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
@@ -488,6 +493,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const here = handlers[name] as (
       params: object,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
+    const peerOperation = Context.get(tool.annotations, ForwardedPeerOperation);
     handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -498,6 +504,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,
+          ...(peerOperation === undefined ? {} : { peerOperation }),
           environmentId,
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);

@@ -1,4 +1,4 @@
-import type { ModelSelection } from "@t3tools/contracts";
+import { ProviderInstanceId, TrimmedNonEmptyString, type ModelSelection } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -61,17 +61,27 @@ export interface FeatureGenerationRequest<Output> {
   readonly timeoutMs?: number;
 }
 
+/** A listed provider model. `revision` is opaque and changes when T3 cannot show that the
+ * instance still uses the same account and configuration. Store it with the user's consent. */
+export const FeatureProviderSelection = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  model: TrimmedNonEmptyString,
+  revision: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+});
+export type FeatureProviderSelection = typeof FeatureProviderSelection.Type;
+
 /** One invocation in an empty directory without T3 tools or thread history.
  * Provider-native settings, isolation, billing and limits apply. No switch to
- * an HTTP generator or promise of a provider-enforced token budget. */
+ * an HTTP generator or promise of a provider-enforced token budget. An unlisted
+ * model fails as `unsupported`. A listed choice with an absent or outdated revision fails as `stale`. */
 export type FeatureProviderRequest<Output> = Pick<
   FeatureGenerationRequest<Output>,
-  "modelSelection" | "prompt" | "output" | "purpose" | "timeoutMs"
->;
+  "prompt" | "output" | "purpose" | "timeoutMs"
+> & { readonly modelSelection: FeatureProviderSelection };
 
 export interface FeatureProviderGeneration {
   /** Eligible models for this task's project. Dispatch checks availability again. */
-  readonly models: Effect.Effect<ReadonlyArray<ModelSelection>, FeatureGenerationError>;
+  readonly models: Effect.Effect<ReadonlyArray<FeatureProviderSelection>, FeatureGenerationError>;
   readonly generate: <Output>(
     request: FeatureProviderRequest<Output>,
   ) => Effect.Effect<Output, FeatureGenerationError>;

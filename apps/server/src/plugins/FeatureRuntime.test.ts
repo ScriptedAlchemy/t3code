@@ -870,7 +870,11 @@ describe("feature activation and operations", () => {
                     expect(id).toBe(projectId);
                     lookups++;
                     return [
-                      { instanceId: ProviderInstanceId.make("my-provider"), model: "selected" },
+                      {
+                        instanceId: ProviderInstanceId.make("my-provider"),
+                        model: "selected",
+                        revision: "opaque",
+                      },
                     ];
                   }),
               }),

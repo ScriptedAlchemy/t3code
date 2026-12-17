@@ -137,6 +137,7 @@ export class PluginCommandError extends Schema.TaggedError<
     "conflict",
     "command-conflict",
     "refused",
+    "erased",
   ]),
   retryable: Schema.Boolean,
   pluginError: Schema.optionalKey(PluginOperationJson),

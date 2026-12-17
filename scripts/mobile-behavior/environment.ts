@@ -100,6 +100,8 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
   const statePath = NodePath.join(directory, "server-runtime.json");
   const logPath = NodePath.join(baseDir, "server.log");
   const origin = `http://127.0.0.1:${port}`;
+  // Cold iOS runners can still be initializing providers a minute after spawn.
+  const startupTimeout = "120 seconds";
   const published = Effect.gen(function* () {
     const ready = yield* Deferred.make<void, EnvironmentError>();
     const finish = (result: Effect.Effect<void, EnvironmentError>) =>
@@ -163,11 +165,11 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
           }),
     ),
     Effect.timeoutOrElse({
-      duration: "60 seconds",
+      duration: startupTimeout,
       orElse: () =>
         Effect.fail(
           new EnvironmentError({
-            message: `Server ${child.pid} at ${origin} did not publish ${statePath} within 60 seconds. See ${logPath}.`,
+            message: `Server ${child.pid} at ${origin} did not publish ${statePath} within ${startupTimeout}. See ${logPath}.`,
           }),
         ),
     }),
