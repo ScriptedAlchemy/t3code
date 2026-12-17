@@ -459,9 +459,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
                   }),
                 ),
                 Effect.mapError(
-                  () =>
+                  (cause) =>
                     new TextGenerationError({
                       operation,
+                      cause,
                       detail: "Could not read Codex provider settings to limit feature retries.",
                     }),
                 ),
