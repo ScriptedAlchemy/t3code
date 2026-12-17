@@ -100,7 +100,6 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
 
-  const revealedLine = useRef<number | null>(null);
   const { text, onPostRender, onQuoteSelection, onSelectionChange } = props;
   const reportSelection = useStableCallback((selectedText: string | null) =>
     onSelectionChange?.(selectedText),
