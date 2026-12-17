@@ -1,5 +1,6 @@
 import {
   BrowserParts,
+  observeBrowserTarget,
   useBrowserController,
   type BrowserActionResult,
   type BrowserController,
@@ -20,6 +21,7 @@ function BrowserAction({ locale }: BrowserSurfaceProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the mounted host handle to the emitted fixture probe for post-unmount revocation checks
   useEffect(() => {
     retainedController = controller;
+    return observeBrowserTarget(controller, () => setStatus(null));
   }, [controller]);
   return (
     <>
