@@ -20,12 +20,11 @@ import {
   type IndexState,
 } from "@t3tools/plugin-index-progress/metadata";
 import * as Cause from "effect/Cause";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as RpcClientError from "effect/rpc/RpcClientError";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
@@ -38,23 +37,9 @@ import {
   answerRpc,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
-
-vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("./fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
-  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 async function loadFixture(release: UiPluginRelease) {
   const name = "index_browser_remote";

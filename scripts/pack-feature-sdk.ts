@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- Effect has no gzip codec or digest; the archive must be byte-reproducible.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect has no gzip codec or digest; the archive must be byte-reproducible.
 import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";

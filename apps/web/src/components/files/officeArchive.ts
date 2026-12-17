@@ -244,11 +244,41 @@ function wordDocuments(
   return { documents, truncated };
 }
 
+const isSpreadsheetTag = (uri: string) =>
+  !uri ||
+  uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
+  uri === "http://purl.oclc.org/ooxml/spreadsheetml/main";
+
+function omitPhoneticRuns(xml: string, maxDepth = Infinity) {
+  if (!xml.includes("rPh")) return xml;
+  const parser = xmlParser();
+  let kept = "";
+  let offset = 0;
+  let depth = 0;
+  let runDepth = 0;
+  parser.on("opentag", (tag) => {
+    if (++depth > maxDepth) throw new PreviewError({ code: "workbook-xml-nesting" });
+    if (runDepth || tag.local !== "rPh" || !isSpreadsheetTag(tag.uri)) return;
+    runDepth = depth;
+    kept += xml.slice(offset, xml.lastIndexOf("<", parser.position - 1));
+  });
+  parser.on("closetag", () => {
+    if (depth-- !== runDepth) return;
+    runDepth = 0;
+    offset = parser.position;
+  });
+  parser.write(xml).close();
+  return kept + xml.slice(offset);
+}
+
+const cellGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function boundedWorksheet(
   xml: string,
   strings: readonly string[],
   budget: { remaining: number; cells: number },
 ) {
+  xml = omitPhoneticRuns(xml, 64);
   const parser = xmlParser();
   const rows = new Map<number, Map<number, string>>();
   const rowTags = new Map<number, string>();
@@ -293,10 +323,6 @@ function boundedWorksheet(
     if (col > 16384 || line > 1048576) throw new PreviewError({ code: "workbook-dimensions" });
     return { col, line };
   };
-  const isSpreadsheetTag = (uri: string) =>
-    !uri ||
-    uri === "http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
-    uri === "http://purl.oclc.org/ooxml/spreadsheetml/main";
   parser.on("opentag", (tag) => {
     depth++;
     if (depth > 64) throw new PreviewError({ code: "workbook-xml-nesting" });
@@ -391,9 +417,7 @@ function boundedWorksheet(
       const raw = cell.opening + xml.slice(cell.start, end) + `</${cell.name}>`;
       const shown = cell.shared ? (strings[Number(cell.value)] ?? "") : cell.text || cell.value;
       let limit = Math.min(4096, budget.remaining);
-      const before = shown.charCodeAt(limit - 1);
-      const after = shown.charCodeAt(limit);
-      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) limit--;
+      if (shown.length > limit) limit = cellGraphemes.segment(shown).containing(limit)!.index;
       const kept = shown.slice(0, limit);
       budget.remaining -= kept.length;
       if (kept.length < shown.length) {
@@ -584,8 +608,9 @@ async function boundWorkbook(archive: JSZip) {
   const styles = await archive.file(stylesPath)?.async("string");
   const digitWidth = styles ? workbookColumnDigitWidth(styles) : columnDigitWidth();
   const strings: string[] = [];
-  const shared = await archive.file(sharedPath)?.async("string");
+  const shared = omitPhoneticRuns((await archive.file(sharedPath)?.async("string")) ?? "");
   if (shared) {
+    archive.file(sharedPath, shared);
     const parser = xmlParser();
     let text = "";
     let reading = false;
@@ -663,6 +688,16 @@ function resolveWordTarget(folder: string, target: string) {
     }
   }
   return segments.join("/");
+}
+
+function omitXmlRanges(xml: string, ranges: readonly { start: number; end: number }[]) {
+  let kept = "";
+  let offset = 0;
+  for (const { start, end } of ranges) {
+    kept += xml.slice(offset, start);
+    offset = end;
+  }
+  return kept + xml.slice(offset);
 }
 
 function wordPartTypes() {
@@ -767,8 +802,7 @@ function wordPartTypes() {
         }
       });
       parser.write(xml).close();
-      for (const range of removed.toReversed())
-        xml = xml.slice(0, range.start) + xml.slice(range.end);
+      xml = omitXmlRanges(xml, removed);
       return xml;
     },
   };
@@ -1103,8 +1137,7 @@ async function wordExpansion(
       }
     });
     parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
+    xml = omitXmlRanges(xml, removed);
     archive.file(relPath, xml);
   }
   return { costs, truncated, omitted };
@@ -1241,8 +1274,7 @@ export async function boundedArchive(
       if (roles && [...roles].every((role) => WORD_DISABLED_PARTS.has(role))) continue;
       // Picture bullets come out, and their list levels keep the text bullets Word falls back to.
       if (roles?.has("numbering") && cost.pictures.length > 0) {
-        for (const range of cost.pictures.toReversed())
-          xml = xml.slice(0, range.start) + xml.slice(range.end);
+        xml = omitXmlRanges(xml, cost.pictures);
         cost = wordXmlCost(xml, roles);
         wordInputTruncated = true;
       }
@@ -1380,8 +1412,7 @@ export async function prepareOffice(
       }
     });
     parser.write(xml).close();
-    for (const range of removed.toReversed())
-      xml = xml.slice(0, range.start) + xml.slice(range.end);
+    xml = omitXmlRanges(xml, removed);
     result.archive.file(root, xml);
   }
   return {

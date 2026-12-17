@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- Digests compare builds made from two SDK locations.
+// oxlint-disable effecttsgo/node-builtin-import -- Digests compare builds made from two SDK locations.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";

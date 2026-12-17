@@ -1,4 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
@@ -26,6 +27,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import {
   Dialog,
@@ -95,15 +97,16 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           type: "error",
           title: gt`Could not copy plan`,
           description:
-            error instanceof Error ? error.message : gt`An error occurred while copying.`,
+            error instanceof Error
+              ? (thrownErrorMessage(error, messages) ?? error.message)
+              : gt`An error occurred while copying.`,
         }),
       );
     },
   });
   const operatorOwnerThreadKey = threadRef ? scopedThreadKey(threadRef) : undefined;
   const title = proposedPlanTitle(planMarkdown) ?? gt`Proposed plan`;
-  const lineCount = planMarkdown.split(/\r\n?|\n/).length;
-  const canCollapse = planMarkdown.length > 900 || lineCount > 20;
+  const canCollapse = planMarkdown.length > 900 || planMarkdown.split(/\r\n?|\n/, 21).length > 20;
   const displayedPlanMarkdown = stripDisplayedPlanMarkdown(planMarkdown);
   const collapsedPreview = canCollapse
     ? buildCollapsedProposedPlanPreviewMarkdown(planMarkdown, { maxLines: 10 }, messages)
@@ -195,7 +198,11 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         <div className="flex min-w-0 items-center gap-2">
           <Badge variant="secondary">{gt({ context: "badge, noun" })`Plan`}</Badge>
           {}
-          <h3 data-thread-find-text="true" className="truncate text-sm font-medium text-foreground">
+          <h3
+            data-thread-find-text="true"
+            className="truncate text-sm font-medium text-foreground"
+            dir={textDirection(title)}
+          >
             {title}
           </h3>
         </div>

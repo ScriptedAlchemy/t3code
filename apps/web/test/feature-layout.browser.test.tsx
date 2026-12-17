@@ -4,7 +4,6 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
 import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -20,25 +19,10 @@ import {
   answerRpc,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { render } from "./render";
 import "~/index.css";
-
-vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("./fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
-  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 // A separate module gives this unavailable-server scenario its own connection runtime/session.
 it.each(["native", "complete"] as const)(

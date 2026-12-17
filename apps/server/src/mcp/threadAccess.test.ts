@@ -1,8 +1,11 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
-  type OrchestrationV2ThreadShell,
+  ProjectId,
+  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
   ThreadPolicyRefusal,
@@ -10,12 +13,14 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  OrchestratorDispatchError,
-  OrchestratorSteerBlockedByQuestionError,
-  OrchestratorSubagentThreadReadOnlyError,
-} from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 import { assertTargetWithinLimits, dispatchFailure, readThread } from "./threadAccess.ts";
@@ -38,6 +43,22 @@ const client: McpInvocationContext.McpInvocationScope = {
 const linksHint =
   "Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
 
+const makeThreadsLayer = () => {
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
+  const layerOrchestrator = Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "thread-access" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
+      { databaseLayer: layerDatabase, runEffectWorker: false },
+    ),
+  );
+  return ThreadManagement.layer.pipe(
+    Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+  );
+};
 it.each([
   { reason: "unavailable", guidance: "Restore its plugin" },
   { reason: "incompatible", guidance: "compatible plugin version" },
@@ -62,24 +83,33 @@ it.each([
 );
 
 const readBare = (
-  existing: ReadonlyArray<OrchestrationV2ThreadShell | ThreadId>,
+  existing: ReadonlyArray<ThreadId>,
   scope: McpInvocationContext.McpInvocationScope = client,
   threadId: ThreadId = bareId,
-) => {
-  const shells = existing.map((shell) =>
-    typeof shell === "string" ? liveThreadShell(shell) : shell,
-  );
-  return readThread(threadId).pipe(
-    Effect.flip,
+) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    for (const [index, id] of existing.entries()) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${index}:${id}`),
+        threadId: id,
+        projectId: ProjectId.make("project:thread-access"),
+        title: id,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+    return yield* readThread(threadId).pipe(Effect.flip);
+  }).pipe(
     Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-    Effect.provide(
-      Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: (threadId) =>
-          Effect.succeed(shells.find((shell) => shell.id === threadId) ?? null),
-      }),
-    ),
+    Effect.provide(makeThreadsLayer()),
   );
-};
 
 it.effect("points a bare uuid at the mcp: thread it belongs to", () =>
   Effect.gen(function* () {
@@ -124,21 +154,35 @@ it.effect("identifies the target and effective caller ceiling when a thread writ
   }),
 );
 
+it.effect("tells callers when an environmentId was passed as threadId", () =>
+  Effect.gen(function* () {
+    const error = yield* readBare([], client, ThreadId.make(client.environmentId));
+
+    expect(error.code).toBe("thread_not_found");
+    expect(error.message).toContain("this environment's id, not a thread id");
+    expect(error.message).toContain("t3-thread://v2/<environmentId>/<threadId>");
+    expect(error.message).not.toContain("t3_environment_links");
+  }),
+);
+
 it("tells an agent a thread cannot take its message when a question or its provider blocks it", () => {
   const commandId = CommandId.make("command:send");
-  const blocked = new OrchestratorSteerBlockedByQuestionError({
+  const blocked = new Orchestrator.OrchestratorSteerBlockedByQuestionError({
     commandId,
     threadId: bareId,
     requestIds: [RuntimeRequestId.make("request:question")],
   });
-  const readOnly = new OrchestratorSubagentThreadReadOnlyError({ commandId, threadId: bareId });
+  const readOnly = new Orchestrator.OrchestratorSubagentThreadReadOnlyError({
+    commandId,
+    threadId: bareId,
+  });
 
   expect(dispatchFailure(blocked).code).toBe("thread_not_sendable");
   expect(dispatchFailure(readOnly).code).toBe("thread_not_sendable");
   // A dispatch failure that names its reason still reports that reason.
   expect(
     dispatchFailure(
-      new OrchestratorDispatchError({
+      new Orchestrator.OrchestratorDispatchError({
         commandId,
         commandType: "thread.turn.start",
         cause: "Command produced no domain events.",
