@@ -160,6 +160,9 @@ function installAnnotationPicker(threadId: ThreadId, annotation: PreviewAnnotati
   return {
     async send() {
       await act(() => useRightPanelStore.getState().openBrowser(ref, tabId));
+      await expect
+        .element(page.getByRole("button", { name: "Add panel surface", exact: true }))
+        .toBeVisible();
       await page.getByRole("button", { name: "Annotate preview", exact: true }).click();
     },
     [Symbol.dispose]() {
