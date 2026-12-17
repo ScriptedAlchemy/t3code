@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -116,6 +117,21 @@ const pathDelimiter = windowsHost ? ";" : ":";
 const noSpawn = ChildProcessSpawner.make(() =>
   Effect.die("Disabled Codex must not spawn a process"),
 );
+const fakeCommand = (stdout: string, exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(0))) =>
+  ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(1),
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code }) as const),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    unref: Effect.succeed(Effect.void),
+    stdin: Sink.drain,
+    stdout: Stream.encodeText(Stream.make(stdout)),
+    stderr: Stream.empty,
+    all: Stream.empty,
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+  });
 const encodeCredentials = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 // An adjust waits for the work its timers wake, so an event sent from a timer reaches the
@@ -132,6 +148,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const instanceId = ProviderInstanceId.make("restored-managed-account");
       const catalogTokens: Array<string | undefined> = [];
       const probeEntered = yield* Deferred.make<void>();
+      const featureStarted = yield* Deferred.make<ChildProcess.StandardCommand>();
+      let stallFeature = false;
       const resumeProbe = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
         const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
@@ -220,8 +238,18 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
+            ChildProcessSpawner.make((command) =>
               Effect.gen(function* () {
+                if (ChildProcess.isStandardCommand(command)) {
+                  if (command.args.includes("mcp")) return fakeCommand("[]");
+                  if (command.args[0] === "exec") {
+                    if (!stallFeature) return fakeCommand("");
+                    return fakeCommand(
+                      "",
+                      Deferred.succeed(featureStarted, command).pipe(Effect.andThen(Effect.never)),
+                    );
+                  }
+                }
                 if (replacementTiming === "during-probe") {
                   yield* Deferred.succeed(probeEntered, undefined);
                   yield* Deferred.await(resumeProbe);
@@ -301,7 +329,57 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(launch.environment.CODEX_HOME).toBe(launch.settings.homePath);
         const before = yield* instance.auth!.subscribe("test-owner").pipe(Stream.runHead);
         expect(Option.getOrThrow(before).phase).toBe("idle");
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        const generate = instance.textGeneration.generateFeature!({
+          cwd,
+          modelSelection: { instanceId, model: "feature-model" },
+          prompt: "Summarize the supplied text",
+          outputSchema: Schema.Struct({ summary: Schema.String }),
+        });
+        const invalid = yield* generate.pipe(Effect.asVoid, Effect.flip);
+        expect(invalid.operation).toBe("generateFeature");
+        expect(Schema.isSchemaError(invalid.cause)).toBe(true);
+
+        stallFeature = true;
+        const generation = yield* generate.pipe(Effect.forkScoped);
+        const command = yield* Deferred.await(featureStarted);
+        expect(command.command).toBe(executable.executablePath);
+        expect(command.options.cwd).toBe(cwd);
+        expect(command.options.env?.OPENAI_API_KEY).toBeUndefined();
+        expect(command.args).not.toContain("--image");
+        expect(command.args.join(" ")).toContain("__managed-chatgpt-token");
+        expect(command.args.join(" ")).not.toContain("dummy-owned-access");
+        expect(command.args).toEqual(
+          expect.arrayContaining([
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "read-only",
+            "feature_generation",
+            "feature-model",
+            "features.shell_tool=false",
+            "features.hooks=false",
+            "features.plugins=false",
+            "agents.enabled=false",
+            "project_doc_max_bytes=0",
+            'web_search="disabled"',
+          ]),
+        );
+        const schemaPath = command.args[command.args.indexOf("--output-schema") + 1];
+        if (typeof schemaPath !== "string") return yield* Effect.die("Missing schema path");
+        expect(JSON.parse(yield* fs.readFileString(schemaPath))).toMatchObject({
+          properties: { summary: { type: "string" } },
+          required: ["summary"],
+        });
+        const home = command.options.env?.CODEX_HOME;
+        if (typeof home !== "string") return yield* Effect.die("Missing temporary Codex home");
+        expect(home).not.toBe(launch.settings.homePath);
+        expect(home).not.toBe(cwd);
+        expect(yield* fs.exists(home)).toBe(true);
         yield* instance.auth!.logout(Effect.void);
+        const exit = yield* Fiber.await(generation);
+        expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+        expect(yield* fs.exists(home)).toBe(false);
         const after = Option.getOrThrow(yield* Fiber.join(disconnected));
         expect(after.auth.status).toBe("unauthenticated");
         expect(after.auth.email).toBeUndefined();
@@ -663,22 +741,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           command.args[0] === "--prefix"
             ? brewPrefix
             : JSON.stringify({ formulae: [{ versions: { stable: "2026.9.1" } }] });
-        return Effect.succeed(
-          ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-            isRunning: Effect.succeed(false),
-            kill: () => Effect.void,
-            unref: Effect.succeed(Effect.void),
-            stdin: Sink.drain,
-            stdout: Stream.encodeText(Stream.make(stdout)),
-            stderr: Stream.empty,
-            all: Stream.empty,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-          }),
-        );
+        return Effect.succeed(fakeCommand(stdout));
       });
       const instance = yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("codex-mise-shim"),

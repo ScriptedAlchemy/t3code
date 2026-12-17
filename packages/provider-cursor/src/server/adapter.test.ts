@@ -551,10 +551,11 @@ describe("CursorAdapter", () => {
                   runId,
                   wait: Effect.gen(function* () {
                     if (summaryCompleted !== undefined) {
+                      yield* input.onDelta!({ type: "summary-started" });
                       yield* input.onDelta!({
                         type: "summary-completed",
                         ...summaryCompleted,
-                      }).pipe(Effect.orDie);
+                      });
                     }
                     return cursorRunResult(status, {
                       id: runId,
@@ -562,7 +563,7 @@ describe("CursorAdapter", () => {
                       ...(status === "error" ? { error: { message: "transient failure" } } : {}),
                       model: { id: input.options?.model?.id ?? "composer-2.5" },
                     });
-                  }),
+                  }).pipe(Effect.orDie),
                   cancel: Effect.void,
                 });
               }),
@@ -593,12 +594,27 @@ describe("CursorAdapter", () => {
             ? { modelSelection: { instanceId: CURSOR_INSTANCE, model: options.model } }
             : {}),
         };
+        const previousItems = harness.eventsOf("turn_item.updated").length;
         const turn = compact
           ? yield* thread.compact("Open the app.", turnOptions)
           : yield* thread.startTurn("Open the app.", turnOptions);
         yield* turn.awaitTerminal();
         lastProviderTurn = harness.providerTurns().find((t) => t.runAttemptId === turn.attemptId);
         notices = harness.turnItems(turn).filter((item) => item.type === "system_notice").length;
+        if (options?.summaryCompleted !== undefined) {
+          const observed = harness
+            .eventsOf("turn_item.updated")
+            .slice(previousItems)
+            .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
+          assert.deepEqual(
+            observed.map((item) => item.status),
+            ["running", options.summaryCompleted.failed ? "failed" : "completed"],
+          );
+          assert.strictEqual(observed[0]?.id, observed[1]?.id);
+          assert.strictEqual(observed[0]?.ordinal, observed[1]?.ordinal);
+          assert.strictEqual(observed[0]?.completedAt, null);
+          assert.isNotNull(observed[1]?.completedAt);
+        }
         const sent = sentMessages.at(-1)!;
         return [
           sent.includes("## T3 Code orchestration"),

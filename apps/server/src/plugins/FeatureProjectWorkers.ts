@@ -1,4 +1,4 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId, type PluginOperationJson } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   FeatureProjectWorker,
@@ -15,7 +15,10 @@ import {
 import { FeatureServiceInvocation, FeatureServices } from "@t3tools/plugin-api/feature-services";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
 import { FeatureEvidenceError, FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
-import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
+import {
+  FeatureResourceError,
+  featureResourceDirectory,
+} from "@t3tools/plugin-api/feature-resources";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -79,12 +82,20 @@ class WorkerCallbackError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("WorkerCallbackError", { cause: Schema.Defect() }) {}
 
+export type QueryWorker = (
+  projectId: ProjectId,
+  worktreePath: string | null,
+  workerId: string,
+  resourceId: string,
+  input: typeof PluginOperationJson.Type,
+) => Effect.Effect<typeof PluginOperationJson.Type, ProjectWorkersError>;
+
 export class FeatureProjectWorkers extends Context.Service<
   FeatureProjectWorkers,
   {
     readonly register: (
       input: Registration,
-    ) => Effect.Effect<void, ProjectWorkersError, Scope.Scope>;
+    ) => Effect.Effect<QueryWorker, ProjectWorkersError, Scope.Scope>;
     readonly statuses: () => ReadonlyArray<ProjectWorkerStatus>;
   }
 >()("t3/plugins/FeatureProjectWorkers") {}
@@ -139,6 +150,7 @@ const make = Effect.gen(function* () {
       return yield* new ProjectWorkersError({ reason: "duplicate" });
     const parent = yield* Effect.scope;
     let live = true;
+    const initialProjects = yield* Deferred.make<void>();
     type Entry = {
       project: ProjectStore.ProjectRow;
       readonly workerId: string;
@@ -148,6 +160,8 @@ const make = Effect.gen(function* () {
       active: boolean;
       generation: string;
       status: ProjectWorkerStatus;
+      readonly bound: Deferred.Deferred<void>;
+      query?: ReturnType<WorkerResources.PreparedWorkerResources["bind"]>["query"];
     };
     const entries = new Map<string, Entry>();
     const status = () => [...entries.values()].map((entry) => entry.status);
@@ -167,7 +181,7 @@ const make = Effect.gen(function* () {
         live = false;
         for (const entry of entries.values()) entry.active = false;
         if (registrations.get(input.pluginId) === status) registrations.delete(input.pluginId);
-      }),
+      }).pipe(Effect.andThen(Deferred.succeed(initialProjects, undefined))),
     );
     const prepared = new Map<string, WorkerResources.PreparedWorkerResources>();
     if (
@@ -212,6 +226,7 @@ const make = Effect.gen(function* () {
         localId: declaration.localId,
         scope,
         cacheDirectory: directory,
+        bound: yield* Deferred.make<void>(),
         active: true,
         generation: initial,
         status: {
@@ -237,9 +252,14 @@ const make = Effect.gen(function* () {
           const current = Effect.gen(function* () {
             if (!isCurrent()) return false;
             const latest = yield* projects.get(project.projectId);
+            if (!isCurrent()) return false;
+            // A deletion can wake evidence readers before the lifecycle stream closes this entry.
+            if (Option.isNone(latest)) {
+              entry.active = false;
+              entry.status = { ...entry.status, status: "stopped", reason: "deleted" };
+              return false;
+            }
             return (
-              isCurrent() &&
-              Option.isSome(latest) &&
               latest.value.workspaceRoot === project.workspaceRoot &&
               latest.value.createdAt === project.createdAt &&
               (declaration.includeArchived === true || latest.value.archivedAt === null)
@@ -326,9 +346,28 @@ const make = Effect.gen(function* () {
               ),
               Effect.provideServiceEffect(
                 FeatureProjectWorkerResources,
-                Effect.map(Effect.scope, (owner) =>
-                  prepared.get(declaration.localId)!.bind(context, isCurrent, owner),
-                ),
+                Effect.map(Effect.scope, (owner) => {
+                  const bound = prepared.get(declaration.localId)!.bind(context, isCurrent, owner);
+                  entry.query = Effect.fn("FeatureProjectWorkers.read")(function* (
+                    resourceId: string,
+                    worktreePath: string | null,
+                    value: typeof PluginOperationJson.Type,
+                  ) {
+                    const valid = current.pipe(
+                      Effect.tapError((error) =>
+                        Effect.logDebug("Project worker admission failed", {
+                          reason: error.reason,
+                        }),
+                      ),
+                      Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
+                    );
+                    if (!(yield* valid)) return yield* new FeatureResourceError({ code: "stale" });
+                    const result = yield* bound.query(resourceId, worktreePath, value);
+                    if (!(yield* valid)) return yield* new FeatureResourceError({ code: "stale" });
+                    return result;
+                  });
+                  return bound;
+                }).pipe(Effect.tap(() => Deferred.succeed(entry.bound, undefined))),
               ),
               Effect.provideService(FeatureProjectStorage, input.projectStorage.reader),
               Effect.provideService(FeatureProjectStorageWriter, input.projectStorage.writer),
@@ -353,6 +392,7 @@ const make = Effect.gen(function* () {
               Effect.ensuring(
                 Effect.sync(() => {
                   running = false;
+                  delete entry.query;
                 }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
               ),
               Effect.scoped,
@@ -378,7 +418,10 @@ const make = Effect.gen(function* () {
             );
         }
       });
-      yield* execute.pipe(Effect.forkIn(scope));
+      yield* execute.pipe(
+        Effect.ensuring(Deferred.succeed(entry.bound, undefined)),
+        Effect.forkIn(scope),
+      );
       yield* Scope.addFinalizer(
         scope,
         Effect.sync(() => {
@@ -405,7 +448,7 @@ const make = Effect.gen(function* () {
           project !== undefined &&
           (entry.project.workspaceRoot !== project.workspaceRoot ||
             entry.project.createdAt !== project.createdAt);
-        if (entry !== undefined && (removed || archived || changed)) {
+        if (entry !== undefined && (!entry.active || removed || archived || changed)) {
           yield* closeEntry(
             entry,
             removed ? "deleted" : archived ? "archived" : "workspace-changed",
@@ -435,6 +478,7 @@ const make = Effect.gen(function* () {
         )
         .pipe(NodeSqliteClient.readOnly);
       for (const project of snapshot.projects) yield* reconcile(project.projectId);
+      yield* Deferred.succeed(initialProjects, undefined);
       yield* events
         .streamProjectedApplicationEvents({
           afterSequence: snapshot.watermark,
@@ -461,8 +505,31 @@ const make = Effect.gen(function* () {
           });
         }),
       ),
+      Effect.ensuring(Deferred.succeed(initialProjects, undefined)),
       Effect.forkScoped,
     );
+    const query: QueryWorker = Effect.fn("FeatureProjectWorkers.query")(function* (
+      projectId: ProjectId,
+      worktreePath: string | null,
+      workerId: string,
+      resourceId: string,
+      value: typeof PluginOperationJson.Type,
+    ) {
+      const key = yield* encodeIdentity([projectId, workerId]).pipe(
+        Effect.mapError(normalizeError),
+      );
+      if (!entries.has(key)) yield* Deferred.await(initialProjects);
+      const entry = entries.get(key);
+      if (entry && !entry.query) yield* Deferred.await(entry.bound);
+      if (!live || !input.isCurrent() || !entry?.active || !entry.query)
+        return yield* new ProjectWorkersError({ reason: "unavailable" });
+      return yield* entry
+        .query(resourceId, worktreePath, value)
+        .pipe(
+          Effect.mapError((cause) => new ProjectWorkersError({ reason: "unavailable", cause })),
+        );
+    });
+    return query;
   }, Effect.mapError(normalizeError));
   return FeatureProjectWorkers.of({
     register,

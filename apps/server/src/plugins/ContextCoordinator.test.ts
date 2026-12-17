@@ -1,3 +1,9 @@
+import { evidenceRevision, evidenceRevisionSql } from "../persistence/OrchestrationEventStore.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ProviderRuntimeRecovery from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as Option from "effect/Option";
 import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
 import * as Ref from "effect/Ref";
 import {
@@ -8,7 +14,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   ProviderInstanceId,
@@ -17,6 +23,7 @@ import {
   ProjectId,
   ProviderThreadId,
   RunAttemptId,
+  ScheduledTaskId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -52,7 +59,7 @@ import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
-import { unavailableEvidence } from "./FeatureEvidenceHost.ts";
+import { LinkedPullRequestObservation, unavailableEvidence } from "./FeatureEvidenceHost.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("environment:context-coordinator"),
@@ -98,6 +105,7 @@ function source(options: {
   readonly revalidate?: FeatureContextImplementation["revalidate"];
   readonly readDomainSnapshot?: FeatureContextInvocation["Service"]["readDomainSnapshot"];
   readonly evidence?: Source["evidence"];
+  readonly evidenceVersion?: Source["evidenceVersion"];
   readonly transition?: FeatureContextImplementation["transition"];
 }): Source {
   const declaration: FeatureContextDeclaration = {
@@ -113,6 +121,7 @@ function source(options: {
     pluginId: options.pluginId,
     releaseId: "context-v1",
     generation: `activation:${options.pluginId}`,
+    evidenceVersion: options.evidenceVersion ?? "1",
     ...(options.evidence === undefined ? {} : { evidence: options.evidence }),
     declaration,
     implementation: {
@@ -250,42 +259,51 @@ describe("coordinated plugin context", () => {
       Effect.gen(function* () {
         let revision = "core:1";
         let policyCurrent = true;
-        const { coordinator, close } = yield* harness([
-          source({
-            pluginId: "example/summary",
-            evidence: () => ({
-              ...unavailableEvidence("unavailable"),
-              readWorkspace: Effect.sync(() => ({
-                scope,
-                revision,
-                watermark: 1,
-                projectTitle: "Project",
-                threadTitle: "Thread",
-                workspaceRoot: "/project",
-                cwd: "/project",
-                worktreePath: null,
-                branch: null,
-                projectDeleted: false,
-                threadDeleted: false,
-                projectArchived: false,
-                threadArchived: false,
-              })),
-            }),
-            transition: (request) =>
-              Effect.sync(() => {
-                if (mode === "changed-source") revision = "core:2";
-                return {
-                  action: "restart" as const,
-                  coverage: {
-                    ...request.coverage,
-                    throughRunOrdinal: mode === "wrong-coverage" ? 9 : 2,
-                  },
-                  summary:
-                    mode === "oversized" ? "x".repeat(2_000) : "Preserved decisions and work.",
-                };
+        const { coordinator, close } = yield* harness(
+          [
+            source({
+              pluginId: "example/summary",
+              evidence: () => ({
+                ...unavailableEvidence("unavailable"),
+                readWorkspace: Effect.sync(() => ({
+                  scope,
+                  revision,
+                  watermark: 1,
+                  projectTitle: "Project",
+                  threadTitle: "Thread",
+                  workspaceRoot: "/project",
+                  cwd: "/project",
+                  worktreePath: null,
+                  branch: null,
+                  projectDeleted: false,
+                  threadDeleted: false,
+                  projectArchived: false,
+                  threadArchived: false,
+                })),
               }),
-          }),
-        ]);
+              transition: (request) =>
+                Effect.sync(() => {
+                  if (mode === "changed-source") revision = "core:2";
+                  return {
+                    action: "restart" as const,
+                    coverage: {
+                      ...request.coverage,
+                      throughRunOrdinal: mode === "wrong-coverage" ? 9 : 2,
+                    },
+                    summary:
+                      mode === "oversized" ? "x".repeat(2_000) : "Preserved decisions and work.",
+                  };
+                }),
+            }),
+          ],
+          {
+            wrapStore: (store) => ({
+              ...store,
+              checkSources: (sources) =>
+                Effect.succeed(sources.filter((source) => source.revision !== revision)),
+            }),
+          },
+        );
         const result = yield* coordinator
           .prepareSessionTransition({
             turn: { ...input().turn, nativeThreadId: "native:before" },
@@ -296,10 +314,16 @@ describe("coordinated plugin context", () => {
           })
           .pipe(Effect.result);
         if (mode !== "ready") {
-          expect(result._tag).toBe("Failure");
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { reason: mode === "changed-source" ? "stale" : "invalid-source" },
+          });
           return;
         }
-        expect(result._tag).toBe("Success");
+        expect(result).toMatchObject({
+          _tag: "Success",
+          success: { _tag: "Some", value: { summary: "Preserved decisions and work." } },
+        });
         if (result._tag !== "Success" || result.success._tag !== "Some") return;
         const pin = result.success.value;
         expect(yield* pin.isCurrent).toBe(true);
@@ -317,88 +341,186 @@ describe("coordinated plugin context", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("fences canonical evidence again after a later contributor changes the source", () =>
-    Effect.gen(function* () {
-      let revision = "core:1";
-      let revalidations = 0;
-      const { coordinator, store } = yield* harness(
-        [
-          source({
-            pluginId: "example/evidence",
-            order: 0,
-            evidence: () => ({
-              ...unavailableEvidence("unavailable"),
-              readWorkspace: Effect.sync(() => ({
-                scope,
-                revision,
-                watermark: 1,
-                projectTitle: "Project",
-                threadTitle: "Thread",
-                workspaceRoot: "/project",
-                cwd: "/project",
-                worktreePath: null,
-                branch: null,
-                projectDeleted: false,
-                threadDeleted: false,
-                projectArchived: false,
-                threadArchived: false,
-              })),
-            }),
-            collect: () =>
-              Effect.gen(function* () {
-                const evidence = yield* FeatureEvidence;
-                const snapshot = yield* evidence.readWorkspace;
-                return [
-                  {
-                    ...item("source", "Derived from canonical evidence."),
-                    sourceRevision: snapshot.revision,
-                  },
-                ];
+  it.effect.each(["required", "optional", "unchanged"] as const)(
+    "rechecks v3 evidence after a later contributor runs (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        let revision = "core:1";
+        let revalidations = 0;
+        const { coordinator, store } = yield* harness(
+          [
+            source({
+              pluginId: "example/evidence",
+              policy: mode === "optional" ? "optional" : "required",
+              evidenceVersion: "3",
+              order: 0,
+              evidence: () => ({
+                ...unavailableEvidence("unavailable"),
+                readWorkspace: Effect.sync(() => ({
+                  scope,
+                  revision,
+                  watermark: 1,
+                  projectTitle: "Project",
+                  threadTitle: "Thread",
+                  workspaceRoot: "/project",
+                  cwd: "/project",
+                  worktreePath: null,
+                  branch: null,
+                  projectDeleted: false,
+                  threadDeleted: false,
+                  projectArchived: false,
+                  threadArchived: false,
+                })),
               }),
-          }),
-          source({
-            pluginId: "example/later",
-            order: 1,
-            revalidate: () =>
+              collect: () =>
+                Effect.gen(function* () {
+                  const evidence = yield* FeatureEvidence;
+                  const snapshot = yield* evidence.readWorkspace;
+                  return [
+                    {
+                      ...item("source", "Derived from canonical evidence."),
+                      sourceRevision: snapshot.revision,
+                    },
+                  ];
+                }),
+            }),
+            source({
+              pluginId: "example/later",
+              order: 1,
+              revalidate: () =>
+                Effect.sync(() => {
+                  revalidations += 1;
+                  if (revalidations === 2 && mode !== "unchanged") revision = "core:2";
+                  return true;
+                }),
+            }),
+          ],
+          {
+            wrapStore: (store) => ({
+              ...store,
+              checkSources: (sources, current) =>
+                Effect.gen(function* () {
+                  for (const source of sources) {
+                    if ("evidenceVersion" in source) expect(source.evidenceVersion).toBe("3");
+                  }
+                  const changed = yield* store.checkSources(
+                    sources.filter((entry) => !("scope" in entry)),
+                    current,
+                  );
+                  return [
+                    ...changed,
+                    ...sources.filter((entry) => "scope" in entry && entry.revision !== revision),
+                  ];
+                }),
+            }),
+          },
+        );
+        const sent: string[] = [];
+        const result = yield* Effect.result(
+          coordinator.deliver(
+            input(),
+            (context) =>
               Effect.sync(() => {
-                revalidations += 1;
-                if (revalidations === 2) revision = "core:2";
-                return true;
+                sent.push(context);
               }),
-          }),
-        ],
-        {
-          wrapStore: (store) => ({
-            ...store,
-            checkSources: (sources, current) =>
-              Effect.gen(function* () {
-                const changed = yield* store.checkSources(
-                  sources.filter((entry) => !("scope" in entry)),
-                  current,
-                );
-                return [
-                  ...changed,
-                  ...sources.filter((entry) => "scope" in entry && entry.revision !== revision),
-                ];
+            classifyFailure,
+          ),
+        );
+        const receipts = yield* store.read(scope);
+        if (mode === "required") {
+          expect(Result.isFailure(result) && result.failure).toMatchObject({ reason: "stale" });
+          expect(sent).toEqual([]);
+          expect(receipts.every((receipt) => receipt.status === "unsent")).toBe(true);
+        } else {
+          expect(Result.isSuccess(result)).toBe(true);
+          expect(sent).toHaveLength(1);
+          expect(sent[0]).toContain("Use approved policy.");
+          expect(sent[0]?.includes("Derived from canonical evidence.")).toBe(mode === "unchanged");
+          const accepted = receipts.find((receipt) => receipt.status === "accepted");
+          expect(
+            accepted?.plan
+              .flatMap((entry) => entry.items.map((item) => item.sourceRevision))
+              .includes("core:1"),
+          ).toBe(mode === "unchanged");
+        }
+      }).pipe(Effect.scoped),
+  );
+  it.effect.each(["required", "optional"] as const)(
+    "drops a %s PR-only contribution when a later contributor replaces the local link",
+    (policy) =>
+      Effect.gen(function* () {
+        const linkKey = { host: "github.com", repository: "example/repo", number: 7 };
+        let linkRevision = "core:1";
+        let revalidations = 0;
+        const { coordinator } = yield* harness(
+          [
+            source({
+              pluginId: "example/pr",
+              policy,
+              evidenceVersion: "3",
+              evidence: () => ({
+                ...unavailableEvidence("unavailable"),
+                readLinkedPullRequest: () =>
+                  Effect.gen(function* () {
+                    const observer = yield* Effect.serviceOption(LinkedPullRequestObservation);
+                    if (observer._tag === "Some")
+                      observer.value.record({ scope, linkKey, revision: linkRevision });
+                    return { linkKey, revision: "core:9", part: "checks" as const, value: null };
+                  }),
               }),
-          }),
-        },
-      );
-      const sent: string[] = [];
-      const result = yield* Effect.result(
-        coordinator.deliver(
-          input(),
-          (context) =>
-            Effect.sync(() => {
-              sent.push(context);
+              collect: () =>
+                Effect.gen(function* () {
+                  const evidence = yield* FeatureEvidence;
+                  yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" });
+                  return [item("checks", "PR checks unavailable")];
+                }),
             }),
-          classifyFailure,
-        ),
-      );
-      expect(Result.isFailure(result) && result.failure).toMatchObject({ reason: "stale" });
-      expect(sent).toEqual([]);
-      expect((yield* store.read(scope)).every((receipt) => receipt.status === "unsent")).toBe(true);
-    }).pipe(Effect.scoped),
+            source({
+              pluginId: "example/later",
+              order: 1,
+              revalidate: () =>
+                Effect.sync(() => {
+                  if (++revalidations === 2) linkRevision = "core:10";
+                  return true;
+                }),
+            }),
+          ],
+          {
+            wrapStore: (store) => ({
+              ...store,
+              checkSources: (sources) =>
+                Effect.succeed(
+                  sources.filter(
+                    (source) =>
+                      "linkKey" in source &&
+                      source.linkKey.number === 7 &&
+                      source.revision !== linkRevision,
+                  ),
+                ),
+            }),
+          },
+        );
+        const sent: string[] = [];
+        const result = yield* coordinator
+          .deliver(
+            input(),
+            (text) =>
+              Effect.sync(() => {
+                sent.push(text);
+              }),
+            classifyFailure,
+          )
+          .pipe(Effect.result);
+        if (policy === "required") {
+          expect(Result.isFailure(result) && result.failure).toMatchObject({ reason: "stale" });
+          expect(sent).toEqual([]);
+        } else {
+          expect(Result.isSuccess(result)).toBe(true);
+          expect(sent).toHaveLength(1);
+          expect(sent[0]).toContain("Use approved policy.");
+          expect(sent[0]).not.toContain("PR checks unavailable");
+        }
+      }).pipe(Effect.scoped),
   );
   it.effect("accepts a long prompt on a server with no context contributors", () =>
     Effect.gen(function* () {
@@ -1400,48 +1522,63 @@ it.effect.each(["ready", "retry", "pending-work", "inherited", "history-gap", "s
   (mode) => {
     const thread = Thread.ref("context-transition");
     let proposals = 0;
-    let revision = "core:1";
-    const contribution = source({
-      pluginId: "example/summary",
-      items: [],
-      evidence: (scope) => ({
-        ...unavailableEvidence("unavailable"),
-        readWorkspace: Effect.sync(() => ({
-          scope,
-          revision,
-          watermark: 1,
-          projectTitle: "Project",
-          threadTitle: "Thread",
-          workspaceRoot: "/project",
-          cwd: "/project",
-          worktreePath: null,
-          branch: null,
-          projectDeleted: false,
-          threadDeleted: false,
-          projectArchived: false,
-          threadArchived: false,
-        })),
-      }),
-
-      transition: ({ coverage }) =>
-        Effect.sync(() => {
-          proposals++;
-          if (mode === "stale") {
-            if (proposals > 1) return { action: "continue" as const };
-            revision = "core:2";
-          }
-          return { action: "restart" as const, coverage, summary: "PRESERVED_SUMMARY" };
-        }),
-    });
     const story = Story.make({
       name: "context-transition",
       providers: {
         codex: { scriptEnsureThread: true, pendingBackgroundWork: mode === "pending-work" },
       },
       configureContext: (registry) =>
-        registry
-          .configure(selectionFor([contribution]))
-          .pipe(Effect.andThen(registry.register(contribution))),
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES ('project:context-transition', 'Project', '/project', '[]', '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z')`.pipe(
+            Effect.orDie,
+          );
+
+          const contribution = source({
+            pluginId: "example/summary",
+            items: [],
+            evidence: (scope) => ({
+              ...unavailableEvidence("unavailable"),
+              readWorkspace: Effect.gen(function* () {
+                const [row] = yield* sql<{
+                  sequence: number;
+                }>`SELECT ${evidenceRevisionSql(sql, scope, "thread")} AS sequence`.pipe(
+                  Effect.orDie,
+                );
+                const watermark = row!.sequence;
+                return {
+                  scope,
+                  revision: evidenceRevision(
+                    mode === "stale" && proposals === 0 ? watermark - 1 : watermark,
+                    "thread",
+                  ),
+                  watermark,
+                  projectTitle: "Project",
+                  threadTitle: "Thread",
+                  workspaceRoot: "/project",
+                  cwd: "/project",
+                  worktreePath: null,
+                  branch: null,
+                  projectDeleted: false,
+                  threadDeleted: false,
+                  projectArchived: false,
+                  threadArchived: false,
+                };
+              }),
+            }),
+
+            transition: ({ coverage }) =>
+              Effect.sync(() => {
+                proposals++;
+                if (mode === "stale" && proposals > 1) return { action: "continue" as const };
+                return { action: "restart" as const, coverage, summary: "PRESERVED_SUMMARY" };
+              }),
+          });
+          yield* registry
+            .configure(selectionFor([contribution]))
+            .pipe(Effect.andThen(registry.register(contribution)));
+        }),
       wrapProjectionStore: (store) => ({
         ...store,
         getTurnStartContext: (id, runId) =>
@@ -1521,4 +1658,170 @@ it.effect.each(["ready", "retry", "pending-work", "inherited", "history-gap", "s
       }),
     );
   },
+);
+
+it.effect.each(["user", "scheduled", "mcp"] as const)(
+  "preserves the %s attempt and fences its uncertain prompt across recovery",
+  (origin) =>
+    Effect.gen(function* () {
+      const { projectId, threadId } = scope;
+      // Keep the journal across two fresh runtimes without sharing their registries or workers.
+      const database = Layer.succeed(SqlClient.SqlClient, yield* SqlClient.SqlClient);
+      const contribution = source({ pluginId: "example/restart-context" });
+      const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const received = yield* Deferred.make<{ attemptId: RunAttemptId; text: string }>();
+      const replayed: RunAttemptId[] = [];
+      const firstProvider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: ({ attemptId, message }) =>
+          Deferred.succeed(received, { attemptId, text: message.text }).pipe(
+            Effect.andThen(Effect.never),
+          ),
+      });
+      const reopenedProvider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: ({ attemptId }) =>
+          Effect.sync(() => {
+            replayed.push(attemptId);
+          }),
+      });
+      const context = ContextCoordinator.layer.pipe(
+        Layer.provideMerge(Layer.merge(ContextRegistry.layer, ContextDeliveryStore.layer)),
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(scope.environmentId),
+          }),
+        ),
+        Layer.provide(database),
+        Layer.provide(SecureRandom.layerWebCrypto),
+      );
+      const layerRuntime = (provider: typeof firstProvider) =>
+        ProviderReplayHarness.layerWithRegistry({ name: "context-restart" }, provider.layer, {
+          environmentId: scope.environmentId,
+          databaseLayer: database,
+          continueThreadsAfterServerUpdate: true,
+          runEffectWorker: false,
+        }).pipe(Layer.merge(context), Layer.fresh);
+      const messageId = MessageId.make("message:context-restart");
+      const sendCommandId = CommandId.make("send:context-restart");
+      const text = "Review the source.";
+
+      const original = yield* Effect.gen(function* () {
+        const registry = yield* ContextRegistry.ContextRegistry;
+        const journal = yield* ContextDeliveryStore.ContextDeliveryStore;
+        yield* registry.configure(selectionFor([contribution]));
+        yield* registry.register(contribution);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:context-restart"),
+          threadId,
+          projectId,
+          title: "Recover uncertain context",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: sendCommandId,
+          threadId,
+          messageId,
+          text,
+          attachments: [],
+          createdBy: origin === "mcp" ? "agent" : "user",
+          creationSource: origin === "mcp" ? "mcp" : "web",
+          dispatchMode: { type: "start_immediately" },
+          ...(origin === "scheduled"
+            ? { scheduledTaskId: ScheduledTaskId.make("task:context-restart") }
+            : {}),
+        });
+        const starting = yield* worker.drain().pipe(Effect.forkScoped);
+        const offered = yield* Deferred.await(received);
+        assert.include(offered.text, "Use approved policy.");
+        assert.include(offered.text, text);
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(before.runs, 1);
+        assert.equal(before.runs[0]!.status, "running");
+        assert.equal(before.runs[0]!.activeAttemptId, offered.attemptId);
+        assert.isEmpty(before.providerTurns);
+        const receipts = yield* journal.read(scope);
+        assert.lengthOf(receipts, 1);
+        assert.equal(receipts[0]!.status, "uncertain");
+        assert.equal(receipts[0]!.request.attemptId, offered.attemptId);
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const originalStart = (yield* outbox.listByCommandId(sendCommandId)).find(
+          (effect) => effect.request.type === "provider-turn.start",
+        );
+        assert.equal(originalStart?.status, "running");
+        // Cut the worker after prompt dispatch, before the fixture publishes a provider turn.
+        yield* Fiber.interrupt(starting);
+        return { receipt: receipts[0]!, effectId: originalStart!.id };
+      }).pipe(Effect.scoped, Effect.provide(layerRuntime(firstProvider)));
+
+      yield* Effect.gen(function* () {
+        const registry = yield* ContextRegistry.ContextRegistry;
+        yield* registry.configure({ format: 1, plugins: [] });
+        yield* registry.finish;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const journal = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const { runId, attemptId } = original.receipt.request;
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(before.runs[0]?.status, "running");
+        assert.isEmpty(before.providerTurns);
+        const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+        yield* recovery.recover;
+        assert.equal(Option.getOrThrow(yield* outbox.get(original.effectId)).status, "cancelled");
+        const recovered = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(recovered.runs, 1);
+        assert.deepInclude(recovered.runs[0]!, {
+          id: runId,
+          activeAttemptId: attemptId,
+          userMessageId: messageId,
+          ...(origin === "user" ? { status: "queued", queueHeld: true } : { status: "starting" }),
+        });
+        assert.deepEqual(
+          recovered.attempts.map(({ id, status }) => ({ id, status })),
+          [{ id: attemptId, status: "pending" }],
+        );
+        const resendId = CommandId.make(`command:restart-resend:${runId}`);
+        const resends = yield* outbox.listByCommandId(resendId);
+        assert.deepEqual(
+          resends.map(({ request, status }) => ({ request, status })),
+          origin === "user"
+            ? []
+            : [{ request: { type: "provider-turn.start", runId }, status: "pending" }],
+        );
+        const coordinator = yield* ContextCoordinator.ContextCoordinator;
+        const { scope: _scope, ...turn } = original.receipt.request;
+        const refusal = yield* coordinator
+          .checkReplay({ ...turn, projectId, threadId })
+          .pipe(Effect.flip);
+        assert.deepInclude(refusal, { _tag: "ContextDeliveryError", reason: "uncertain" });
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        assert.isEmpty(replayed);
+        assert.deepEqual(
+          (yield* outbox.listByCommandId(resendId)).map(({ status }) => status),
+          origin === "user" ? [] : ["succeeded"],
+        );
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(after.runs, 1);
+        assert.deepInclude(after.runs[0]!, {
+          id: runId,
+          activeAttemptId: attemptId,
+          ...(origin === "user" ? { status: "queued", queueHeld: true } : { status: "failed" }),
+        });
+        assert.deepEqual(
+          after.attempts.map(({ id }) => id),
+          [attemptId],
+        );
+        assert.deepEqual(yield* journal.read(scope), [original.receipt]);
+      }).pipe(Effect.provide(layerRuntime(reopenedProvider)));
+    }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
 );

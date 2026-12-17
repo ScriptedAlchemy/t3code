@@ -1,11 +1,18 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The checkout digest must match the isolated worker's SHA-256 of the native realpath.
+import * as NodeCrypto from "node:crypto";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Use native realpath and bigint directory identities for Git checkout evidence.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "@effect/platform-node/NodePath";
 import {
   EnvironmentId,
+  OrchestrationV2ConversationMessageJson,
   PluginOperationScope,
   ProjectId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  FeatureCheckoutIdentity,
   FeatureEvidence,
   FeatureEvidenceChanges,
   FeatureEvidenceChangesQuery,
@@ -21,20 +28,24 @@ import {
   FeatureProjectEvidenceChanges,
   FeatureProjectEvidenceChangesQuery,
 } from "@t3tools/plugin-api/feature-evidence";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import {
   legacyThreadPullRequestKey,
   normalizeThreadPullRequestKey,
@@ -42,6 +53,7 @@ import {
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 
 const Cursor = Schema.fromJsonString(
@@ -50,7 +62,9 @@ const Cursor = Schema.fromJsonString(
     revision: FeatureEvidencePage.fields.revision,
     kind: FeatureEvidenceQuery.fields.kind,
     runId: Schema.NullOr(RunId),
-    activeOnly: Schema.optionalKey(Schema.Literal(true)),
+    activeOnly: FeatureEvidenceQuery.fields.activeOnly,
+    turnItemFilter: FeatureEvidenceQuery.fields.turnItemFilter,
+    messageMetadata: FeatureEvidenceQuery.fields.messageMetadata,
     afterId: Schema.String.check(Schema.isMaxLength(512)),
   }),
 );
@@ -61,12 +75,26 @@ const decodeRecordQuery = Schema.decodeUnknownEffect(FeatureEvidenceRecordQuery)
 const decodeChangesQuery = Schema.decodeUnknownEffect(FeatureEvidenceChangesQuery);
 const decodeScope = Schema.decodeUnknownEffect(PluginOperationScope);
 const decodeWorkspace = Schema.decodeEffect(FeatureEvidenceWorkspace);
+const checkoutDirectory = Schema.Struct({ path: Schema.String, identity: Schema.String });
+const encodeCheckoutBinding = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Tuple([checkoutDirectory, checkoutDirectory, checkoutDirectory])),
+);
+const decodeCheckoutIdentity = Schema.decodeEffect(FeatureCheckoutIdentity);
+const decodeRevision = Schema.decodeUnknownEffect(FeatureEvidencePage.fields.revision);
 const decodePage = Schema.decodeEffect(FeatureEvidencePage);
+const decodeMessageItems = Schema.decodeUnknownEffect(
+  Schema.Array(FeatureEvidencePage.fields.items.value),
+);
+const decodeMessageTimestamp = Schema.decodeUnknownOption(
+  OrchestrationV2ConversationMessageJson.fields.createdAt,
+);
 const decodeRecord = Schema.decodeEffect(FeatureEvidenceRecord);
 const decodeChanges = Schema.decodeEffect(FeatureEvidenceChanges);
 const decodeLinkedPullRequestQuery = Schema.decodeUnknownEffect(FeatureLinkedPullRequestQuery);
 const decodeLinkedPullRequest = Schema.decodeUnknownEffect(FeatureLinkedPullRequest);
 const isEvidenceError = Schema.is(FeatureEvidenceError);
+// Older project cursors may have acknowledged moves whose previous owners were pruned.
+const PROJECT_CURSOR_METADATA_VERSION = `${OrchestrationEventStore.THREAD_METADATA_VERSION}:1`;
 const ProjectCursor = Schema.fromJsonString(
   Schema.Struct({
     environmentId: EnvironmentId,
@@ -75,6 +103,7 @@ const ProjectCursor = Schema.fromJsonString(
     afterSequence: FeatureEvidenceChangesQuery.fields.afterSequence,
     throughSequence: Schema.NullOr(FeatureEvidenceChangesQuery.fields.afterSequence),
     evidenceVersion: Schema.optionalKey(Schema.Literal("2")),
+    metadataVersion: Schema.optionalKey(Schema.String),
     coveredAfter: Schema.optionalKey(FeatureEvidenceChangesQuery.fields.afterSequence),
     afterThreadId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
   }),
@@ -91,7 +120,20 @@ const executionKinds = new Set(["node", "subagent", "runtime-request", "provider
 const kindsWithoutRun = new Set(["thread", "runtime-request", "provider-thread"]);
 const kindsWithoutActiveStatus = new Set(["thread", "message", "turn-item"]);
 
-const asInvalidEvidence = (reason: "invalid-scope" | "invalid-input") =>
+const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+const checkoutUnavailable = () => new FeatureEvidenceError({ reason: "unavailable" });
+const realPath = (path: string) =>
+  Effect.tryPromise({ try: () => NodeFSP.realpath(path), catch: checkoutUnavailable });
+const directory = Effect.fn("FeatureEvidenceHost.checkoutDirectory")(function* (path: string) {
+  const canonical = yield* realPath(path);
+  const stat = yield* Effect.tryPromise({
+    try: () => NodeFSP.lstat(canonical, { bigint: true }),
+    catch: checkoutUnavailable,
+  });
+  if (!stat.isDirectory()) return yield* checkoutUnavailable();
+  return { path: canonical, identity: [stat.dev, stat.ino].join(":") };
+});
+const asInvalidEvidence = (reason: "invalid-scope" | "invalid-input" | "internal") =>
   // oxlint-disable-next-line t3code/require-error-cause -- Parser failures can contain evidence queries or other private data.
   Effect.mapError(() => new FeatureEvidenceError({ reason }));
 
@@ -99,6 +141,7 @@ export const unavailableEvidence = (reason: "undeclared" | "unavailable") => {
   const fail = () => Effect.fail(new FeatureEvidenceError({ reason }));
   return FeatureEvidence.of({
     readWorkspace: Effect.suspend(fail),
+    readCheckoutIdentity: fail,
     query: fail,
     readRecord: fail,
     readChanges: fail,
@@ -110,6 +153,16 @@ export const unavailableProjectEvidence = (reason: "undeclared" | "unavailable")
   const fail = () => Effect.fail(new FeatureEvidenceError({ reason }));
   return FeatureProjectEvidence.of({ thread: fail, readChanges: fail, awaitChange: fail });
 };
+
+export interface LinkedPullRequestSource {
+  readonly scope: PluginOperationScope;
+  readonly linkKey: FeatureLinkedPullRequest["linkKey"];
+  readonly revision: string;
+}
+export class LinkedPullRequestObservation extends Context.Service<
+  LinkedPullRequestObservation,
+  { readonly record: (source: LinkedPullRequestSource) => void }
+>()("t3/plugins/FeatureEvidenceHost/LinkedPullRequestObservation") {}
 
 export class FeatureEvidenceHost extends Context.Service<
   FeatureEvidenceHost,
@@ -137,6 +190,159 @@ const make = Effect.gen(function* () {
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* identity.getEnvironmentId;
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
+  const paths = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const vcs = yield* Effect.serviceOption(VcsProcess.VcsProcess);
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const git = Option.isSome(vcs)
+    ? vcs.value
+    : Option.isSome(spawner)
+      ? yield* VcsProcess.make.pipe(
+          Effect.provideService(
+            ProcessRunner.ProcessRunner,
+            yield* ProcessRunner.make().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+            ),
+          ),
+        )
+      : undefined;
+
+  const resolveCheckout = Effect.fn("FeatureEvidenceHost.resolveCheckout")(function* (
+    path: string,
+  ) {
+    if (!git || !paths.isAbsolute(path) || paths.resolve(path) !== path)
+      return yield* checkoutUnavailable();
+    const root = yield* directory(path);
+    const result = yield* git
+      .run({
+        operation: "FeatureEvidenceHost.resolveCheckout",
+        command: "git",
+        cwd: root.path,
+        spawnCwd: process.cwd(),
+        args: [
+          "--no-optional-locks",
+          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "-C",
+          root.path,
+          "rev-parse",
+          "--path-format=absolute",
+          "--show-toplevel",
+          "--git-common-dir",
+        ],
+        env: {
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
+          GIT_NO_LAZY_FETCH: "1",
+        },
+        timeoutMs: 5_000,
+        maxOutputBytes: 16_384,
+        outputMode: "error",
+      })
+      .pipe(Effect.mapError(checkoutUnavailable));
+    const [top, common, ...rest] = result.stdout.replace(/\n$/, "").split("\n");
+    if (
+      !top ||
+      !common ||
+      rest.length > 0 ||
+      result.stdoutInvalidUtf8 ||
+      !paths.isAbsolute(top) ||
+      !paths.isAbsolute(common) ||
+      (yield* realPath(top)) !== root.path
+    )
+      return yield* checkoutUnavailable();
+    return { root, common: yield* directory(common) };
+  });
+
+  const readMessageMetadata = Effect.fn("FeatureEvidenceHost.readMessageMetadata")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly runId?: RunId;
+      readonly afterId?: string;
+      readonly limit: number;
+    }) {
+      // Limit extracted provenance values to the evidence record identifier budget.
+      const field = (path: string) => sql`CASE
+        WHEN json_type(message.payload_json, ${path}) = 'text'
+          AND length(json_extract(message.payload_json, ${path})) <= 512
+        THEN json_extract(message.payload_json, ${path}) END`;
+      const rows = yield* sql<{
+        id: string;
+        runId: string | null;
+        characters: number;
+        threadId: string;
+        role: string;
+        createdAt: string;
+        createdBy: string | null;
+        creationSource: string | null;
+        senderThreadId: string | null;
+        hasSender: number;
+        linkedEnvironmentId: string | null;
+        linkedThreadId: string | null;
+        hasLinkedSender: number;
+        consistent: number | null;
+      }>`
+        WITH page AS MATERIALIZED (
+          SELECT message_id
+          FROM orchestration_v2_projection_messages
+          WHERE thread_id = ${input.threadId}
+            ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId}`}
+            ${input.afterId === undefined ? sql`` : sql`AND message_id > ${input.afterId}`}
+          ORDER BY message_id
+          LIMIT ${input.limit}
+        )
+        SELECT message.message_id AS id, message.run_id AS "runId",
+          length(message.payload_json) AS characters, message.thread_id AS "threadId",
+          message.role, message.created_at AS "createdAt",
+          ${field("$.createdBy")} AS "createdBy",
+          ${field("$.creationSource")} AS "creationSource",
+          ${field("$.senderThreadId")} AS "senderThreadId",
+          json_type(message.payload_json, '$.senderThreadId') IS NOT NULL AS "hasSender",
+          ${field("$.linkedSender.environmentId")} AS "linkedEnvironmentId",
+          ${field("$.linkedSender.threadId")} AS "linkedThreadId",
+          json_type(message.payload_json, '$.linkedSender') IS NOT NULL AS "hasLinkedSender",
+          (
+            ${field("$.id")} IS message.message_id
+            AND ${field("$.threadId")} IS message.thread_id
+            AND ${field("$.role")} IS message.role
+            AND ${field("$.createdAt")} IS message.created_at
+            AND CASE WHEN message.run_id IS NULL
+              THEN json_type(message.payload_json, '$.runId') = 'null'
+              ELSE ${field("$.runId")} IS message.run_id END
+          ) AS consistent
+        FROM page JOIN orchestration_v2_projection_messages AS message USING (message_id)
+        ORDER BY message.message_id
+      `;
+      if (
+        rows.some(
+          (row) => row.consistent !== 1 || Option.isNone(decodeMessageTimestamp(row.createdAt)),
+        )
+      )
+        return yield* new FeatureEvidenceError({ reason: "internal" });
+      return yield* decodeMessageItems(
+        rows.map((row) => ({
+          id: row.id,
+          runId: row.runId,
+          characters: row.characters,
+          message: {
+            threadId: row.threadId,
+            role: row.role,
+            createdAt: row.createdAt,
+            createdBy: row.createdBy,
+            creationSource: row.creationSource,
+            ...(row.hasSender ? { senderThreadId: row.senderThreadId } : {}),
+            ...(row.hasLinkedSender
+              ? {
+                  linkedSender: {
+                    environmentId: row.linkedEnvironmentId,
+                    threadId: row.linkedThreadId,
+                  },
+                }
+              : {}),
+          },
+        })),
+      );
+    },
+  );
 
   const bind: FeatureEvidenceHost["Service"]["bind"] = ({
     scope: inputScope,
@@ -160,12 +366,13 @@ const make = Effect.gen(function* () {
         ...scope,
         ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
       });
-      const coveredAfter = version === "3" ? yield* events.executionEvidenceCoveredAfter : 0;
       const watermark = Math.max(pruned, yield* events.latestApplicationSequence);
       return {
         scope,
-        // Pruning may remove the scope's last event; the prune mark prevents revisions regressing.
-        revision: `core:${Math.max(sequence, pruned, coveredAfter)}`,
+        revision: OrchestrationEventStore.evidenceRevision(
+          sequence,
+          version === "3" ? "execution" : "thread",
+        ),
         watermark,
         projectTitle: project.value.title.slice(0, 2_048),
         threadTitle: thread.title.slice(0, 2_048),
@@ -204,6 +411,55 @@ const make = Effect.gen(function* () {
 
     return FeatureEvidence.of({
       readWorkspace: read(true, decodeWorkspace),
+      readCheckoutIdentity: Effect.fn("FeatureEvidence.readCheckoutIdentity")(function* (input) {
+        const revision = yield* decodeRevision(input).pipe(asInvalidEvidence("invalid-input"));
+        const checkedWorkspace = read(false, (snapshot) => {
+          if (snapshot.revision !== revision)
+            return Effect.fail(new FeatureEvidenceError({ reason: "stale" }));
+          if (snapshot.projectArchived || snapshot.threadArchived)
+            return Effect.fail(new FeatureEvidenceError({ reason: "invalid-scope" }));
+          return Effect.succeed(snapshot);
+        });
+        const before = yield* checkedWorkspace;
+        const project = yield* resolveCheckout(before.workspaceRoot);
+        const checkout =
+          before.cwd === before.workspaceRoot ? project : yield* resolveCheckout(before.cwd);
+        if (
+          checkout.common.path !== project.common.path ||
+          checkout.common.identity !== project.common.identity
+        )
+          return yield* checkoutUnavailable();
+
+        const stillBound = Effect.fnUntraced(function* (
+          path: string,
+          expected: typeof project.root,
+        ) {
+          const observed = yield* directory(path).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("Checkout identity changed", { reason: error.reason }),
+            ),
+            Effect.mapError(() => new FeatureEvidenceError({ reason: "stale" })),
+          );
+          if (observed.path !== expected.path || observed.identity !== expected.identity)
+            return yield* new FeatureEvidenceError({ reason: "stale" });
+        });
+        yield* stillBound(before.workspaceRoot, project.root);
+        if (before.cwd !== before.workspaceRoot) yield* stillBound(before.cwd, checkout.root);
+        yield* stillBound(project.common.path, project.common);
+
+        const after = yield* checkedWorkspace;
+        if (before.cwd !== after.cwd || before.workspaceRoot !== after.workspaceRoot)
+          return yield* new FeatureEvidenceError({ reason: "stale" });
+        const binding = yield* encodeCheckoutBinding([
+          project.root,
+          checkout.root,
+          project.common,
+        ]).pipe(asInvalidEvidence("internal"));
+        return yield* decodeCheckoutIdentity({
+          digest: sha256(checkout.root.path),
+          binding: sha256(binding),
+        }).pipe(Effect.map(freezeDecodedInput), asInvalidEvidence("internal"));
+      }),
       readLinkedPullRequest: Effect.fn("FeatureEvidence.readLinkedPullRequest")(function* (input) {
         if (version === "1") return yield* new FeatureEvidenceError({ reason: "undeclared" });
         const query = yield* decodeLinkedPullRequestQuery(input).pipe(
@@ -223,10 +479,7 @@ const make = Effect.gen(function* () {
               snapshot,
               link,
               linkKey: normalizeThreadPullRequestKey(link),
-              revision: Math.max(
-                yield* events.prunedThroughSequence,
-                yield* events.linkedPullRequestRevision(scope),
-              ),
+              revision: yield* events.linkedPullRequestRevision(scope),
             };
           }),
         );
@@ -263,12 +516,9 @@ const make = Effect.gen(function* () {
             Effect.mapError(() => new FeatureEvidenceError({ reason: "unavailable" })),
           ),
         );
-        return yield* read(false, (snapshot) =>
+        const observed = yield* read(false, (snapshot) =>
           Effect.gen(function* () {
-            const revision = Math.max(
-              yield* events.prunedThroughSequence,
-              yield* events.linkedPullRequestRevision(scope),
-            );
+            const revision = yield* events.linkedPullRequestRevision(scope);
             if (
               revision !== source.revision ||
               snapshot.workspaceRoot !== source.snapshot.workspaceRoot ||
@@ -318,18 +568,34 @@ const make = Effect.gen(function* () {
             });
           }),
         );
+        const observer = yield* Effect.serviceOption(LinkedPullRequestObservation);
+        if (Option.isSome(observer)) {
+          observer.value.record({
+            scope,
+            linkKey: observed.linkKey,
+            revision: OrchestrationEventStore.evidenceRevision(source.revision, "linked-pr"),
+          });
+        }
+        return observed;
       }),
       query: Effect.fn("FeatureEvidence.query")(function* (input) {
         const query = yield* decodeQuery(input).pipe(asInvalidEvidence("invalid-input"));
+        if (query.messageMetadata === true && query.kind !== "message")
+          return yield* new FeatureEvidenceError({ reason: "invalid-input" });
         if (
           (query.kind === "thread" && version === "1") ||
           (executionKinds.has(query.kind) && version !== "3") ||
-          (query.activeOnly === true && version !== "3")
+          ((query.activeOnly === true ||
+            query.turnItemFilter !== undefined ||
+            query.messageMetadata === true) &&
+            version !== "3")
         )
           return yield* new FeatureEvidenceError({ reason: "undeclared" });
         if (
           (kindsWithoutRun.has(query.kind) && query.runId !== undefined) ||
-          (kindsWithoutActiveStatus.has(query.kind) && query.activeOnly === true)
+          (kindsWithoutActiveStatus.has(query.kind) && query.activeOnly === true) ||
+          (query.turnItemFilter !== undefined && query.kind !== "turn-item") ||
+          (query.messageMetadata === true && query.revision === undefined)
         )
           return yield* new FeatureEvidenceError({ reason: "invalid-input" });
         const cursor =
@@ -344,6 +610,8 @@ const make = Effect.gen(function* () {
             cursor.kind !== query.kind ||
             cursor.runId !== (query.runId ?? null) ||
             cursor.activeOnly !== query.activeOnly ||
+            cursor.turnItemFilter !== query.turnItemFilter ||
+            cursor.messageMetadata !== query.messageMetadata ||
             (query.revision !== undefined && query.revision !== cursor.revision))
         )
           return yield* new FeatureEvidenceError({ reason: "invalid-input" });
@@ -351,14 +619,25 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             if ((cursor?.revision ?? query.revision ?? snapshot.revision) !== snapshot.revision)
               return yield* new FeatureEvidenceError({ reason: "stale" });
-            const rows = yield* projections.readEvidenceRecords({
-              threadId: scope.threadId,
-              kind: query.kind,
-              ...(query.runId === undefined ? {} : { runId: query.runId }),
+            const filters = {
               ...(query.activeOnly === undefined ? {} : { activeOnly: query.activeOnly }),
+              ...(query.turnItemFilter === undefined
+                ? {}
+                : { turnItemFilter: query.turnItemFilter }),
+            };
+            const selection = {
+              threadId: scope.threadId,
+              ...(query.runId === undefined ? {} : { runId: query.runId }),
               ...(cursor === undefined ? {} : { afterId: cursor.afterId }),
               limit: query.limit + 1,
-            });
+            };
+            const rows = query.messageMetadata
+              ? yield* readMessageMetadata(selection)
+              : yield* projections.readEvidenceRecords({
+                  ...selection,
+                  kind: query.kind,
+                  ...filters,
+                });
             const items = rows.slice(0, query.limit);
             const last = items.at(-1);
             const more = rows.length > query.limit;
@@ -369,7 +648,8 @@ const make = Effect.gen(function* () {
                     revision: snapshot.revision,
                     kind: query.kind,
                     runId: query.runId ?? null,
-                    ...(query.activeOnly === undefined ? {} : { activeOnly: query.activeOnly }),
+                    ...filters,
+                    ...(query.messageMetadata ? { messageMetadata: query.messageMetadata } : {}),
                     afterId: last.id,
                   })
                 : null;
@@ -487,6 +767,8 @@ const make = Effect.gen(function* () {
             )
               return yield* new FeatureEvidenceError({ reason: "invalid-input" });
             yield* current;
+            if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
+              return yield* new FeatureEvidenceError({ reason: "stale" });
             if (version === "2") {
               const coveredAfter = yield* events.executionEvidenceCoveredAfter;
               if (
@@ -555,6 +837,7 @@ const make = Effect.gen(function* () {
                   return yield* new FeatureEvidenceError({ reason: "invalid-input" });
                 const page =
                   cursor === undefined ||
+                  cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION ||
                   cursor.afterSequence < Math.max(pruned, coveredAfter) ||
                   (version === "2" &&
                     (cursor.evidenceVersion !== "2" || cursor.coveredAfter !== coveredAfter))
@@ -567,7 +850,7 @@ const make = Effect.gen(function* () {
                         ...(version === "2"
                           ? { includeExecutionInvalidations: true as const }
                           : {}),
-                        ...(version === "2" && cursor.afterThreadId !== undefined
+                        ...(cursor.afterThreadId !== undefined
                           ? { afterThreadId: cursor.afterThreadId }
                           : {}),
                       });
@@ -580,10 +863,11 @@ const make = Effect.gen(function* () {
                     environmentId,
                     projectId,
                     workerId,
+                    metadataVersion: PROJECT_CURSOR_METADATA_VERSION,
                     afterSequence: resync ? watermark : page.nextSequence,
                     throughSequence: !resync && page.more ? through : null,
                     ...(version === "2" ? { evidenceVersion: "2" as const, coveredAfter } : {}),
-                    ...(version === "2" && !resync && page.nextThreadId !== undefined
+                    ...(!resync && page.nextThreadId !== undefined
                       ? { afterThreadId: page.nextThreadId }
                       : {}),
                   }),
@@ -604,4 +888,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(FeatureEvidenceHost, make);
+export const layer = Layer.effect(FeatureEvidenceHost, make).pipe(Layer.provide(NodePath.layer));

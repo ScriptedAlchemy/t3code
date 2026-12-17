@@ -331,4 +331,100 @@ describe("CursorTextGeneration", () => {
       expect(cursorSdkMock.storeOpen).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerTest)),
   );
+
+  const sandboxUnsupported = () => {
+    cursorSdkMock.create.mockImplementationOnce(async () => ({
+      close: cursorSdkMock.close,
+      [Symbol.asyncDispose]: async () => {
+        cursorSdkMock.close();
+      },
+      send: async () => {
+        throw new Error("Local SDK sandboxing was requested, but sandboxing is not supported.");
+      },
+    }));
+  };
+  const featureInput = {
+    cwd: "/tmp/empty-feature-dir",
+    prompt: "Return a feature name as JSON.",
+    outputSchema: Schema.Struct({ name: Schema.String }) as Schema.Codec<unknown, unknown>,
+    modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "composer-2"),
+  };
+
+  it.effect("generates a feature in an isolated sandboxed agent without tools", () =>
+    Effect.gen(function* () {
+      cursorSdkMock.prompt.mockResolvedValueOnce({
+        id: "feature",
+        status: "finished",
+        result: '{"name":"demo"}',
+      });
+      const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {
+        CURSOR_API_KEY: "test-cursor-key",
+      });
+      expect(yield* textGeneration.generateFeature!(featureInput)).toEqual({ name: "demo" });
+      expect(cursorSdkMock.prompt).toHaveBeenCalledWith(
+        "Return a feature name as JSON.",
+        expect.objectContaining({
+          mode: "agent",
+          tools: [],
+          model: expect.objectContaining({ id: "composer-2" }),
+          local: expect.objectContaining({
+            cwd: "/isolated-text-generation",
+            sandboxOptions: { enabled: true },
+            settingSources: [],
+          }),
+        }),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("fails feature generation instead of running without the sandbox", () =>
+    Effect.gen(function* () {
+      sandboxUnsupported();
+      const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {
+        CURSOR_API_KEY: "test-cursor-key",
+      });
+      const error = yield* Effect.flip(
+        textGeneration.generateFeature!(featureInput).pipe(Effect.asVoid),
+      );
+      expect(error).toBeInstanceOf(TextGenerationError);
+      expect(error.operation).toBe("generateFeature");
+      expect(cursorSdkMock.create).toHaveBeenCalledTimes(1);
+      expect(cursorSdkMock.prompt).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("tells the worker to require the sandbox for features only", () =>
+    Effect.gen(function* () {
+      const textGenerate = vi.fn(() =>
+        Effect.succeed({
+          id: "worker-feature",
+          status: "finished",
+          result: '{"name":"demo","title":"Worker title"}',
+        } satisfies RunResult),
+      );
+      const textGeneration = yield* makeCursorTextGeneration(
+        cursorSettings,
+        { CURSOR_API_KEY: "test-cursor-key" },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { open: () => Effect.die("unused"), assertComplete: Effect.void, textGenerate },
+      );
+      yield* textGeneration.generateFeature!(featureInput);
+      yield* textGeneration.generateThreadTitle({
+        cwd: process.cwd(),
+        message: "Title",
+        modelSelection: featureInput.modelSelection,
+      });
+      expect(textGenerate).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ requireSandbox: true }),
+      );
+      expect(textGenerate).toHaveBeenCalledTimes(2);
+      expect(
+        (textGenerate.mock.calls as ReadonlyArray<ReadonlyArray<unknown>>)[1]?.[0],
+      ).not.toHaveProperty("requireSandbox");
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

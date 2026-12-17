@@ -941,6 +941,7 @@ interface ActiveCursorTurn {
   readonly message: string | SDKUserMessage;
   readonly runtimeInstructions: string | undefined;
   compacted: boolean;
+  compaction?: Extract<OrchestrationV2TurnItem, { type: "compaction" }>;
   interrupted: boolean;
   finalized: boolean;
   /** The agent's latest turn ended and no new work has started since. */
@@ -2407,6 +2408,47 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           return typeof value.data === "string" ? value.data : "";
         };
 
+        // Cursor can send completion without a start. Do not infer success from turn status.
+        const emitCompaction = Effect.fnUntraced(function* (
+          context: ActiveCursorTurn,
+          status: "running" | "completed" | "failed" | "cancelled" | "interrupted",
+        ) {
+          if (status === "running" && context.compaction) return;
+          const now = yield* DateTime.now;
+          const driver = CursorAgentSdk.CURSOR_PROVIDER;
+          const nativeItemId = `compaction:${context.run.runId}:${context.itemOrdinals.size}`;
+          const item: Extract<OrchestrationV2TurnItem, { type: "compaction" }> = {
+            ...(context.compaction ?? {
+              id: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId }),
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+              startedAt: status === "running" ? now : null,
+              type: "compaction",
+              driver,
+            }),
+            title:
+              status === "running"
+                ? "Compacting context"
+                : status === "completed"
+                  ? "Context compacted"
+                  : status === "failed"
+                    ? "Context compaction failed"
+                    : "Context compaction stopped",
+            status,
+            updatedAt: now,
+            completedAt: status === "running" ? null : now,
+          };
+          if (status === "running") context.compaction = item;
+          else delete context.compaction;
+          yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem: item });
+        });
+
         const handleInteractionUpdate = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
           update: InteractionUpdate,
@@ -2475,7 +2517,10 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               yield* completeAssistant(context);
               yield* completeReasoning(context);
               return;
+            case "summary-started":
+              return yield* emitCompaction(context, "running");
             case "summary-completed":
+              yield* emitCompaction(context, update.failed === true ? "failed" : "completed");
               if (update.failed !== true) {
                 context.compacted = true;
                 yield* Ref.set(told, {
@@ -2589,6 +2634,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           }
           input.context.finalized = true;
           const completedAt = yield* DateTime.now;
+          if (input.context.compaction)
+            yield* emitCompaction(
+              input.context,
+              input.status === "completed" ? "interrupted" : input.status,
+            );
           for (const tool of input.context.tools.values()) {
             yield* emitToolArtifacts({
               active: tool,

@@ -452,7 +452,9 @@ export class ProcessStreams extends Context.Service<
   ProcessStreams,
   {
     readonly open: (
-      input: Pick<ProcessRunInput, "command" | "args" | "cwd" | "env" | "extendEnv" | "stdin">,
+      input: Pick<ProcessRunInput, "command" | "args" | "cwd" | "env" | "extendEnv" | "stdin"> & {
+        readonly followup?: Stream.Stream<string>;
+      },
       owner: Scope.Scope,
     ) => Stream.Stream<Uint8Array, ProcessRunError>;
   }
@@ -491,7 +493,14 @@ export const streamLayer = Layer.effect(
             const write =
               input.stdin === undefined
                 ? Effect.void
-                : Stream.run(Stream.encodeText(Stream.make(input.stdin)), child.stdin).pipe(
+                : Stream.run(
+                    Stream.encodeText(
+                      input.followup === undefined
+                        ? Stream.make(input.stdin)
+                        : Stream.concat(Stream.make(input.stdin), input.followup),
+                    ),
+                    child.stdin,
+                  ).pipe(
                     Effect.mapError(
                       (cause) =>
                         new ProcessStdinError({
@@ -511,7 +520,9 @@ export const streamLayer = Layer.effect(
             );
             return stdout.pipe(
               Stream.merge(Stream.fromEffectDrain(stderr)),
-              Stream.merge(Stream.fromEffectDrain(write)),
+              Stream.merge(Stream.fromEffectDrain(write), {
+                haltStrategy: input.followup === undefined ? "both" : "left",
+              }),
               Stream.concat(Stream.fromEffectDrain(exit)),
             );
           }),

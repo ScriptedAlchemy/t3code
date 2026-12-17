@@ -46,6 +46,18 @@ const policy: FeatureTaskDeclaration = {
 };
 const plan: FeatureDomainPlan = { state: null, events: [], intents: [], jobs: [], result: null };
 const preparation: DomainCommit.TaskPreparation = {
+  commandScopeFence: {
+    projectRoot: "/fixture",
+    projectCreatedAt: "2026-11-30T00:00:00.000Z",
+    projectUpdatedAt: "2026-11-30T00:00:00.000Z",
+    projectArchivedAt: null,
+    projectSequence: 1,
+    threadCreatedAt: "2026-11-30T00:00:00.000Z",
+    threadArchivedAt: null,
+    threadRevision: 0,
+    branch: null,
+    worktreePath: null,
+  },
   snapshot: { pluginId, domainId, scope, stateVersion: 1, revision: 0, state: null, relations: [] },
   logicalTime: "2026-11-30T00:00:00.000Z",
   allocatedIds: [],

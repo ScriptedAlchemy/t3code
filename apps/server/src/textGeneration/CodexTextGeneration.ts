@@ -18,6 +18,7 @@ import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   codexExecLaunchArgs,
@@ -50,6 +51,36 @@ const CODEX_NO_PLUGIN_ARGS = [
   "--config",
   "features.apps=false",
 ] as const;
+// Read-only still permits checkout inspection. Suppress Codex's discovery and tool features
+// for host-supplied prompts. Codex exec has no blanket tool deny switch.
+const CODEX_FEATURE_ARGS = [
+  "project_doc_max_bytes=0",
+  'developer_instructions=""',
+  "notify=[]",
+  "include_environment_context=false",
+  'web_search="disabled"',
+  "features.shell_tool=false",
+  "features.shell_snapshot=false",
+  "features.unified_exec=false",
+  "features.code_mode=false",
+  "features.view_image=false",
+  "features.image_generation=false",
+  "features.browser_use=false",
+  "features.computer_use=false",
+  "features.multi_agent=false",
+  "features.multi_agent_v2=false",
+  "agents.enabled=false",
+  "features.memories=false",
+  "features.workspace_dependencies=false",
+  "features.skip_host_skill_discovery=true",
+  "features.skill_mcp_dependency_install=false",
+].flatMap((value) => ["--config", value]);
+// Codex can apply --enable after all -c flags. A feature call never opts in to extra tools.
+const withoutFeatureEnables = (args: ReadonlyArray<string>) =>
+  args.filter(
+    (arg, index) =>
+      arg !== "--enable" && !arg.startsWith("--enable=") && args[index - 1] !== "--enable",
+  );
 const CodexMcpServers = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean })),
 );
@@ -274,6 +305,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     TextGenerationError,
     S["DecodingServices"]
   > {
+    const feature = operation === "generateFeature";
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -300,13 +332,14 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const listed = models.filter((candidate) => !candidate.isCustom);
       // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
       const requestedFamily = codexModelFamily(requestedModel);
-      const matchedModel =
-        models.find((candidate) => candidate.slug === requestedModel)?.slug ??
-        // Managed snapshots omit configured custom models; send those as requested.
-        readCustomModelEntries(codexConfig.customModels).find(
-          (entry) => entry.slug === requestedModel,
-        )?.slug ??
-        listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
+      const matchedModel = feature
+        ? requestedModel
+        : (models.find((candidate) => candidate.slug === requestedModel)?.slug ??
+          // Managed snapshots omit configured custom models; send those as requested.
+          readCustomModelEntries(codexConfig.customModels).find(
+            (entry) => entry.slug === requestedModel,
+          )?.slug ??
+          listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug);
       const model =
         matchedModel ??
         listed.find((candidate) => candidate.isDefault)?.slug ??
@@ -335,12 +368,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             }
           : {}),
       };
+      // Managed auth is carried by the runtime's launch args. Give both commands the same
+      // disposable home so neither inherits user instructions, skills, or MCP configuration.
+      if (feature && resolved) env.CODEX_HOME = path.dirname(schemaPath);
+      const mcpArgs = codexMcpListLaunchArgs(launchArgs);
       const enabledMcpServers = yield* listEnabledMcpServers({
         operation,
         binary,
         cwd,
         env,
-        launchArgs: codexMcpListLaunchArgs(launchArgs),
+        launchArgs: feature ? withoutFeatureEnables(mcpArgs) : mcpArgs,
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
@@ -364,12 +401,13 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "exec",
           // Before launch args: a later table would replace servers their -c flags define.
           ...(mcpServersOff ? ["--config", mcpServersOff] : []),
-          ...execLaunchArgs,
+          ...(feature ? withoutFeatureEnables(execLaunchArgs) : execLaunchArgs),
           // A user's MCP server could act on the text-generation prompt.
           ...CODEX_NO_PLUGIN_ARGS,
           ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
           // After launch args, so a launch arg's enabled=true cannot turn a server back on.
           ...codexMcpServerOffFlags(enabledMcpServers),
+          ...(feature ? CODEX_FEATURE_ARGS : []),
           "--ephemeral",
           ...codexThreadSourceArgs(snapshot, operation),
           "--skip-git-repo-check",
@@ -485,7 +523,17 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     }).pipe(Effect.ensuring(cleanup));
   });
 
-  return TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson, {
-    enforcesOutputSchema: true,
-  });
+  const generateFeature: NonNullable<ProviderInstance["textGeneration"]["generateFeature"]> = ({
+    cwd,
+    modelSelection,
+    prompt,
+    outputSchema,
+  }) => runCodexJson({ operation: "generateFeature", cwd, modelSelection, prompt, outputSchema });
+
+  return {
+    ...TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson, {
+      enforcesOutputSchema: true,
+    }),
+    generateFeature,
+  };
 });

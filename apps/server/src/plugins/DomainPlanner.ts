@@ -38,6 +38,8 @@ function canonicalValue(value: unknown): unknown {
 export const canonicalJson = (value: unknown): string => JSON.stringify(canonicalValue(value));
 export const stableId = (...parts: ReadonlyArray<string>): string =>
   `feature-${NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex")}`;
+export const workerCheckout = (fence: DomainStore.CommandScopeFence) =>
+  stableId("worker-checkout", canonicalJson({ ...fence, threadRevision: 0 }));
 export const allocateIds = (seed: string): ReadonlyArray<string> =>
   Object.freeze(Array.from({ length: 96 }, (_, index) => stableId(seed, String(index))));
 
@@ -122,6 +124,8 @@ export interface DomainPlanInput {
   readonly snapshot: FeatureDomainSnapshot;
   readonly thread: OrchestrationV2AppThread;
   readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
+  readonly projectStorageRevisions?: ReadonlyArray<DomainStore.ProjectStorageRevision>;
+  readonly commandScopeFence?: DomainStore.CommandScopeFence;
   readonly commandId: string;
   readonly commandName: string;
   readonly commandVersion: string;
@@ -211,6 +215,11 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
         domainId: snapshot.domainId,
         stateVersion: implementation.declaration.stateVersion,
         scope: snapshot.scope,
+        ...(input.sessionId !== undefined &&
+        input.commandScopeFence !== undefined &&
+        input.taskClaim === undefined
+          ? { workerCheckout: workerCheckout(input.commandScopeFence) }
+          : {}),
         task,
         policy,
       },
@@ -275,6 +284,12 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       stateVersion: implementation.declaration.stateVersion,
       expectedRevision: snapshot.revision,
       coreRevisions: input.coreRevisions,
+      ...(input.projectStorageRevisions === undefined
+        ? {}
+        : { projectStorageRevisions: input.projectStorageRevisions }),
+      ...(input.commandScopeFence === undefined
+        ? {}
+        : { commandScopeFence: input.commandScopeFence }),
       ...(input.taskClaim?.sources === undefined ? {} : { sources: input.taskClaim.sources }),
       logicalTime: input.logicalTime,
       eventIds: plan.events.map((_, index) =>

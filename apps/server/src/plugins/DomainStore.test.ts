@@ -74,6 +74,35 @@ const storageLayer = (filename: string) => {
 };
 
 describe("DomainStore atomic reads", () => {
+  it.effect("checks durable and legacy receipt identities inside the transaction", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* DomainStore.DomainStore;
+      yield* store.install(identity.pluginId, domain.declaration);
+      const pending = write(1);
+      const saved = yield* sql.withTransaction(store.persist(pending, 0));
+      expect(yield* sql.withTransaction(store.check(pending))).toEqual(saved);
+      const digestAsInput = { ...pending, fingerprint: saved.fingerprint };
+      expect(
+        (yield* sql.withTransaction(store.check(digestAsInput)).pipe(Effect.flip)).reason,
+      ).toBe("command-conflict");
+
+      yield* sql`
+        UPDATE plugin_domain_commands
+        SET receipt_json = json_set(receipt_json, '$.fingerprint', ${pending.fingerprint})
+        WHERE plugin_id = ${pending.pluginId} AND domain_id = ${pending.domainId}
+          AND command_id = ${pending.commandId}
+      `;
+      expect(yield* sql.withTransaction(store.check(pending))).toEqual({
+        ...saved,
+        fingerprint: pending.fingerprint,
+      });
+      expect(
+        (yield* sql.withTransaction(store.check(digestAsInput)).pipe(Effect.flip)).reason,
+      ).toBe("command-conflict");
+    }).pipe(Effect.provide(storageLayer(":memory:")), Effect.scoped),
+  );
+
   it.effect("keeps aggregate state and relations from the same committed revision", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

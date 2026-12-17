@@ -1,25 +1,40 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
+  CheckpointId,
+  CheckpointScopeId,
   EnvironmentId,
   EventId,
+  GuestMessageId,
   MessageId,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ConversationMessageJson,
+  OrchestrationV2TurnItemJson,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
-import type { FeatureEvidenceRecord } from "@t3tools/plugin-api/feature-evidence";
+import type {
+  FeatureEvidenceRecord,
+  FeatureProjectEvidence,
+} from "@t3tools/plugin-api/feature-evidence";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -30,6 +45,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 
@@ -45,6 +61,7 @@ const decodeMessage = Schema.decodeEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
 );
 const decodeThread = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2AppThreadJson));
+const decodeTurnItem = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
 const thread = (id = scope.threadId): OrchestrationV2AppThread => ({
   id,
   projectId: scope.projectId,
@@ -103,8 +120,8 @@ const stores = Layer.mergeAll(
   ProjectStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   OrchestrationEventStore.layer,
-).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-const layer = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
+);
+const hostLayer = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
   Layer.provideMerge(stores),
   Layer.provide(SecureRandom.layerWebCrypto),
   Layer.provide(
@@ -113,6 +130,7 @@ const layer = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer)
     }),
   ),
 );
+const layer = hostLayer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const commit = Effect.fn("EvidenceTest.commit")(function* (
   changes: ReadonlyArray<OrchestrationV2DomainEvent>,
@@ -130,7 +148,10 @@ const commit = Effect.fn("EvidenceTest.commit")(function* (
   yield* events.publishCommitted(stored);
 });
 
-const createProject = Effect.fn("EvidenceTest.createProject")(function* (projectId: ProjectId) {
+const createProject = Effect.fn("EvidenceTest.createProject")(function* (
+  projectId: ProjectId,
+  workspaceRoot = "/workspace/project",
+) {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const project = yield* events.appendProjectEvent({
@@ -146,7 +167,7 @@ const createProject = Effect.fn("EvidenceTest.createProject")(function* (project
     payload: {
       projectId,
       title: "Evidence project",
-      workspaceRoot: "/workspace/project",
+      workspaceRoot,
       defaultModelSelection: null,
       scripts: [],
       createdAt: DateTime.formatIso(now),
@@ -168,6 +189,285 @@ const seed = Effect.gen(function* () {
 });
 
 describe("scope-bound canonical feature evidence", () => {
+  it.effect("resolves an admitted Git checkout without admitting unrelated worktree roots", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcs = yield* VcsProcess.VcsProcess;
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "checkout-evidence-" });
+      const main = path.join(temp, "main");
+      const alias = path.join(temp, "alias");
+      const linked = path.join(temp, "linked");
+      const foreign = path.join(temp, "foreign");
+      const git = (cwd: string, ...args: string[]) =>
+        vcs.run({
+          operation: "CheckoutEvidenceTest.git",
+          command: "git",
+          cwd,
+          args: ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        });
+      yield* fs.makeDirectory(main);
+      yield* fs.makeDirectory(foreign);
+      yield* git(main, "init", "-q", "--template=");
+      yield* git(main, "commit", "-qm", "Initial", "--allow-empty");
+      yield* git(main, "worktree", "add", "-q", "--detach", linked, "HEAD");
+      yield* git(foreign, "init", "-q", "--template=");
+      yield* fs.symlink(main, alias);
+      yield* createProject(scope.projectId, alias);
+      const foreignProject = ProjectId.make("foreign-project");
+      yield* createProject(foreignProject, foreign);
+      const nested = path.join(linked, "nested");
+      yield* fs.makeDirectory(nested);
+      const selectors = [null, main, linked, foreign, nested, path.join(temp, "missing")];
+      const threads = selectors.map((worktreePath, index) => ({
+        ...thread(ThreadId.make("checkout:" + index)),
+        worktreePath,
+      }));
+      yield* commit(
+        threads.map((payload) => ({
+          id: EventId.make("created:" + payload.id),
+          threadId: payload.id,
+          occurredAt: now,
+          type: "thread.created" as const,
+          payload,
+        })),
+      );
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const evidence = (threadId: ThreadId, projectId = scope.projectId) =>
+        host.bind({ scope: { ...scope, threadId, projectId }, isCurrent: Effect.succeed(true) });
+      const readIdentity = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const bound = evidence(threadId);
+        return yield* bound.readCheckoutIdentity!((yield* bound.readWorkspace).revision);
+      });
+      const [primary, direct, secondary] = yield* Effect.forEach(threads.slice(0, 3), ({ id }) =>
+        readIdentity(id),
+      );
+      expect(primary?.digest).toMatch(/^[a-f0-9]{64}$/);
+      expect(primary).toEqual(direct);
+      expect(primary?.digest).not.toBe(secondary?.digest);
+      expect(Object.keys(primary!)).toEqual(["digest", "binding"]);
+      for (const { id } of threads.slice(3)) {
+        expect((yield* readIdentity(id).pipe(Effect.flip)).reason).toBe("unavailable");
+      }
+      const wrongProject = evidence(threads[0]!.id, foreignProject);
+      expect((yield* wrongProject.readCheckoutIdentity!("other").pipe(Effect.flip)).reason).toBe(
+        "invalid-scope",
+      );
+      const primaryEvidence = evidence(threads[0]!.id);
+      expect((yield* primaryEvidence.readCheckoutIdentity!("other").pipe(Effect.flip)).reason).toBe(
+        "stale",
+      );
+    }).pipe(
+      Effect.provide(
+        layer.pipe(Layer.provideMerge(VcsProcess.layer), Layer.provideMerge(NodeServices.layer)),
+      ),
+      Effect.scoped,
+    ),
+  );
+
+  it.effect("pages revision-bound message provenance without transferring private fields", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sender = ThreadId.make("sending-thread");
+      const remote = EnvironmentId.make("linked-environment");
+      yield* commit([
+        {
+          id: EventId.make("sender-created"),
+          threadId: sender,
+          occurredAt: now,
+          type: "thread.created",
+          payload: { ...thread(sender), title: "private sender title" },
+        },
+      ]);
+      const local = {
+        ...message("message:a", "private body 🙂".repeat(2_000)),
+        role: "user",
+        creationSource: "mcp",
+        senderThreadId: sender,
+        attachments: [
+          {
+            type: "image",
+            id: ChatAttachmentId.make("private-attachment"),
+            name: "private image.png",
+            mimeType: "image/png",
+            sizeBytes: 42,
+          },
+        ],
+        context: {
+          version: 1,
+          guest: {
+            guestMessageId: GuestMessageId.make("private-guest"),
+            name: "private guest name",
+            text: "private guest text",
+          },
+          records: [],
+        },
+      } satisfies OrchestrationV2ConversationMessage;
+      const linked = {
+        ...message("message:b", "private linked body"),
+        role: "user",
+        creationSource: "mcp",
+        linkedSender: {
+          environmentId: remote,
+          threadId: sender,
+          title: "private linked title",
+        },
+      } satisfies OrchestrationV2ConversationMessage;
+      const unattributed = {
+        ...message("message:c", `[T3 Code: the agent in T3 thread "${sender}" sent this message]`),
+        createdBy: "user",
+        creationSource: "web",
+        role: "user",
+        runId: null,
+      } satisfies OrchestrationV2ConversationMessage;
+      yield* commit(
+        [local, linked, unattributed, message("message:ab", "foreign body", sender)].map(
+          (payload) => ({
+            id: EventId.make(`updated:${payload.id}`),
+            threadId: payload.threadId,
+            occurredAt: now,
+            type: "message.updated",
+            payload,
+          }),
+        ),
+      );
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const isCurrent = Effect.succeed(true);
+      const evidence = host.bind({ scope, version: "3", isCurrent });
+      const { revision } = yield* evidence.readWorkspace;
+      const query = { kind: "message", messageMetadata: true, revision, limit: 1 } as const;
+      const first = yield* evidence.query(query);
+      const second = yield* evidence.query({ ...query, cursor: first.nextCursor! });
+      const third = yield* evidence.query({ ...query, cursor: second.nextCursor! });
+      const legacy = yield* evidence.query({ kind: "message", limit: 3 });
+      const common = { threadId: scope.threadId, role: "user", createdAt: DateTime.formatIso(now) };
+      expect(first).toMatchObject({ revision, completeness: "more" });
+      expect(second).toMatchObject({ revision, completeness: "more" });
+      expect(third).toMatchObject({ revision, completeness: "complete", nextCursor: null });
+      expect([first.items[0], second.items[0], third.items[0]]).toStrictEqual([
+        {
+          id: "message:a",
+          runId,
+          characters: expect.any(Number),
+          message: { ...common, createdBy: "agent", creationSource: "mcp", senderThreadId: sender },
+        },
+        {
+          id: "message:b",
+          runId,
+          characters: expect.any(Number),
+          message: {
+            ...common,
+            createdBy: "agent",
+            creationSource: "mcp",
+            linkedSender: { environmentId: remote, threadId: sender },
+          },
+        },
+        {
+          id: "message:c",
+          runId: null,
+          characters: expect.any(Number),
+          message: { ...common, createdBy: "user", creationSource: "web" },
+        },
+      ]);
+      expect(legacy.items).toStrictEqual(
+        [first, second, third].flatMap(({ items }) =>
+          items.map(({ id, runId, characters }) => ({ id, runId, characters })),
+        ),
+      );
+      expect(
+        (yield* evidence.query({ ...query, runId, limit: 3 })).items.map(({ id }) => id),
+      ).toEqual(["message:a", "message:b"]);
+      expect((yield* evidence.query({ ...query, runId: RunId.make("absent-run") })).items).toEqual(
+        [],
+      );
+      const legacyFirst = yield* evidence.query({ kind: "message", revision, limit: 1 });
+      for (const invalid of [
+        { ...query, kind: "run" as const },
+        { kind: "message", messageMetadata: true, limit: 1 } as const,
+        { ...query, cursor: legacyFirst.nextCursor! },
+        { kind: "message", revision, limit: 1, cursor: first.nextCursor! } as const,
+      ]) {
+        expect((yield* evidence.query(invalid).pipe(Effect.flip)).reason).toBe("invalid-input");
+      }
+      const otherEvidence = host.bind({
+        scope: { ...scope, threadId: sender },
+        version: "3",
+        isCurrent,
+      });
+      expect(
+        (yield* otherEvidence.query({ ...query, cursor: first.nextCursor! }).pipe(Effect.flip))
+          .reason,
+      ).toBe("invalid-input");
+
+      for (const version of ["1", "2"] as const) {
+        const older = host.bind({ scope, version, isCurrent });
+        expect((yield* older.query(query).pipe(Effect.flip)).reason).toBe("undeclared");
+        expect((yield* older.query({ kind: "message", limit: 3 })).items).toEqual(legacy.items);
+        const worker = host.bindProject({
+          projectId: scope.projectId,
+          workerId: "provenance",
+          version,
+          isCurrent,
+        });
+        const projectThread = yield* worker.thread(scope.threadId);
+        if (version === "1") {
+          expect((yield* projectThread.query(query).pipe(Effect.flip)).reason).toBe("undeclared");
+        } else {
+          expect(yield* projectThread.query(query)).toEqual(first);
+        }
+      }
+
+      const correctedSender = ThreadId.make("corrected-sender");
+      yield* commit([
+        {
+          id: EventId.make("message-provenance-edited"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "message.updated",
+          payload: { ...local, senderThreadId: correctedSender },
+        },
+      ]);
+      expect((yield* evidence.query(query).pipe(Effect.flip)).reason).toBe("stale");
+      expect(
+        (yield* evidence.query({ ...query, cursor: first.nextCursor! }).pipe(Effect.flip)).reason,
+      ).toBe("stale");
+      const refreshed = yield* evidence.readWorkspace;
+      expect(
+        (yield* evidence.query({ ...query, revision: refreshed.revision })).items[0]?.message,
+      ).toMatchObject({ senderThreadId: correctedSender });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("fails closed on inconsistent or malformed projected message provenance", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* commit(
+        ["message:a", "message:b"].map((id) => ({
+          id: EventId.make(`updated:${id}`),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "message.updated",
+          payload: message(id, "private body"),
+        })),
+      );
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const evidence = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
+      const { revision } = yield* evidence.readWorkspace;
+      const query = { kind: "message", messageMetadata: true, revision, limit: 1 } as const;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json = json_set(payload_json, '$.threadId', 'wrong-thread')
+        WHERE message_id = 'message:b'`;
+      expect((yield* evidence.query(query).pipe(Effect.flip)).reason).toBe("internal");
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json = json_set(payload_json, '$.threadId', ${scope.threadId},
+          '$.linkedSender', json_object('threadId', 'remote-thread'))
+        WHERE message_id = 'message:b'`;
+      expect((yield* evidence.query(query).pipe(Effect.flip)).reason).toBe("internal");
+      expect((yield* evidence.query({ kind: "message", limit: 2 })).items).toHaveLength(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "catches up inactive project threads, removes moved/deleted sources and revokes saved capabilities",
     () =>
@@ -346,6 +646,106 @@ describe("scope-bound canonical feature evidence", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("requires resync for checkpoints that advanced past a legacy-pruned move", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "project-evidence-reopen-" });
+      const dbPath = path.join(temp, "state.sqlite");
+      const fileLayer = hostLayer.pipe(Layer.provideMerge(SqlitePersistence.layerFromPath(dbPath)));
+      const previousOwner = ProjectId.make("legacy-previous-owner");
+      const destination = ProjectId.make("legacy-destination");
+      const workerId = "legacy-checkpoint-indexer";
+      const bind = (host: FeatureEvidenceHost.FeatureEvidenceHost["Service"], version: "1" | "2") =>
+        host.bindProject({
+          projectId: previousOwner,
+          workerId,
+          version,
+          isCurrent: Effect.succeed(true),
+        });
+      const move = (id: string, projectId: ProjectId) =>
+        commit([
+          {
+            id: EventId.make(id),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "thread.metadata-updated",
+            payload: { ...thread(), projectId },
+          },
+        ]);
+      const versions = ["1", "2"] as const;
+      const checkpoints = yield* Effect.gen(function* () {
+        yield* seed;
+        yield* createProject(previousOwner);
+        yield* createProject(destination);
+        yield* move("legacy-move-to-previous-owner", previousOwner);
+        yield* commit([
+          {
+            id: EventId.make("legacy-retained-head"),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "message.updated",
+            payload: message("legacy-retained-head", "Stream head retained by the old pruner"),
+          },
+        ]);
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        expect(
+          (yield* (yield* bind(host, "2").thread(scope.threadId)).readWorkspace).scope.projectId,
+        ).toBe(previousOwner);
+        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+        const prunedThrough = yield* events.latestApplicationSequence;
+        const sql = yield* SqlClient.SqlClient;
+        // This is the old pruner's persisted output and migration 150's coverage watermark.
+        yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_metadata
+          (projection_name, schema_version, last_sequence, updated_at)
+          VALUES
+            (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 1, ${prunedThrough}, ${DateTime.formatIso(now)}),
+            ('execution-evidence-covered-after', 1, ${prunedThrough}, ${DateTime.formatIso(now)})`;
+        yield* sql`DELETE FROM orchestration_events WHERE event_id = 'legacy-move-to-previous-owner'`;
+        yield* move("legacy-move-away", destination);
+        const afterSequence = yield* events.latestApplicationSequence;
+        expect(afterSequence).toBeGreaterThan(prunedThrough);
+        yield* createProject(ProjectId.make("after-missed-removal"));
+        // The old reader returned an empty complete page and advanced to this move.
+        return versions.map((version) => ({
+          version,
+          cursor: JSON.stringify({
+            environmentId: scope.environmentId,
+            projectId: previousOwner,
+            workerId,
+            metadataVersion: "2",
+            afterSequence,
+            throughSequence: null,
+            ...(version === "2" ? { evidenceVersion: "2", coveredAfter: prunedThrough } : {}),
+          }),
+        }));
+      }).pipe(Effect.provide(fileLayer));
+
+      yield* Effect.gen(function* () {
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        for (const { version, cursor } of checkpoints) {
+          const worker = bind(host, version);
+          const reset = yield* worker.readChanges({ cursor, limit: 10 });
+          expect(reset.completeness).toBe("resync-required");
+          expect(reset.items).toEqual([]);
+          expect((yield* worker.awaitChange(cursor).pipe(Effect.flip)).reason).toBe("stale");
+          expect((yield* worker.thread(scope.threadId).pipe(Effect.flip)).reason).toBe(
+            "invalid-scope",
+          );
+          const resumed = yield* worker.readChanges({ cursor: reset.cursor, limit: 10 });
+          expect(resumed.completeness).toBe("complete");
+          expect(resumed.items).toEqual([]);
+          yield* move(`legacy-return-${version}`, previousOwner);
+          yield* worker.awaitChange(resumed.cursor);
+          expect(
+            (yield* worker.readChanges({ cursor: resumed.cursor, limit: 10 })).items,
+          ).toMatchObject([{ threadId: scope.threadId, membership: "present" }]);
+          yield* move(`legacy-leave-${version}`, destination);
+        }
+      }).pipe(Effect.provide(fileLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "fences canonical revisions, pruning and deletion in the final context transaction",
     () =>
@@ -356,7 +756,12 @@ describe("scope-bound canonical feature evidence", () => {
         const sql = yield* SqlClient.SqlClient;
         const evidence = host.bind({ scope, isCurrent: Effect.succeed(true) });
         const first = yield* evidence.readWorkspace;
-        const source = { pluginId: "example/evidence", scope, revision: first.revision };
+        const source = {
+          pluginId: "example/evidence",
+          scope,
+          evidenceVersion: "1" as const,
+          revision: first.revision,
+        };
         expect(yield* deliveries.checkSources([source])).toEqual([]);
         yield* commit([
           {
@@ -376,12 +781,220 @@ describe("scope-bound canonical feature evidence", () => {
         ON CONFLICT (projection_name) DO UPDATE SET last_sequence = excluded.last_sequence`;
         expect(yield* deliveries.checkSources([current])).toEqual([current]);
         const pruned = { ...source, revision: (yield* evidence.readWorkspace).revision };
-        expect(pruned.revision).toBe("core:500");
+        expect(pruned.revision).toBe("core:2:500");
         expect(yield* deliveries.checkSources([pruned])).toEqual([]);
         yield* sql`UPDATE projection_projects SET deleted_at = '2026-12-01T00:00:00.000Z'
         WHERE project_id = ${scope.projectId}`;
         expect(yield* deliveries.checkSources([pruned])).toEqual([pruned]);
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("pages compactions, file changes, active tools and finished tools independently", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const otherRunId = RunId.make("other-run");
+      const foreignThreadId = ThreadId.make("foreign-thread");
+      const command = {
+        type: "command_execution",
+        input: "test",
+        output: "x".repeat(32_768),
+      } as const;
+      const change = { type: "file_change", fileName: "index.ts" } as const;
+      const checkpoint = {
+        type: "checkpoint",
+        checkpointId: CheckpointId.make("checkpoint"),
+        scopeId: CheckpointScopeId.make("scope"),
+        files: [],
+      } as const;
+      const fileSearch = { type: "file_search", pattern: "src/**/*.ts" } as const;
+      const webSearch = { type: "web_search", patterns: ["vitest"] } as const;
+      const tool = { type: "dynamic_tool", toolName: "fixture", input: {} } as const;
+      const failed = {
+        ...command,
+        status: "failed",
+        output: "No matching tests.\n",
+        exitCode: 1,
+      } as const;
+      const items = [
+        ["1-command", command],
+        ["2-other-run", { ...change, runId: otherRunId }],
+        ["5-checkpoint", checkpoint],
+        ["4-command", { ...command, status: "running" }],
+        ["3-change", change],
+        ["6-failed-command", failed],
+        ["7-pending-search", { ...fileSearch, status: "pending" }],
+        ["7-web-search", { ...webSearch, status: "failed" }],
+        ["8-cancelled-search", { ...fileSearch, status: "cancelled" }],
+        ["8-waiting-search", { ...webSearch, status: "waiting" }],
+        ["9-idle-tool", { ...tool, status: "idle" }],
+        ["9-interrupted-tool", { ...tool, status: "interrupted" }],
+        ["91-reasoning", { type: "reasoning", text: "fixture", streaming: false }],
+        ["92-other-run-command", { ...command, runId: otherRunId }],
+        ["93-foreign-command", { ...command, threadId: foreignThreadId }],
+        ["94-start", { type: "compaction", driver: null, status: "running", completedAt: null }],
+        ["95-failure", { type: "compaction", driver: null, status: "failed" }],
+        ["96-complete", { type: "compaction", driver: null, afterTokenCount: 105 }],
+        ["97-cancel", { type: "compaction", driver: null, status: "interrupted" }],
+        ["98-other", { type: "compaction", driver: null, runId: otherRunId }],
+        ["99-foreign", { type: "compaction", driver: null, threadId: foreignThreadId }],
+      ] as const;
+      yield* commit([
+        {
+          id: EventId.make("foreign-thread"),
+          threadId: foreignThreadId,
+          occurredAt: now,
+          type: "thread.created",
+          payload: thread(foreignThreadId),
+        },
+        ...items.map<OrchestrationV2DomainEvent>(([id, detail], ordinal) => ({
+          id: EventId.make(id),
+          threadId: "threadId" in detail ? detail.threadId : scope.threadId,
+          occurredAt: now,
+          type: "turn-item.updated",
+          payload: {
+            id: TurnItemId.make(id),
+            threadId: scope.threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            ...detail,
+          },
+        })),
+      ]);
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const binding = { scope, isCurrent: Effect.succeed(true) };
+      const evidence = host.bind({ ...binding, version: "3" });
+      const threadChanges = yield* evidence.query({
+        kind: "turn-item",
+        turnItemFilter: "file-changes",
+        limit: 10,
+      });
+      expect(threadChanges.items.map(({ id }) => id)).toEqual([
+        "2-other-run",
+        "3-change",
+        "5-checkpoint",
+      ]);
+      const all = { kind: "turn-item", runId, limit: 1 } as const;
+      const compactions = { ...all, turnItemFilter: "compactions", limit: 2 } as const;
+      const recent = yield* evidence.query(compactions);
+      expect(recent.items.map(({ id }) => id)).toEqual(["94-start", "95-failure"]);
+      expect(recent.items.map((row) => row.turnItemStatus)).toEqual(["running", "failed"]);
+      expect(recent.items[0]?.turnItemUpdatedAt).toBe(DateTime.formatIso(now));
+      const rest = yield* evidence.query({ ...compactions, cursor: recent.nextCursor! });
+      expect(rest.items.map(({ id }) => id)).toEqual(["96-complete", "97-cancel"]);
+      expect(rest.completeness).toBe("complete");
+      const compacted = yield* evidence.readRecord({
+        kind: "turn-item",
+        id: "96-complete",
+        revision: rest.revision,
+        offset: 0,
+        limit: 8192,
+      });
+      expect(yield* decodeTurnItem(compacted.json)).toMatchObject({
+        type: "compaction",
+        status: "completed",
+        afterTokenCount: 105,
+      });
+      const filtered = { ...all, turnItemFilter: "file-changes" } as const;
+      const active = { ...all, turnItemFilter: "active-tools" } as const;
+      const activePage = yield* evidence.query({ ...active, limit: 10 });
+      expect(activePage.items.map(({ id }) => id)).toEqual([
+        "4-command",
+        "7-pending-search",
+        "8-waiting-search",
+      ]);
+      const first = yield* evidence.query(filtered);
+      expect(first.items).toMatchObject([{ id: "3-change", runId }]);
+      expect(first.completeness).toBe("more");
+      const second = yield* evidence.query({ ...filtered, cursor: first.nextCursor! });
+      expect(second.items).toMatchObject([{ id: "5-checkpoint", runId }]);
+      expect(second.revision).toBe(first.revision);
+      expect(second.nextCursor).toBeNull();
+      expect(second.completeness).toBe("complete");
+      const unfiltered = yield* evidence.query(all);
+      expect(unfiltered.items).toMatchObject([{ id: "1-command", runId }]);
+
+      const finished = { ...all, turnItemFilter: "finished-tools", limit: 3 } as const;
+      const finishedFirst = yield* evidence.query(finished);
+      expect(finishedFirst.items.map(({ id }) => id)).toEqual([
+        "1-command",
+        "6-failed-command",
+        "7-web-search",
+      ]);
+      expect(finishedFirst.completeness).toBe("more");
+      const finishedCursor = finishedFirst.nextCursor!;
+      const finishedSecond = yield* evidence.query({ ...finished, cursor: finishedCursor });
+      expect(finishedSecond.items.map(({ id }) => id)).toEqual([
+        "8-cancelled-search",
+        "9-interrupted-tool",
+      ]);
+      expect(finishedSecond.revision).toBe(finishedFirst.revision);
+      expect(finishedSecond.nextCursor).toBeNull();
+      expect(finishedSecond.completeness).toBe("complete");
+      expect(
+        (yield* evidence.query({
+          kind: "turn-item",
+          turnItemFilter: "finished-tools",
+          limit: 10,
+        })).items.map(({ id }) => id),
+      ).toEqual([
+        "1-command",
+        "6-failed-command",
+        "7-web-search",
+        "8-cancelled-search",
+        "9-interrupted-tool",
+        "92-other-run-command",
+      ]);
+
+      const record = yield* evidence.readRecord({
+        kind: "turn-item",
+        id: "6-failed-command",
+        revision: finishedFirst.revision,
+        offset: 0,
+        limit: 8_192,
+      });
+      expect(record.encoding).toBe("orchestration-v2-json");
+      expect(yield* decodeTurnItem(record.json)).toMatchObject({
+        id: "6-failed-command",
+        runId,
+        ...failed,
+      });
+
+      for (const invalid of [
+        { ...all, cursor: first.nextCursor! },
+        { ...all, cursor: recent.nextCursor! },
+        { ...compactions, cursor: finishedCursor },
+        { ...compactions, kind: "message" as const },
+        { ...active, cursor: first.nextCursor! },
+        { ...filtered, cursor: unfiltered.nextCursor! },
+        { ...filtered, kind: "message" as const },
+        { ...filtered, activeOnly: true as const },
+        { ...finished, cursor: first.nextCursor! },
+        { ...all, cursor: finishedCursor },
+        { ...filtered, cursor: finishedCursor },
+        { ...active, cursor: finishedCursor },
+        { ...finished, runId: otherRunId, cursor: finishedCursor },
+        { ...finished, kind: "message" as const },
+        { ...finished, turnItemFilter: "finished-tool" as never },
+      ]) {
+        expect((yield* evidence.query(invalid).pipe(Effect.flip)).reason).toBe("invalid-input");
+      }
+      for (const version of ["1", "2"] as const) {
+        const older = host.bind({ ...binding, version });
+        expect((yield* older.query(filtered).pipe(Effect.flip)).reason).toBe("undeclared");
+        expect((yield* older.query(finished).pipe(Effect.flip)).reason).toBe("undeclared");
+        expect((yield* older.query(all)).items).toEqual(unfiltered.items);
+      }
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect(
@@ -708,6 +1321,204 @@ describe("scope-bound canonical feature evidence", () => {
         });
         expect(current.completeness).toBe("complete");
         expect(current.items).toEqual([]);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "delivers offline execution revocation, rollback and coverage restarts to a returning project worker",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        const foreignProject = ProjectId.make("offline-foreign-project");
+        yield* createProject(foreignProject);
+        const childId = ThreadId.make("offline-child");
+        const sourceId = ThreadId.make("offline-foreign-source");
+        for (const payload of [thread(childId), { ...thread(sourceId), projectId: foreignProject }])
+          yield* commit([
+            {
+              id: EventId.make(`created:${payload.id}`),
+              threadId: payload.id,
+              occurredAt: now,
+              type: "thread.created",
+              payload,
+            },
+          ]);
+        const provider: OrchestrationV2ProviderThread = {
+          id: ProviderThreadId.make("offline-provider"),
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId,
+          providerSessionId: null,
+          appThreadId: scope.threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          pendingBackgroundTasks: [{ taskId: "background", kind: "command", awaited: true }],
+          createdAt: now,
+          updatedAt: now,
+        };
+        yield* commit([
+          {
+            id: EventId.make("provider-attached"),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "provider-thread.updated",
+            payload: provider,
+          },
+        ]);
+        const reassign = (id: string, appThreadId: ThreadId) =>
+          commit([
+            {
+              id: EventId.make(id),
+              threadId: sourceId,
+              occurredAt: now,
+              type: "provider-thread.updated",
+              payload: { ...provider, appThreadId },
+            },
+          ]);
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const sql = yield* SqlClient.SqlClient;
+        const workerId = JSON.stringify(["example/indexer", "indexer"]);
+        const startGeneration = Effect.fn("EvidenceTest.startGeneration")(function* () {
+          let running = true;
+          const closed = yield* Deferred.make<void>();
+          const worker = host.bindProject({
+            projectId: scope.projectId,
+            workerId,
+            version: "2",
+            isCurrent: Effect.sync(() => running),
+            awaitClosed: Deferred.await(closed),
+          });
+          const stop = Effect.sync(() => {
+            running = false;
+          }).pipe(Effect.andThen(Deferred.succeed(closed, undefined)));
+          return { worker, stop };
+        });
+        const collect = Effect.fn("EvidenceTest.collect")(function* (
+          worker: FeatureProjectEvidence["Service"],
+          threadId: ThreadId,
+        ) {
+          const evidence = yield* worker.thread(threadId);
+          const page = yield* evidence.query({
+            kind: "provider-thread",
+            activeOnly: true,
+            limit: 10,
+          });
+          return {
+            evidence,
+            source: {
+              pluginId: "example/indexer",
+              scope: { ...scope, threadId },
+              evidenceVersion: "3" as const,
+              revision: page.revision,
+            },
+            ids: page.items.map((item) => item.id),
+          };
+        });
+        const cache = { cursor: "", revision: "" };
+
+        const first = yield* startGeneration();
+        cache.cursor = (yield* first.worker.readChanges({ limit: 10 })).cursor;
+        const firstOwn = yield* collect(first.worker, scope.threadId);
+        const firstChild = yield* collect(first.worker, childId);
+        expect(firstOwn.ids).toEqual([provider.id]);
+        expect(firstChild.ids).toEqual([]);
+        cache.revision = firstOwn.source.revision;
+        const parked = yield* first.worker.awaitChange(cache.cursor).pipe(Effect.forkChild);
+        yield* first.stop;
+        expect((yield* Fiber.join(parked).pipe(Effect.flip)).reason).toBe("stale");
+        expect((yield* firstOwn.evidence.readWorkspace.pipe(Effect.flip)).reason).toBe("stale");
+
+        yield* reassign("provider-revoked", childId);
+        const revoked = yield* startGeneration();
+        yield* revoked.worker.awaitChange(cache.cursor);
+        const revocation = yield* revoked.worker.readChanges({ cursor: cache.cursor, limit: 10 });
+        expect(revocation.completeness).toBe("complete");
+        expect(
+          revocation.items
+            .map(({ threadId, eventType, membership }) => ({ threadId, eventType, membership }))
+            .toSorted((left, right) => left.threadId!.localeCompare(right.threadId!)),
+        ).toEqual(
+          [scope.threadId, childId]
+            .toSorted((left, right) => left.localeCompare(right))
+            .map((threadId) => ({
+              threadId,
+              eventType: "execution-evidence.invalidated",
+              membership: "present",
+            })),
+        );
+        expect((yield* revoked.worker.thread(sourceId).pipe(Effect.flip)).reason).toBe(
+          "invalid-scope",
+        );
+        expect(yield* deliveries.checkSources([firstOwn.source, firstChild.source])).toEqual([
+          firstOwn.source,
+          firstChild.source,
+        ]);
+        const revokedOwn = yield* collect(revoked.worker, scope.threadId);
+        expect(
+          (yield* revokedOwn.evidence
+            .readRecord({
+              kind: "provider-thread",
+              id: provider.id,
+              revision: cache.revision,
+              offset: 0,
+              limit: 100,
+            })
+            .pipe(Effect.flip)).reason,
+        ).toBe("stale");
+        const revokedChild = yield* collect(revoked.worker, childId);
+        expect(revokedOwn.ids).toEqual([]);
+        expect(revokedChild.ids).toEqual([provider.id]);
+        expect(yield* deliveries.checkSources([revokedOwn.source, revokedChild.source])).toEqual(
+          [],
+        );
+        cache.cursor = revocation.cursor;
+        cache.revision = revokedOwn.source.revision;
+        yield* revoked.stop;
+
+        yield* reassign("provider-rolled-back", scope.threadId);
+        const rolledBack = yield* startGeneration();
+        const rollback = yield* rolledBack.worker.readChanges({ cursor: cache.cursor, limit: 10 });
+        expect(rollback.items.map((item) => item.threadId).toSorted()).toEqual(
+          [scope.threadId, childId].toSorted(),
+        );
+        expect(rollback.items.every((item) => item.sequence > revocation.watermark)).toBe(true);
+        expect(yield* deliveries.checkSources([revokedOwn.source, firstOwn.source])).toEqual([
+          revokedOwn.source,
+          firstOwn.source,
+        ]);
+        const restoredOwn = yield* collect(rolledBack.worker, scope.threadId);
+        expect(restoredOwn.ids).toEqual([provider.id]);
+        expect((yield* collect(rolledBack.worker, childId)).ids).toEqual([]);
+        cache.cursor = rollback.cursor;
+        cache.revision = restoredOwn.source.revision;
+        yield* rolledBack.stop;
+
+        // Simulate a projection upgrade that moves coverage past the saved cursor.
+        yield* createProject(ProjectId.make("offline-later-project"));
+        yield* sql`UPDATE orchestration_v2_projection_metadata
+          SET last_sequence = (SELECT MAX(sequence) FROM orchestration_events)
+          WHERE projection_name = 'execution-evidence-covered-after'`;
+        const restarted = yield* startGeneration();
+        expect((yield* restarted.worker.awaitChange(cache.cursor).pipe(Effect.flip)).reason).toBe(
+          "stale",
+        );
+        const restart = yield* restarted.worker.readChanges({ cursor: cache.cursor, limit: 10 });
+        expect(restart.completeness).toBe("resync-required");
+        expect(restart.items).toEqual([]);
+        expect(yield* deliveries.checkSources([restoredOwn.source])).toEqual([restoredOwn.source]);
+        const resumed = yield* restarted.worker.readChanges({ cursor: restart.cursor, limit: 10 });
+        expect(resumed.completeness).toBe("complete");
+        expect(resumed.items).toEqual([]);
+        const refreshed = yield* collect(restarted.worker, scope.threadId);
+        expect(refreshed.ids).toEqual([provider.id]);
+        expect(refreshed.source.revision).not.toBe(cache.revision);
+        expect(yield* deliveries.checkSources([refreshed.source])).toEqual([]);
       }).pipe(Effect.provide(layer)),
   );
 });

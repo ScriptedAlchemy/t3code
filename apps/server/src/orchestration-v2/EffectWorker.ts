@@ -32,6 +32,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -990,17 +991,33 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                   }),
             });
             const execution = Effect.gen(function* () {
-              const preparation = yield* commits.prepareTask(claim).pipe(
-                Effect.asSome,
-                Effect.catchTags({
-                  DomainError: (error) =>
-                    error.operation === "task-sources" && error.reason === "stale"
-                      ? outbox.cancelFenced(fence).pipe(Effect.as(Option.none()))
-                      : error.reason === "unavailable" || error.reason === "stale"
-                        ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
-                        : Effect.fail(error),
-                }),
+              let closed = false;
+              const active = Effect.suspend(() =>
+                closed || !registered.isCurrent()
+                  ? Effect.succeed(false)
+                  : outbox.isClaimCurrent(fence).pipe(
+                      Effect.orElseSucceed(() => false),
+                      Effect.map((live) => live && !closed && registered.isCurrent()),
+                    ),
               );
+              const preparation = yield* commits
+                .prepareTask(
+                  claim,
+                  request.workerCheckout === undefined
+                    ? undefined
+                    : { checkout: request.workerCheckout, active },
+                )
+                .pipe(
+                  Effect.asSome,
+                  Effect.catchTags({
+                    DomainError: (error) =>
+                      error.operation === "task-sources" && error.reason === "stale"
+                        ? outbox.cancelFenced(fence).pipe(Effect.as(Option.none()))
+                        : error.reason === "unavailable" || error.reason === "stale"
+                          ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
+                          : Effect.fail(error),
+                  }),
+                );
               if (Option.isNone(preparation)) return "settled" as const;
               if (!registered.isCurrent()) {
                 yield* outbox.deferFenced(fence);
@@ -1021,7 +1038,44 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                         ),
                       ),
                     })
-                  : yield* generationPort.forTask({ claim, isCurrent: registered.isCurrent });
+                  : yield* generationPort.forTask({
+                      claim,
+                      isCurrent: () => !closed && registered.isCurrent(),
+                    });
+              const original = preparation.value;
+              let settlement = original;
+              let used = false;
+              const beginThreadRevalidation = Effect.gen(function* () {
+                if (
+                  used ||
+                  closed ||
+                  !registered.isCurrent() ||
+                  original.snapshot.relations.length > 0
+                )
+                  return false;
+                used = true;
+                const current = yield* commits.prepareTask(claim);
+                const { threadRevision } = current.commandScopeFence;
+                if (
+                  closed ||
+                  !registered.isCurrent() ||
+                  current.snapshot.revision !== original.snapshot.revision ||
+                  current.snapshot.stateVersion !== original.snapshot.stateVersion ||
+                  current.coreRevisions.length !== 1 ||
+                  current.coreRevisions[0]?.revision !== threadRevision ||
+                  !Equal.equals(current.commandScopeFence, {
+                    ...original.commandScopeFence,
+                    threadRevision,
+                  })
+                )
+                  return false;
+                settlement = {
+                  ...original,
+                  commandScopeFence: current.commandScopeFence,
+                  coreRevisions: current.coreRevisions,
+                };
+                return true;
+              }).pipe(Effect.orElseSucceed(() => false));
               // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
               const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
                 Effect.provideService(
@@ -1039,14 +1093,7 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                 Effect.provideService(FeatureGeneration, generation),
                 Effect.provideService(
                   FeatureEvidence,
-                  registered.evidence?.(
-                    claim.scope,
-                    Effect.suspend(() =>
-                      registered.isCurrent()
-                        ? outbox.isClaimCurrent(fence).pipe(Effect.orElseSucceed(() => false))
-                        : Effect.succeed(false),
-                    ),
-                  ) ?? unavailableEvidence("undeclared"),
+                  registered.evidence?.(claim.scope, active) ?? unavailableEvidence("undeclared"),
                 ),
                 Effect.provideService(
                   FeatureProjectStorage,
@@ -1061,7 +1108,7 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                   commandId: claim.commandId,
                   projectId: claim.scope.projectId,
                   isCurrent: Effect.suspend(() =>
-                    registered.isCurrent()
+                    !closed && registered.isCurrent()
                       ? outbox.isClaimCurrent(fence).pipe(
                           Effect.tapError((error) =>
                             Effect.logDebug("EffectWorker project storage", {
@@ -1071,6 +1118,7 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                           Effect.mapError(
                             () => new FeatureProjectStorageError({ reason: "storage" }),
                           ),
+                          Effect.map((live) => live && !closed && registered.isCurrent()),
                         )
                       : Effect.succeed(false),
                   ),
@@ -1081,7 +1129,11 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                     if (resources === undefined) {
                       return yield* new FeatureResourceError({ code: "unavailable" });
                     }
-                    const current = outbox.isClaimCurrent(fence).pipe(
+                    const current = Effect.suspend(() =>
+                      closed || !registered.isCurrent()
+                        ? Effect.succeed(false)
+                        : outbox.isClaimCurrent(fence),
+                    ).pipe(
                       Effect.tapError((error) =>
                         Effect.logDebug("EffectWorker internal", {
                           errorType: error instanceof Error ? error.name : typeof error,
@@ -1089,11 +1141,11 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                       ),
                       Effect.mapError(() => new FeatureResourceError({ code: "internal" })),
                     );
-                    if (!registered.isCurrent() || !(yield* current)) {
+                    if (!(yield* current) || closed || !registered.isCurrent()) {
                       return yield* new FeatureResourceError({ code: "stale" });
                     }
                     const result = yield* resources.run(resourceId, input);
-                    if (!registered.isCurrent() || !(yield* current)) {
+                    if (!(yield* current) || closed || !registered.isCurrent()) {
                       return yield* new FeatureResourceError({ code: "stale" });
                     }
                     return result;
@@ -1114,17 +1166,32 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                     snapshot: preparation.value.snapshot,
                     logicalTime: preparation.value.logicalTime,
                     allocatedIds: Object.freeze([...preparation.value.allocatedIds]),
+                    beginThreadRevalidation,
+                    ...(original.queryProjectWorker && {
+                      queryProjectWorker: original.queryProjectWorker,
+                    }),
+                  }),
+                ),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    closed = true;
                   }),
                 ),
               );
-              const completed = yield* commits
-                .completeTask({ claim, plan, ...preparation.value })
-                .pipe(
-                  Effect.catchIf(
-                    (error) => error.operation === "task-sources" && error.reason === "stale",
-                    () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
-                  ),
-                );
+              if (settlement !== original && (plan.intents.length > 0 || plan.jobs.length > 0)) {
+                return yield* new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause:
+                    "A task that refreshed its thread evidence cannot request host actions or jobs.",
+                });
+              }
+              const completed = yield* commits.completeTask({ claim, plan, ...settlement }).pipe(
+                Effect.catchIf(
+                  (error) => error.operation === "task-sources" && error.reason === "stale",
+                  () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
+                ),
+              );
               if (!completed && (yield* outbox.isClaimCurrent(fence))) {
                 return yield* new OrchestrationEffectExecutionError({
                   effectId: effect.id,

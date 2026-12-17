@@ -765,6 +765,7 @@ export interface ProjectionStoreV2Shape {
     readonly afterId?: string;
     readonly runId?: RunId;
     readonly activeOnly?: true;
+    readonly turnItemFilter?: "file-changes" | "active-tools" | "finished-tools" | "compactions";
     readonly limit: number;
   }) => Effect.Effect<
     ReadonlyArray<{
@@ -1642,7 +1643,10 @@ export function applyToProjection(
                 ...base.thread,
                 activeProviderThreadId: event.payload.id,
               }
-            : base.thread,
+            : base.thread.activeProviderThreadId === event.payload.id &&
+                event.payload.appThreadId !== base.thread.id
+              ? { ...base.thread, activeProviderThreadId: null }
+              : base.thread,
         providerThreads: upsertById(
           base.providerThreads,
           attributePendingBackgroundTasks(
@@ -3144,6 +3148,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         orchestration_v2_execution_evidence_changes.sequence, excluded.sequence
       )`;
 
+    // Resolve owner and selection on the writer before reassigning the provider. A
+    // prepared progress event may still be waiting for its insert in the same batch.
+    const invalidateThreadMetadata = (
+      event: OrchestrationV2DomainEvent,
+      owners: Statement.Fragment,
+    ) => sql`UPDATE orchestration_v2_execution_evidence_changes AS changed
+        SET metadata_sequence = MAX(COALESCE(changed.metadata_sequence, 0), source.sequence)
+        FROM orchestration_events AS source
+        WHERE source.event_id = ${event.id} AND source.aggregate_kind = 'thread'
+          AND source.application_event_version = 2
+          AND changed.thread_id IS NOT ${event.threadId}
+          AND changed.thread_id IN (${owners})`;
+
+    const clearProviderSelection = (
+      event: OrchestrationV2DomainEvent,
+      candidates: Statement.Fragment,
+    ) => {
+      const selected = sql`SELECT target.thread_id FROM (${candidates}) AS candidate
+        JOIN orchestration_v2_projection_threads AS target
+          ON target.thread_id = candidate.thread_id
+          AND target.active_provider_thread_id = candidate.provider_thread_id`;
+      return [
+        invalidateThreadMetadata(event, selected),
+        sql`UPDATE orchestration_v2_projection_threads
+          SET active_provider_thread_id = NULL,
+              payload_json = json_set(payload_json, '$.activeProviderThreadId', NULL)
+          WHERE thread_id IN (${selected})
+            AND EXISTS (SELECT 1 FROM orchestration_events WHERE event_id = ${event.id})`,
+      ];
+    };
+
     // A read must see every preceding event, including any writes still queued for this worker.
     const readProjectionRow = Effect.fnUntraced(function* (
       writes: Array<Statement.Statement<unknown>>,
@@ -3578,6 +3613,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `,
                 ),
               );
+              const movedProviders = sql`
+                SELECT provider_thread_id, evidence_owner_thread_id AS thread_id
+                FROM orchestration_v2_projection_provider_threads
+                WHERE thread_id IS NULL AND owner_node_id = ${event.payload.id}
+                  AND evidence_owner_thread_id IS NOT ${event.payload.threadId}
+              `;
+              writes.push(
+                ...clearProviderSelection(
+                  event,
+                  sql`WITH moved AS (${movedProviders})
+                    SELECT provider_thread_id, thread_id FROM moved
+                    UNION ALL SELECT provider_thread_id, ${event.payload.threadId} FROM moved`,
+                ),
+              );
               writes.push(sql`UPDATE orchestration_v2_projection_provider_threads
                 SET evidence_owner_thread_id = ${event.payload.threadId}
                 WHERE thread_id IS NULL AND owner_node_id = ${event.payload.id}
@@ -3797,6 +3846,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `,
                 ),
               );
+              writes.push(
+                ...clearProviderSelection(
+                  event,
+                  sql`SELECT provider_thread_id, evidence_owner_thread_id AS thread_id
+                    FROM orchestration_v2_projection_provider_threads
+                    WHERE provider_thread_id = ${event.payload.id}
+                      AND evidence_owner_thread_id IS NOT ${event.payload.appThreadId}`,
+                ),
+              );
               const payloadJson = yield* encodeProviderThreadPayload(
                 attributePendingBackgroundTasks(
                   event.payload,
@@ -3869,6 +3927,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 const threadRow = threadRows[0];
                 if (threadRow !== undefined) {
                   const thread = yield* decodeThreadPayload(threadRow.payload_json);
+                  if (thread.activeProviderThreadId !== event.payload.id) {
+                    writes.push(invalidateThreadMetadata(event, sql`SELECT ${thread.id}`));
+                  }
                   const updatedThread = {
                     ...thread,
                     activeProviderThreadId: event.payload.id,
@@ -13953,12 +14014,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )(
       function* (input) {
         const table = evidenceTable(input.kind);
+        const index =
+          input.activeOnly === true
+            ? sql`INDEXED BY ${sql(`${table.table}_evidence_active_idx`)}`
+            : input.turnItemFilter !== undefined
+              ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx`
+              : sql``;
         return yield* sql<{ id: string; runId: RunId | null; characters: number }>`
           SELECT ${sql(table.id)} AS id, ${table.run ? sql`run_id` : sql`NULL`} AS "runId", length(payload_json) AS characters
-          FROM ${sql(table.table)}
-            ${input.activeOnly === true ? sql`INDEXED BY ${sql(`${table.table}_evidence_active_idx`)}` : sql``}
+            ${input.turnItemFilter === "compactions" ? sql`, status AS "turnItemStatus", updated_at AS "turnItemUpdatedAt"` : sql``}
+          FROM ${sql(table.table)} ${index}
           WHERE ${evidenceOwner(input.kind, input.threadId)}
             ${input.activeOnly === true ? sql`AND ${evidenceActive(input.kind)}` : sql``}
+            ${input.turnItemFilter === "file-changes" ? sql`AND type IN ('file_change', 'checkpoint')` : sql``}
+            ${input.turnItemFilter === "compactions" ? sql`AND type = 'compaction'` : sql``}
+            ${input.turnItemFilter === "active-tools" ? sql`AND type IN ('file_change', 'command_execution', 'file_search', 'web_search', 'dynamic_tool') AND status IN ('pending', 'running', 'waiting')` : sql``}
+            ${input.turnItemFilter === "finished-tools" ? sql`AND type IN ('command_execution', 'file_search', 'web_search', 'dynamic_tool') AND status IN ('completed', 'failed', 'cancelled', 'interrupted')` : sql``}
             ${input.afterId === undefined ? sql`` : sql`AND ${sql(table.id)} > ${input.afterId}`}
             ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId}`}
           ORDER BY ${sql(table.id)} ASC

@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Receipt fingerprints use a synchronous digest of canonical command identity.
+import * as NodeCrypto from "node:crypto";
 import {
   PLUGIN_SUBSCRIPTION_MAX_BYTES,
   PLUGIN_SUBSCRIPTION_MAX_EVENTS,
@@ -20,6 +22,7 @@ import { FeatureStateJson } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
@@ -83,6 +86,24 @@ export interface CoreRevision {
   readonly revision: number;
 }
 
+export interface ProjectStorageRevision {
+  readonly collectionId: string;
+  readonly revision: number;
+}
+
+export interface CommandScopeFence {
+  readonly projectRoot: string;
+  readonly projectCreatedAt: string;
+  readonly projectUpdatedAt: string;
+  readonly projectArchivedAt: string | null;
+  readonly projectSequence: number;
+  readonly threadCreatedAt: string;
+  readonly threadArchivedAt: string | null;
+  readonly threadRevision: number;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+}
+
 export interface DomainFeedPosition {
   readonly position: number;
   readonly revision: number;
@@ -101,15 +122,23 @@ export interface DomainWrite extends DomainIdentity {
   readonly commandId: string;
   readonly commandName: string;
   readonly commandVersion: string;
+  /** Canonical identity in the legacy format, used transiently to match older receipts. */
   readonly fingerprint: string;
   readonly stateVersion: number;
   readonly expectedRevision: number;
   readonly coreRevisions: ReadonlyArray<CoreRevision>;
+  readonly projectStorageRevisions?: ReadonlyArray<ProjectStorageRevision>;
+  readonly commandScopeFence?: CommandScopeFence;
   readonly sources?: ReadonlyArray<FeatureTaskSourceReference>;
   readonly logicalTime: string;
   readonly eventIds: ReadonlyArray<string>;
   readonly plan: FeatureDomainPlan;
 }
+
+type CommandReceiptIdentity = Pick<
+  DomainWrite,
+  "pluginId" | "domainId" | "scope" | "commandId" | "commandName" | "commandVersion" | "fingerprint"
+>;
 
 export class DomainStore extends Context.Service<
   DomainStore,
@@ -136,6 +165,9 @@ export class DomainStore extends Context.Service<
       domainId: string,
       commandId: string,
     ) => Effect.Effect<DomainReceipt | null, DomainError>;
+    readonly replayReceipt: (
+      identity: CommandReceiptIdentity,
+    ) => Effect.Effect<DomainReceipt | null, DomainError>;
     readonly readCommitted: (
       input: DomainIdentity & { readonly afterCursor?: number; readonly limit?: number },
     ) => Effect.Effect<ReadonlyArray<DomainObservation>, DomainError>;
@@ -150,6 +182,10 @@ export class DomainStore extends Context.Service<
     readonly coreRevisions: (
       threadIds: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<ReadonlyArray<CoreRevision>, DomainError>;
+    readonly readCommandScopeFence: (
+      scope: PluginOperationScope,
+      mode?: "active" | "include-archived",
+    ) => Effect.Effect<CommandScopeFence, DomainError>;
     readonly bumpCoreRevisions: (
       threadIds: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<void, DomainError>;
@@ -206,6 +242,24 @@ const sameScope = (left: DomainIdentity["scope"], right: DomainIdentity["scope"]
   left.projectId === right.projectId &&
   left.threadId === right.threadId;
 
+const fingerprintPrefix = "sha256:";
+function digestCommandIdentity(identity: CommandReceiptIdentity): string {
+  const { pluginId, domainId, scope, commandId, commandName, commandVersion, fingerprint } =
+    identity;
+  const canonical = JSON.stringify([
+    pluginId,
+    domainId,
+    scope.environmentId,
+    scope.projectId,
+    scope.threadId,
+    commandId,
+    commandName,
+    commandVersion,
+    fingerprint,
+  ]);
+  return `${fingerprintPrefix}v1:${NodeCrypto.createHash("sha256").update(canonical).digest("hex")}`;
+}
+
 export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer.effect(
   DomainStore,
   Effect.gen(function* () {
@@ -241,6 +295,19 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       },
       Effect.mapError(storageError("receipt")),
     );
+    const replayReceipt: DomainStore["Service"]["replayReceipt"] = Effect.fn(
+      "DomainStore.replayReceipt",
+    )(function* (identity) {
+      const previous = yield* receipt(identity.pluginId, identity.domainId, identity.commandId);
+      if (previous === null) return null;
+      const expected = previous.fingerprint.startsWith(fingerprintPrefix)
+        ? digestCommandIdentity(identity)
+        : identity.fingerprint;
+      if (!sameScope(previous.scope, identity.scope) || previous.fingerprint !== expected) {
+        return yield* new DomainError({ operation: "replay-receipt", reason: "command-conflict" });
+      }
+      return previous;
+    });
     const inspect: DomainStore["Service"]["inspect"] = Effect.fn("DomainStore.inspect")(
       function* (identity) {
         const rows = yield* sql<{ snapshot_json: string }>`
@@ -284,10 +351,45 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       },
       Effect.mapError(storageError("core-revisions")),
     );
+    const readCommandScopeFence: DomainStore["Service"]["readCommandScopeFence"] = Effect.fn(
+      "DomainStore.readCommandScopeFence",
+    )(
+      function* (scope, mode = "active") {
+        // Project events are independent of the thread revision and can share a timestamp.
+        const [fence] = yield* sql<CommandScopeFence>`
+        SELECT project.workspace_root AS "projectRoot", project.created_at AS "projectCreatedAt",
+          project.updated_at AS "projectUpdatedAt", project.archived_at AS "projectArchivedAt",
+          thread.archived_at AS "threadArchivedAt",
+          COALESCE((SELECT MAX(sequence) FROM orchestration_events
+            WHERE aggregate_kind = 'project' AND stream_id = project.project_id), 0) AS "projectSequence",
+          thread.created_at AS "threadCreatedAt", COALESCE(core.revision, 0) AS "threadRevision",
+          json_extract(thread.payload_json, '$.branch') AS branch,
+          json_extract(thread.payload_json, '$.worktreePath') AS "worktreePath"
+        FROM projection_projects AS project
+        JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id
+        LEFT JOIN plugin_domain_core_revisions AS core ON core.thread_id = thread.thread_id
+        WHERE project.project_id = ${scope.projectId} AND thread.thread_id = ${scope.threadId}
+          AND project.deleted_at IS NULL AND thread.deleted_at IS NULL
+      `;
+        // Maintenance tasks can run on archived scopes. An archive transition during
+        // execution must still invalidate their read set.
+        if (
+          fence === undefined ||
+          (mode === "active" &&
+            (fence.projectArchivedAt !== null || fence.threadArchivedAt !== null))
+        )
+          return yield* new DomainError({ operation: "command-scope", reason: "unavailable" });
+        return fence;
+      },
+      NodeSqliteClient.readOnly,
+      Effect.mapError(storageError("command-scope")),
+    );
     const service: DomainStore["Service"] = {
       receipt,
+      replayReceipt,
       inspect,
       coreRevisions,
+      readCommandScopeFence,
       prepare: Effect.fn("DomainStore.prepare")(
         function* (identity, domain, isCurrent = () => true) {
           if (domain.declaration.migrations === undefined) return;
@@ -633,20 +735,36 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       ),
       check: Effect.fn("DomainStore.check")(
         function* (write) {
-          const previous = yield* receipt(write.pluginId, write.domainId, write.commandId);
-          if (previous !== null) {
-            if (previous.fingerprint !== write.fingerprint) {
-              return yield* new DomainError({ operation: "commit", reason: "command-conflict" });
-            }
-            return previous;
-          }
+          const previous = yield* replayReceipt(write);
+          if (previous !== null) return previous;
+          // Source invalidation cancels a job. Check it before a coincident
+          // scope change can send the same obsolete job back for retry.
           yield* service.assertTaskSources(write, write.sources ?? []);
+          if (
+            write.commandScopeFence !== undefined &&
+            !Equal.equals(
+              write.commandScopeFence,
+              yield* readCommandScopeFence(write.scope, "include-archived"),
+            )
+          ) {
+            return yield* new DomainError({ operation: "command-scope", reason: "unavailable" });
+          }
           const current = yield* inspect(write);
           if (current !== null && current.stateVersion !== write.stateVersion) {
             return yield* new DomainError({ operation: "commit", reason: "incompatible" });
           }
           if ((current?.revision ?? 0) !== write.expectedRevision) {
             return yield* new DomainError({ operation: "commit", reason: "conflict" });
+          }
+          for (const { collectionId, revision } of write.projectStorageRevisions ?? []) {
+            const [collection] = yield* sql<{ readonly revision: number }>`
+              SELECT revision FROM plugin_project_collections
+              WHERE plugin_id = ${write.pluginId} AND project_id = ${write.scope.projectId}
+                AND collection_id = ${collectionId}
+            `;
+            if ((collection?.revision ?? 0) !== revision) {
+              return yield* new DomainError({ operation: "commit", reason: "conflict" });
+            }
           }
           const revisions = yield* coreRevisions(
             write.coreRevisions.map((entry) => entry.threadId),
@@ -732,7 +850,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             commandId: write.commandId,
             commandName: write.commandName,
             commandVersion: write.commandVersion,
-            fingerprint: write.fingerprint,
+            fingerprint: digestCommandIdentity(write),
             value: write.plan.result,
             revision,
             coreSequence,

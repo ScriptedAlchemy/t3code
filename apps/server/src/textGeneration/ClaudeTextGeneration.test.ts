@@ -25,7 +25,68 @@ import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGeneratio
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "./TranscriptionPostProcessing.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
+
+interface SpawnedClaude {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd: string | undefined;
+  readonly env: ChildProcess.CommandOptions["env"];
+  readonly stdin: string;
+}
+
+// Records each Claude command and answers like a CLI that rejects the flags `rejectArg` names.
+function makeRecordingSpawner(input: { readonly stdout: string; readonly rejectArg?: string }) {
+  const spawned: Array<SpawnedClaude> = [];
+  const spawner = ChildProcessSpawner.make((command) =>
+    Effect.gen(function* () {
+      const standard = command as ChildProcess.StandardCommand;
+      const stdinOption = standard.options.stdin;
+      const stdinStream =
+        typeof stdinOption === "object" && "stream" in stdinOption ? stdinOption.stream : undefined;
+      // Every other stdin option is a string or a file descriptor.
+      const stdin =
+        typeof stdinStream === "object"
+          ? yield* stdinStream.pipe(Stream.decodeText(), Stream.mkString)
+          : "";
+      const args = standard.args.map(String);
+      spawned.push({
+        command: standard.command,
+        args,
+        cwd: standard.options.cwd,
+        env: standard.options.env,
+        stdin,
+      });
+      const rejected = input.rejectArg !== undefined && args.includes(input.rejectArg);
+      const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(rejected ? 1 : 0));
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode,
+        exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code }) as const),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.encodeText(Stream.make(rejected ? "" : input.stdout)),
+        stderr: Stream.encodeText(
+          Stream.make(rejected ? `error: unknown option '${input.rejectArg}'\n` : ""),
+        ),
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+    }).pipe(Effect.orDie),
+  );
+  return { spawned, spawner };
+}
+
+const argAfter = (args: ReadonlyArray<string>, flag: string) => {
+  const index = args.indexOf(flag);
+  return index === -1 ? undefined : args[index + 1];
+};
 
 const layerClaudeTextGenerationTest = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "t3code-claude-text-generation-test-",
@@ -127,7 +188,175 @@ const reviewGuideInput = {
   ),
 };
 
+const FeatureOutput = Schema.Struct({ summary: Schema.String });
+
+function generateFeatureWith(
+  recorder: ReturnType<typeof makeRecordingSpawner>,
+  input: {
+    readonly cwd: string;
+    readonly model: string;
+    readonly options?: Parameters<typeof createModelSelection>[2];
+    readonly claudeConfig?: Partial<ClaudeSettings>;
+  },
+) {
+  return Effect.gen(function* () {
+    const textGeneration = yield* makeClaudeTextGeneration(
+      decodeClaudeSettings(input.claudeConfig ?? {}),
+      {},
+      Effect.succeed(SYNTHETIC_CLAUDE_MODEL_CATALOG),
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recorder.spawner));
+    expect(textGeneration.generateFeature).toBeDefined();
+    return yield* textGeneration.generateFeature!({
+      cwd: input.cwd,
+      modelSelection: createModelSelection(
+        ProviderInstanceId.make("claudeAgent"),
+        input.model,
+        input.options,
+      ),
+      prompt: "Summarize the supplied context.",
+      outputSchema: FeatureOutput,
+    });
+  });
+}
+
 it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
+  it.effect(
+    "runs a feature once in the host's directory with the mapped model and no tools, session, MCP or hooks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-feature-" });
+        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-home-" });
+        const recorder = makeRecordingSpawner({
+          stdout: JSON.stringify({ structured_output: { summary: "done" } }),
+        });
+
+        const result = yield* generateFeatureWith(recorder, {
+          cwd,
+          // An alias of the capable model; its default context window adds a suffix.
+          model: "synthetic-collision",
+          options: [{ id: "effort", value: "max" }],
+          claudeConfig: {
+            homePath,
+            launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example"}}'`,
+          },
+        });
+
+        expect(result).toEqual({ summary: "done" });
+        expect(recorder.spawned).toHaveLength(1);
+        const [spawned] = recorder.spawned;
+        expect(spawned!.command).toBe("claude");
+        expect(spawned!.cwd).toBe(cwd);
+        expect(spawned!.stdin).toBe("Summarize the supplied context.");
+        // The instance's own Claude home, and so its sign-in.
+        expect(spawned!.env?.CLAUDE_CONFIG_DIR).toBe(homePath);
+        const args = spawned!.args;
+        expect(args[0]).toBe("-p");
+        expect(argAfter(args, "--output-format")).toBe("json");
+        expect(argAfter(args, "--model")).toBe(`${SYNTHETIC_CLAUDE_CAPABLE_MODEL}[expanded]`);
+        expect(argAfter(args, "--effort")).toBe("max");
+        expect(argAfter(args, "--tools")).toBe("");
+        expect(argAfter(args, "--permission-mode")).toBe("dontAsk");
+        expect(args).toEqual(
+          expect.arrayContaining([
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+          ]),
+        );
+        expect(args).not.toContain("--fallback-model");
+        expect(args).not.toContain("--allowedTools");
+        expect(args).not.toContain("--dangerously-skip-permissions");
+        expect(JSON.parse(argAfter(args, "--json-schema")!)).toMatchObject({
+          type: "object",
+          properties: { summary: { type: "string" } },
+          required: ["summary"],
+        });
+        expect(JSON.parse(argAfter(args, "--settings")!)).toEqual({
+          env: { ANTHROPIC_BASE_URL: "https://gateway.example" },
+          disableAllHooks: true,
+        });
+      }),
+  );
+
+  it.effect("fails a feature on a Claude Code that cannot skip saving the session", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-feature-" });
+      const recorder = makeRecordingSpawner({
+        stdout: JSON.stringify({ structured_output: { summary: "done" } }),
+        rejectArg: "--no-session-persistence",
+      });
+
+      const error = yield* Effect.flip(
+        generateFeatureWith(recorder, { cwd, model: SYNTHETIC_CLAUDE_STANDARD_MODEL }).pipe(
+          Effect.asVoid,
+        ),
+      );
+
+      expect(error.operation).toBe("generateFeature");
+      expect(error.detail).toContain("2.0.63");
+      expect(recorder.spawned).toHaveLength(1);
+      expect(recorder.spawned[0]!.args).toContain("--no-session-persistence");
+    }),
+  );
+
+  it.effect("still retries a thread title without --no-session-persistence on an older CLI", () =>
+    Effect.gen(function* () {
+      const recorder = makeRecordingSpawner({
+        stdout: JSON.stringify({ structured_output: { title: "Older CLI" } }),
+        rejectArg: "--no-session-persistence",
+      });
+      const textGeneration = yield* makeClaudeTextGeneration(
+        decodeClaudeSettings({}),
+        {},
+        Effect.succeed(SYNTHETIC_CLAUDE_MODEL_CATALOG),
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recorder.spawner));
+
+      const generated = yield* textGeneration.generateThreadTitle({
+        cwd: process.cwd(),
+        message: "Name this thread",
+        modelSelection: createModelSelection(
+          ProviderInstanceId.make("claudeAgent"),
+          SYNTHETIC_CLAUDE_STANDARD_MODEL,
+        ),
+      });
+
+      expect(generated.title).toBe("Older CLI");
+      expect(recorder.spawned.map(({ args }) => args.includes("--no-session-persistence"))).toEqual(
+        [true, false],
+      );
+    }),
+  );
+
+  it.effect("refuses a feature when a managed MCP configuration keeps servers on", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-feature-" });
+      const managedMcpPath = "/etc/claude-code/managed-mcp.json";
+      const recorder = makeRecordingSpawner({
+        stdout: JSON.stringify({ structured_output: { summary: "done" } }),
+      });
+
+      const error = yield* Effect.flip(
+        generateFeatureWith(recorder, { cwd, model: SYNTHETIC_CLAUDE_STANDARD_MODEL }).pipe(
+          Effect.asVoid,
+        ),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          exists: (filePath) =>
+            filePath === managedMcpPath ? Effect.succeed(true) : fs.exists(filePath),
+        }),
+      );
+
+      expect(error.operation).toBe("generateFeature");
+      expect(error.detail).toContain("managed MCP configuration");
+      expect(recorder.spawned).toHaveLength(0);
+    }),
+  );
+
   it.effect("gives a review guide the user's settings without their pre-approved tools", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

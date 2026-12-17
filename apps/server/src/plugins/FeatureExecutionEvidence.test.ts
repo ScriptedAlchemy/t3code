@@ -41,6 +41,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { findReplayFixture, runReplayFixture } from "../../testkit/ProviderReplayFixtures.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 
 const scope = {
@@ -57,7 +58,7 @@ const stores = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   OrchestrationEventStore.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-const layer = FeatureEvidenceHost.layer.pipe(
+const layer = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
   Layer.provideMerge(stores),
   Layer.provide(SecureRandom.layerWebCrypto),
   Layer.provide(
@@ -220,6 +221,41 @@ const readJson = Effect.fn("ExecutionEvidenceTest.readJson")(function* (
 });
 
 describe("execution evidence", () => {
+  it.effect("fences v3 reads at the migration coverage boundary without invalidating v2", () =>
+    Effect.gen(function* () {
+      yield* createProject(scope.projectId);
+      yield* commit([
+        {
+          id: EventId.make("thread-before-coverage"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "thread.created",
+          payload: thread(scope.threadId),
+        },
+      ]);
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+      const evidence = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
+      const before = {
+        pluginId: "example/execution",
+        scope,
+        evidenceVersion: "3" as const,
+        revision: (yield* evidence.readWorkspace).revision,
+      };
+      yield* createProject(ProjectId.make("later-unrelated-project"));
+      expect(yield* deliveries.checkSources([before])).toEqual([]);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_metadata
+        SET last_sequence = (SELECT MAX(sequence) FROM orchestration_events)
+        WHERE projection_name = 'execution-evidence-covered-after'`;
+      const fresh = { ...before, revision: (yield* evidence.readWorkspace).revision };
+      expect(fresh.revision).not.toBe(before.revision);
+      expect(
+        yield* deliveries.checkSources([before, fresh, { ...before, evidenceVersion: "2" }]),
+      ).toEqual([before]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps recorded nested approvals with their canonical owner through resolution", () =>
     Effect.gen(function* () {
       const fixture = findReplayFixture("subagent_v2_nested_approval")!;
@@ -531,6 +567,138 @@ describe("execution evidence", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "keeps a newer provider when an older one moves, ignores placeholders and clears a detached selection",
+    () =>
+      Effect.gen(function* () {
+        yield* createProject(scope.projectId);
+        const other = ThreadId.make("provider-destination");
+        for (const id of [scope.threadId, other]) {
+          yield* commit([
+            {
+              id: EventId.make(`create-${id}`),
+              threadId: id,
+              occurredAt: now,
+              type: "thread.created",
+              payload: thread(id),
+            },
+          ]);
+        }
+        const first = providerThread(ProviderThreadId.make("previous"), scope.threadId, null);
+        const latest = {
+          ...providerThread(ProviderThreadId.make("latest"), scope.threadId, null),
+          lastRunOrdinal: 2,
+        };
+        const apply = (id: string, payload: OrchestrationV2ProviderThread) =>
+          commit([
+            {
+              id: EventId.make(id),
+              threadId: other,
+              occurredAt: now,
+              type: "provider-thread.updated",
+              payload,
+            },
+          ]);
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        yield* apply("first", first);
+        yield* apply("latest", latest);
+        expect((yield* store.findThread(scope.threadId))?.activeProviderThreadId).toBe(latest.id);
+        yield* apply("move-previous", { ...first, appThreadId: other });
+        expect((yield* store.findThread(scope.threadId))?.activeProviderThreadId).toBe(latest.id);
+        expect((yield* store.findThread(other))?.activeProviderThreadId).toBe(first.id);
+        yield* apply("queued", {
+          ...first,
+          id: ProviderThreadId.make("placeholder"),
+          status: "not_loaded",
+        });
+        expect((yield* store.findThread(scope.threadId))?.activeProviderThreadId).toBe(latest.id);
+        yield* apply("detach", { ...latest, appThreadId: null });
+        expect((yield* store.findThread(scope.threadId))?.activeProviderThreadId).toBeNull();
+        expect((yield* store.findThread(other))?.activeProviderThreadId).toBe(first.id);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("reconciles active pointers for node-only providers on foreign streams", () =>
+    Effect.gen(function* () {
+      yield* createProject(scope.projectId);
+      const other = ThreadId.make("foreign-stream");
+      const sql = yield* SqlClient.SqlClient;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const older = host.bind({ scope, version: "2", isCurrent: Effect.succeed(true) });
+      const current = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
+      const owner = node(NodeId.make("late-owner"));
+      const provider = providerThread(ProviderThreadId.make("node-provider"), null, owner.id);
+      const selected = { ...thread(scope.threadId), activeProviderThreadId: provider.id };
+      yield* commit([
+        {
+          id: EventId.make("create-owner"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "thread.created",
+          payload: selected,
+        },
+      ]);
+      const send = (id: string, payload: OrchestrationV2ProviderThread) =>
+        commit([
+          {
+            id: EventId.make(id),
+            threadId: other,
+            occurredAt: now,
+            type: "provider-thread.updated",
+            payload,
+          },
+        ]);
+      yield* commit([
+        {
+          id: EventId.make("create-foreign"),
+          threadId: other,
+          occurredAt: now,
+          type: "thread.created",
+          payload: thread(other),
+        },
+      ]);
+      yield* send("node-only", provider);
+      const before = yield* older.readWorkspace;
+      expect((yield* current.query({ kind: "provider-thread", limit: 1 })).items).toEqual([]);
+      yield* commit([
+        {
+          id: EventId.make("owner-arrived"),
+          threadId: other,
+          occurredAt: now,
+          type: "node.updated",
+          payload: owner,
+        },
+      ]);
+      const pointers = sql`SELECT active_provider_thread_id AS indexed,
+        json_extract(payload_json, '$.activeProviderThreadId') AS serialized
+        FROM orchestration_v2_projection_threads WHERE thread_id = ${scope.threadId}`;
+      expect((yield* current.query({ kind: "provider-thread", limit: 1 })).items[0]?.id).toBe(
+        provider.id,
+      );
+      expect(yield* pointers).toEqual([{ indexed: null, serialized: null }]);
+      expect((yield* older.readWorkspace).revision).not.toBe(before.revision);
+      expect(
+        (yield* older.readChanges({ afterSequence: before.watermark, limit: 1 })).items,
+      ).toMatchObject([{ eventType: "thread.invalidated" }]);
+
+      yield* commit([
+        {
+          id: EventId.make("restored-thread"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "thread.metadata-updated",
+          payload: selected,
+        },
+      ]);
+      const restored = yield* older.readWorkspace;
+      expect(yield* pointers).toEqual([{ indexed: provider.id, serialized: provider.id }]);
+      yield* send("transfer", { ...provider, appThreadId: other });
+      expect(yield* pointers).toEqual([{ indexed: null, serialized: null }]);
+      expect((yield* older.readWorkspace).revision).not.toBe(restored.revision);
+      expect((yield* current.query({ kind: "provider-thread", limit: 1 })).items).toEqual([]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("invalidates departed execution owners and catches up coalesced pages", () =>
     Effect.gen(function* () {
       yield* createProject(scope.projectId);
@@ -572,6 +740,14 @@ describe("execution evidence", () => {
       const oldRevision = (yield* older.readWorkspace).revision;
       const evidence = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
       const baseline = yield* evidence.readWorkspace;
+      const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+      const collected = {
+        pluginId: "example/execution",
+        scope,
+        evidenceVersion: "3" as const,
+        revision: baseline.revision,
+      };
+      expect(yield* deliveries.checkSources([collected])).toEqual([]);
       const legacyWorker = host.bindProject({
         projectId: scope.projectId,
         workerId: "owners",
@@ -584,6 +760,16 @@ describe("execution evidence", () => {
         version: "2",
         isCurrent: Effect.succeed(true),
       });
+      for (const reader of [legacyWorker, worker]) {
+        const checkpoint = yield* reader.readChanges({ limit: 1 });
+        const previous = JSON.parse(checkpoint.cursor);
+        delete previous.metadataVersion;
+        const stale = JSON.stringify(previous);
+        expect((yield* reader.awaitChange(stale).pipe(Effect.flip)).reason).toBe("stale");
+        expect((yield* reader.readChanges({ cursor: stale, limit: 1 })).completeness).toBe(
+          "resync-required",
+        );
+      }
       const resync = yield* worker.readChanges({ cursor: legacyCursor, limit: 1 });
       expect(resync.completeness).toBe("resync-required");
       yield* commit([
@@ -595,8 +781,38 @@ describe("execution evidence", () => {
           payload: { ...original, appThreadId: childId },
         },
       ]);
-      expect((yield* older.readWorkspace).revision).toBe(oldRevision);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      expect((yield* projections.findThread(scope.threadId))?.activeProviderThreadId).toBeNull();
+      expect((yield* projections.findThread(childId))?.activeProviderThreadId).toBe(original.id);
+      expect((yield* older.readWorkspace).revision).not.toBe(oldRevision);
+      expect(
+        (yield* older
+          .readRecord({
+            kind: "thread",
+            id: scope.threadId,
+            revision: oldRevision,
+            offset: 0,
+            limit: 128,
+          })
+          .pipe(Effect.flip)).reason,
+      ).toBe("stale");
+      expect(
+        (yield* older.readChanges({ afterSequence: baseline.watermark, limit: 1 })).items,
+      ).toMatchObject([{ eventType: "thread.invalidated" }]);
+      const legacyFirst = yield* legacyWorker.readChanges({ cursor: legacyCursor, limit: 1 });
+      const legacyNext = yield* legacyWorker.readChanges({ cursor: legacyFirst.cursor, limit: 1 });
+      expect([...legacyFirst.items, ...legacyNext.items].map((row) => row.threadId)).toEqual([
+        childId,
+        scope.threadId,
+      ]);
+      expect(
+        yield* deliveries.checkSources([
+          { ...collected, evidenceVersion: "2", revision: oldRevision },
+        ]),
+      ).toHaveLength(1);
       expect((yield* evidence.readWorkspace).revision).not.toBe(baseline.revision);
+      const refreshed = { ...collected, revision: (yield* evidence.readWorkspace).revision };
+      expect(yield* deliveries.checkSources([collected, refreshed])).toEqual([collected]);
       expect((yield* evidence.query({ kind: "provider-thread", limit: 10 })).items).toEqual([]);
       const invalidations = yield* evidence.readChanges({
         afterSequence: baseline.watermark,
@@ -625,6 +841,10 @@ describe("execution evidence", () => {
           payload: original,
         },
       ]);
+      expect((yield* projections.findThread(childId))?.activeProviderThreadId).toBeNull();
+      expect((yield* projections.findThread(scope.threadId))?.activeProviderThreadId).toBe(
+        original.id,
+      );
       const overwritten = yield* worker.readChanges({ cursor: first.cursor, limit: 1 });
       expect(overwritten.watermark).toBe(first.watermark);
       expect(overwritten.completeness).toBe("complete");

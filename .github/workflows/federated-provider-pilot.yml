@@ -6,6 +6,7 @@ on:
       [
         main,
         original-base,
+        feat/federation-consolidated-20261212,
         codex/provider-contributions-release-selection,
         "codex/federated-*",
         "codex/federation-*",
@@ -58,6 +59,8 @@ on:
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
+      - apps/server/src/persistence/OrchestrationEventStore.ts
+      - apps/server/testkit/FederationMigrationFixtures.ts
       - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
       - apps/server/src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
       - apps/server/testkit/PolicyProviderFixture.ts
@@ -473,6 +476,8 @@ jobs:
           src/orchestration-v2/runtimeLayer.test.ts
           src/plugins/FeatureRuntime.test.ts
           src/plugins/FeatureEvidenceHost.test.ts
+          src/plugins/FeatureExecutionEvidence.test.ts
+          src/plugins/FeatureOpenIssues.test.ts
           src/plugins/FeatureLinkedPullRequestEvidence.test.ts
           src/plugins/FeatureServices.integration.test.ts
           src/plugins/FeatureStateStore.test.ts
@@ -512,6 +517,7 @@ jobs:
           src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
           src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
           src/persistence/FederationMigrations/150_ExecutionEvidenceOwners.test.ts
+          src/persistence/FederationMigrations/151_ProviderThreadMetadata.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ProviderSessionManager.test.ts
           src/orchestration-v2/Adapters/CodexAdapter.test.ts
@@ -906,10 +912,12 @@ jobs:
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
           ui_selection="$(node scripts/composer-plugin-smoke-selection.ts --follow)"
           feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction --scoring --index --composition)"
-          printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection" >> "$GITHUB_ENV"
-          printf 'T3CODE_PLUGIN_RESOURCE_ROOT=%s\n' "$PWD/packages/plugin-index-progress/dist/resources" >> "$GITHUB_ENV"
-          printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection" >> "$GITHUB_ENV"
-          printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$provider_selection" >> "$GITHUB_ENV"
+          {
+            printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection"
+            printf 'T3CODE_PLUGIN_RESOURCE_ROOT=%s\n' "$PWD/packages/plugin-index-progress/dist/resources"
+            printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection"
+            printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$provider_selection"
+          } >> "$GITHUB_ENV"
 
       - name: Build the actual Linux application package
         run: >-

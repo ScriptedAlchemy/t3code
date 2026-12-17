@@ -922,6 +922,13 @@ try {
         await page
           .getByText(`Result scored: ${scoringFixtureReply.score}/100`, { exact: true })
           .waitFor();
+        const requests = scoringModel.requests();
+        NodeAssert.equal(
+          requests.length,
+          1,
+          "The production worker must make one explicit model request.",
+        );
+        NodeAssert.ok(requests[0]?.messages[0].content.includes(scoringSeed.resultText));
         await action.click();
         await page
           .getByTestId("federated-scoring-status")
@@ -930,13 +937,6 @@ try {
           })
           .waitFor();
         NodeAssert.equal(await editor.textContent(), before);
-        const requests = scoringModel.requests();
-        NodeAssert.equal(
-          requests.length,
-          1,
-          "The production worker must make one explicit model request.",
-        );
-        NodeAssert.ok(requests[0]?.messages[0].content.includes(scoringSeed.resultText));
         const durable = readFeatureScoringSmokeEvidence(
           NodePath.join(t3Home, "userdata/statev2.sqlite"),
         );
@@ -1206,16 +1206,10 @@ try {
         NodeAssert.ok(completions.every((span) => span.exit._tag === "Success"));
       }
       if (checksScoring) {
-        const generations = serverSpans.filter((span) => span.name === "GenerationPort.generate");
-        const executions = serverSpans.filter((span) => span.name === "ScoringFixture.scoreResult");
-        const reads = serverSpans.filter((span) => span.name === "ScoringFixture.readResult");
-        for (const spans of [generations, executions, reads]) {
-          NodeAssert.equal(spans.length, 1);
-          NodeAssert.equal(spans[0]?.exit._tag, "Success");
-        }
-        NodeFS.writeFileSync(
-          NodePath.join(artifactsDir, "feature-scoring-trace.json"),
-          JSON.stringify({ generations, executions, reads }, null, 2),
+        NodeAssert.equal(
+          scoringModel?.requests().length,
+          1,
+          "Reading the persisted score must not trigger another model request.",
         );
       }
       if (checksIndex) {

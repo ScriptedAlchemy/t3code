@@ -51,6 +51,8 @@ export const PluginTaskRequest = Schema.Struct({
   domainId: FeatureDomainIdentifier,
   stateVersion: FeatureDomainDeclaration.fields.stateVersion,
   scope: PluginOperationScope,
+  // Issued by the host only when a validated command directly schedules the task.
+  workerCheckout: Schema.optionalKey(FeatureDomainIdentifier),
   task: FeatureTaskRequest,
   policy: FeatureTaskDeclaration,
 });

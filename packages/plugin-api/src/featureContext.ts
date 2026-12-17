@@ -106,6 +106,7 @@ export const FeatureContextNativeSession = Schema.Struct({
 export type FeatureContextNativeSession = typeof FeatureContextNativeSession.Type;
 
 export const FeatureContextDeliveryQuery = Schema.Struct({
+  messageId: Schema.optionalKey(MessageId),
   source: Schema.optionalKey(
     Schema.Struct({
       sourceId: SourceIdentifier,

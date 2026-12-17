@@ -1,4 +1,9 @@
-import { PluginOperationDeclaration, type PluginOperationScope } from "@t3tools/contracts";
+import {
+  type ThreadIssueKey,
+  type PluginOperationJson,
+  PluginOperationDeclaration,
+  type PluginOperationScope,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -66,6 +71,27 @@ export class FeatureServiceInvocation extends Context.Service<
   FeatureServiceInvocation,
   {
     readonly scope: FeatureServiceScope;
+    /** Read from this activation's worker at the project root. The host chooses the checkout. */
+    readonly queryProjectRoot?: (
+      workerId: string,
+      resourceId: string,
+      input: typeof PluginOperationJson.Type,
+    ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
+    /** Available only during admitted project operations that declare open issue evidence. */
+    readonly readOpenIssues?: Effect.Effect<
+      {
+        readonly issues: ReadonlyArray<
+          ThreadIssueKey & {
+            readonly displayKey: string;
+            readonly title: string;
+            readonly stateName: string;
+          }
+        >;
+        readonly partial: boolean;
+        readonly observedAt: string;
+      },
+      FeatureServiceError
+    >;
     readonly principal:
       | { readonly sessionId: string }
       | { readonly runId: string }

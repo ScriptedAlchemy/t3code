@@ -19,6 +19,8 @@ export const FeatureFinalizationDeclaration = Schema.Struct({
   taskId: FeatureDomainIdentifier,
   taskVersion: Schema.Int.check(Schema.isGreaterThan(0)),
   statuses: Schema.NonEmptyArray(FeatureFinalizationStatus).check(Schema.isMaxLength(4)),
+  /** Omit the committed assistant answer. Existing declarations include it by default. */
+  includeResultText: Schema.optionalKey(Schema.Literal(false)),
 });
 export type FeatureFinalizationDeclaration = typeof FeatureFinalizationDeclaration.Type;
 
@@ -32,5 +34,7 @@ export const FeatureFinalizationInput = Schema.Struct({
   completedAt: Schema.String,
   resultText: Schema.String.check(Schema.isMaxLength(FEATURE_FINALIZATION_RESULT_MAX_LENGTH)),
   resultTruncated: Schema.Boolean,
+  /** Present for metadata-only subscriptions, with empty resultText. */
+  resultOmitted: Schema.optionalKey(Schema.Literal(true)),
 });
 export type FeatureFinalizationInput = typeof FeatureFinalizationInput.Type;

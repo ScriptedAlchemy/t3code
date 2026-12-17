@@ -1,5 +1,7 @@
 // Context tags are runtime singletons; drivers need multiple instances.
 import type {
+  ModelSelection,
+  TextGenerationError,
   ProviderConsumeResetCreditOutcome,
   AcpRegistryListSessionsResult,
   AcpRegistryListProvidersResult,
@@ -74,7 +76,17 @@ export interface ProviderInstance {
     creditId: string | undefined,
   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapter["Service"];
-  readonly textGeneration: ProviderTextGeneration;
+  readonly textGeneration: ProviderTextGeneration & {
+    /** Opt in only when a fresh noninteractive invocation can use the exact selected model.
+     * The host supplies an empty temporary directory and an encoded output schema.
+     */
+    readonly generateFeature?: (input: {
+      readonly cwd: string;
+      readonly modelSelection: ModelSelection;
+      readonly prompt: string;
+      readonly outputSchema: Schema.Codec<unknown, unknown>;
+    }) => Effect.Effect<unknown, TextGenerationError>;
+  };
   /** Its text generation can investigate a checkout read-only, which review guides need. */
   readonly investigatesCheckout?: boolean;
   readonly auth?: ProviderAuthController;

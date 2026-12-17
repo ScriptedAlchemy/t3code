@@ -72,6 +72,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
   readonly cwd: string;
   readonly mapError: (step: "create" | "dispose" | "send" | "cancel" | "wait", cause: unknown) => E;
   readonly logDisposeErrors?: boolean;
+  readonly requireSandbox?: boolean;
 }): Effect.Effect<RunResult, E> => {
   const agentOptions = {
     apiKey: input.apiKey,
@@ -150,7 +151,10 @@ const runCursorTextGenerationWithStore = <E>(input: {
 
   // The SDK may reject sandboxing in create or lazily in send. Empty cwd and setting
   // sources isolate the unsandboxed retry from user projects.
-  return runPrompt(true).pipe(Effect.catchIf(cursorSandboxUnsupported, () => runPrompt(false)));
+  // Callers that require the sandbox surface its absence instead of weakening isolation.
+  return input.requireSandbox === true
+    ? runPrompt(true)
+    : runPrompt(true).pipe(Effect.catchIf(cursorSandboxUnsupported, () => runPrompt(false)));
 };
 
 export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.runInProcess")(
@@ -184,6 +188,7 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
       apiKey: input.apiKey,
       model: input.model,
       cwd: input.cwd,
+      ...(input.requireSandbox ? { requireSandbox: true } : {}),
       mapError: (step, cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: `textGenerate.${step}`, cause }),
     });
@@ -252,6 +257,8 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         getModels?.() ?? [],
         getSdkModels?.() ?? [],
       );
+      // Feature generation never trades sandbox isolation for availability.
+      const requireSandbox = operation === "generateFeature";
       const runInWorker = sdkRunner?.textGenerate;
       let executePrompt: Effect.Effect<RunResult, TextGenerationError>;
       if (runInWorker !== undefined) {
@@ -261,6 +268,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           model: resolvedModel,
           cwd,
           stateRoot,
+          ...(requireSandbox ? { requireSandbox } : {}),
         }).pipe(Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)));
       } else {
         const { Agent } = yield* Effect.try({
@@ -293,6 +301,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           apiKey,
           model: resolvedModel,
           cwd,
+          requireSandbox,
           mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
           logDisposeErrors: true,
         });
@@ -312,7 +321,10 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       }).pipe(
         Effect.retry({
           times: 1,
-          while: (cause) => isTextGenerationError(cause) && Schema.isSchemaError(cause.cause),
+          while: (cause) =>
+            operation !== "generateFeature" &&
+            isTextGenerationError(cause) &&
+            Schema.isSchemaError(cause.cause),
         }),
       );
       return yield* request.pipe(
@@ -347,8 +359,9 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
     },
   );
 
-  return TextGenerationOperations.fromRunner(
-    "CursorTextGeneration",
-    TextGenerationOperations.withoutInvestigation("Cursor", runCursorJson),
-  );
+  const run = TextGenerationOperations.withoutInvestigation("Cursor", runCursorJson);
+  return {
+    ...TextGenerationOperations.fromRunner("CursorTextGeneration", run),
+    generateFeature: TextGenerationOperations.featureFromRunner(run),
+  };
 });

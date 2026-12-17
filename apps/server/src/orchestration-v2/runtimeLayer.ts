@@ -17,6 +17,7 @@ import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -151,7 +152,9 @@ export const layerThreadPolicyContinuations = ThreadPolicyContinuationStore.laye
 );
 export const layerThreadPolicyApprovals = ThreadPolicyApprovalStore.layer;
 const layerFeatureGeneration = GenerationPort.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerStores, TextGenerators.layer, VcsProcess.layer)),
+  Layer.provide(
+    Layer.mergeAll(layerStores, TextGenerators.layer, VcsProcess.layer, FeatureProviders.layer),
+  ),
 );
 
 // The server provides this same layer to thread subscriptions; memoized, they share one registry.

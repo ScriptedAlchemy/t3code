@@ -1,3 +1,4 @@
+import { FeatureProviders } from "../textGeneration/FeatureProviders.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
@@ -7,6 +8,7 @@ import {
   PLUGIN_OPERATION_MAX_BYTES,
   PluginPreviewError,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   WS_METHODS,
   WsRpcGroup,
@@ -138,9 +140,10 @@ const release: FeaturePluginRelease = {
   },
 };
 
-function contributedDomain(localId: string): FeatureDomainImplementation {
+function contributedDomain(localId: string, generation = false): FeatureDomainImplementation {
   const task = {
     localId: "maintain",
+    ...(generation && { resourceClass: "generation" as const }),
     version: 1,
     lane: "maintenance",
     recovery: "replay-safe",
@@ -823,6 +826,63 @@ describe("feature activation and operations", () => {
         });
       }
     }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
+  );
+
+  it.effect("lists eligible project models only for a live invocation with a generation task", () =>
+    Effect.gen(function* () {
+      let lookups = 0;
+      let escaped: FeatureInvocation["Service"]["generationModels"];
+      for (const enabled of [false, true]) {
+        const domain = contributedDomain("scoring", enabled);
+        const runtime = yield* build(
+          fixture({
+            domains: [domain],
+            selected: {
+              format: 1,
+              plugins: [
+                {
+                  enabled: true,
+                  release: { ...release, format: 20, domains: [domain.declaration] },
+                },
+              ],
+            },
+            activate: Effect.succeed([
+              implementFeatureOperation(definition, () =>
+                Effect.gen(function* () {
+                  const invocation = yield* FeatureInvocation;
+                  escaped = invocation.generationModels;
+                  const models = escaped ? yield* escaped : [];
+                  return {
+                    title: "models",
+                    project: "project",
+                    echo: models[0]?.model ?? "absent",
+                    sessionId: invocation.principal.sessionId,
+                  };
+                }),
+              ),
+            ]),
+          }).pipe(
+            Layer.provide(
+              Layer.succeed(FeatureProviders, {
+                generate: () => Effect.die("Model discovery must not generate text"),
+                models: (id) =>
+                  Effect.sync(() => {
+                    expect(id).toBe(projectId);
+                    lookups++;
+                    return [
+                      { instanceId: ProviderInstanceId.make("my-provider"), model: "selected" },
+                    ];
+                  }),
+              }),
+            ),
+          ),
+        );
+        const response = yield* runtime.invoke(request(runtime), principal);
+        expect(response.value).toMatchObject({ echo: enabled ? "selected" : "absent" });
+        if (escaped) expect((yield* escaped.pipe(Effect.flip)).reason).toBe("unavailable");
+      }
+      expect(lookups).toBe(1);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("pins an admitted release and derives the actor and thread context on the host", () =>

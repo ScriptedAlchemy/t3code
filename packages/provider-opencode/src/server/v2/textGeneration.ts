@@ -1,4 +1,3 @@
-// Generate endpoints return 403 on the free tier; use and remove a temporary prompt session.
 import { AbsolutePath, Location, Model, Provider, Session } from "@opencode/client/effect";
 import { TextGenerationError } from "@t3tools/contracts";
 import * as NodeURL from "node:url";
@@ -78,6 +77,18 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     });
   }
   const variant = OpenCodeRuntime.openCodeVariant(input.modelSelection);
+  const model = Model.Ref.make({
+    providerID: Provider.ID.make(parsed.providerID),
+    id: Model.ID.make(parsed.modelID),
+    ...(variant === undefined ? {} : { variant: Model.VariantID.make(variant) }),
+  });
+  // The stateless endpoint can return 403 on the free tier. Never retry a feature as an agent turn.
+  if (input.operation === "generateFeature") {
+    const result = yield* client.generate
+      .text({ model, prompt: input.prompt })
+      .pipe(Effect.timeout(GENERATION_TIMEOUT));
+    return result.text;
+  }
   const outcome = yield* Deferred.make<Outcome>();
   let sessionId: string | undefined;
   const texts = new Map<string, string>();
@@ -158,11 +169,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     const session = yield* client.session.create({
       title: `T3 Code ${input.operation}`,
       location: Location.PublicRef.make({ directory: AbsolutePath.make(input.cwd) }),
-      model: Model.Ref.make({
-        providerID: Provider.ID.make(parsed.providerID),
-        id: Model.ID.make(parsed.modelID),
-        ...(variant === undefined ? {} : { variant: Model.VariantID.make(variant) }),
-      }),
+      model,
       permissions: GENERATION_PERMISSIONS,
     });
     sessionId = session.id;
@@ -242,8 +249,11 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* () {
         ),
         Effect.flatMap((raw) => TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw)),
       );
-  return TextGenerationOperations.fromRunner(
-    "OpenCode2TextGeneration",
-    TextGenerationOperations.withoutInvestigation("OpenCode", run),
-  );
+  return {
+    ...TextGenerationOperations.fromRunner(
+      "OpenCode2TextGeneration",
+      TextGenerationOperations.withoutInvestigation("OpenCode", run),
+    ),
+    generateFeature: TextGenerationOperations.featureFromRunner(run),
+  };
 });

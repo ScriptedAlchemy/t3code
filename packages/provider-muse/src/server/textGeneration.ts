@@ -87,7 +87,7 @@ const isMuseSdkError = Schema.is(MuseSdkError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-type Operation = keyof ProviderTextGeneration;
+type Operation = keyof ProviderTextGeneration | "generateFeature";
 class MuseTurnFailure extends Schema.TaggedError<MuseTurnFailure>()("MuseTurnFailure", {
   turnError: TurnError,
 }) {
@@ -265,11 +265,30 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         : models.find((model) => model.isDefault && !model.isCustom);
     const modelId =
       selectedModel && selectedModel !== MUSE_DEFAULT_MODEL ? selectedModel : catalogModel?.slug;
+    const requestedEffort = getModelSelectionStringOptionValue(
+      input.modelSelection,
+      "reasoningEffort",
+    );
     const reasoningEffort = resolveMuseReasoningEffort(
       catalogModel?.capabilities ?? museModelCapabilities(),
-      getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
-        DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
+      requestedEffort ?? DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
     );
+    // Feature generation must use exactly the selected model and effort; ordinary
+    // generation tolerates a missing catalog entry or a clamped effort.
+    if (operation === "generateFeature") {
+      if (selectedModel && selectedModel !== MUSE_DEFAULT_MODEL && catalogModel === undefined) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: `Muse model '${selectedModel}' is not available on this T3 server host.`,
+        });
+      }
+      if (requestedEffort !== undefined && reasoningEffort !== requestedEffort) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: `Muse model '${selectedModel || MUSE_DEFAULT_MODEL}' does not support reasoning effort '${requestedEffort}'.`,
+        });
+      }
+    }
     const jsonSchema = yield* encodeJson(toJsonSchemaObject(input.outputSchema)).pipe(
       Effect.mapError(
         (cause) => new TextGenerationError({ operation, detail: "Invalid output schema.", cause }),
@@ -397,7 +416,19 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
-  return {
+  const generateFeature = Effect.fn("MuseTextGeneration.generateFeature")(function* (input: {
+    readonly modelSelection: ModelSelection;
+    readonly prompt: string;
+    readonly outputSchema: Schema.Codec<unknown, unknown>;
+  }) {
+    return yield* runMuseJson({
+      operation: "generateFeature",
+      prompt: input.prompt,
+      outputSchema: input.outputSchema,
+      modelSelection: input.modelSelection,
+    });
+  });
+  const ordinary = {
     generateCommitMessage,
     generatePrContent,
     generateBranchName,
@@ -405,4 +436,5 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateReviewGuide,
     generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;
+  return { ...ordinary, generateFeature };
 });

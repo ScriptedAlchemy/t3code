@@ -9,6 +9,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -18,7 +19,7 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCodeTextGeneration from "./textGeneration.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 
 const runtimeMock = {
   state: {
@@ -28,7 +29,7 @@ const runtimeMock = {
     promptInputs: [] as Array<Parameters<OpencodeClient["session"]["prompt"]>[0]>,
     authHeaders: [] as Array<string | null>,
     closeCalls: [] as string[],
-    sessionCreateCalls: 0,
+    sessionInputs: [] as Array<Parameters<OpencodeClient["session"]["create"]>[0]>,
     sessionCalls: [] as string[],
     onSessionCreate: undefined as ((signal?: AbortSignal) => Promise<never>) | undefined,
     onPrompt: undefined as
@@ -40,7 +41,12 @@ const runtimeMock = {
     sessionResult: undefined as { data?: { id: string } } | undefined,
     promptRequestError: undefined as unknown,
     promptResult: undefined as
-      | { data?: { info?: { error?: unknown }; parts?: Array<unknown> } }
+      | {
+          data?: {
+            info?: { error?: unknown; providerID?: string; modelID?: string; variant?: string };
+            parts?: Array<unknown>;
+          };
+        }
       | undefined,
   },
   reset() {
@@ -50,7 +56,7 @@ const runtimeMock = {
     this.state.promptInputs.length = 0;
     this.state.authHeaders.length = 0;
     this.state.closeCalls.length = 0;
-    this.state.sessionCreateCalls = 0;
+    this.state.sessionInputs.length = 0;
     this.state.sessionCalls.length = 0;
     this.state.onSessionCreate = undefined;
     this.state.onPrompt = undefined;
@@ -106,7 +112,7 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           external: Boolean(serverUrl),
         }),
   runOpenCodeCommand: () => Effect.succeed({ stdout: "", stderr: "", code: 0 }),
-  createOpenCodeSdkClient: ({ baseUrl, serverPassword }) =>
+  createOpenCodeSdkClient: ({ baseUrl, serverPassword, directory }) =>
     Effect.succeed({
       provider: {
         list: async () => ({
@@ -116,15 +122,22 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
         }),
       },
       session: {
-        create: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
-          runtimeMock.state.sessionCreateCalls += 1;
+        create: async (
+          input: Parameters<OpencodeClient["session"]["create"]>[0],
+          options?: { readonly signal?: AbortSignal },
+        ) => {
+          runtimeMock.state.sessionInputs.push(input);
           if (runtimeMock.state.onSessionCreate) {
             return runtimeMock.state.onSessionCreate(options?.signal);
           }
           if (runtimeMock.state.sessionCreateError !== undefined) {
             throw runtimeMock.state.sessionCreateError;
           }
-          return runtimeMock.state.sessionResult ?? { data: { id: `${baseUrl}/session` } };
+          return (
+            runtimeMock.state.sessionResult ?? {
+              data: { id: `${baseUrl}/session`, directory, permission: input?.permission },
+            }
+          );
         },
         abort: async (
           input: { readonly sessionID: string },
@@ -228,7 +241,9 @@ const EXTERNAL_SERVER_WITHOUT_AUTH_OPENCODE_SETTINGS = Schema.decodeSync(OpenCod
 
 function withOpenCodeTextGeneration<A, E, R>(
   settings: OpenCodeSettings,
-  effectFn: (textGeneration: ProviderTextGeneration) => Effect.Effect<A, E, R>,
+  effectFn: (
+    textGeneration: Required<ProviderInstance["textGeneration"]>,
+  ) => Effect.Effect<A, E, R>,
   environment?: NodeJS.ProcessEnv,
 ) {
   return Effect.gen(function* () {
@@ -258,6 +273,62 @@ const advanceIdleClock = Effect.gen(function* () {
 });
 
 it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
+  it.effect("denies all tools for feature generation and rejects a substituted model", () =>
+    withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        const input = {
+          cwd,
+          prompt: 'Return {"count": 2}.',
+          outputSchema: Schema.Struct({ count: Schema.Int }),
+          modelSelection: {
+            ...DEFAULT_TEST_MODEL_SELECTION,
+            model: "test/provider/model",
+            options: [
+              { id: "variant", value: "high" },
+              { id: "agent", value: "plan" },
+            ],
+          },
+        };
+        const info = { providerID: "test", modelID: "provider/model", variant: "high" };
+        runtimeMock.state.promptResult = {
+          data: { info, parts: [{ type: "text", text: '{"count":2}' }] },
+        };
+        expect(yield* textGeneration.generateFeature(input)).toEqual({ count: 2 });
+        expect(runtimeMock.state.sessionInputs).toMatchObject([
+          {
+            permission: [{ permission: "*", pattern: "*", action: "deny" }],
+          },
+        ]);
+        expect(runtimeMock.state.promptInputs).toEqual([
+          {
+            sessionID: "http://127.0.0.1:4301/session",
+            model: { providerID: "test", modelID: "provider/model" },
+            variant: "high",
+            parts: [{ type: "text", text: input.prompt }],
+          },
+        ]);
+
+        info.modelID = "other";
+        expect(
+          yield* textGeneration.generateFeature(input).pipe(Effect.asVoid, Effect.flip),
+        ).toMatchObject({
+          _tag: "TextGenerationError",
+          operation: "generateFeature",
+        });
+        runtimeMock.state.sessionResult = { data: { id: "unconfirmed" } };
+        yield* textGeneration.generateFeature(input).pipe(Effect.asVoid, Effect.flip);
+        expect(runtimeMock.state.promptInputs).toHaveLength(2);
+        expect(runtimeMock.state.sessionCalls).toEqual([
+          "delete http://127.0.0.1:4301/session",
+          "delete http://127.0.0.1:4301/session",
+          "delete unconfirmed",
+        ]);
+      }),
+    ),
+  );
+
   it.effect("omits stale reasoning variants when generating commit messages", () =>
     withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
       Effect.gen(function* () {
@@ -272,6 +343,14 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
           },
         });
 
+        expect(runtimeMock.state.sessionInputs).toMatchObject([
+          {
+            permission: [
+              { permission: "*", pattern: "*", action: "deny" },
+              { permission: "read", pattern: "*", action: "allow" },
+            ],
+          },
+        ]);
         expect(runtimeMock.state.promptInputs).toHaveLength(1);
         expect(runtimeMock.state.promptInputs[0]).toMatchObject({
           model: { providerID: "openai", modelID: "gpt-5" },

@@ -1,6 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   ProviderDriverKind,
+  TextGenerationError,
   settingsSecretLiteral,
   type ServerProviderModel,
 } from "@t3tools/contracts";
@@ -27,7 +28,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
   loadProviderModule,
   makeLazyProviderAdapter,
-  makeLazyProviderTextGeneration,
+  makeLazyFeatureTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -39,7 +40,6 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import type * as OpenCodeAdapter from "./adapter.ts";
 import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
@@ -215,10 +215,22 @@ function selectOpenCodeRuntimeAdapter(input: {
 
 function selectOpenCodeRuntimeTextGeneration(
   resolve: Effect.Effect<ProbedOpenCode, OpenCodeRuntime.OpenCodeRuntimeError>,
-  v1: ProviderTextGeneration,
-  v2: ProviderTextGeneration,
-): ProviderTextGeneration {
+  v1: Required<ProviderInstance["textGeneration"]>,
+  v2: Required<ProviderInstance["textGeneration"]>,
+): ProviderInstance["textGeneration"] {
   return {
+    generateFeature: (input) =>
+      resolve.pipe(
+        Effect.mapError(
+          (cause) =>
+            new TextGenerationError({
+              operation: "generateFeature",
+              detail: "Could not determine the OpenCode runtime version.",
+              cause,
+            }),
+        ),
+        Effect.flatMap(({ generation }) => (generation === "v2" ? v2 : v1).generateFeature(input)),
+      ),
     generateCommitMessage: (input) =>
       byOpenCodeRuntime(resolve, {
         v1: v1.generateCommitMessage(input),
@@ -581,7 +593,7 @@ export const OpenCodeDriver: ProviderDriver<
     });
     const textGeneration = selectOpenCodeRuntimeTextGeneration(
       resolveRuntime,
-      yield* makeLazyProviderTextGeneration({
+      yield* makeLazyFeatureTextGeneration({
         driver: DRIVER_KIND,
         load: Effect.promise(() => import("./textGeneration.ts")).pipe(
           Effect.flatMap(({ makeOpenCodeTextGeneration }) =>
@@ -591,7 +603,7 @@ export const OpenCodeDriver: ProviderDriver<
           ),
         ),
       }),
-      yield* makeLazyProviderTextGeneration({
+      yield* makeLazyFeatureTextGeneration({
         driver: DRIVER_KIND,
         load: Effect.promise(() => import("./v2/textGeneration.ts")).pipe(
           Effect.flatMap(({ make }) =>

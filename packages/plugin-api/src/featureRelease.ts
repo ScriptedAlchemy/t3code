@@ -364,6 +364,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   ) {
     throw new Error("Composer context codecs require manifest format 19 or later.");
   }
+  if (release.evidence?.openIssues && release.evidence.version !== "3")
+    throw new Error("Open issue evidence requires version 3.");
   if (release.evidence !== undefined && release.format < 22)
     throw new Error("Feature evidence requires manifest format 22 or later.");
   if (release.evidence?.version === "2" && release.format < 28)

@@ -1,4 +1,8 @@
 import {
+  IsoDateTime,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2LinkedSender,
+  OrchestrationV2TurnItemStatus,
   PluginOperationScope,
   PullRequestActivity,
   PullRequestChecks,
@@ -17,6 +21,8 @@ const revision = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128
 const limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 
 export const FeatureEvidenceDeclaration = Schema.Struct({
+  /** Opt in to a bounded, read-only list from the invoking project's configured trackers. */
+  openIssues: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 
@@ -57,17 +63,49 @@ export const FeatureEvidenceQuery = Schema.Struct({
    * Invalid for thread/message/turn-item. Absence includes settled records.
    */
   activeOnly: Schema.optionalKey(Schema.Literal(true)),
+  /** Version 3, turn-item only. File changes include checkpoints. Active tools
+   * include open edits, commands, searches and dynamic tools. Finished tools
+   * exclude edits. Compactions include every observed status. */
+  turnItemFilter: Schema.optionalKey(
+    Schema.Literals(["file-changes", "active-tools", "finished-tools", "compactions"]),
+  ),
+  /** Version 3, message only. Requires the evidence revision. Sender IDs describe provenance. */
+  messageMetadata: Schema.optionalKey(Schema.Literal(true)),
   revision: Schema.optionalKey(revision),
   cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
   limit,
 });
 export type FeatureEvidenceQuery = typeof FeatureEvidenceQuery.Type;
 
+const message = OrchestrationV2ConversationMessage.fields;
+const messageMetadata = Schema.Struct({
+  threadId: message.threadId,
+  createdBy: message.createdBy,
+  creationSource: message.creationSource,
+  role: message.role,
+  createdAt: IsoDateTime,
+  senderThreadId: Schema.optionalKey(ThreadId),
+  linkedSender: Schema.optionalKey(
+    OrchestrationV2LinkedSender.mapFields(({ environmentId, threadId }) => ({
+      environmentId,
+      threadId,
+    })),
+  ),
+});
+
 export const FeatureEvidencePage = Schema.Struct({
   revision,
   watermark: position,
   items: Schema.Array(
-    Schema.Struct({ id: identifier, runId: Schema.NullOr(RunId), characters: position }),
+    Schema.Struct({
+      id: identifier,
+      runId: Schema.NullOr(RunId),
+      characters: position,
+      message: Schema.optionalKey(messageMetadata),
+      /** Available on filtered compaction rows without materializing the provider summary. */
+      turnItemStatus: Schema.optionalKey(OrchestrationV2TurnItemStatus),
+      turnItemUpdatedAt: Schema.optionalKey(IsoDateTime),
+    }),
   ).check(Schema.isMaxLength(100)),
   nextCursor: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4_096))),
   completeness: Schema.Literals(["complete", "more"]),
@@ -109,6 +147,15 @@ export const FeatureEvidenceWorkspace = Schema.Struct({
   threadArchived: Schema.Boolean,
 });
 export type FeatureEvidenceWorkspace = typeof FeatureEvidenceWorkspace.Type;
+
+const sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+export const FeatureCheckoutIdentity = Schema.Struct({
+  /** SHA-256 of the UTF-8 canonical checkout root, distinct for linked worktrees. */
+  digest: sha256,
+  /** Opaque token for rechecking the physical checkout and project binding. */
+  binding: sha256,
+});
+export type FeatureCheckoutIdentity = typeof FeatureCheckoutIdentity.Type;
 
 export const FeatureEvidenceChangesQuery = Schema.Struct({
   afterSequence: position,
@@ -165,6 +212,11 @@ export class FeatureEvidence extends Context.Service<
   {
     /** Revision covers persisted project/thread state, not uncommitted filesystem contents. */
     readonly readWorkspace: Effect.Effect<FeatureEvidenceWorkspace, FeatureEvidenceError>;
+    /** Resolve this workspace revision's Git checkout with no caller-supplied path. Compare
+     * binding on a fresh read before use. Missing or unverified checkouts fail unavailable. */
+    readonly readCheckoutIdentity?: (
+      revision: string,
+    ) => Effect.Effect<FeatureCheckoutIdentity, FeatureEvidenceError>;
     /**
      * Canonical records owned by this thread, ordered by id; inherited fork history is excluded.
      * Version 3 adds execution records; a provider without appThreadId belongs through its owner node.
@@ -234,7 +286,8 @@ export class FeatureProjectEvidence extends Context.Service<
   {
     /**
      * Every read rechecks project membership. Declaration 1 grants thread evidence 2;
-     * declaration 2 grants thread evidence 3, including execution records and active queries.
+     * declaration 2 grants thread evidence 3, including execution records, active queries and
+     * message metadata.
      */
     readonly thread: (
       threadId: ThreadId,

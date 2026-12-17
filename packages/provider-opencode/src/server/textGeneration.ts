@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
@@ -18,6 +19,7 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 
 const GENERATION_TIMEOUT = "3 minutes";
+const DENY_ALL = { permission: "*", pattern: "*", action: "deny" } as const;
 
 const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateCommitMessage",
@@ -192,6 +194,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   const runOpenCodeJson = Effect.fn("runOpenCodeJson")(function* <S extends Schema.Top>(
     input: TextGenerationOperations.Request<S>,
   ) {
+    const feature = input.operation === "generateFeature";
     const parsedModel = OpenCodeRuntime.parseOpenCodeModelSlug(input.modelSelection.model);
     if (!parsedModel) {
       return yield* new TextGenerationError({
@@ -201,7 +204,9 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     }
 
     const fileParts = yield* OpenCodeRuntime.toOpenCodeFileParts({
-      attachments: input.attachments?.filter((attachment) => attachment.type === "image"),
+      attachments: feature
+        ? undefined
+        : input.attachments?.filter((attachment) => attachment.type === "image"),
       resolveAttachmentPath: host.resolveAttachmentPath,
       fileSystem,
     });
@@ -232,11 +237,10 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             client.session.create(
               {
                 title: `T3 Code ${input.operation}`,
-                // OpenCode Zen refuses free-model requests that carry no tools, so keep read.
-                permission: [
-                  { permission: "*", pattern: "*", action: "deny" },
-                  { permission: "read", pattern: "*", action: "allow" },
-                ],
+                // Zen free models require a tool. Only ordinary generation may allow read.
+                permission: feature
+                  ? [DENY_ALL]
+                  : [DENY_ALL, { permission: "read", pattern: "*", action: "allow" }],
               },
               { signal },
             ),
@@ -258,12 +262,26 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             client.session.delete({ sessionID: session.data.id }, { signal }),
           ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: "Warn" })),
         );
-        const selectedAgent = getModelSelectionStringOptionValue(input.modelSelection, "agent");
-        const selectedVariant = yield* OpenCodeRuntime.resolveOpenCodeVariant(
-          client,
-          parsedModel,
-          OpenCodeRuntime.openCodeVariant(input.modelSelection),
-        );
+        if (feature) {
+          const { directory, permission, parentID } = session.data;
+          if (
+            directory !== input.cwd ||
+            parentID !== undefined ||
+            !Equal.equals(permission, [DENY_ALL])
+          ) {
+            return yield* new TextGenerationError({
+              operation: input.operation,
+              detail: "OpenCode did not confirm an isolated session with all tools denied.",
+            });
+          }
+        }
+        const selectedAgent = feature
+          ? undefined
+          : getModelSelectionStringOptionValue(input.modelSelection, "agent");
+        const variant = OpenCodeRuntime.openCodeVariant(input.modelSelection);
+        const selectedVariant = feature
+          ? variant
+          : yield* OpenCodeRuntime.resolveOpenCodeVariant(client, parsedModel, variant);
         const promptContext = {
           operation: input.operation,
           cwd: input.cwd,
@@ -317,6 +335,17 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
               ? { statusCode: promptFailure.statusCode }
               : {}),
             cause: promptError,
+          });
+        }
+        if (
+          feature &&
+          (result.data?.info?.providerID !== parsedModel.providerID ||
+            result.data.info.modelID !== parsedModel.modelID ||
+            (variant !== undefined && result.data.info.variant !== variant))
+        ) {
+          return yield* new TextGenerationError({
+            operation: input.operation,
+            detail: "OpenCode did not confirm the selected model.",
           });
         }
         const responseParts = result.data?.parts ?? [];
@@ -414,8 +443,11 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     return yield* TextGenerationOperations.decodeJsonReply(input, "OpenCode", rawOutput);
   });
 
-  return TextGenerationOperations.fromRunner(
-    "OpenCodeTextGeneration",
-    TextGenerationOperations.withoutInvestigation("OpenCode", runOpenCodeJson),
-  );
+  return {
+    ...TextGenerationOperations.fromRunner(
+      "OpenCodeTextGeneration",
+      TextGenerationOperations.withoutInvestigation("OpenCode", runOpenCodeJson),
+    ),
+    generateFeature: TextGenerationOperations.featureFromRunner(runOpenCodeJson),
+  };
 });

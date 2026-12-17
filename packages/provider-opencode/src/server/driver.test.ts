@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
@@ -177,6 +178,87 @@ const makeOpenCode2ProjectInstance = (
   });
 
 it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
+  it.effect(
+    "uses only stateless OpenCode 2 feature generation, including on a free-tier refusal",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        const replay = replayOpenCodeServer(OPENCODE_2_RESPONSES, "test");
+        const requests: unknown[] = [];
+        const paths: string[] = [];
+        const http = HttpClient.make((request) => {
+          const path = new URL(request.url).pathname;
+          paths.push(path);
+          if (path !== "/api/experimental/generate") return replay.execute(request);
+          if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
+          requests.push(JSON.parse(new TextDecoder().decode(request.body.body)));
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              requests.length <= 2
+                ? Response.json({ data: { text: '{"count":2}' } })
+                : Response.json({ error: "Free tier" }, { status: 403 }),
+            ),
+          );
+        });
+        const instance = yield* create(
+          { serverUrl: "http://127.0.0.1:4096", serverPassword: "test" },
+          http,
+          false,
+        );
+        const input = {
+          cwd,
+          prompt: "Return a count.",
+          outputSchema: Schema.Struct({ count: Schema.Int }),
+          modelSelection: {
+            instanceId: instance.instanceId,
+            model: "test/model",
+            options: [{ id: "variant", value: "high" }],
+          },
+        };
+        assert.deepStrictEqual(yield* instance.textGeneration.generateFeature!(input), {
+          count: 2,
+        });
+        yield* instance.textGeneration.generateFeature!({
+          ...input,
+          outputSchema: Schema.Struct({ count: Schema.String }),
+        }).pipe(Effect.asVoid, Effect.flip);
+        const failure = yield* instance.textGeneration.generateFeature!(input).pipe(
+          Effect.asVoid,
+          Effect.flip,
+        );
+        assert.strictEqual(failure.operation, "generateFeature");
+        const expected = {
+          prompt: input.prompt,
+          model: { providerID: "test", id: "model", variant: "high" },
+        };
+        assert.deepStrictEqual(requests, [expected, expected, expected]);
+        assert.isFalse(paths.some((path) => path.includes("session")));
+      }),
+  );
+
+  it.effect("does not fall back to OpenCode 1 for feature generation when the probe fails", () =>
+    Effect.gen(function* () {
+      serverStarts.length = 0;
+      const fs = yield* FileSystem.FileSystem;
+      const instance = yield* create({}, noHttp, false).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          ...openCode2Runtime,
+          runOpenCodeCommand: () => Effect.succeed({ stdout: "", stderr: "", code: 1 }),
+        }),
+      );
+      const failure = yield* instance.textGeneration.generateFeature!({
+        cwd: yield* fs.makeTempDirectoryScoped(),
+        prompt: "Return a count.",
+        outputSchema: Schema.Struct({ count: Schema.Int }),
+        modelSelection: { instanceId: instance.instanceId, model: "test/model" },
+      }).pipe(Effect.asVoid, Effect.flip);
+      assert.strictEqual(failure.operation, "generateFeature");
+      assert.deepStrictEqual(serverStarts, []);
+    }),
+  );
+
   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
     Effect.gen(function* () {
       const instance = yield* create({}, noHttp);
