@@ -33,6 +33,8 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        "fixtures/expo-federation/{host,remote}/{index,metro.config}.js",
+        "fixtures/expo-federation/remote/{Panel,label}.js",
         // The Follow pilot's opt-in selection is invoked directly from the runbook.
         "follow-plugin-smoke-selection.ts",
         "knip-schemas.ts",
