@@ -36,7 +36,7 @@ import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { AppRoot } from "~/AppRoot";
@@ -757,6 +757,7 @@ it("opens sibling, deep and root-owned requests from a nested agent's workspace"
   const leadApproval = `[data-side-chat-pane="${lead.id}"] [data-runtime-request-id="${lead.runtimeRequests![1]!.id}"]`;
   await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(leadApproval)));
   await screen.getByRole("button", { name: `Close ${lead.title}` }).click();
+  await commands.resetPointer();
   await expect.element(openLead).toHaveFocus();
 
   // The desktop host draws a popped-out thread in a separate document, never in the side pane.
