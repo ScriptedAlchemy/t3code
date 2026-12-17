@@ -63,4 +63,5 @@ node_modules/
 /apps/web/public/federation/thread-context/
 /apps/web/public/federation/transaction-fixture/
 /apps/web/public/federation/result-scoring-fixture/
+/apps/web/public/federation/index-progress/
 /apps/web/public/federation/.feature-stage-*/

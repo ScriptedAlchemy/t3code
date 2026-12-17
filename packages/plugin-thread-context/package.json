@@ -52,6 +52,7 @@
     "@module-federation/rsbuild-plugin": "2.9.4",
     "@rslib/core": "1.1.0",
     "@types/node": "catalog:",
-    "@types/react": "catalog:"
+    "@types/react": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

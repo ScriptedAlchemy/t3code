@@ -1,4 +1,5 @@
 import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
+import type { FeatureResources } from "@t3tools/plugin-api/feature-resources";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,6 +12,7 @@ export interface PinnedDomainRegistration {
   readonly generation: string;
   readonly domain: FeatureDomainImplementation;
   readonly scope: Scope.Scope;
+  readonly resources?: FeatureResources["Service"];
   readonly isCurrent: () => boolean;
 }
 
@@ -31,6 +33,7 @@ export class DomainRegistry extends Context.Service<
       readonly releaseId: string;
       readonly generation: string;
       readonly domain: FeatureDomainImplementation;
+      readonly resources?: FeatureResources["Service"];
       readonly isAdmitted?: () => boolean;
     }) => Effect.Effect<PinnedDomainRegistration, DomainRegistryError, Scope.Scope>;
   }
@@ -55,6 +58,7 @@ const make = Effect.sync(() => {
         releaseId: input.releaseId,
         generation: input.generation,
         domain: input.domain,
+        ...(input.resources === undefined ? {} : { resources: input.resources }),
         scope,
         isCurrent: () =>
           live && registrations.get(key) === registration && (input.isAdmitted?.() ?? true),

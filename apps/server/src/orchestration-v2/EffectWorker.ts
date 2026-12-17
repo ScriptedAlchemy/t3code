@@ -1,6 +1,7 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
 import { FeatureTaskContext, type FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
+import { FeatureResources, FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -926,6 +927,26 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
               // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
               const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
                 Effect.provideService(FeatureGeneration, generation),
+                Effect.provideService(FeatureResources, {
+                  run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
+                    const resources = registered.domain.resources;
+                    if (resources === undefined) {
+                      return yield* new FeatureResourceError({ code: "unavailable" });
+                    }
+                    const current = outbox
+                      .isClaimCurrent(fence)
+                      // oxlint-disable-next-line t3code/require-error-cause -- A host claim error cannot cross the plugin boundary.
+                      .pipe(Effect.mapError(() => new FeatureResourceError({ code: "internal" })));
+                    if (!registered.isCurrent() || !(yield* current)) {
+                      return yield* new FeatureResourceError({ code: "stale" });
+                    }
+                    const result = yield* resources.run(resourceId, input);
+                    if (!registered.isCurrent() || !(yield* current)) {
+                      return yield* new FeatureResourceError({ code: "stale" });
+                    }
+                    return result;
+                  }),
+                }),
                 Effect.mapError(
                   (cause) =>
                     new OrchestrationEffectExecutionError({
