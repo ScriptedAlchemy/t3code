@@ -35,13 +35,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapterV2.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import {
-  findReplayFixture,
-  runReplayFixture,
-} from "../orchestration-v2/testkit/ProviderReplayFixtures.ts";
+import { findReplayFixture, runReplayFixture } from "../../testkit/ProviderReplayFixtures.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
@@ -269,7 +266,7 @@ describe("execution evidence", () => {
         harness: CodexOrchestratorReplayHarness,
         materializeWorkspace: (transcript, workspace) =>
           Effect.succeed(materializeReplayTranscriptWorkspace(transcript, workspace)),
-      });
+      }).pipe(Effect.provide(NodeCrypto.layerSecureRandom));
       yield* Effect.gen(function* () {
         const pendingIndex = result.domainEvents.findIndex(
           (event) => event.type === "runtime-request.updated" && event.payload.status === "pending",

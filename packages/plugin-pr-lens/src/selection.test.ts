@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test reads the published selection example from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- The test reads the published selection example from disk.
 import * as NodeFS from "node:fs";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import {

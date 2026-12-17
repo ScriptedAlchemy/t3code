@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off -- Reads the native draft file and watches for atomic renames.
+// oxlint-disable effecttsgo/node-builtin-import -- Observes the native draft file's atomic rename.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { OrchestrationMessageContext } from "@t3tools/contracts";
@@ -52,8 +52,13 @@ export const waitPersistedDraft = Effect.fn("nativeDevice.waitPersistedDraft")(f
     Effect.raceFirst(recheck),
     Effect.timeoutOrElse({
       duration: "15 seconds",
-      orElse: () =>
-        Effect.fail(new DeviceError({ message: `The real draft ${key} did not persist.` })),
+      orElse: () => {
+        // A directory watch can miss a rename during startup. Check the file before declaring failure.
+        check();
+        return finished
+          ? Effect.void
+          : Effect.fail(new DeviceError({ message: `The real draft ${key} did not persist.` }));
+      },
     }),
   );
 }, Effect.scoped);

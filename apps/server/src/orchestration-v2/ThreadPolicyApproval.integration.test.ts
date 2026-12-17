@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -35,11 +35,7 @@ import { StoredApproval } from "../plugins/ThreadPolicyApprovalStore.ts";
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as DeviceService from "../device/DeviceService.ts";
-import * as PreviewManager from "../preview/Manager.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import * as TerminalManager from "../terminal/Manager.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -52,7 +48,7 @@ import {
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
-import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   activate,
   create,
@@ -66,7 +62,7 @@ import {
   awaitRunStatus,
   send,
   settleRun,
-} from "./testkit/ThreadPolicyChildWorkFixture.ts";
+} from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 
 const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
 const principal = "approval-integration-session";
@@ -76,21 +72,9 @@ const encodePayload = Schema.encodeSync(Schema.fromJsonString(PolicyApproval.App
 const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Json));
 const isThreadPolicyOperationError = Schema.is(ThreadPolicyOperationError);
 
-const layerAttachmentCleanup = ResourceCleanupService.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      Layer.mock(TerminalManager.TerminalManager)({}),
-      Layer.mock(PreviewManager.PreviewManager)({}),
-      Layer.mock(DeviceService.DeviceService)({}),
-      Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-    ),
-  ),
-  Layer.provideMerge(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-approval-cleanup-" }).pipe(
-      Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-    ),
-  ),
-);
+const layerAttachmentCleanup = ServerConfig.layerTest(process.cwd(), {
+  prefix: "t3-approval-cleanup-",
+}).pipe(Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))));
 
 const response = (
   approval: ThreadPolicyApproval,
@@ -202,6 +186,17 @@ it.effect.each(["raw", "captured"] as const)(
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
+        const commit = sink.commitCommand;
+        const spy = vi.spyOn(sink, "commitCommand").mockImplementation((input) => {
+          if (!pause || input.approvalProposal === undefined) return commit(input);
+          captured.set(input.threadId, input);
+          const index = ids.indexOf(input.threadId);
+          return Deferred.succeed(prepared[index]!, undefined).pipe(
+            Effect.andThen(Deferred.await(resume[index]!)),
+            Effect.andThen(commit(input)),
+          );
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
         let decisions = 0;
         yield* activate(
           () => {
@@ -333,22 +328,7 @@ it.effect.each(["raw", "captured"] as const)(
         assert.isEmpty(loser.messages);
         assert.isEmpty(loser.runs);
         assert.strictEqual(decisions, 2);
-      }).pipe(
-        Effect.provide(
-          layerRuntime(`approval-source-race-${fingerprintMode}`, undefined, undefined, (sink) => ({
-            ...sink,
-            commitCommand: (input) => {
-              if (!pause || input.approvalProposal === undefined) return sink.commitCommand(input);
-              captured.set(input.threadId, input);
-              const index = ids.indexOf(input.threadId);
-              return Deferred.succeed(prepared[index]!, undefined).pipe(
-                Effect.andThen(Deferred.await(resume[index]!)),
-                Effect.andThen(sink.commitCommand(input)),
-              );
-            },
-          })),
-        ),
-      );
+      }).pipe(Effect.provide(layerRuntime(`approval-source-race-${fingerprintMode}`)));
     }).pipe(Effect.scoped),
 );
 
@@ -359,9 +339,12 @@ it.effect(
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const cleanup = yield* ResourceCleanupService.ResourceCleanupService;
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
+      const cleanupAttachments = ResourceCleanupService.makeCleanupAttachments(
+        fs,
+        config.attachmentsDir,
+      );
       const sql = yield* SqlClient.SqlClient;
       const registration = yield* activate(
         (input) => ({
@@ -494,7 +477,7 @@ it.effect(
       assert.isEmpty(
         yield* sql`SELECT proposal_id FROM plugin_thread_policy_approvals WHERE thread_id = ${thread.threadId}`,
       );
-      yield* cleanup.cleanupAttachments(attachmentIds);
+      yield* cleanupAttachments(attachmentIds);
       assert.isFalse(yield* fs.exists(paths[1]!));
       assert.isFalse(yield* fs.exists(`${paths[1]}.txt`));
       assert.isTrue(yield* fs.exists(paths[0]!));
@@ -509,7 +492,7 @@ it.effect(
         effect.request.type === "attachment.cleanup" ? effect.request.attachmentIds : [],
       );
       assert.deepEqual(forkIds, [claimed[0]!.id]);
-      yield* cleanup.cleanupAttachments(forkIds);
+      yield* cleanupAttachments(forkIds);
       assert.isFalse(yield* fs.exists(paths[0]!));
       assert.isFalse(yield* fs.exists(`${paths[0]}.txt`));
     }).pipe(
@@ -974,6 +957,18 @@ it.effect.each(["presentation-change", "semantic-change", "expiry", "stop"] as c
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
+        const commit = sink.commitCommand;
+        const spy = vi
+          .spyOn(sink, "commitCommand")
+          .mockImplementation((input) =>
+            input.approvalResolution?.status === "approved"
+              ? Deferred.succeed(prepared, undefined).pipe(
+                  Effect.andThen(Deferred.await(resume)),
+                  Effect.andThen(commit(input)),
+                )
+              : commit(input),
+          );
+        yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
         const staged = yield* stage(`approval-race-${change}`);
         const request = response(staged.approval);
         const deciding = yield* orchestrator
@@ -1047,20 +1042,7 @@ it.effect.each(["presentation-change", "semantic-change", "expiry", "stop"] as c
           yield* orchestrator.respondThreadPolicyApproval(request, scopes, principal),
           result,
         );
-      }).pipe(
-        Effect.provide(
-          layerRuntime(`approval-race-${change}`, undefined, undefined, (sink) => ({
-            ...sink,
-            commitCommand: (input) =>
-              input.approvalResolution?.status === "approved"
-                ? Deferred.succeed(prepared, undefined).pipe(
-                    Effect.andThen(Deferred.await(resume)),
-                    Effect.andThen(sink.commitCommand(input)),
-                  )
-                : sink.commitCommand(input),
-          })),
-        ),
-      );
+      }).pipe(Effect.provide(layerRuntime(`approval-race-${change}`)));
     }).pipe(Effect.scoped),
 );
 

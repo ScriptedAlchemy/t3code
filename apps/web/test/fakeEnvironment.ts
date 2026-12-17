@@ -17,8 +17,8 @@ import {
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
-  type VcsStatusStreamEvent,
   type AuthEnvironmentScope,
+  type VcsStatusStreamEvent,
   type ModelSelection,
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
@@ -70,7 +70,9 @@ const descriptor = {
     repositoryIdentity: true,
     sideChats: true,
     freshContext: true,
+    worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
+    threadStop: true,
   },
 };
 const auth = {
@@ -557,7 +559,7 @@ const client = new Proxy(handlers, {
 
 const sessionClosers = new Set<Deferred.Deferred<never, ConnectionAttemptError>>();
 
-/** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
+/** Each connection owns its session so tests can disconnect it while a request is pending. */
 export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
@@ -593,7 +595,7 @@ export const fakeDriver = {
         refusedRouteIds: [],
       };
     }),
-  preflight: () => Effect.succeed(true),
+  preflight: () => Effect.succeed("ready" as const),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
 export type FakeDriver = typeof fakeDriver;
@@ -626,11 +628,11 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly sessionScopes?: () => ReadonlyArray<AuthEnvironmentScope>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
     readonly capabilities?: Partial<ServerConfig["environment"]["capabilities"]>;
-    readonly sessionScopes?: () => ReadonlyArray<AuthEnvironmentScope>;
   },
 ): Disposable {
   threads = fixtures;
