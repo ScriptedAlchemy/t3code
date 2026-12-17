@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import type { BrowserSurfaceProps } from "./browser.ts";
+import type { PluginSettingField } from "./uiMetadata.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
 export {
   WorkspacePanelSurface,
@@ -48,7 +49,15 @@ export {
 } from "./browser.ts";
 
 import type { FeatureServiceImplementation } from "./featureServices.ts";
-import type { ExtensionContextRecord } from "@t3tools/contracts";
+import type { FeatureOperation } from "./feature.ts";
+import type { FeatureResult } from "./featureClient.ts";
+import type {
+  EnvironmentId,
+  ExtensionSettingValue,
+  ProjectId,
+  ThreadId,
+  ExtensionContextRecord,
+} from "@t3tools/contracts";
 import { freezeContextData } from "./composerContext.ts";
 import type { ComposerContextCodec } from "./composerContext.ts";
 export {
@@ -116,7 +125,78 @@ export interface ComposerSurfaceProps {
   readonly parts: typeof ComposerParts;
 }
 
+export interface PluginPageScope {
+  readonly environmentId?: EnvironmentId;
+  readonly projectId?: ProjectId;
+  readonly threadId?: ThreadId;
+}
+
+export interface PluginPageSettings {
+  readonly fields: ReadonlyArray<PluginSettingField>;
+  readonly get: (fieldId: string) => {
+    readonly value: ExtensionSettingValue | null;
+    readonly source: "project" | "environment" | "default";
+  } | null;
+  readonly set: (fieldId: string, value: ExtensionSettingValue) => Promise<boolean>;
+  readonly reset: (fieldId: string) => Promise<boolean>;
+}
+
+export interface PluginPageProps {
+  readonly settings?: PluginPageSettings;
+  readonly scope: PluginPageScope;
+  readonly resultKey?: string;
+  /** Opens another active view in this scope. Returns false after revocation or for unknown IDs. */
+  readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
+}
+
+export type PluginSearchResult = {
+  readonly id: string;
+  readonly title: string;
+} & (
+  | { readonly pageId: string; readonly destination?: never }
+  | {
+      readonly pageId?: never;
+      readonly destination: { readonly pageId: string; readonly resultKey: string };
+    }
+);
+
+export type PluginSearchQuery = <Input, Output, Error>(
+  operation: FeatureOperation<Input, Output, Error>,
+  input: Input,
+) => Promise<FeatureResult<Output, Error>>;
+
+export interface PluginSearchRequest {
+  readonly query: string;
+  readonly scope: PluginPageScope;
+  readonly cursor?: string;
+  readonly limit: number;
+  readonly signal: AbortSignal;
+  readonly invoke: PluginSearchQuery;
+}
+
+export interface PluginSearchPage {
+  readonly results: ReadonlyArray<PluginSearchResult>;
+  readonly nextCursor?: string;
+}
+
+export type PluginSearch = (request: PluginSearchRequest) => Promise<PluginSearchPage>;
+
 export type UiContribution =
+  | {
+      readonly localId: string;
+      readonly kind: "search.source";
+      readonly search: PluginSearch;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "navigation.page";
+      readonly Component: ComponentType<PluginPageProps>;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "settings.page";
+      readonly Component: ComponentType<PluginPageProps>;
+    }
   | {
       readonly localId: string;
       readonly kind: "composer.context.codec";

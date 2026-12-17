@@ -27,6 +27,7 @@ export default defineConfig({
         "./ui": "./src/client.tsx",
         "./ui-state-v1": "./src/client-state-v1.tsx",
         "./context-codec": "./src/contextCodecClient.tsx",
+        "./search-fixture": "./src/searchFixture.tsx",
       },
       dts: false,
       shared: threadContextProducerShares(featureClientShareKeys),
