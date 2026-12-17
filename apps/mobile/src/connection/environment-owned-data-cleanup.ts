@@ -11,6 +11,7 @@ import { clearThreadComposerErrorsForEnvironment } from "../state/thread-compose
 import { clearThreadOutboxEnvironment } from "../state/thread-outbox-removal";
 import { clearComposerDraftsEnvironment } from "../state/use-composer-drafts";
 import { mobileThreadTriageOutboxStore } from "../state/thread-triage-outbox-storage";
+import { mobileThreadPolicyRecoveryStore } from "../state/thread-policy-recovery-storage";
 
 class EnvironmentOwnedDataClearError extends Schema.TaggedError<EnvironmentOwnedDataClearError>()(
   "EnvironmentOwnedDataClearError",
@@ -45,6 +46,7 @@ export const layer = Layer.succeed(
           Effect.sync(() => clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId)),
           Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
           Effect.ignore(mobileThreadTriageOutboxStore.clearEnvironment(environmentId)),
+          Effect.ignore(mobileThreadPolicyRecoveryStore.clearEnvironment(environmentId)),
         ],
         { concurrency: "unbounded", discard: true },
       );

@@ -14197,5 +14197,10 @@
     "”."
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
-  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill."
+  "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",
+  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "9100a11cdb76a1c1": "The policy change was refused.",
+  "955f4d2c69285351": "Policy reset awaiting confirmation",
+  "d26f26807ad6c638": "Retry policy reset",
+  "e833de60096162c8": "Reset to chat policy"
 }

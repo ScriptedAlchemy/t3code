@@ -23684,5 +23684,12 @@
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
-  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho."
+  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
+  "3f0fc638c524afa1": "Não foi possível redefinir a política desta conversa",
+  "9100a11cdb76a1c1": "A alteração da política foi recusada.",
+  "3565e4a3e2bc919e": "A política desta conversa está indisponível",
+  "955f4d2c69285351": "Redefinição da política aguardando confirmação",
+  "cd11b36d7f1d24b5": "Restaurar a política do chat",
+  "912dbcd44925f489": "Tentar redefinir novamente",
+  "746f7a1706f8c734": "Você só poderá enviar mensagens quando for possível carregar a política desta conversa. Para continuar, restaure a política de chat integrada."
 }

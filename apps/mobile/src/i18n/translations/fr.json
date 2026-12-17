@@ -14462,5 +14462,10 @@
     " »."
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
-  "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte."
+  "184a922d82984a2b": "Ces instructions de la compétence rendraient le message trop long pour être envoyé. Raccourcissez le brouillon ou choisissez une compétence plus courte.",
+  "14d32d0496a2f21e": "La politique de ce fil est indisponible. Vous pourrez envoyer des messages dès que la politique de ce fil pourra être chargée. Pour continuer, rétablissez la politique de discussion intégrée.",
+  "9100a11cdb76a1c1": "Le changement de politique a été refusé.",
+  "955f4d2c69285351": "Réinitialisation de la politique en attente de confirmation",
+  "d26f26807ad6c638": "Réessayer la réinitialisation",
+  "e833de60096162c8": "Rétablir la politique de discussion"
 }

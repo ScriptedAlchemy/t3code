@@ -19,6 +19,7 @@ import {
   replaceCatalogValue,
   Persistence,
   ThreadTriageOutboxStore,
+  ThreadPolicyRecoveryStore,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -50,6 +51,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
+import { browserThreadPolicyRecoveryStore } from "./threadPolicyRecoveryStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
 const DATABASE_VERSION = 5;
@@ -1199,6 +1201,7 @@ export const layer = Layer.effectContext(
       Context.add(TokenStore.RemoteDpopAccessTokenStore, remoteTokenStore),
       Context.add(Persistence.EnvironmentCacheStore, cacheStore),
       Context.add(ThreadTriageOutboxStore, browserThreadTriageOutboxStore),
+      Context.add(ThreadPolicyRecoveryStore, browserThreadPolicyRecoveryStore),
       Context.add(EnvironmentQueryStore, queryStore),
     );
   }),

@@ -478,6 +478,9 @@ export interface ThreadManagementServiceShape {
   readonly hasUnreadSteer: Orchestrator.OrchestratorV2["Service"]["hasUnreadSteer"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
   readonly getThreadPolicy: Orchestrator.OrchestratorV2["Service"]["getThreadPolicy"];
+  readonly getScopedThreadPolicy: Orchestrator.OrchestratorV2["Service"]["getScopedThreadPolicy"];
+  readonly rebindThreadPolicy: Orchestrator.OrchestratorV2["Service"]["rebindThreadPolicy"];
+  readonly recoverThreadPolicy: Orchestrator.OrchestratorV2["Service"]["recoverThreadPolicy"];
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -2363,6 +2366,9 @@ const make = Effect.gen(function* () {
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
     getThreadProjection,
     getThreadPolicy: orchestrator.getThreadPolicy,
+    getScopedThreadPolicy: orchestrator.getScopedThreadPolicy,
+    rebindThreadPolicy: orchestrator.rebindThreadPolicy,
+    recoverThreadPolicy: orchestrator.recoverThreadPolicy,
     getCheckpointContext,
     getThreadSnapshot,
     getThreadTranscript,

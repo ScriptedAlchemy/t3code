@@ -25376,5 +25376,12 @@
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
-  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej."
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
+  "3f0fc638c524afa1": "Nie udało się zresetować zasad tego wątku",
+  "9100a11cdb76a1c1": "Odrzucono zmianę zasad.",
+  "3565e4a3e2bc919e": "Zasady tego wątku są niedostępne",
+  "955f4d2c69285351": "Reset zasad oczekuje na potwierdzenie",
+  "cd11b36d7f1d24b5": "Przywróć zasady czatu",
+  "912dbcd44925f489": "Ponów resetowanie zasad",
+  "746f7a1706f8c734": "Wiadomości można wysyłać dopiero wtedy, gdy uda się wczytać zasady wątku. Aby kontynuować, przywróć wbudowane zasady czatu."
 }

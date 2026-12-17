@@ -1,6 +1,14 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, PositiveInt, ThreadId } from "./baseSchemas.ts";
+import {
+  CommandId,
+  EnvironmentId,
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+} from "./baseSchemas.ts";
 
 const Identifier = Schema.String.check(
   Schema.isNonEmpty(),
@@ -144,6 +152,87 @@ export class ThreadPolicyRefusal extends Schema.TaggedError<ThreadPolicyRefusal>
         return "The selected thread policy changed before the command committed.";
       case "busy":
         return "The thread policy cannot change while the thread has unfinished work.";
+    }
+  }
+}
+
+export const ThreadPolicyScope = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  threadId: ThreadId,
+});
+export type ThreadPolicyScope = typeof ThreadPolicyScope.Type;
+
+export const ThreadPolicyReadInput = Schema.Struct({
+  scope: ThreadPolicyScope,
+  beforeRevision: Schema.optional(PositiveInt),
+  limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(100))),
+});
+export type ThreadPolicyReadInput = typeof ThreadPolicyReadInput.Type;
+
+export const ThreadPolicyRebindRequest = Schema.Struct({
+  scope: ThreadPolicyScope,
+  commandId: CommandId,
+  expectedBindingRevision: PositiveInt,
+  selection: ThreadPolicySelection,
+});
+export type ThreadPolicyRebindRequest = typeof ThreadPolicyRebindRequest.Type;
+
+const ThreadPolicyCommitted = Schema.Struct({
+  status: Schema.Literal("committed"),
+  commandId: CommandId,
+  binding: ThreadPolicyBinding,
+  sequence: NonNegativeInt,
+});
+
+export const ThreadPolicyRebindResult = Schema.Struct({
+  ...ThreadPolicyCommitted.fields,
+  replayed: Schema.Boolean,
+});
+export type ThreadPolicyRebindResult = typeof ThreadPolicyRebindResult.Type;
+
+export const ThreadPolicyRecoveryResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("missing"), commandId: CommandId }),
+  ThreadPolicyCommitted,
+  Schema.Struct({
+    status: Schema.Literal("rejected"),
+    commandId: CommandId,
+    refusal: Schema.optional(ThreadPolicyRefusal),
+  }),
+]);
+export type ThreadPolicyRecoveryResult = typeof ThreadPolicyRecoveryResult.Type;
+
+export class ThreadPolicyOperationError extends Schema.TaggedError<ThreadPolicyOperationError>()(
+  "ThreadPolicyOperationError",
+  {
+    code: Schema.Literals([
+      "invalid-scope",
+      "forbidden",
+      "invalid-input",
+      "command-conflict",
+      "refused",
+      "unavailable",
+      "internal",
+    ]),
+    refusal: Schema.optional(ThreadPolicyRefusal),
+  },
+) {
+  override get message(): string {
+    switch (this.code) {
+      case "invalid-scope":
+        return "The thread no longer belongs to this environment and project.";
+      case "forbidden":
+        return "This connection cannot perform the thread policy operation.";
+      case "invalid-input":
+        return "The thread policy request is invalid.";
+      case "command-conflict":
+        return "This command ID belongs to a different request.";
+      case "refused":
+        return this.refusal?.message ?? "The thread policy request was refused.";
+      case "unavailable":
+        return "The thread policy operation is unavailable.";
+      case "internal":
+        return "The thread policy operation could not be completed.";
     }
   }
 }

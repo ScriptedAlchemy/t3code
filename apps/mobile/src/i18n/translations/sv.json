@@ -14270,5 +14270,10 @@
     "”."
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
-  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet."
+  "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
+  "14d32d0496a2f21e": "Trådens policy är inte tillgänglig. Du kan inte skicka meddelanden förrän tråden använder en policy som kan läsas in. Återställ till den inbyggda chattpolicyn för att fortsätta.",
+  "9100a11cdb76a1c1": "Policyändringen avvisades.",
+  "955f4d2c69285351": "Återställningen av policyn väntar på bekräftelse",
+  "d26f26807ad6c638": "Försök återställa igen",
+  "e833de60096162c8": "Återställ till chattpolicyn"
 }

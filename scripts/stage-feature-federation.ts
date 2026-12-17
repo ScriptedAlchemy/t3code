@@ -22,6 +22,7 @@ export const stageFeatureFederation = Effect.fn("stageFeatureFederation")(functi
     ["plugin-thread-context", "web", "thread-context"],
     ["plugin-thread-context", "transaction-web", "transaction-fixture"],
     ["plugin-thread-context", "scoring-web", "result-scoring-fixture"],
+    ["plugin-thread-context", "thread-policy-web", "thread-policy-fixture"],
     ["plugin-index-progress", "web", "index-progress"],
   ] as const) {
     const source = path.join(root, "packages", packageName, "dist/federation", artifact);

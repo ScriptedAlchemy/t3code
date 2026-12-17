@@ -23512,5 +23512,12 @@
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
-  "3f03e263cdc77407": "Skicka igen när de visas i utkastet."
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
+  "3f0fc638c524afa1": "Det gick inte att återställa trådens policy",
+  "9100a11cdb76a1c1": "Policyändringen avvisades.",
+  "3565e4a3e2bc919e": "Trådens policy är inte tillgänglig",
+  "955f4d2c69285351": "Återställningen av policyn väntar på bekräftelse",
+  "cd11b36d7f1d24b5": "Återställ till chattpolicyn",
+  "912dbcd44925f489": "Försök återställa igen",
+  "746f7a1706f8c734": "Du kan inte skicka meddelanden förrän tråden använder en policy som kan läsas in. Återställ till den inbyggda chattpolicyn för att fortsätta."
 }

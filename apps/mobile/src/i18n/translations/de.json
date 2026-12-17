@@ -14454,5 +14454,10 @@
     "“."
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
-  "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill."
+  "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill.",
+  "14d32d0496a2f21e": "Die Richtlinie für diesen Thread ist nicht verfügbar. Du kannst erst wieder Nachrichten senden, wenn die Richtlinie für diesen Thread geladen werden kann. Setze sie auf die integrierte Chat-Richtlinie zurück, um fortzufahren.",
+  "9100a11cdb76a1c1": "Die Änderung der Richtlinie wurde abgelehnt.",
+  "955f4d2c69285351": "Bestätigung für das Zurücksetzen der Richtlinie steht aus",
+  "d26f26807ad6c638": "Erneut zurücksetzen",
+  "e833de60096162c8": "Auf Chat-Richtlinie zurücksetzen"
 }

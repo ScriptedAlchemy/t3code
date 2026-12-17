@@ -23675,5 +23675,12 @@
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
-  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador."
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
+  "3f0fc638c524afa1": "No se pudo restablecer la política de este hilo",
+  "9100a11cdb76a1c1": "Se rechazó el cambio de política.",
+  "3565e4a3e2bc919e": "La política de este hilo no está disponible",
+  "955f4d2c69285351": "Restablecimiento de la política pendiente de confirmación",
+  "cd11b36d7f1d24b5": "Restablecer la política de chat",
+  "912dbcd44925f489": "Reintentar el restablecimiento",
+  "746f7a1706f8c734": "No podrás enviar mensajes hasta que el hilo use una política que se pueda cargar. Para continuar, restablece la política de chat integrada."
 }

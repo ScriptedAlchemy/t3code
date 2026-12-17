@@ -14417,5 +14417,10 @@
     "»."
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
-  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta."
+  "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta.",
+  "14d32d0496a2f21e": "La política de este hilo no está disponible. No podrás enviar mensajes hasta que el hilo use una política que se pueda cargar. Para continuar, restablece la política de chat integrada.",
+  "9100a11cdb76a1c1": "Se rechazó el cambio de política.",
+  "955f4d2c69285351": "Restablecimiento de la política pendiente de confirmación",
+  "d26f26807ad6c638": "Reintentar el restablecimiento",
+  "e833de60096162c8": "Restablecer la política de chat"
 }

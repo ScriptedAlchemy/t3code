@@ -15538,5 +15538,10 @@
     "”."
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
-  "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność."
+  "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność.",
+  "14d32d0496a2f21e": "Zasady tego wątku są niedostępne. Wiadomości można wysyłać dopiero wtedy, gdy uda się wczytać zasady wątku. Aby kontynuować, przywróć wbudowane zasady czatu.",
+  "9100a11cdb76a1c1": "Odrzucono zmianę zasad.",
+  "955f4d2c69285351": "Reset zasad oczekuje na potwierdzenie",
+  "d26f26807ad6c638": "Ponów resetowanie zasad",
+  "e833de60096162c8": "Przywróć zasady czatu"
 }

@@ -16,6 +16,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type ThreadPolicyBinding,
+  type ThreadPolicyRebindRequest,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { FeatureThreadKindDeclaration } from "@t3tools/plugin-api/feature-thread-policy";
@@ -80,6 +81,12 @@ const selected: ThreadPolicyBinding = {
   revision: 2,
 };
 const initial: ThreadPolicyBinding = { ...selected, config: { label: "Review" }, revision: 1 };
+const policyRequest: ThreadPolicyRebindRequest = {
+  scope: { environmentId, projectId, threadId },
+  commandId: CommandId.make("thread-policy-proof:rebind"),
+  expectedBindingRevision: 1,
+  selection: selected,
+};
 
 function thread(id: ThreadId, policyBinding?: ThreadPolicyBinding): OrchestrationV2AppThread {
   return {
@@ -247,7 +254,8 @@ const checkThreadPolicyRuntime = Effect.gen(function* () {
       payload: { previousBinding: initial, binding: next.binding },
     };
     const command = {
-      commandId: CommandId.make("thread-policy-proof:rebind"),
+      commandId: policyRequest.commandId,
+      policyRequest,
       threadId,
       commandType: "thread.policy.rebind",
       acceptedAt: now,
@@ -261,6 +269,7 @@ const checkThreadPolicyRuntime = Effect.gen(function* () {
       sink.commitCommand({
         ...command,
         commandId: CommandId.make("thread-policy-proof:stale"),
+        policyRequest: { ...policyRequest, commandId: CommandId.make("thread-policy-proof:stale") },
         events: [{ ...bindingEvent, id: EventId.make("thread-policy-proof:stale-event") }],
       }),
     );
@@ -337,6 +346,8 @@ const checkThreadPolicyRuntime = Effect.gen(function* () {
     const policies = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
     const projection = yield* ProjectionStore.ProjectionStoreV2;
     const sink = yield* EventSink.EventSinkV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const sql = yield* SqlClient.SqlClient;
     const restored = yield* policies.resolve(selected);
     const history = yield* projection.getThreadPolicyHistory(threadId);
     const retiredCommit = yield* Effect.result(
@@ -368,10 +379,70 @@ const checkThreadPolicyRuntime = Effect.gen(function* () {
       NodeAssert.deepStrictEqual(current.policyBinding, selected);
       NodeAssert.deepStrictEqual(after, history);
     });
+    const laterBinding = { ...selected, config: { label: "A later selection" }, revision: 3 };
+    const later = yield* policies.resolve(laterBinding);
+    const laterRequest = {
+      ...policyRequest,
+      commandId: CommandId.make("thread-policy-proof:later"),
+      expectedBindingRevision: 2,
+      selection: laterBinding,
+    };
+    yield* sink.commitCommand({
+      commandId: laterRequest.commandId,
+      policyRequest: laterRequest,
+      threadId,
+      commandType: "thread.policy.rebind",
+      acceptedAt: now,
+      threadPolicyPins: [{ threadId, pin: later }],
+      effects: [],
+      events: [
+        {
+          id: EventId.make("thread-policy-proof:later"),
+          type: "thread.policy-bound",
+          threadId,
+          occurredAt: now,
+          payload: { previousBinding: selected, binding: laterBinding },
+        },
+      ],
+    });
+    yield* sql`DELETE FROM orchestration_events WHERE command_id = ${policyRequest.commandId}`;
+    const recovered = yield* receipts.recoverPolicyCommand(policyRequest);
+    yield* assert("original-command-survives-later-binding-and-compaction", () => {
+      NodeAssert.equal(recovered.status, "committed");
+      if (recovered.status === "committed") NodeAssert.deepStrictEqual(recovered.binding, selected);
+    });
   }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
 
+  yield* Effect.gen(function* () {
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const projection = yield* ProjectionStore.ProjectionStoreV2;
+    const recovered = yield* receipts.recoverPolicyCommand(policyRequest);
+    const current = yield* projection.getThreadPolicyHistory(threadId, { projectId });
+    const changed = yield* receipts
+      .recoverPolicyCommand({
+        ...policyRequest,
+        selection: { ...selected, config: { label: "Changed request" } },
+      })
+      .pipe(Effect.flip);
+    yield* assert("lost-response-recovery-after-restart-without-plugin", () => {
+      NodeAssert.equal(recovered.status, "committed");
+      if (recovered.status === "committed") NodeAssert.deepStrictEqual(recovered.binding, selected);
+      NodeAssert.equal(current.binding.revision, 3);
+      NodeAssert.equal(changed.code, "command-conflict");
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(
+        runtimeLayer(filename, release, async () => {
+          throw new Error("The proof intentionally unloads the plugin before receipt recovery.");
+        }),
+      ),
+    ),
+    Effect.scoped,
+  );
+
   yield* Console.log(
-    "Emitted thread-kind artifact: exact public module identities, selected binding and ordinary defaults, configuration validation, atomic CAS/history/receipt replay, closed-generation rejection, missing-code reads, and restored activation across reopened SQLite passed. Routing and continuation explicitly delegate to built-in chat; no provider or model call was made.",
+    "Emitted thread-kind artifact: exact public module identities, selected binding and ordinary defaults, configuration validation, atomic CAS/history/receipt replay, closed-generation rejection, missing-code reads, restored activation, and exact lost-response recovery after later rebind, event compaction, and plugin loss across reopened SQLite passed. Routing and continuation explicitly delegate to built-in chat; no provider or model call was made.",
   );
 });
 

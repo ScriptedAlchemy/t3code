@@ -63,6 +63,7 @@ import {
 } from "./desktopLocal";
 import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
+import { browserThreadPolicyRecoveryStore } from "./threadPolicyRecoveryStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { translatableDetail } from "@t3tools/client-runtime/errors";
 
@@ -903,6 +904,9 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
       }).pipe(
         Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
+        ),
+        Effect.andThen(
+          Effect.ignore(browserThreadPolicyRecoveryStore.clearEnvironment(environmentId)),
         ),
       );
     }),

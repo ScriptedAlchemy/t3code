@@ -1,3 +1,4 @@
+import policyCommands from "./FederationMigrations/139_ThreadPolicyCommands.ts";
 import policyBindings from "./FederationMigrations/138_ThreadPolicyBindings.ts";
 import contextDeliveries from "./FederationMigrations/137_FeatureContextDeliveries.ts";
 import finalizations from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
@@ -108,11 +109,21 @@ describe("runMigrations", () => {
       yield* finalizations;
       yield* contextDeliveries;
       yield* policyBindings;
+      yield* policyCommands;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES ('thread','project','Thread','codex','full-access','default','created','updated','{}')`;
+      yield* sql`INSERT INTO orchestration_command_receipts
+        (command_id,aggregate_kind,aggregate_id,command_type,accepted_at,result_sequence,status)
+        VALUES ('rebind','thread','thread','thread.policy.rebind','created',1,'accepted')`;
+      yield* sql`INSERT INTO orchestration_v2_thread_policy_commands
+        VALUES ('rebind','thread','{"expectedBindingRevision":1}','{"status":"committed"}')`;
       yield* sql`INSERT INTO plugin_context_deliveries VALUES
         ('delivery','request','environment','project','thread','{}','{}','digest','accepted','created','updated')`;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES
         (134,'FeaturePluginState'),(135,'FeatureDomainTransactions'),(136,'FeatureFinalizationContributions'),
-        (137,'FeatureContextDeliveries'),(138,'ThreadPolicyBindings')`;
+        (137,'FeatureContextDeliveries'),(138,'ThreadPolicyBindings'),
+        (139,'ThreadPolicyCommands')`;
       yield* sql`INSERT INTO plugin_finalization_definitions VALUES ('plugin','score',1,'release','{}',1)`;
       yield* sql`INSERT INTO plugin_finalization_receipts VALUES
         ('plugin','score',1,'thread','run','terminal','task','{}')`;
@@ -121,6 +132,14 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(
         yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=136`,
         [{ name: "FeatureFinalizationContributions" }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=139`,
+        [{ name: "ThreadPolicyCommands" }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT request_json,outcome_json FROM orchestration_v2_thread_policy_commands WHERE command_id='rebind'`,
+        [{ request_json: '{"expectedBindingRevision":1}', outcome_json: '{"status":"committed"}' }],
       );
       assert.deepStrictEqual(yield* sql`SELECT status FROM plugin_context_deliveries`, [
         { status: "accepted" },

@@ -23746,5 +23746,12 @@
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
-  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen."
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
+  "3f0fc638c524afa1": "Die Richtlinie für diesen Thread konnte nicht zurückgesetzt werden",
+  "9100a11cdb76a1c1": "Die Änderung der Richtlinie wurde abgelehnt.",
+  "3565e4a3e2bc919e": "Die Richtlinie für diesen Thread ist nicht verfügbar",
+  "955f4d2c69285351": "Bestätigung für das Zurücksetzen der Richtlinie steht aus",
+  "cd11b36d7f1d24b5": "Auf Chat-Richtlinie zurücksetzen",
+  "912dbcd44925f489": "Erneut zurücksetzen",
+  "746f7a1706f8c734": "Du kannst erst wieder Nachrichten senden, wenn die Richtlinie für diesen Thread geladen werden kann. Setze sie auf die integrierte Chat-Richtlinie zurück, um fortzufahren."
 }

@@ -23783,5 +23783,12 @@
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
-  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon."
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
+  "3f0fc638c524afa1": "Impossible de réinitialiser la politique de ce fil",
+  "9100a11cdb76a1c1": "Le changement de politique a été refusé.",
+  "3565e4a3e2bc919e": "La politique de ce fil est indisponible",
+  "955f4d2c69285351": "Réinitialisation de la politique en attente de confirmation",
+  "cd11b36d7f1d24b5": "Rétablir la politique de discussion",
+  "912dbcd44925f489": "Réessayer la réinitialisation",
+  "746f7a1706f8c734": "Vous pourrez envoyer des messages dès que la politique de ce fil pourra être chargée. Pour continuer, rétablissez la politique de discussion intégrée."
 }

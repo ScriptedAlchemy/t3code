@@ -23434,5 +23434,12 @@
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
-  "3f03e263cdc77407": "Send again once they appear in the draft."
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "3f0fc638c524afa1": "Could not reset this thread's policy",
+  "9100a11cdb76a1c1": "The policy change was refused.",
+  "3565e4a3e2bc919e": "This thread's policy is unavailable",
+  "955f4d2c69285351": "Policy reset awaiting confirmation",
+  "cd11b36d7f1d24b5": "Reset to chat policy",
+  "912dbcd44925f489": "Retry policy reset",
+  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
 }

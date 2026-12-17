@@ -2,6 +2,7 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  ThreadPolicyOperationError,
   ThreadPolicyRefusal,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
@@ -3377,6 +3378,7 @@ const layerWsRpc = (
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
         const domainCommit = yield* DomainCommit.DomainCommit;
         const sql = yield* SqlClient.SqlClient;
@@ -3669,6 +3671,42 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
+          [ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy]: (input) =>
+            threadManagement
+              .getScopedThreadPolicy(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy]: (input) =>
+            startup
+              .enqueueCommand(
+                threadManagement
+                  .rebindThreadPolicy(input, currentSession.scopes)
+                  .pipe(
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
+                    ),
+                  ),
+              )
+              .pipe(
+                Effect.catchTags({
+                  ServerRuntimeStartupError: () =>
+                    new ThreadPolicyOperationError({ code: "unavailable" }),
+                }),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: (input) =>
+            threadManagement
+              .recoverThreadPolicy(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
             threadManagement.forceStopThread(input),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
