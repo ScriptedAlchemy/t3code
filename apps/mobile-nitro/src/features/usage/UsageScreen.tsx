@@ -244,7 +244,7 @@ export function UsageScreen() {
     select: (id: string) => {
       const provider = usageProviders.find((entry) => `provider:${entry}` === id);
       if (id !== "provider:all" && !provider) return false;
-      setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider ?? null));
+      setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider ?? null, usageProviders));
       return true;
     },
   };

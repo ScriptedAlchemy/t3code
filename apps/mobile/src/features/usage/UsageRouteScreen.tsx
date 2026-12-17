@@ -266,7 +266,8 @@ function UsageScreen(props: {
           ? gt`All providers`
           : usageProviderLabel(provider, merged.providerDescriptors),
       selected: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
-      onPress: () => setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider)),
+      onPress: () =>
+        setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider, usageProviders)),
     })),
   };
   const filterMenu = {

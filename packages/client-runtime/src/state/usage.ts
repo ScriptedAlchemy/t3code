@@ -1,5 +1,5 @@
 import {
-  UsageProviderKind,
+  type UsageProviderKind,
   type EnvironmentId,
   type UsageModelFilter,
   type UsageSummary,
@@ -53,8 +53,9 @@ export function withoutUsageProviders<E extends { readonly summary: UsageSummary
 export function toggleUsageProvider(
   hidden: ReadonlySet<UsageProviderKind>,
   provider: UsageProviderKind | null,
+  availableProviders: readonly UsageProviderKind[],
 ) {
-  if (provider === null) return new Set(hidden.size === 0 ? UsageProviderKind.literals : []);
+  if (provider === null) return new Set(hidden.size === 0 ? availableProviders : []);
   const next = new Set(hidden);
   if (next.has(provider)) next.delete(provider);
   else next.add(provider);
