@@ -42,6 +42,10 @@ const decodeRequest = Schema.decodeUnknownEffect(Request);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 const encodeJsonSchema = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 
+const asGenerationFailure = (code: "internal" | "invalid-input" | "invalid-output") =>
+  // oxlint-disable-next-line t3code/require-error-cause -- Parser and storage errors can include private host data.
+  Effect.mapError(() => new FeatureGenerationError({ code, retryable: code === "internal" }));
+
 const make = Effect.gen(function* () {
   const generators = yield* TextGenerators.TextGenerators;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -66,13 +70,7 @@ const make = Effect.gen(function* () {
       const assertCurrent = Effect.fn("GenerationPort.assertCurrent")(function* () {
         if (!active || !isCurrent())
           return yield* new FeatureGenerationError({ code: "unavailable", retryable: true });
-        const current = yield* outbox
-          .isClaimCurrent(fence)
-          .pipe(
-            Effect.mapError(
-              () => new FeatureGenerationError({ code: "internal", retryable: true }),
-            ),
-          );
+        const current = yield* outbox.isClaimCurrent(fence).pipe(asGenerationFailure("internal"));
         if (!current) return yield* new FeatureGenerationError({ code: "stale", retryable: false });
         if (!active || !isCurrent())
           return yield* new FeatureGenerationError({ code: "unavailable", retryable: true });
@@ -81,11 +79,7 @@ const make = Effect.gen(function* () {
       const generate = Effect.fn("GenerationPort.generate")(function* <Output>(
         request: FeatureGenerationRequest<Output>,
       ) {
-        const input = yield* decodeRequest(request).pipe(
-          Effect.mapError(
-            () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
-          ),
-        );
+        const input = yield* decodeRequest(request).pipe(asGenerationFailure("invalid-input"));
         if (
           input.policy.tools !== "none" ||
           input.policy.history !== "isolated" ||
@@ -107,12 +101,7 @@ const make = Effect.gen(function* () {
             };
           },
           catch: () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
-        }).pipe(
-          Effect.flatMap(encodeJsonSchema),
-          Effect.mapError(
-            () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
-          ),
-        );
+        }).pipe(Effect.flatMap(encodeJsonSchema), asGenerationFailure("invalid-input"));
         const prompt = `${input.prompt}\n\nReturn only JSON matching this schema:\n${schema}`;
         if (new TextEncoder().encode(prompt).byteLength > 65_536)
           return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
@@ -143,15 +132,9 @@ const make = Effect.gen(function* () {
             ),
           );
           yield* assertCurrent();
-          const json = yield* decodeJson(result).pipe(
-            Effect.mapError(
-              () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
-            ),
-          );
+          const json = yield* decodeJson(result).pipe(asGenerationFailure("invalid-output"));
           const value = yield* Schema.decodeEffect(output)(json).pipe(
-            Effect.mapError(
-              () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
-            ),
+            asGenerationFailure("invalid-output"),
           );
           yield* assertCurrent();
           return value;

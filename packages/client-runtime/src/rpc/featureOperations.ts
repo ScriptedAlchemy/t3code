@@ -31,6 +31,7 @@ class FeatureClientFailure extends Schema.TaggedError<FeatureClientFailure>()(
   {
     code: PluginOperationError.fields.code,
     retryable: Schema.Boolean,
+    cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}
 
@@ -114,7 +115,9 @@ export const invokeFeatureOperation = Effect.fn("FeatureClient.invoke")(function
   const execute = Effect.gen(function* () {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const scope = yield* decodeScope(options.scope).pipe(
-      Effect.mapError(() => new FeatureClientFailure({ code: "invalid-scope", retryable: false })),
+      Effect.mapError(
+        (cause) => new FeatureClientFailure({ code: "invalid-scope", retryable: false, cause }),
+      ),
     );
     if (supervisor.target.environmentId !== scope.environmentId) {
       return yield* new FeatureClientFailure({ code: "invalid-scope", retryable: false });
@@ -140,7 +143,7 @@ export const invokeFeatureOperation = Effect.fn("FeatureClient.invoke")(function
       }
       const encoded = yield* encodeInput(input).pipe(
         Effect.mapError(
-          () => new FeatureClientFailure({ code: "invalid-input", retryable: false }),
+          (cause) => new FeatureClientFailure({ code: "invalid-input", retryable: false, cause }),
         ),
       );
       const payload = yield* decodeWireInput({
@@ -154,7 +157,7 @@ export const invokeFeatureOperation = Effect.fn("FeatureClient.invoke")(function
         deadlineMs,
       }).pipe(
         Effect.mapError(
-          () => new FeatureClientFailure({ code: "invalid-input", retryable: false }),
+          (cause) => new FeatureClientFailure({ code: "invalid-input", retryable: false, cause }),
         ),
       );
       const current = yield* SubscriptionRef.get(supervisor.session);
@@ -166,10 +169,14 @@ export const invokeFeatureOperation = Effect.fn("FeatureClient.invoke")(function
         return yield* new FeatureClientFailure({ code: "internal", retryable: false });
       }
       const bounded = yield* decodeJson(response.value).pipe(
-        Effect.mapError(() => new FeatureClientFailure({ code: "internal", retryable: false })),
+        Effect.mapError(
+          (cause) => new FeatureClientFailure({ code: "internal", retryable: false, cause }),
+        ),
       );
       const value = yield* decodeOutput(bounded).pipe(
-        Effect.mapError(() => new FeatureClientFailure({ code: "internal", retryable: false })),
+        Effect.mapError(
+          (cause) => new FeatureClientFailure({ code: "internal", retryable: false, cause }),
+        ),
       );
       const after = yield* SubscriptionRef.get(supervisor.session);
       if (Option.isNone(after) || after.value !== session) {

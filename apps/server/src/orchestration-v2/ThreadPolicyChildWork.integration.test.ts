@@ -53,7 +53,7 @@ import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.t
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -62,7 +62,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const environmentId = EnvironmentId.make("child-work-environment");
 const projectId = ProjectId.make("child-work-project");
@@ -115,17 +115,13 @@ const selection = {
   configVersion: 1,
   config: {},
 };
-const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
-  Effect.map(ProviderAdapter.ProviderAdapterV2, (adapter) => [adapter]),
-).pipe(
-  Layer.provide(
-    Layer.mock(ProviderAdapter.ProviderAdapterV2)({
-      instanceId: providerInstanceId,
-      driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-    }),
-  ),
-);
+const providerLayer = ProviderAdapterRegistry.layerSingle({
+  instanceId: providerInstanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("Unexpected provider session"),
+});
 
 function layerRuntime(
   name: string,
@@ -169,7 +165,7 @@ function layerRuntime(
   return ProviderReplayHarness.layerWithRegistry({ name }, adapters, {
     databaseLayer: database,
     runEffectWorker: false,
-    runContinuationWorker: false,
+    environmentId,
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -368,8 +364,8 @@ function makeControlledProvider() {
   const executions = new Map<
     RunId,
     {
-      readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
-      readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+      readonly input: ProviderAdapter.ProviderAdapterTurnInput;
+      readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
       turn: OrchestrationV2ProviderTurn;
     }
   >();
@@ -408,17 +404,17 @@ function makeControlledProvider() {
       threadDisposition: "reusable",
     });
   });
-  const adapter = ProviderAdapter.ProviderAdapterV2.of({
+  const adapter = ProviderAdapter.ProviderAdapter.of({
     instanceId: providerInstanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (opened) =>
       Effect.gen(function* () {
         const cwd = opened.runtimePolicy.cwd;
         if (cwd === null) return yield* Effect.die("The fixture requires a workspace.");
         const now = yield* DateTime.now;
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         yield* Effect.addFinalizer(() => Queue.shutdown(events));
         return {
           instanceId: providerInstanceId,
@@ -431,7 +427,7 @@ function makeControlledProvider() {
             status: "ready",
             cwd,
             model: opened.modelSelection.model,
-            capabilities: CodexProviderCapabilitiesV2,
+            capabilities: CodexProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -487,7 +483,7 @@ function makeControlledProvider() {
             Effect.succeed({ providerThread, messages: [], runtimeRequests: [] }),
           rollbackThread: () => Effect.die("Unexpected provider rollback."),
           forkThread: () => Effect.die("The active source uses portable context in this fixture."),
-        } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   });
   return {

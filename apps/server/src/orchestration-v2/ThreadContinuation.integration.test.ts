@@ -53,8 +53,8 @@ import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
-import * as PolicyProviderFixture from "./testkit/PolicyProviderFixture.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as PolicyProviderFixture from "../../testkit/PolicyProviderFixture.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const environmentId = EnvironmentId.make("continuation-environment");
 const projectId = ProjectId.make("continuation-project");
@@ -158,9 +158,9 @@ function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
     { name },
     PolicyProviderFixture.layerProvider(providerInstanceId),
     {
+      environmentId,
       databaseLayer: database,
       runEffectWorker: false,
-      runContinuationWorker: false,
     },
   ).pipe(
     Layer.provideMerge(
