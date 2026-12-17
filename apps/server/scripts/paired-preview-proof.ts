@@ -1,5 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The proof binds the production routes to an ephemeral loopback TCP port.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The proof binds the production routes to an ephemeral loopback TCP port.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
