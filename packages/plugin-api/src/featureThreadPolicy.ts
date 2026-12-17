@@ -42,6 +42,7 @@ export const FeatureThreadRelatedWork = Schema.Struct({
       messageId: MessageId,
       status: OrchestrationV2RunStatus,
       active: Schema.optionalKey(ThreadPolicyActiveExecution),
+      origin: Schema.optionalKey(Schema.Literal("create")),
     }),
   ).check(Schema.isMaxLength(FEATURE_THREAD_RELATED_EXECUTION_LIMIT)),
 });

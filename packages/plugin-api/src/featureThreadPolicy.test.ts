@@ -39,12 +39,44 @@ const implementation = {
 const selection = (entry: unknown) => ({ format: 1, plugins: [{ enabled: true, release: entry }] });
 
 describe("feature thread kind admission", () => {
-  it("admits format 11 without changing older release declarations", () => {
-    for (const format of [7, 8, 9, 10, 11]) {
+  it("admits format 12 without changing older release declarations", () => {
+    for (const format of [7, 8, 9, 10, 11, 12]) {
       const entry = { ...release, format };
       expect(decodeFeaturePluginSelection(selection(entry)).plugins[0]?.release).toEqual(entry);
     }
-    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 12 }))).toThrow();
+    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 13 }))).toThrow();
+  });
+  it("admits an explicit initial execution key without accepting host ownership fields", () => {
+    const decodeIntent = Schema.decodeUnknownSync(FeatureHostIntent, { onExcessProperty: "error" });
+    const create = { type: "related-work.create", key: "review", task: "Review the change." };
+    const initial = { ...create, initialExecutionKey: "first-review" };
+    expect(decodeIntent(create)).toEqual(create);
+    expect(decodeIntent(initial)).toEqual(initial);
+    for (const invalid of [
+      { ...initial, initialExecutionKey: "" },
+      { ...initial, initialExecutionKey: "../other" },
+      { ...initial, initialExecutionKey: "x".repeat(129) },
+      { ...initial, origin: "create" },
+      { ...initial, commandId: "chosen-command" },
+      { ...initial, policyWork: {} },
+    ])
+      expect(() => decodeIntent(invalid)).toThrow();
+    const target = { parentRunId: "parent", taskId: "task", childThreadId: "child", key: "review" };
+    const execution = {
+      key: "first-review",
+      runId: "initial-run",
+      messageId: "initial-message",
+      status: "queued",
+      origin: "create",
+    };
+    const decodeWork = Schema.decodeUnknownSync(FeatureThreadRelatedWorkSnapshot, {
+      onExcessProperty: "error",
+    });
+    const work = { target, status: "running", executions: [execution] };
+    expect(decodeWork([work])).toEqual([work]);
+    expect(() =>
+      decodeWork([{ ...work, executions: [{ ...execution, origin: "enqueue" }] }]),
+    ).toThrow();
   });
   it("requires the complete active execution identity without admitting provider-session authority", () => {
     const target = { parentRunId: "parent", taskId: "task", childThreadId: "child", key: "review" };

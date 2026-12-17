@@ -192,6 +192,7 @@ it.layer(replay)("context steering", (it) => {
             generation: "review-generation-1",
             supportsRelatedWork: false,
             supportsRelatedWorkInterrupts: false,
+            supportsInitialRelatedWork: false,
             isCurrent: () => policyLive,
           }),
       });

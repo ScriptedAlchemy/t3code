@@ -1,3 +1,4 @@
+import policyWorkKeys from "./FederationMigrations/141_ThreadPolicyWorkKeys.ts";
 import policyContinuations from "./FederationMigrations/140_ThreadPolicyContinuations.ts";
 import policyCommands from "./FederationMigrations/139_ThreadPolicyCommands.ts";
 import policyBindings from "./FederationMigrations/138_ThreadPolicyBindings.ts";
@@ -112,6 +113,9 @@ describe("runMigrations", () => {
       yield* policyBindings;
       yield* policyCommands;
       yield* policyContinuations;
+      yield* policyWorkKeys;
+      yield* sql`INSERT INTO plugin_thread_policy_work_keys VALUES
+        ('thread','task','plugin','domain','kind','1',1,'key','child','run')`;
       yield* sql`INSERT INTO plugin_thread_policy_stop_fences VALUES ('thread',7)`;
       yield* sql`INSERT INTO orchestration_v2_projection_threads
         (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
@@ -126,7 +130,7 @@ describe("runMigrations", () => {
       yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES
         (134,'FeaturePluginState'),(135,'FeatureDomainTransactions'),(136,'FeatureFinalizationContributions'),
         (137,'FeatureContextDeliveries'),(138,'ThreadPolicyBindings'),
-        (139,'ThreadPolicyCommands'),(140,'ThreadPolicyContinuations')`;
+        (139,'ThreadPolicyCommands'),(140,'ThreadPolicyContinuations'),(141,'ThreadPolicyWorkKeys')`;
       yield* sql`INSERT INTO plugin_finalization_definitions VALUES ('plugin','score',1,'release','{}',1)`;
       yield* sql`INSERT INTO plugin_finalization_receipts VALUES
         ('plugin','score',1,'thread','run','terminal','task','{}')`;
@@ -143,6 +147,14 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(
         yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=140`,
         [{ name: "ThreadPolicyContinuations" }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=141`,
+        [{ name: "ThreadPolicyWorkKeys" }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT child_thread_id,run_id FROM plugin_thread_policy_work_keys WHERE key='key'`,
+        [{ child_thread_id: "child", run_id: "run" }],
       );
       assert.deepStrictEqual(
         yield* sql`SELECT stopped_run_ordinal FROM plugin_thread_policy_stop_fences WHERE thread_id='thread'`,
