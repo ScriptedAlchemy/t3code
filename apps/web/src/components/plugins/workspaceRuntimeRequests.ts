@@ -1,5 +1,10 @@
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
+import {
+  pendingRequestFocusAtom,
+  pendingRequestNavigationAtom,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -17,13 +22,14 @@ import { AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 
 export type RuntimeRequestResource = Extract<WorkspaceResource, { kind: "runtime-request" }>;
 
 export function workspaceRuntimeRequestGeneration(
   config: ServerConfig | null,
   scope: ActivityScope,
-  panel: RegisteredWorkspacePanel,
+  panel: Pick<RegisteredWorkspacePanel, "pluginId" | "releaseId">,
 ) {
   if (config?.environment.environmentId !== scope.environmentId) return null;
   const plugins = config.featurePlugins?.filter((plugin) => plugin.pluginId === panel.pluginId);
@@ -46,7 +52,7 @@ export function revealProjectRuntimeRequest(input: {
   readonly resource: RuntimeRequestResource;
   readonly root: ScopedThreadRef;
   readonly target: ScopedThreadRef;
-  readonly panel: RegisteredWorkspacePanel;
+  readonly panel: Pick<RegisteredWorkspacePanel, "pluginId" | "releaseId">;
   readonly session: RpcSession;
   readonly generation: string;
   readonly isCurrent: () => boolean;
@@ -58,7 +64,7 @@ export function revealProjectRuntimeRequest(input: {
   const { scope, resource, root, target, signal } = input;
   const readMembership = readThreadMembership.run(appAtomRegistry, {
     environmentId: root.environmentId,
-    input: { threadIds: [root.threadId, target.threadId] },
+    input: { threadIds: [...new Set([root.threadId, target.threadId])] },
   });
   const belongsToProject = Effect.map(
     readMembership,
@@ -116,4 +122,39 @@ export function revealProjectRuntimeRequest(input: {
   return Effect.runPromiseExit(Effect.scoped(resolve).pipe(Effect.timeout("5 seconds")), {
     signal,
   });
+}
+
+export function focusRuntimeRequest(input: {
+  readonly target: ScopedThreadRef;
+  readonly request: NonNullable<ReturnType<typeof resolveWorkspaceRuntimeRequest>>;
+  readonly area: string;
+  readonly document: Document;
+  readonly reveal: () => void;
+  readonly isAvailable: () => boolean;
+  readonly onUnavailable: () => void;
+}) {
+  const destination = { ...input.target, requestId: input.request.id };
+  // Keep the canonical owner live while its chat mounts.
+  const release = appAtomRegistry.mount(environmentThreadDetails.stateAtom(input.target));
+  appAtomRegistry.set(pendingRequestFocusAtom, destination);
+  appAtomRegistry.set(pendingRequestNavigationAtom, destination);
+  input.reveal();
+  requestWorkspaceFocus(
+    {
+      area: input.area,
+      selector: `[data-chat-thread-key="${CSS.escape(scopedThreadKey(input.target))}"] [data-runtime-request-id="${CSS.escape(input.request.id)}"]`,
+      isAvailable: () =>
+        appAtomRegistry.get(pendingRequestFocusAtom) === destination && input.isAvailable(),
+      onSettled: (result) => {
+        release();
+        if (appAtomRegistry.get(pendingRequestFocusAtom) !== destination) return;
+        if (result === "unavailable") {
+          appAtomRegistry.set(pendingRequestNavigationAtom, null);
+          input.onUnavailable();
+        }
+        appAtomRegistry.set(pendingRequestFocusAtom, null);
+      },
+    },
+    input.document,
+  );
 }

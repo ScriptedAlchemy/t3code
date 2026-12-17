@@ -3,7 +3,7 @@ import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 
 export const readPluginPageResultKey = (value: unknown) =>
-  typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9:._~-]{0,127}$/.test(value)
+  typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9:._~-]{0,2047}$/.test(value)
     ? value
     : undefined;
 
