@@ -1,4 +1,3 @@
-// oxlint-disable effecttsgo/node-builtin-import -- This adapter expands verified staged resources.
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
