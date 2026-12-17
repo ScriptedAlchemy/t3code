@@ -1,3 +1,4 @@
+import { readProviderPreparationSelection } from "@t3tools/contracts";
 import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -161,12 +162,31 @@ function normalizeCustomModelEntries(
   return normalizedModels;
 }
 
+function preparedModelOptions(
+  settings: UnifiedSettings,
+  entry: ProviderInstanceEntry,
+): AppModelOption[] | undefined {
+  const instance = settings.providerInstances?.[entry.instanceId];
+  const selection = readProviderPreparationSelection(instance?.environment);
+  const catalog = entry.snapshot.preparationCatalog;
+  if (catalog === undefined) {
+    return selection !== undefined && !entry.isAvailable ? [] : undefined;
+  }
+  if (instance !== undefined && selection !== catalog.selection) return [];
+  return entry.models.map(({ slug }) => ({ slug, name: slug, isCustom: false }));
+}
+
 function getAppModelOptions(
   settings: UnifiedSettings,
   providers: ReadonlyArray<ServerProvider>,
   provider: ProviderDriverKind,
   selectedModel?: string | null,
 ): AppModelOption[] {
+  const entry = deriveProviderInstanceEntries(providers).find(
+    (candidate) => candidate.instanceId === defaultInstanceIdForDriver(provider),
+  );
+  const prepared = entry && preparedModelOptions(settings, entry);
+  if (prepared !== undefined) return prepared;
   const rawModels = getProviderModels(providers, provider);
   // Server custom-model snapshots can lag removals; rebuild custom rows from settings.
   const options: AppModelOption[] = rawModels
@@ -213,6 +233,8 @@ export function getAppModelOptionsForInstance(
   // A started thread keeps a model the user hid after picking it; hiding only affects new choices.
   listOptions?: { readonly keepHiddenSelection?: boolean },
 ): AppModelOption[] {
+  const prepared = preparedModelOptions(settings, entry);
+  if (prepared !== undefined) return prepared;
   const options: AppModelOption[] = entry.models
     .filter((model) => !model.isCustom)
     .map((model) => toAppModelOption(model, entry.driverKind));
@@ -261,6 +283,12 @@ export function resolveAppModelSelection(
 ): string {
   const resolvedProvider = resolveSelectableProvider(providers, provider);
   const options = getAppModelOptions(settings, providers, resolvedProvider, selectedModel);
+  const entry = providers.find(
+    ({ instanceId }) => instanceId === defaultInstanceIdForDriver(resolvedProvider),
+  );
+  if (entry?.preparationCatalog !== undefined) {
+    return options.find(({ slug }) => slug === selectedModel)?.slug ?? options[0]?.slug ?? "";
+  }
   return (
     resolveSelectableModel(resolvedProvider, selectedModel, options) ??
     getDefaultServerModel(providers, resolvedProvider)
@@ -281,6 +309,10 @@ export function resolveAppModelSelectionForInstance(
     (candidate) => candidate.instanceId === instanceId,
   );
   if (!entry) return null;
+  const prepared = preparedModelOptions(settings, entry);
+  if (prepared !== undefined) {
+    return prepared.find(({ slug }) => slug === selectedModel)?.slug ?? prepared[0]?.slug ?? null;
+  }
   const options = getAppModelOptionsForInstance(
     settings,
     entry,
@@ -444,16 +476,18 @@ export function resolveAppModelSelectionState(
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
     const options = getTextGenerationModelOptionsForInstance(settings, entry);
     const model =
-      resolveSelectableModel(entry.driverKind, selectedModel, options) ??
-      resolveSelectableModel(
-        entry.driverKind,
-        DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[entry.driverKind],
-        options,
-      ) ??
-      options.find((option) => option.isDefault)?.slug ??
-      options[0]?.slug ??
-      entry.models.find((model) => model.supportsTextGeneration !== false)?.slug ??
-      DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[entry.driverKind];
+      entry.snapshot.preparationCatalog === undefined
+        ? (resolveSelectableModel(entry.driverKind, selectedModel, options) ??
+          resolveSelectableModel(
+            entry.driverKind,
+            DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[entry.driverKind],
+            options,
+          ) ??
+          options.find((option) => option.isDefault)?.slug ??
+          options[0]?.slug ??
+          entry.models.find((model) => model.supportsTextGeneration !== false)?.slug ??
+          DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[entry.driverKind])
+        : (options.find(({ slug }) => slug === selectedModel)?.slug ?? options[0]?.slug);
     if (!model) {
       return createModelSelection(entry.instanceId, "", []);
     }

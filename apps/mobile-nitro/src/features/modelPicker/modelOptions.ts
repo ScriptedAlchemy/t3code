@@ -1,3 +1,4 @@
+import { readProviderPreparationSelection } from "@t3tools/contracts";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -120,7 +121,13 @@ function computeModelOptions(
       driver: provider.driver,
       displayName: provider.displayName,
     });
-    const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
+    const prepared = provider.preparationCatalog;
+    const instance = config?.settings?.providerInstances[provider.instanceId];
+    const selection = readProviderPreparationSelection(instance?.environment);
+    if (prepared && instance !== undefined && selection !== prepared.selection) continue;
+    const preferences = prepared
+      ? undefined
+      : config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const selectedSlug =
@@ -138,11 +145,12 @@ function computeModelOptions(
       options.set(key, {
         key,
         label: model.name,
-        shortName:
-          resolveModelShortName(
-            model,
-            isProviderDriverKind(provider.driver) ? provider.driver : null,
-          ) ?? model.name,
+        shortName: prepared
+          ? model.slug
+          : (resolveModelShortName(
+              model,
+              isProviderDriverKind(provider.driver) ? provider.driver : null,
+            ) ?? model.name),
         providerKey: provider.instanceId,
         providerLabel,
         driver: provider.driver,
@@ -221,6 +229,16 @@ export function isModelSelectionUnavailable(
   ) {
     return true;
   }
+  const instance = config.settings?.providerInstances[selection.instanceId];
+  const preparation = readProviderPreparationSelection(instance?.environment);
+  if (provider?.preparationCatalog !== undefined) {
+    return (
+      (instance !== undefined && preparation !== provider.preparationCatalog.selection) ||
+      !provider.models.some(({ slug }) => slug === selection.model)
+    );
+  }
+  if (preparation !== undefined && (!provider || provider.availability === "unavailable"))
+    return true;
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
   if (

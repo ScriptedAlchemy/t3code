@@ -8,6 +8,7 @@ import {
   type ModelSelection,
   type ServerConfig,
   type ServerSettings,
+  withProviderPreparationSelection,
 } from "@t3tools/contracts";
 
 import {
@@ -22,6 +23,64 @@ import {
 } from "./modelOptions";
 
 describe("mobile model options", () => {
+  it("keeps the prepared endpoint model list when direct preferences hide or reorder its IDs", () => {
+    const instanceId = ProviderInstanceId.make("codex_work");
+    const driver = ProviderDriverKind.make("codex");
+    const route = "example/preparation#office";
+    const models = ["vendor/GPT-6", "Vendor/Next"].map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: null,
+    }));
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: { [instanceId]: withProviderPreparationSelection({ driver }, route) },
+      providerModelPreferences: {
+        [instanceId]: {
+          hiddenModels: [models[0]!.slug],
+          modelOrder: [models[1]!.slug],
+        },
+      },
+    };
+    const config = {
+      settings,
+      providers: [
+        {
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          models,
+          preparationCatalog: { selection: route, endpoint: 1, modelCount: 2 },
+        },
+      ],
+    } as unknown as ServerConfig;
+    const oldSelection = { instanceId, model: "old/custom" };
+    expect(
+      buildModelOptions(config, oldSelection, undefined, null).map(({ slug, label }) => [
+        slug,
+        label,
+      ]),
+    ).toEqual(models.map(({ slug }) => [slug, slug]));
+    expect(isModelSelectionUnavailable(config, oldSelection, null)).toBe(true);
+    const unavailableConfig = {
+      ...config,
+      providers: config.providers.map((provider) => ({
+        ...provider,
+        availability: "unavailable" as const,
+        installed: false,
+        models: [],
+      })),
+    };
+    expect(resolveDefaultableModelSelection(unavailableConfig, oldSelection, null)).toBe(
+      oldSelection,
+    );
+    expect(isModelSelectionUnavailable(unavailableConfig, oldSelection, null)).toBe(true);
+  });
+
   it("reuses options for the same config and rebuilds them for a pushed one", () => {
     const provider = {
       instanceId: "codex",

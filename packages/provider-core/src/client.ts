@@ -13,7 +13,7 @@ export interface ProviderEnvironmentField {
   readonly sensitive?: boolean;
 }
 
-export const PROVIDER_PREPARATION_ENV = "T3CODE_PROVIDER_PREPARATION";
+export { PROVIDER_PREPARATION_ENV } from "@t3tools/contracts";
 
 export interface ProviderPreparationOption {
   readonly presets?: ProviderPreparationPresets;

@@ -64,7 +64,7 @@ import {
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
-import { competingCliEnvironment } from "./provider/cliProxyEnvironment.ts";
+import { PROVIDER_PREPARATION_ENV } from "@t3tools/provider-core/client";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
@@ -83,7 +83,6 @@ import {
   mapSettingsSecretValues,
   withoutRemovedSecretProviderReferences,
   withoutRedirectedSecrets,
-  CLI_PROXY_SECRET_NAME,
   SECRET_REDACTED,
   type SettingsSecret,
 } from "./settingsSecrets.ts";
@@ -94,7 +93,14 @@ export {
 } from "@t3tools/shared/serverSettings";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
-const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
+const encodeServerSettingsJson = Schema.encodeUnknownEffect(
+  fromJsonStringPretty(
+    Schema.Struct({
+      ...ServerSettings.fields,
+      cliProxy: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
+);
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const textEncoder = new TextEncoder();
@@ -104,7 +110,9 @@ const textDecoder = new TextDecoder();
 const normalizeProviderInstances = (settings: ServerSettings): ServerSettings => {
   let changed = false;
   const providerInstances: Record<string, ProviderInstanceConfig> = {};
-  for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
+  for (const [instanceId, saved] of Object.entries(settings.providerInstances)) {
+    const instance = retireNativeRoute(saved);
+    changed ||= instance !== saved;
     const config = instance.config;
     // Leave malformed flags for driver schema validation rather than silently repairing them.
     if (
@@ -548,6 +556,59 @@ const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Sche
 
 const isSettingsRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
 
+const retiredCliHomeEnvironment = {
+  codex: [
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "OPENAI_BASE_URL",
+    "ACCESS_TOKEN",
+    "T3CODE_CODEX_LAUNCH_ARGS",
+  ],
+  claudeAgent: [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+  ],
+};
+
+function retireNativeRoute<
+  T extends {
+    readonly driver?: unknown;
+    readonly config?: unknown;
+    readonly environment?: unknown;
+  },
+>(instance: T): T {
+  if (
+    (instance.driver !== "codex" && instance.driver !== "claudeAgent") ||
+    !isSettingsRecord(instance.config) ||
+    !Object.hasOwn(instance.config, "useCliProxy")
+  ) {
+    return instance;
+  }
+  const { useCliProxy, ...config } = instance.config;
+  if (useCliProxy !== true) return { ...instance, config };
+  const environment = instance.environment;
+  if (environment !== undefined && !Array.isArray(environment)) return instance;
+  return {
+    ...instance,
+    config,
+    environment: [
+      ...(environment ?? []).filter(
+        (entry: unknown) =>
+          !isSettingsRecord(entry) ||
+          typeof entry.name !== "string" ||
+          entry.name.toUpperCase() !== PROVIDER_PREPARATION_ENV,
+      ),
+      { name: PROVIDER_PREPARATION_ENV, value: "legacy-provider-route", sensitive: false },
+    ],
+  };
+}
+
 type RetiredCliHomePath = (driver: "codex" | "claude", instanceId: string) => string;
 
 // The retired CLI account mode ran each instance in its own home under the state directory.
@@ -562,11 +623,11 @@ function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePa
     return { settings: raw, secretNames, retiredCliConfig: false };
   }
   let retiredCliConfig = false;
-  const instances = Object.entries(raw.providerInstances).map(([id, instance]) => {
-    if (!isSettingsRecord(instance) || !isSettingsRecord(instance.config)) {
-      return [id, instance];
-    }
-    const { config } = instance;
+  const instances = Object.entries(raw.providerInstances).map(([id, saved]) => {
+    if (!isSettingsRecord(saved) || !isSettingsRecord(saved.config)) return [id, saved];
+    const instance = retireNativeRoute(saved);
+    retiredCliConfig ||= instance !== saved;
+    const config = isSettingsRecord(instance.config) ? instance.config : {};
     const supportsRetiredInference = ["codex", "claudeAgent", "pi", "opencode"].includes(
       String(instance.driver),
     );
@@ -637,9 +698,7 @@ function retireProviderConfig(raw: unknown, retiredCliHomePath: RetiredCliHomePa
           config: nativeConfig,
           environment: [
             ...environment,
-            ...Object.keys(
-              competingCliEnvironment[instance.driver === "codex" ? "codex" : "claudeAgent"],
-            )
+            ...retiredCliHomeEnvironment[instance.driver === "codex" ? "codex" : "claudeAgent"]
               .filter((name) => !saved.has(name))
               .map((name) => ({ name, value: "", sensitive: false })),
           ],
@@ -837,6 +896,8 @@ function decodeSettingsFile(
     legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
     retiredInferenceSecrets: retiredInference?.secretNames ?? [],
     retiredCliConfig: retiredInference?.retiredCliConfig ?? false,
+    retiredProxy:
+      Exit.isSuccess(parsed) && isSettingsRecord(parsed.value) ? parsed.value.cliProxy : undefined,
     failure,
   };
 }
@@ -932,7 +993,7 @@ function migrateLegacyProviderSettings(
         existing.driver === driver &&
         Object.keys(config).length > 0
       ) {
-        providerInstances[instanceId] = { ...existing, config };
+        providerInstances[instanceId] = retireNativeRoute({ ...existing, config });
       }
       continue;
     }
@@ -945,11 +1006,11 @@ function migrateLegacyProviderSettings(
     if (Object.keys(config).length === 0 && (enabled === undefined || enabled === driverDefault)) {
       continue;
     }
-    providerInstances[instanceId] = {
+    providerInstances[instanceId] = retireNativeRoute({
       driver,
       ...(enabled === undefined ? {} : { enabled }),
       config,
-    } satisfies ProviderInstanceConfig;
+    } satisfies ProviderInstanceConfig);
   }
 
   return {
@@ -1178,14 +1239,18 @@ const make = Effect.gen(function* () {
   });
 
   const writeSettingsAtomically = Effect.fnUntraced(
-    function* (settings: ServerSettings) {
+    function* (settings: ServerSettings, retainedProxy: unknown) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
-      const sparseSettingsJson = yield* encodeServerSettingsJson(
+      const stored =
         managed.keepStored === undefined
           ? stripped
           : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
               ATOMIC_SETTINGS_KEYS.has(key),
-            ),
+            );
+      const sparseSettingsJson = yield* encodeServerSettingsJson(
+        retainedProxy === undefined || !isSettingsRecord(stored)
+          ? stored
+          : { ...stored, cliProxy: retainedProxy },
       );
 
       return yield* writeFileStringAtomically({
@@ -1258,6 +1323,7 @@ const make = Effect.gen(function* () {
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let hasRetiredPoolKeys = false;
     let retiredCliConfig = false;
+    let retiredProxy: unknown;
     let retiredInferenceSecrets: ReadonlyArray<string> = [];
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
@@ -1277,6 +1343,7 @@ const make = Effect.gen(function* () {
       settings = file.settings;
       retiredInferenceSecrets = file.retiredInferenceSecrets;
       retiredCliConfig = file.retiredCliConfig;
+      retiredProxy = file.retiredProxy;
       if (file.failure !== undefined) {
         parseFailure = Option.some(Cause.squash(file.failure));
         yield* Effect.logWarning("failed to parse settings.json, using defaults", {
@@ -1293,6 +1360,14 @@ const make = Effect.gen(function* () {
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);
+    // A hand-edited legacy inline key stays on disk. It is never materialized or sent to a plugin.
+    const retainedProxy =
+      isSettingsRecord(retiredProxy) &&
+      typeof retiredProxy.apiKey === "string" &&
+      retiredProxy.apiKey.length > 0 &&
+      retiredProxy.apiKey !== SECRET_REDACTED
+        ? retiredProxy
+        : undefined;
     const readProviderHistory = sql<{
       readonly providerName: string;
       readonly providerInstanceId: string | null;
@@ -1387,6 +1462,7 @@ const make = Effect.gen(function* () {
         (legacyProviders !== undefined ||
           hasRetiredPoolKeys ||
           retiredCliConfig ||
+          (retiredProxy !== undefined && retainedProxy === undefined) ||
           retiredInferenceSecrets.length > 0)) ||
       hasLegacySourceControl
     ) {
@@ -1403,13 +1479,13 @@ const make = Effect.gen(function* () {
       for (const name of retiredSecretNames) {
         yield* secretStore.remove(name).pipe(Effect.ignore);
       }
-      yield* writeSettingsAtomically(migrated);
+      yield* writeSettingsAtomically(migrated, retainedProxy);
       // Source control secrets move after the write, so a failed copy leaves the old name in use.
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return { settings: migrated, parseFailure };
+    return { settings: migrated, parseFailure, retainedProxy };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1433,12 +1509,7 @@ const make = Effect.gen(function* () {
         return secret;
       });
       for (const secret of pending.values()) {
-        const read = secretStore.get(secret.secretName);
-        const value = yield* (
-          secret.secretName === CLI_PROXY_SECRET_NAME
-            ? read.pipe(Effect.orElseSucceed(() => Option.none()))
-            : read
-        ).pipe(
+        const value = yield* secretStore.get(secret.secretName).pipe(
           Effect.mapError(
             (cause) =>
               new ServerSettingsError({
@@ -1723,7 +1794,7 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const { settings: current, parseFailure } = yield* reloadSettings;
+        const { settings: current, parseFailure, retainedProxy } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
             settingsPath,
@@ -1781,7 +1852,7 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(materializedExit.cause);
             }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
+            const writeExit = yield* Effect.exit(writeSettingsAtomically(next, retainedProxy));
             if (Exit.isFailure(writeExit)) {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
@@ -1789,6 +1860,7 @@ const make = Effect.gen(function* () {
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               parseFailure: Option.none(),
+              retainedProxy,
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;
