@@ -153,12 +153,22 @@ const make = Effect.gen(function* () {
   ) {
     if (scope.environmentId !== environmentId)
       return yield* new PluginPreviewError({ code: "invalid-scope" });
-    const thread = yield* threads
-      .findThread(scope.threadId)
-      .pipe(Effect.mapError(() => new PluginPreviewError({ code: "internal" })));
-    const project = yield* projects
-      .get(scope.projectId)
-      .pipe(Effect.mapError(() => new PluginPreviewError({ code: "internal" })));
+    const thread = yield* threads.findThread(scope.threadId).pipe(
+      Effect.tapError((error) =>
+        Effect.logDebug("FeaturePreviews internal", {
+          errorType: error instanceof Error ? error.name : typeof error,
+        }),
+      ),
+      Effect.mapError(() => new PluginPreviewError({ code: "internal" })),
+    );
+    const project = yield* projects.get(scope.projectId).pipe(
+      Effect.tapError((error) =>
+        Effect.logDebug("FeaturePreviews internal", {
+          errorType: error instanceof Error ? error.name : typeof error,
+        }),
+      ),
+      Effect.mapError(() => new PluginPreviewError({ code: "internal" })),
+    );
     if (
       thread === null ||
       thread.deletedAt !== null ||
@@ -175,6 +185,11 @@ const make = Effect.gen(function* () {
     if (!principal.scopes.includes(permission))
       return yield* new PluginPreviewError({ code: "forbidden" });
     const request = yield* decodeSessionInput(input).pipe(
+      Effect.tapError((error) =>
+        Effect.logDebug("FeaturePreviews invalid-input", {
+          errorType: error instanceof Error ? error.name : typeof error,
+        }),
+      ),
       Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
     );
     const session = sessions.get(request.sessionId);
@@ -231,7 +246,7 @@ const make = Effect.gen(function* () {
         const work = Effect.raceFirst(
           Effect.gen(function* () {
             const captured = yield* Effect.suspend(() =>
-              // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The external adapter's errors are normalized before admitting a frame.
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external adapter's errors are normalized before admitting a frame.
               session.registration.implementation.capture({
                 scope: session.snapshot.scope,
                 target: session.snapshot.target,
@@ -243,9 +258,18 @@ const make = Effect.gen(function* () {
                 duration: 10_000,
                 orElse: () => Effect.fail(new PluginPreviewError({ code: "capture" })),
               }),
-              Effect.catchCause(() => Effect.fail(new PluginPreviewError({ code: "capture" }))),
+              Effect.catchCause((cause) =>
+                Effect.logDebug("Preview capture failed", { failures: cause.reasons.length }).pipe(
+                  Effect.andThen(Effect.fail(new PluginPreviewError({ code: "capture" }))),
+                ),
+              ),
               Effect.flatMap((value) =>
                 decodeCapture(value).pipe(
+                  Effect.tapError((error) =>
+                    Effect.logDebug("FeaturePreviews capture", {
+                      errorType: error instanceof Error ? error.name : typeof error,
+                    }),
+                  ),
                   Effect.mapError(() => new PluginPreviewError({ code: "capture" })),
                 ),
               ),
@@ -360,6 +384,11 @@ const make = Effect.gen(function* () {
       ) {
         if (!live) return yield* new PluginPreviewError({ code: "ended" });
         const handle = yield* decodeHandle(inputHandle).pipe(
+          Effect.tapError((error) =>
+            Effect.logDebug("FeaturePreviews invalid-input", {
+              errorType: error instanceof Error ? error.name : typeof error,
+            }),
+          ),
           Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
         );
         const session = sessions.get(handle.sessionId);
@@ -391,6 +420,11 @@ const make = Effect.gen(function* () {
             epoch === epochOf(threadId);
           yield* validateScope(input.scope);
           const resolved = yield* decodeTarget(target).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("FeaturePreviews invalid-input", {
+                errorType: error instanceof Error ? error.name : typeof error,
+              }),
+            ),
             Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
           );
           if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });

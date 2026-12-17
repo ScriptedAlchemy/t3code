@@ -1,3 +1,10 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   AuthOrchestrationReadScope,
@@ -26,32 +33,55 @@ function fixture(
 ) {
   let captures = 0;
   const audiences: unknown[] = [];
+  const layerAuth = EnvironmentAuth.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-http-" })),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const unexpected = (): never => {
+    throw new Error("HTTP viewers can only read frames");
+  };
   const app = HttpRouter.toWebHandler(
     FeaturePreviewHttp.layer.pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-          Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-            authenticateWebSocketUpgrade: (_request, audience) => {
-              audiences.push(audience);
-              return options.missingCredential
-                ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({}))
-                : Effect.succeed({
-                    sessionId: AuthSessionId.make("session"),
-                    subject: "test",
-                    method: "bearer-access-token",
-                    scopes: options.scopes ?? [AuthOrchestrationReadScope],
-                  });
-            },
-          }),
-          Layer.mock(SessionStore.SessionStore)({
-            cookieName: "preview-test-session",
-            legacyCookieName: undefined,
-            awaitInvalidation: () =>
-              options.invalidated ? Effect.promise(() => options.invalidated!) : Effect.never,
-          }),
-          Layer.mock(FeaturePreviews.FeaturePreviews)({
-            bind: () =>
-              Effect.die("HTTP viewers cannot bind a plugin preview capability.") as never,
+          Layer.effect(
+            EnvironmentAuth.EnvironmentAuth,
+            Effect.map(EnvironmentAuth.EnvironmentAuth, (real) => ({
+              ...real,
+              authenticateWebSocketUpgrade: (_request, audience) => {
+                audiences.push(audience);
+                return options.missingCredential
+                  ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({}))
+                  : Effect.succeed({
+                      sessionId: AuthSessionId.make("session"),
+                      subject: "test",
+                      method: "bearer-access-token",
+                      scopes: options.scopes ?? [AuthOrchestrationReadScope],
+                    });
+              },
+            })),
+          ),
+          Layer.effect(
+            SessionStore.SessionStore,
+            Effect.map(SessionStore.SessionStore, (real) => ({
+              ...real,
+              cookieName: "preview-test-session",
+              legacyCookieName: undefined,
+              awaitInvalidation: () =>
+                options.invalidated ? Effect.promise(() => options.invalidated!) : Effect.never,
+            })),
+          ),
+          Layer.succeed(FeaturePreviews.FeaturePreviews, {
+            bind: unexpected,
+            register: unexpected,
+            watch: unexpected,
+            agentFrame: unexpected,
+            stop: unexpected,
+            stopThread: unexpected,
             boundThreadCount: () => 0,
             frame:
               options.frame ??
@@ -80,7 +110,7 @@ function fixture(
                   };
                 })),
           }),
-        ),
+        ).pipe(Layer.provide(layerAuth)),
       ),
     ),
     { disableLogger: true },

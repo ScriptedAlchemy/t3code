@@ -43,7 +43,7 @@ jobs:
           gh run download "$RELEASE_RUN" --repo "$GITHUB_REPOSITORY" -n cli-linux-arm64 -D "$RUNNER_TEMP/archive"
       - uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=@t3tools/provider-fixture... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=@t3tools/provider-fixture... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
       - name: Set up Rust for the Linux arm64 resource monitor
         if: inputs.release_run == ''
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
