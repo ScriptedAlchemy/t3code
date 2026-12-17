@@ -652,9 +652,31 @@ describe("provider preparation opt-in", () => {
     await expect.element(selector()).toHaveTextContent("Synthetic preparation · Backup");
     await expect.element(screen.getByText(/Startup catalog/)).not.toBeInTheDocument();
     await setProviders([
-      { ...provider(), preparationCatalog: { selection, endpoint: 2, modelCount: 3 } },
+      {
+        ...provider(),
+        models: ["Vendor/Model", "vendor/model", "Other"].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+        preparationCatalog: { selection, endpoint: 2, modelCount: 3 },
+      },
     ]);
     await expect.element(screen.getByText(/Endpoint 2 · Startup catalog \(3\)/)).toBeVisible();
+    await expect.element(screen.getByText("Vendor/Model", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("vendor/model", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Add custom model" }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Disable all" })).toBeEnabled();
+    await screen
+      .getByRole("switch", { name: "Show Vendor/Model in the model picker", exact: true })
+      .click();
+    expect(state.updateModelPreferences).toHaveBeenCalledWith({
+      setModelsHidden: [{ provider: codexId, model: "Vendor/Model", hidden: true }],
+    });
+    expect(state.mutateProviderInstance).toHaveBeenCalledTimes(1);
   });
 
   it("starts off and writes a non-sensitive marker only on selection", async () => {

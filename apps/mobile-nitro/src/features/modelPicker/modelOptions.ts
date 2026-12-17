@@ -125,9 +125,7 @@ function computeModelOptions(
     const instance = config?.settings?.providerInstances[provider.instanceId];
     const selection = readProviderPreparationSelection(instance?.environment);
     if (prepared && instance !== undefined && selection !== prepared.selection) continue;
-    const preferences = prepared
-      ? undefined
-      : config?.settings?.providerModelPreferences?.[provider.instanceId];
+    const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const selectedSlug =

@@ -894,7 +894,8 @@ export function ProviderInstanceCard({
   const catalog = liveProvider?.preparationCatalog;
   const preparedCatalog = catalog?.selection === selectedPreparation ? catalog : undefined;
   const preparationOwnsModels =
-    catalog !== undefined || (hasPreparation && (unavailable || liveProvider === undefined));
+    catalog !== undefined ||
+    (hasPreparation && (!enabled || unavailable || liveProvider === undefined));
   const summary =
     enabled || unavailable
       ? getProviderSummary(effectiveProvider, m)
@@ -1069,7 +1070,9 @@ export function ProviderInstanceCard({
   const preparations = driverOption?.preparations ?? [];
   const selectedId = typeof selectedPreparation === "string" ? selectedPreparation : undefined;
   const allowPreparation =
-    instance.driver !== "codex" || readCodexSetupMode(instance.config) !== "managed";
+    !instanceLocks?.wholeEnvironment &&
+    !instanceLocks?.environmentNames.has(PROVIDER_PREPARATION_ENV) &&
+    (instance.driver !== "codex" || readCodexSetupMode(instance.config) !== "managed");
   const choices = (allowPreparation ? preparations : []).flatMap((option) =>
     option.presets === undefined
       ? [{ option, value: option.pluginId, label: option.label }]
@@ -1578,13 +1581,7 @@ export function ProviderInstanceCard({
                           ? preparation.description
                           : empty?.emptyDescription
                   }
-                  status={catalogMessage}
-                  managed={
-                    instanceLocks?.wholeEnvironment ||
-                    instanceLocks?.environmentNames.has(PROVIDER_PREPARATION_ENV)
-                      ? instanceLocks.reason
-                      : undefined
-                  }
+                  status={missing && selectedId?.includes("/") ? selectedId : catalogMessage}
                   control={
                     <Select
                       disabled={!hasPreparation && choices.length === 0}
@@ -1708,15 +1705,22 @@ export function ProviderInstanceCard({
               </p>
             )}
             <ProviderModelsSection
+              key={preparationOwnsModels ? "catalog" : "direct"}
               canManageCustomModels={!readOnly && !preparationOwnsModels}
-              canWritePreferences={canWriteSettings && !preparationOwnsModels}
+              canWritePreferences={canWriteSettings}
               instanceId={instanceId}
               driverKind={driverKind}
               models={modelsForDisplay}
               customModels={preparationOwnsModels ? [] : customModels}
-              hiddenModels={preparationOwnsModels ? [] : hiddenModels}
-              favoriteModels={preparationOwnsModels ? [] : favoriteModels}
-              modelOrder={preparationOwnsModels ? [] : modelOrder}
+              hiddenModels={hiddenModels}
+              favoriteModels={
+                preparationOwnsModels
+                  ? favoriteModels.filter((slug) =>
+                      modelsForDisplay.some((model) => model.slug === slug),
+                    )
+                  : favoriteModels
+              }
+              modelOrder={modelOrder}
               onChange={updateCustomModels}
               onHiddenModelsChange={onHiddenModelsChange}
               onFavoriteModelsChange={onFavoriteModelsChange}

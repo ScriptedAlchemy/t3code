@@ -206,7 +206,6 @@ export function withProviderPreparations<R, UsageR>(
           Scope.close(child, Exit.void).pipe(Effect.ignoreCause),
         );
         const patch = yield* Effect.suspend(() =>
-          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote can fail with any value. Normalize it before it leaves this boundary.
           implementation.prepare({
             driverKind: driver.driverKind,
             ...(marker.presetId === undefined ? {} : { presetId: marker.presetId }),

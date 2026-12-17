@@ -138,7 +138,6 @@ export async function initializeFederatedProviderClients(
       }
     }),
   );
-  // Driver fields take precedence. Resolve competing preparation fields in selection order.
   const clients = [...definitions, ...loaded.flatMap((plugin) => plugin?.providers ?? [])];
   const fields = new Map(
     clients.map(({ client }) => [
@@ -149,14 +148,14 @@ export async function initializeFederatedProviderClients(
   const preparations = new Map<ProviderDriverKind, ProviderPreparationOption[]>();
   const plugins = selection.plugins.map(({ release }, index): ServerProviderPlugin => {
     const plugin = loaded[index];
-    const conflict =
+    const collidesWithClaimedField =
       plugin &&
       Array.from(plugin.options).some(([driverKind, option]) =>
         option.environmentFields?.some(({ name }) =>
           fields.get(driverKind)?.has(name.toUpperCase()),
         ),
       );
-    if (conflict) {
+    if (collidesWithClaimedField) {
       console.error(`Provider plugin '${release.pluginId}' conflicts with an existing field.`);
     } else if (plugin) {
       const byId = new Map(plugin.providers.map(({ localId, client }) => [localId, client]));
@@ -175,7 +174,7 @@ export async function initializeFederatedProviderClients(
       releaseId: release.releaseId,
       hostApiVersion: release.hostApiVersion,
       driverKinds: release.providers.map(({ driverKind }) => driverKind),
-      available: plugin !== undefined && !conflict,
+      available: plugin !== undefined && !collidesWithClaimedField,
     };
   });
   definitions.sort(

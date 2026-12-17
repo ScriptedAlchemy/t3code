@@ -1239,7 +1239,7 @@ const make = Effect.gen(function* () {
   });
 
   const writeSettingsAtomically = Effect.fnUntraced(
-    function* (settings: ServerSettings, retainedProxy: unknown) {
+    function* (settings: ServerSettings, legacyProxyOnDisk: unknown) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
       const stored =
         managed.keepStored === undefined
@@ -1248,9 +1248,9 @@ const make = Effect.gen(function* () {
               ATOMIC_SETTINGS_KEYS.has(key),
             );
       const sparseSettingsJson = yield* encodeServerSettingsJson(
-        retainedProxy === undefined || !isSettingsRecord(stored)
+        legacyProxyOnDisk === undefined || !isSettingsRecord(stored)
           ? stored
-          : { ...stored, cliProxy: retainedProxy },
+          : { ...stored, cliProxy: legacyProxyOnDisk },
       );
 
       return yield* writeFileStringAtomically({
@@ -1360,8 +1360,7 @@ const make = Effect.gen(function* () {
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);
-    // A hand-edited legacy inline key stays on disk. It is never materialized or sent to a plugin.
-    const retainedProxy =
+    const legacyProxyOnDisk =
       isSettingsRecord(retiredProxy) &&
       typeof retiredProxy.apiKey === "string" &&
       retiredProxy.apiKey.length > 0 &&
@@ -1462,7 +1461,7 @@ const make = Effect.gen(function* () {
         (legacyProviders !== undefined ||
           hasRetiredPoolKeys ||
           retiredCliConfig ||
-          (retiredProxy !== undefined && retainedProxy === undefined) ||
+          (retiredProxy !== undefined && legacyProxyOnDisk === undefined) ||
           retiredInferenceSecrets.length > 0)) ||
       hasLegacySourceControl
     ) {
@@ -1479,13 +1478,13 @@ const make = Effect.gen(function* () {
       for (const name of retiredSecretNames) {
         yield* secretStore.remove(name).pipe(Effect.ignore);
       }
-      yield* writeSettingsAtomically(migrated, retainedProxy);
+      yield* writeSettingsAtomically(migrated, legacyProxyOnDisk);
       // Source control secrets move after the write, so a failed copy leaves the old name in use.
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return { settings: migrated, parseFailure, retainedProxy };
+    return { settings: migrated, parseFailure, legacyProxyOnDisk };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1794,7 +1793,7 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const { settings: current, parseFailure, retainedProxy } = yield* reloadSettings;
+        const { settings: current, parseFailure, legacyProxyOnDisk } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
             settingsPath,
@@ -1852,7 +1851,7 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(materializedExit.cause);
             }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next, retainedProxy));
+            const writeExit = yield* Effect.exit(writeSettingsAtomically(next, legacyProxyOnDisk));
             if (Exit.isFailure(writeExit)) {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
@@ -1860,7 +1859,7 @@ const make = Effect.gen(function* () {
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               parseFailure: Option.none(),
-              retainedProxy,
+              legacyProxyOnDisk,
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;

@@ -165,6 +165,7 @@ function normalizeCustomModelEntries(
 function preparedModelOptions(
   settings: UnifiedSettings,
   entry: ProviderInstanceEntry,
+  keptSlug?: string | null,
 ): AppModelOption[] | undefined {
   const instance = settings.providerInstances?.[entry.instanceId];
   const selection = readProviderPreparationSelection(instance?.environment);
@@ -173,7 +174,11 @@ function preparedModelOptions(
     return selection !== undefined && !entry.isAvailable ? [] : undefined;
   }
   if (instance !== undefined && selection !== catalog.selection) return [];
-  return entry.models.map(({ slug }) => ({ slug, name: slug, isCustom: false }));
+  return applyInstanceModelPreferences(
+    entry.models.map(({ slug }) => ({ slug, name: slug, isCustom: false })),
+    readInstanceModelPreferences(settings, entry.instanceId),
+    keptSlug,
+  );
 }
 
 function getAppModelOptions(
@@ -233,7 +238,11 @@ export function getAppModelOptionsForInstance(
   // A started thread keeps a model the user hid after picking it; hiding only affects new choices.
   listOptions?: { readonly keepHiddenSelection?: boolean },
 ): AppModelOption[] {
-  const prepared = preparedModelOptions(settings, entry);
+  const prepared = preparedModelOptions(
+    settings,
+    entry,
+    listOptions?.keepHiddenSelection ? selectedModel : null,
+  );
   if (prepared !== undefined) return prepared;
   const options: AppModelOption[] = entry.models
     .filter((model) => !model.isCustom)
@@ -309,7 +318,11 @@ export function resolveAppModelSelectionForInstance(
     (candidate) => candidate.instanceId === instanceId,
   );
   if (!entry) return null;
-  const prepared = preparedModelOptions(settings, entry);
+  const prepared = preparedModelOptions(
+    settings,
+    entry,
+    resolutionOptions?.preserveHiddenSelection ? selectedModel : null,
+  );
   if (prepared !== undefined) {
     return prepared.find(({ slug }) => slug === selectedModel)?.slug ?? prepared[0]?.slug ?? null;
   }

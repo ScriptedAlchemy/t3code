@@ -23,7 +23,7 @@ import {
 } from "./modelOptions";
 
 describe("mobile model options", () => {
-  it("keeps the prepared endpoint model list when direct preferences hide or reorder its IDs", () => {
+  it("applies picker visibility and order to exact prepared endpoint IDs", () => {
     const instanceId = ProviderInstanceId.make("codex_work");
     const driver = ProviderDriverKind.make("codex");
     const route = "example/preparation#office";
@@ -64,7 +64,16 @@ describe("mobile model options", () => {
         slug,
         label,
       ]),
-    ).toEqual(models.map(({ slug }) => [slug, slug]));
+    ).toEqual([["Vendor/Next", "Vendor/Next"]]);
+    expect(
+      buildModelOptions(config, oldSelection, undefined, null, true).map(({ slug, isHidden }) => [
+        slug,
+        isHidden,
+      ]),
+    ).toEqual([
+      ["Vendor/Next", false],
+      ["vendor/GPT-6", true],
+    ]);
     expect(isModelSelectionUnavailable(config, oldSelection, null)).toBe(true);
     const unavailableConfig = {
       ...config,

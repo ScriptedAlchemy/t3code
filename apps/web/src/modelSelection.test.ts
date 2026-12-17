@@ -73,7 +73,7 @@ function settingsWithProviderInstances(): UnifiedSettings {
 }
 
 describe("instance-scoped model selection", () => {
-  it("uses exact prepared IDs and restores the saved preferences on returning to Direct", () => {
+  it("applies picker preferences to exact prepared IDs and keeps custom models on Direct", () => {
     const direct = provider({ instanceId: "codex_work", models: ["vendor/GPT-6", "vendor/Next"] });
     const { instanceId, driver } = direct;
     const selection = "example/preparation#office";
@@ -92,10 +92,20 @@ describe("instance-scoped model selection", () => {
         slug,
         name,
       ]),
-    ).toEqual([
-      ["vendor/GPT-6", "vendor/GPT-6"],
-      ["vendor/Next", "vendor/Next"],
-    ]);
+    ).toEqual([["vendor/Next", "vendor/Next"]]);
+    expect(
+      resolveAppModelSelectionForInstance(instanceId, settings, [prepares], "vendor/GPT-6"),
+    ).toBe("vendor/Next");
+    expect(
+      resolveAppModelSelectionForInstance(instanceId, settings, [prepares], "vendor/GPT-6", {
+        preserveHiddenSelection: true,
+      }),
+    ).toBe("vendor/GPT-6");
+    expect(
+      getAppModelOptionsForInstance(settings, prepared!, "vendor/GPT-6", {
+        keepHiddenSelection: true,
+      }).map(({ slug }) => slug),
+    ).toEqual(["vendor/Next", "vendor/GPT-6"]);
     expect(
       resolveAppModelSelectionForInstance(instanceId, settings, [prepares], "vendor/Next"),
     ).toBe("vendor/Next");

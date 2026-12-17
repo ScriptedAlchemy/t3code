@@ -43,8 +43,10 @@ export function ProviderPreparationRow({
     driver: provider.driver,
   };
   const selected = readProviderPreparationSelection(instance.environment);
-  const choices = providerPreparationPresetChoices(serverConfig.providerPlugins, instance);
   const locked = isProviderPreparationLocked(serverConfig.managedPolicy, instance.driver);
+  const choices = locked
+    ? []
+    : providerPreparationPresetChoices(serverConfig.providerPlugins, instance);
   const gt = useGT();
   const m = useMessages();
   const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, {
@@ -55,7 +57,8 @@ export function ProviderPreparationRow({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function save(next: string | undefined) {
-    if (!canUpdate || locked || pendingRef.current || next === selected) return;
+    if (!canUpdate || (locked && next !== undefined) || pendingRef.current || next === selected)
+      return;
     pendingRef.current = true;
     setPending(true);
     setError(null);
@@ -88,6 +91,7 @@ export function ProviderPreparationRow({
   const catalog = provider.preparationCatalog;
   const unavailable =
     selected !== undefined && (selected === null || provider.availability === "unavailable");
+  const menuLabel = [provider.displayName ?? provider.driver, label].join(", ");
   const selectedLabel =
     selected === undefined
       ? direct
@@ -96,25 +100,28 @@ export function ProviderPreparationRow({
         : (selectedChoice?.label ?? selected);
   return (
     <>
-      <View className="flex-row items-center justify-between gap-3 px-4 pb-3">
+      <View className="flex-row items-center justify-between gap-3 px-4 py-3">
         <View className="min-w-0 flex-1">
           <Text className="text-foreground" numberOfLines={1}>
             {showAccountName ? (provider.displayName ?? provider.driver) : label}
           </Text>
-          <Text className="text-sm text-foreground-muted">
-            {unavailable
-              ? (provider.unavailableReason ??
-                gt`Choose an available preparation or return to Direct.`)
-              : catalog && catalog.selection === selected
-                ? gt`Endpoint ${{ number: catalog.endpoint }} · Startup catalog (${{ count: catalog.modelCount }})`
-                : selectedLabel}
-          </Text>
+          <Text className="text-sm text-foreground-muted">{selectedLabel}</Text>
+          {unavailable ? (
+            <Text className="text-sm text-foreground-muted">
+              {provider.unavailableReason ??
+                gt`Choose an available preparation or return to Direct.`}
+            </Text>
+          ) : catalog && catalog.selection === selected ? (
+            <Text className="text-sm text-foreground-muted">
+              {gt`Endpoint ${{ number: catalog.endpoint }} · Startup catalog (${{ count: catalog.modelCount }})`}
+            </Text>
+          ) : null}
         </View>
-        {canUpdate && !locked && !pending ? (
+        {canUpdate && !pending ? (
           <Menu
             accessible
             accessibilityRole="button"
-            accessibilityLabel={label}
+            accessibilityLabel={menuLabel}
             title={label}
             actions={[
               { id: "", title: direct, state: selected === undefined ? "on" : "off" },
@@ -126,7 +133,7 @@ export function ProviderPreparationRow({
             ]}
             onPressAction={({ nativeEvent }) => void save(nativeEvent.event || undefined)}
           >
-            <ControlPill label={selectedLabel} accessibilityLabel={label} />
+            <ControlPill icon="ellipsis" accessibilityLabel={menuLabel} />
           </Menu>
         ) : null}
       </View>

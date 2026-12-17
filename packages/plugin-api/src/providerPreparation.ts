@@ -85,5 +85,5 @@ export interface ProviderPreparationImplementation<R = never> {
   /** Acquired resources live in the provider instance's scope and close on retirement or failure. */
   readonly prepare: (
     request: ProviderPreparationRequest,
-  ) => Effect.Effect<ProviderPreparationPatch, unknown, R | Scope.Scope>;
+  ) => Effect.Effect<ProviderPreparationPatch, string, R | Scope.Scope>;
 }

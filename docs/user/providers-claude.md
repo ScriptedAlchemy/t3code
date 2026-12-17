@@ -30,7 +30,7 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 If your server operator has installed a provider preparation plugin and configured a profile, open **Settings → Providers**, select the account, and choose **Provider preparation** under **Setup**. Keep the Claude Code CLI installed on the environment that runs the provider.
 
-The account uses the exact model IDs in the selected endpoint's catalog. If the profile or plugin is missing, that account stays unavailable. Choose an available profile or **Direct** to use the account's saved configuration. Accounts that used the former CLI proxy switch need an explicit choice. Provider terminals require **Direct**.
+The account uses the exact model IDs in the selected endpoint's catalog. In **Models**, you can hide, favorite, or reorder them for that account. These changes leave the endpoint catalog untouched. If the profile or plugin is missing, that account stays unavailable. Choose an available profile or **Direct** to use the account's saved configuration. Accounts that used the former CLI proxy switch need an explicit choice. Provider terminals require **Direct**.
 
 ## Compact long conversations
 

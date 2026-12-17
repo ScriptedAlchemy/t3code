@@ -764,9 +764,7 @@ const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
-// An explicitly pinned endpoint must not be replaced by a later Claude settings source.
-// Check each launch, since workspace settings can change without rebuilding the instance.
-const routeVariables = new Set([
+const pinnedRouteOverrideEnvNames = new Set([
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_API_KEY",
@@ -790,7 +788,9 @@ export const claudeRouteConflict = Effect.fn("ClaudeSettings.routeConflict")(fun
     Object.hasOwn(settings, "apiKeyHelper") ||
     (settings.env !== null &&
       typeof settings.env === "object" &&
-      Object.keys(settings.env).some((name) => routeVariables.has(name.toUpperCase())));
+      Object.keys(settings.env).some((name) =>
+        pinnedRouteOverrideEnvNames.has(name.toUpperCase()),
+      ));
   if (launch && overrides(launch)) return message;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

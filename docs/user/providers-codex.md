@@ -49,7 +49,7 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 
 If your server operator has installed a provider preparation plugin and configured a profile, open **Settings → Providers**, select the account, and choose **Provider preparation** under **Setup**. Use an existing CLI installation for a prepared Codex account.
 
-The account uses the exact model IDs in the selected endpoint's catalog. If the profile or plugin is missing, that account stays unavailable. Choose an available profile or **Direct** to use the account's saved configuration. Accounts that used the former CLI proxy switch need an explicit choice. Provider terminals require **Direct**.
+The account uses the exact model IDs in the selected endpoint's catalog. In **Models**, you can hide, favorite, or reorder them for that account. These changes leave the endpoint catalog untouched. If the profile or plugin is missing, that account stays unavailable. Choose an available profile or **Direct** to use the account's saved configuration. Accounts that used the former CLI proxy switch need an explicit choice. Provider terminals require **Direct**.
 
 ## Features and options
 

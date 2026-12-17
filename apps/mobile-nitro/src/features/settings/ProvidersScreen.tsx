@@ -87,7 +87,8 @@ function EnvironmentProviders(props: {
     const instance = settings.providerInstances[provider.instanceId] ?? { driver: provider.driver };
     return (
       readProviderPreparationSelection(instance.environment) !== undefined ||
-      providerPreparationPresetChoices(providerPlugins, instance).length > 0
+      (!isProviderPreparationLocked(props.target.serverConfig.managedPolicy, instance.driver) &&
+        providerPreparationPresetChoices(providerPlugins, instance).length > 0)
     );
   });
   const canAddClaude = isManagedDriverAllowed(
@@ -159,7 +160,9 @@ function ProviderPreparationRow({
   const selection = readProviderPreparationSelection(instance.environment);
   const choices = [
     { value: undefined, label: m(msg({ context: "provider preparation" })`Direct`) },
-    ...providerPreparationPresetChoices(serverConfig.providerPlugins, instance),
+    ...(isProviderPreparationLocked(serverConfig.managedPolicy, instance.driver)
+      ? []
+      : providerPreparationPresetChoices(serverConfig.providerPlugins, instance)),
   ];
   const catalog = provider.preparationCatalog;
   const label = m(msg("Provider preparation"));
@@ -220,11 +223,7 @@ function ProviderPreparationRow({
       title={provider.displayName ?? provider.driver}
       subtitle={status}
       detail={label}
-      disabled={
-        !canUpdate ||
-        pending ||
-        isProviderPreparationLocked(serverConfig.managedPolicy, provider.driver)
-      }
+      disabled={!canUpdate || pending}
       onPress={() => void select()}
     />
   );
