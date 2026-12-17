@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { PROVIDER_PREPARATION_ENV, ProviderDriverKind } from "@t3tools/contracts";
 import {
   initializeProviderClients,
   providerClients,
@@ -7,10 +7,7 @@ import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugi
 import type { ProviderPreparationDeclaration } from "@t3tools/plugin-api/provider-preparation";
 import type { ProviderPluginRelease } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
-import {
-  PROVIDER_PREPARATION_ENV,
-  type ProviderClientDefinition,
-} from "@t3tools/provider-core/client";
+import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 

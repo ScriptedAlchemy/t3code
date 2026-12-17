@@ -6,6 +6,8 @@ import {
   ProjectId,
   ProjectScript,
   PROVIDER_DISPLAY_NAMES,
+  PROVIDER_PREPARATION_ENV,
+  isProviderPreparationVariable,
   keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
   type ProviderInstanceConfig,
@@ -64,7 +66,6 @@ import {
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
-import { PROVIDER_PREPARATION_ENV } from "@t3tools/provider-core/client";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
@@ -602,7 +603,7 @@ function retireNativeRoute<
         (entry: unknown) =>
           !isSettingsRecord(entry) ||
           typeof entry.name !== "string" ||
-          entry.name.toUpperCase() !== PROVIDER_PREPARATION_ENV,
+          !isProviderPreparationVariable(entry.name),
       ),
       { name: PROVIDER_PREPARATION_ENV, value: "legacy-provider-route", sensitive: false },
     ],

@@ -75,6 +75,19 @@ describe("mobile model options", () => {
       ["vendor/GPT-6", true],
     ]);
     expect(isModelSelectionUnavailable(config, oldSelection, null)).toBe(true);
+    const currentSelection = { instanceId, model: "Vendor/Next" };
+    expect(isModelSelectionUnavailable(config, currentSelection, null)).toBe(false);
+    const staleConfig = {
+      ...config,
+      settings: {
+        ...settings,
+        providerInstances: {
+          [instanceId]: withProviderPreparationSelection({ driver }, "example/preparation#home"),
+        },
+      },
+    };
+    expect(buildModelOptions(staleConfig, currentSelection, undefined, null)).toEqual([]);
+    expect(isModelSelectionUnavailable(staleConfig, currentSelection, null)).toBe(true);
     const unavailableConfig = {
       ...config,
       providers: config.providers.map((provider) => ({

@@ -142,20 +142,13 @@ export function withProviderPreparations<R, UsageR>(
   }
   if (available.size === 0) return driver;
 
-  const declarations = {
-    driverKind: driver.driverKind,
-    [availablePreparations]: new Map(
-      [...available].flatMap(([id, binding]) =>
-        binding ? [[id, binding.declaration] as const] : [],
-      ),
-    ),
-  };
+  const preparations = { driverKind: driver.driverKind, [availablePreparations]: available };
   const secretFields = new Set(providerSecretFieldsOf(driver.configSchema));
   const decodeDriverConfig = Schema.decodeUnknownEffect(Schema.toType(driver.configSchema));
   const encodeDriverConfig = Schema.encodeEffect(driver.configSchema);
   return {
     ...driver,
-    ...declarations,
+    ...preparations,
     create: Effect.fn("ProviderPreparation.create")(function* (
       supplied: ProviderDriverCreateInput<unknown> & {
         readonly [preparationSource]?: ProviderInstanceConfig;
@@ -164,7 +157,7 @@ export function withProviderPreparations<R, UsageR>(
       const { [preparationSource]: source, ...input } = supplied;
       const platform = yield* HostProcess.Platform;
       const marker = providerPreparationSelection(
-        declarations,
+        preparations,
         { driver: driver.driverKind, config: input.config, environment: input.environment },
         platform,
       );
@@ -177,13 +170,9 @@ export function withProviderPreparations<R, UsageR>(
         });
       if (marker.kind === "blocked") return yield* fail(marker.reason);
       if (!input.enabled) return yield* fail("This provider preparation is disabled.");
-      const binding = available.get(marker.value);
-      if (!binding) return yield* fail("The selected provider preparation is unavailable.");
+      const { binding, environmentNames: declaredEnvironment } = marker;
       const { declaration, implementation } = binding;
       const environmentName = (name: string) => preparationEnvironmentName(name, platform);
-      const declaredEnvironment = new Map(
-        declaration.environmentNames.map((name) => [environmentName(name), name]),
-      );
       const environment = input.environment.filter(
         ({ name }) => !isProviderPreparationVariable(name),
       );

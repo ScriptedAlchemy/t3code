@@ -2,7 +2,12 @@ import {
   initializeProviderClients,
   providerClients,
 } from "@t3tools/client-runtime/provider-clients";
-import type { ProviderDriverKind, ServerProviderPlugin } from "@t3tools/contracts";
+import {
+  isProviderPreparationVariable,
+  PROVIDER_PREPARATION_ENV,
+  type ProviderDriverKind,
+  type ServerProviderPlugin,
+} from "@t3tools/contracts";
 import type { ClientProviderPlugin } from "@t3tools/plugin-api/client";
 import {
   contributedDriverKinds,
@@ -13,10 +18,9 @@ import {
   type ProviderPluginRelease,
 } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
-import {
-  PROVIDER_PREPARATION_ENV,
-  type ProviderClientDefinition,
-  type ProviderPreparationOption,
+import type {
+  ProviderClientDefinition,
+  ProviderPreparationOption,
 } from "@t3tools/provider-core/client";
 
 import { decodePreparationOptions, isProviderClientDefinition } from "./clientDefinition";
@@ -90,9 +94,7 @@ async function loadProviderClients(
         !isProviderClientDefinition(client) ||
         client.label.trim() === "" ||
         client.preparations !== undefined ||
-        client.environmentFields?.some(
-          ({ name }) => name.toUpperCase() === PROVIDER_PREPARATION_ENV,
-        )
+        client.environmentFields?.some(({ name }) => isProviderPreparationVariable(name))
       ) {
         throw new Error(`Plugin '${release.pluginId}' exported an invalid provider client.`);
       }

@@ -1,5 +1,8 @@
-import { readProviderPreparationSelection } from "@t3tools/contracts";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import {
+  isPreparationCatalogStale,
+  isPreparedModelSelectionUnavailable,
+  resolveModelShortName,
+} from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isManagedDriverAllowed,
@@ -123,8 +126,7 @@ function computeModelOptions(
     });
     const prepared = provider.preparationCatalog;
     const instance = config?.settings?.providerInstances[provider.instanceId];
-    const selection = readProviderPreparationSelection(instance?.environment);
-    if (prepared && instance !== undefined && selection !== prepared.selection) continue;
+    if (isPreparationCatalogStale(provider, instance)) continue;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
@@ -228,17 +230,13 @@ export function isModelSelectionUnavailable(
     return true;
   }
   const instance = config.settings?.providerInstances[selection.instanceId];
-  const preparation = readProviderPreparationSelection(instance?.environment);
-  if (provider?.preparationCatalog !== undefined) {
-    return (
-      (instance !== undefined && preparation !== provider.preparationCatalog.selection) ||
-      !provider.models.some(({ slug }) => slug === selection.model)
-    );
-  }
-  if (preparation !== undefined && (!provider || provider.availability === "unavailable"))
-    return true;
-  const driver =
-    provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+  const preparedUnavailable = isPreparedModelSelectionUnavailable(
+    provider,
+    instance,
+    selection.model,
+  );
+  if (preparedUnavailable !== undefined) return preparedUnavailable;
+  const driver = provider?.driver ?? instance?.driver;
   if (
     driver !== undefined &&
     isProviderDriverKind(driver) &&

@@ -21,7 +21,11 @@ import {
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import {
+  isPreparationCatalogStale,
+  isPreparedModelSelectionUnavailable,
+  resolveModelShortName,
+} from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
@@ -198,17 +202,13 @@ export function isModelSelectionUnavailable(
     return true;
   }
   const instance = config.settings?.providerInstances[selection.instanceId];
-  const preparation = readProviderPreparationSelection(instance?.environment);
-  if (provider?.preparationCatalog !== undefined) {
-    return (
-      (instance !== undefined && preparation !== provider.preparationCatalog.selection) ||
-      !provider.models.some(({ slug }) => slug === selection.model)
-    );
-  }
-  if (preparation !== undefined && (!provider || provider.availability === "unavailable"))
-    return true;
-  const driver =
-    provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+  const preparedUnavailable = isPreparedModelSelectionUnavailable(
+    provider,
+    instance,
+    selection.model,
+  );
+  if (preparedUnavailable !== undefined) return preparedUnavailable;
+  const driver = provider?.driver ?? instance?.driver;
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
@@ -509,8 +509,7 @@ function computeModelOptions(
       : undefined;
     const prepared = provider.preparationCatalog;
     const instance = config?.settings?.providerInstances[provider.instanceId];
-    const selection = readProviderPreparationSelection(instance?.environment);
-    if (prepared && instance !== undefined && selection !== prepared.selection) continue;
+    if (isPreparationCatalogStale(provider, instance)) continue;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hiddenModels = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));

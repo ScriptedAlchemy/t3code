@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
+  PROVIDER_PREPARATION_ENV,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceEnvironment,
@@ -18,7 +19,6 @@ import {
   type ServerProviderPlugin,
   type UnifiedSettings,
 } from "@t3tools/contracts";
-import { PROVIDER_PREPARATION_ENV } from "@t3tools/provider-core/client";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";

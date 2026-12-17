@@ -29,11 +29,13 @@ export function preparationMarker(environment: ProviderInstanceEnvironment | und
   return { kind: "selected", value, pluginId, presetId: match[2] } as const;
 }
 
-export function providerPreparationSelection(
+export function providerPreparationSelection<
+  Binding extends { readonly declaration: ProviderPreparationDeclaration },
+>(
   driver:
     | {
         readonly driverKind: ProviderInstanceConfig["driver"];
-        readonly [availablePreparations]?: ReadonlyMap<string, ProviderPreparationDeclaration>;
+        readonly [availablePreparations]?: ReadonlyMap<string, Binding | undefined>;
       }
     | undefined,
   entry: ProviderInstanceConfig,
@@ -50,11 +52,12 @@ export function providerPreparationSelection(
       reason: "Provider preparation requires an unmanaged account.",
     } as const;
   }
-  const declaration = driver?.[availablePreparations]?.get(marker.value);
-  if (declaration === undefined) return { kind: "blocked", reason: unavailable } as const;
+  const binding = driver?.[availablePreparations]?.get(marker.value);
+  if (binding === undefined) return { kind: "blocked", reason: unavailable } as const;
 
-  const environmentNames = new Set(
-    declaration.environmentNames.map((name) => preparationEnvironmentName(name, platform)),
+  const { declaration } = binding;
+  const environmentNames = new Map(
+    declaration.environmentNames.map((name) => [preparationEnvironmentName(name, platform), name]),
   );
   if (
     lockedFields.includes("environment") ||
@@ -87,5 +90,5 @@ export function providerPreparationSelection(
     } as const;
   }
 
-  return marker;
+  return { ...marker, binding, environmentNames } as const;
 }
