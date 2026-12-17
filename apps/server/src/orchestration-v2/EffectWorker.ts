@@ -851,114 +851,115 @@ const layerWithoutPluginTasks = Layer.succeed(PluginTaskExecution, {
   ),
 });
 
-const layerPluginTaskExecution = Layer.effect(
-  PluginTaskExecution,
-  Effect.gen(function* () {
-    const registry = yield* TaskRegistry.TaskRegistry;
-    const commits = yield* DomainCommit.DomainCommit;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const find = (effect: EffectOutbox.OrchestrationEffectV2) =>
-      effect.request.type !== "plugin.task" || effect.pluginTaskGeneration === undefined
-        ? undefined
-        : registry.get(effect.request, effect.pluginTaskGeneration);
+type TaskCommits = Pick<DomainCommit.DomainCommit["Service"], "prepareTask" | "completeTask">;
+const layerPluginTaskExecution = (commits: TaskCommits) =>
+  Layer.effect(
+    PluginTaskExecution,
+    Effect.gen(function* () {
+      const registry = yield* TaskRegistry.TaskRegistry;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const find = (effect: EffectOutbox.OrchestrationEffectV2) =>
+        effect.request.type !== "plugin.task" || effect.pluginTaskGeneration === undefined
+          ? undefined
+          : registry.get(effect.request, effect.pluginTaskGeneration);
 
-    return PluginTaskExecution.of({
-      available: registry.available,
-      awaitAvailable: registry.awaitAvailable,
-      isCurrent: (effect) => find(effect) !== undefined,
-      execute: Effect.fn("EffectWorker.executePluginTask")(
-        function* (effect, workerId) {
-          if (effect.request.type !== "plugin.task") {
-            return yield* new OrchestrationEffectExecutionError({
-              effectId: effect.id,
-              effectType: effect.request.type,
-            });
-          }
-          const request = effect.request;
-          const fence = { effectId: effect.id, workerId, attemptCount: effect.attemptCount };
-          const registered = find(effect);
-          if (registered === undefined) {
-            yield* outbox.deferFenced(fence);
-            return "settled" as const;
-          }
-          const claim: FeatureTaskClaim = Object.freeze({
-            taskId: effect.id,
-            commandId: effect.commandId,
-            workerId,
-            attempt: effect.attemptCount,
-            pluginId: request.pluginId,
-            domainId: request.domainId,
-            generation: registered.generation,
-            scope: Object.freeze({ ...request.scope }),
-          });
-          const execution = Effect.gen(function* () {
-            const preparation = yield* commits.prepareTask(claim).pipe(
-              Effect.asSome,
-              Effect.catchTags({
-                DomainError: (error) =>
-                  error.reason === "unavailable" || error.reason === "stale"
-                    ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
-                    : Effect.fail(error),
-              }),
-            );
-            if (Option.isNone(preparation)) return "settled" as const;
-            if (!registered.isCurrent()) {
-              yield* outbox.deferFenced(fence);
-              return "settled" as const;
-            }
-            const payload = yield* registered.decodePayload(request.task.payload);
-            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
-            const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-              Effect.provideService(
-                FeatureTaskContext,
-                Object.freeze({
-                  claim,
-                  snapshot: preparation.value.snapshot,
-                  logicalTime: preparation.value.logicalTime,
-                  allocatedIds: Object.freeze([...preparation.value.allocatedIds]),
-                }),
-              ),
-            );
-            const completed = yield* commits.completeTask({ claim, plan, ...preparation.value });
-            if (!completed && (yield* outbox.isClaimCurrent(fence))) {
+      return PluginTaskExecution.of({
+        available: registry.available,
+        awaitAvailable: registry.awaitAvailable,
+        isCurrent: (effect) => find(effect) !== undefined,
+        execute: Effect.fn("EffectWorker.executePluginTask")(
+          function* (effect, workerId) {
+            if (effect.request.type !== "plugin.task") {
               return yield* new OrchestrationEffectExecutionError({
                 effectId: effect.id,
                 effectType: effect.request.type,
-                cause: "The task admission changed before its outcome could commit.",
               });
             }
-            return "settled" as const;
-          }).pipe(Effect.scoped, Effect.timeout(request.policy.timeoutMs));
-          return yield* Effect.acquireUseRelease(
-            Effect.forkIn(execution, registered.domain.scope),
-            Fiber.join,
-            Fiber.interrupt,
-          );
-        },
-        (effect, task) =>
-          effect.pipe(
-            Effect.mapError((cause) =>
-              isOrchestrationEffectExecutionError(cause)
-                ? cause
-                : new OrchestrationEffectExecutionError({
-                    effectId: task.id,
-                    effectType: task.request.type,
-                    cause,
+            const request = effect.request;
+            const fence = { effectId: effect.id, workerId, attemptCount: effect.attemptCount };
+            const registered = find(effect);
+            if (registered === undefined) {
+              yield* outbox.deferFenced(fence);
+              return "settled" as const;
+            }
+            const claim: FeatureTaskClaim = Object.freeze({
+              taskId: effect.id,
+              commandId: effect.commandId,
+              workerId,
+              attempt: effect.attemptCount,
+              pluginId: request.pluginId,
+              domainId: request.domainId,
+              generation: registered.generation,
+              scope: Object.freeze({ ...request.scope }),
+            });
+            const execution = Effect.gen(function* () {
+              const preparation = yield* commits.prepareTask(claim).pipe(
+                Effect.asSome,
+                Effect.catchTags({
+                  DomainError: (error) =>
+                    error.reason === "unavailable" || error.reason === "stale"
+                      ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
+                      : Effect.fail(error),
+                }),
+              );
+              if (Option.isNone(preparation)) return "settled" as const;
+              if (!registered.isCurrent()) {
+                yield* outbox.deferFenced(fence);
+                return "settled" as const;
+              }
+              const payload = yield* registered.decodePayload(request.task.payload);
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
+              const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+                Effect.provideService(
+                  FeatureTaskContext,
+                  Object.freeze({
+                    claim,
+                    snapshot: preparation.value.snapshot,
+                    logicalTime: preparation.value.logicalTime,
+                    allocatedIds: Object.freeze([...preparation.value.allocatedIds]),
                   }),
+                ),
+              );
+              const completed = yield* commits.completeTask({ claim, plan, ...preparation.value });
+              if (!completed && (yield* outbox.isClaimCurrent(fence))) {
+                return yield* new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause: "The task admission changed before its outcome could commit.",
+                });
+              }
+              return "settled" as const;
+            }).pipe(Effect.scoped, Effect.timeout(request.policy.timeoutMs));
+            return yield* Effect.acquireUseRelease(
+              Effect.forkIn(execution, registered.domain.scope),
+              Fiber.join,
+              Fiber.interrupt,
+            );
+          },
+          (effect, task) =>
+            effect.pipe(
+              Effect.mapError((cause) =>
+                isOrchestrationEffectExecutionError(cause)
+                  ? cause
+                  : new OrchestrationEffectExecutionError({
+                      effectId: task.id,
+                      effectType: task.request.type,
+                      cause,
+                    }),
+              ),
             ),
-          ),
-      ),
-    });
-  }),
-);
+        ),
+      });
+    }),
+  );
 
 type ClaimFilter = Omit<
   Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0],
@@ -1324,11 +1325,17 @@ const layerWorkerWithOptions = (
 export const layerWithOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
   layerWorkerWithOptions(options).pipe(Layer.provide(layerWithoutPluginTasks));
 
+export const layerWithTaskCommits = (
+  options: OrchestrationEffectWorkerOptions,
+  commits: TaskCommits,
+) => layerWorkerWithOptions(options).pipe(Layer.provide(layerPluginTaskExecution(commits)));
+
 export const layerWithTasksAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
-  layerWorkerWithOptions(options).pipe(Layer.provide(layerPluginTaskExecution));
+  Layer.unwrap(
+    Effect.map(DomainCommit.DomainCommit, (commits) => layerWithTaskCommits(options, commits)),
+  );
 
 export const layerWithTasks = layerWithTasksAndOptions();
-export const layer = layerWithOptions();
 
 export interface OrchestrationEffectLaneOptions {
   readonly concurrency: number;
