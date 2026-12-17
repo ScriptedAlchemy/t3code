@@ -145,6 +145,9 @@ export async function reopenClosedView(
       }
       break;
     }
+    case "plugin-preview":
+      panels.openPluginPreview(ref, surface.target, surface.title, false, surface.ownerThreadId);
+      break;
     case "device":
       if (surface.target) {
         panels.openDevice(ref, surface.target);

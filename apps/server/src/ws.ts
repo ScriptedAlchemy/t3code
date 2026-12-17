@@ -298,6 +298,8 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import { PluginPreviewError } from "@t3tools/contracts";
+import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as DomainCommit from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -2263,6 +2265,9 @@ export const layerServerConfigWsRpc = (options: {
     Effect.gen(function* () {
       const { currentSession, settingsClient, directFileAttachments } = options;
       const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
+      const featurePreviews = Option.getOrUndefined(
+        yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+      );
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
@@ -2392,6 +2397,7 @@ export const layerServerConfigWsRpc = (options: {
           providers,
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
           featurePlugins: featureRuntime.catalog,
+          pluginPreviews: featurePreviews !== undefined,
           ...(featureRuntime.distributionThreadPolicyDefault === undefined
             ? {}
             : { distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault }),
@@ -3402,6 +3408,9 @@ const layerWsRpc = (
         const currentSessionId = currentSession.sessionId;
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
+        const featurePreviews = Option.getOrUndefined(
+          yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+        );
         const domainCommit = yield* DomainCommit.DomainCommit;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -3673,6 +3682,12 @@ const layerWsRpc = (
         });
 
         const handlers = RemainingWsRpcGroup.of({
+          [WS_METHODS.pluginsPreviewWatch]: (input) =>
+            featurePreviews?.watch(input.environmentId, currentSession) ??
+            Stream.fail(new PluginPreviewError({ code: "unavailable" })),
+          [WS_METHODS.pluginsPreviewStop]: (input) =>
+            featurePreviews?.stop(input, currentSession) ??
+            Effect.fail(new PluginPreviewError({ code: "unavailable" })),
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
           [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),

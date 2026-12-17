@@ -14422,5 +14422,43 @@
   "0a4087a49999bc9d": "Chat integrado",
   "bd08a6cf3676f163": "Tipo de thread padrão",
   "d491007c7a99a079": "Padrão da distribuição (não declarado por este servidor)",
-  "e924b08b4c9577cc": "Padrão da distribuição"
+  "e924b08b4c9577cc": "Padrão da distribuição",
+  "12a13afce1d1dffe": "Parar",
+  "137f33e57951d96e": "Não há sessões de prévia nesta conversa.",
+  "15a6159cfaa28817": "Não foi possível exibir a prévia",
+  "1e0fe338f70056cc": "Sessão encerrada",
+  "56ca96f12fa752cc": "Assista às prévias que os plugins compartilharam desta conversa",
+  "8e24e6c7d9263a57": "Prévia desconectada",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Ver prévia",
+        "other": ["Ver ", ["count"], " prévias"]
+      }
+    ]
+  ],
+  "a2f37a9a5a32ee82": "Observação atual",
+  "a6ac50c39421b909": "Fechar sessões de prévia",
+  "cbec8c95b1805455": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "one": "Uma prévia compartilhada",
+        "other": [
+          {
+            "i": 2,
+            "v": "v"
+          },
+          " prévias compartilhadas"
+        ]
+      },
+      "t": "p"
+    }
+  },
+  "d4c04d023c4ba0cf": "Sessões de prévia",
+  "e60c9d2ed4ebc778": "Uma prévia de plugin aparece aqui enquanto um agente compartilha uma desta conversa.",
+  "f0c47536adb7c64e": "Toque na imagem para tentar novamente."
 }

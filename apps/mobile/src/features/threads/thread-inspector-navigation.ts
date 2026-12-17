@@ -9,7 +9,7 @@ export type ThreadInspectorMode = "route" | "git" | "files" | "agents" | "previe
 
 export type ThreadInspectorTarget = {
   /** "linkedThread" is a thread on a linked environment, read through `linked.viaEnvironmentId`. */
-  readonly type: "thread" | "linkedThread" | "device" | "localPreview";
+  readonly type: "thread" | "linkedThread" | "device" | "localPreview" | "pluginPreview";
   readonly environmentId: string;
   readonly threadId: string;
   /** Opened from the Agents inspector pane, so the preview header offers a Back button to Agents. */
