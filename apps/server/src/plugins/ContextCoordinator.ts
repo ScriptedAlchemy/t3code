@@ -35,6 +35,7 @@ export class ContextPreparationError extends Schema.TaggedError<
     "invalid-input",
   ]),
   pluginId: Schema.optionalKey(Schema.String),
+  cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
 class ContextCallbackError extends Schema.TaggedError<
@@ -48,7 +49,7 @@ const invoke = <Args extends ReadonlyArray<unknown>, A>(
   ) => Effect.Effect<A, unknown, FeatureContextInvocation | FeatureEvidence | Scope.Scope>,
   ...args: Args
 ) =>
-  // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote callbacks have an unknown failure ABI; normalize it immediately at the host boundary.
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Remote callbacks have an unknown failure ABI; normalize it immediately at the host boundary.
   Effect.suspend(() => callback(...args)).pipe(
     Effect.mapError((cause) => new ContextCallbackError({ cause })),
   );
@@ -127,7 +128,9 @@ export const layer = Layer.effect(
         ...turn,
         text: shown ? input.text : "",
         scope: { environmentId, projectId, threadId },
-      }).pipe(Effect.mapError(() => new ContextPreparationError({ reason: "invalid-input" })));
+      }).pipe(
+        Effect.mapError((cause) => new ContextPreparationError({ reason: "invalid-input", cause })),
+      );
       Object.freeze(request.scope);
       return Object.freeze(shown ? request : { ...request, text: input.text });
     });

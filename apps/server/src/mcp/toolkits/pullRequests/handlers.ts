@@ -1,5 +1,7 @@
 import {
   CommandId,
+  GitCommandError,
+  GitManagerError,
   NonNegativeInt,
   type ProviderApprovalPushHooks,
   type PullRequestActivity,
@@ -22,6 +24,7 @@ import { PullRequestProviderError } from "@t3tools/source-control-core/server/Pu
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
@@ -61,6 +64,7 @@ import {
   PullRequestBranchHasNoneError,
   PullRequestCursorInvalidError,
   PullRequestForgeError,
+  type PullRequestLocalFailure,
   PullRequestNothingToDoError,
   type PullRequestReadSection,
   type ReadPullRequestResult,
@@ -101,6 +105,7 @@ const decodeListCursorsJson = Schema.decodeUnknownEffect(ListCursorsJson);
 
 const decodeCursorText = (cursor: string) =>
   Effect.fromResult(Base64Url.decodeString(cursor)).pipe(
+    // oxlint-disable-next-line t3code/require-error-cause -- tool failure is encoded to the agent; a malformed cursor's decode detail adds nothing
     Effect.mapError(() => new PullRequestCursorInvalidError({})),
   );
 
@@ -109,6 +114,7 @@ const readCursors = {
   decode: (cursor: string) =>
     decodeCursorText(cursor).pipe(
       Effect.flatMap(decodeReadCursorJson),
+      // oxlint-disable-next-line t3code/require-error-cause -- tool failure is encoded to the agent; a malformed cursor's decode detail adds nothing
       Effect.mapError(() => new PullRequestCursorInvalidError({})),
     ),
 };
@@ -118,6 +124,7 @@ const listCursors = {
   decode: (cursor: string) =>
     decodeCursorText(cursor).pipe(
       Effect.flatMap(decodeListCursorsJson),
+      // oxlint-disable-next-line t3code/require-error-cause -- tool failure is encoded to the agent; a malformed cursor's decode detail adds nothing
       Effect.mapError(() => new PullRequestCursorInvalidError({})),
     ),
 };
@@ -302,6 +309,48 @@ const forgeFailureReason = (
     : {};
 };
 const isPullRequestNotOpened = Schema.is(GitManager.GitPullRequestNotOpenedError);
+const isForgeError = Schema.is(PullRequestForgeError);
+const isGitManagerError = Schema.is(GitManagerError);
+const isGitCommandError = Schema.is(GitCommandError);
+
+/**
+ * Why a call failed on this machine rather than at the host, for analytics. Git's own reason
+ * comes first: why it refused a push says more than that the push failed.
+ */
+const localFailureReason = (error: unknown): PullRequestLocalFailure | undefined => {
+  const chain: Array<object> = [];
+  for (let at = error; chain.length <= 3 && typeof at === "object" && at !== null;) {
+    chain.push(at);
+    at = "cause" in at ? at.cause : undefined;
+  }
+  const git = chain.find(isGitCommandError);
+  const reason = git?.reason ?? chain.find(isGitManagerError)?.reason;
+  if (reason !== undefined) return reason;
+  if (chain.some(isPushHooksUnapproved)) return "push-hooks-unapproved";
+  // No provider has this kind: the remote is no forge T3 Code knows, so no host was asked.
+  if (chain.some((cause) => isSourceControlProviderError(cause) && cause.provider === "unknown")) {
+    return "unknown-host";
+  }
+  return git === undefined ? undefined : "git-failed";
+};
+
+/** The thread and project lookups fail with a forge error of their own, told apart here. */
+const projectUnreadable = <E>(error: E) =>
+  isForgeError(error)
+    ? new PullRequestForgeError({ local: "project-unreadable", cause: error.cause })
+    : error;
+
+/** A failed pull_request_create, with the forge's reason or else why it failed on this machine. */
+const createFailure = (error: { readonly message: string }, detail = error.message) => {
+  const forge = forgeFailureReason(error);
+  const local = forge.reason === undefined ? localFailureReason(error) : undefined;
+  return new PullRequestForgeError({
+    detail,
+    ...forge,
+    ...(local === undefined ? {} : { local }),
+    cause: error,
+  });
+};
 
 const PUSH_HOOKS_DECLINED =
   "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.";
@@ -313,6 +362,14 @@ const LABELS_NOT_ADDED =
   "Its labels could not be added. Add them with pull_request_update, which says why if it fails.";
 const PUSH_HOOKS_SKIPPED =
   "The repository's push hooks were not run, because this client cannot ask a person to approve them.";
+
+const pushHooksRefused = (answer: "declined" | "unconfirmed") =>
+  answer === "declined"
+    ? new PullRequestForgeError({ local: "push-hooks-declined", detail: PUSH_HOOKS_DECLINED })
+    : new PullRequestForgeError({
+        local: "push-hooks-unconfirmed",
+        detail: PUSH_HOOKS_UNCONFIRMED,
+      });
 
 // Each request is followed by one push, so the last approval is tried too.
 const PUSH_HOOKS_MAX_REQUESTS = 3;
@@ -465,7 +522,16 @@ const make = Effect.gen(function* () {
     // follow repositoryPath back to a different checkout of the same repository.
     const { folders } = yield* workspaceFolders
       .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
-      .pipe(Effect.mapError(forgeFailure));
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new PullRequestForgeError({
+              local: "project-unreadable",
+              detail: error.message,
+              cause: error,
+            }),
+        ),
+      );
     const absolute = workspaceFolder !== undefined && path.isAbsolute(workspaceFolder);
     const repositories = yield* Effect.filter(
       folders.filter(
@@ -480,6 +546,7 @@ const make = Effect.gen(function* () {
     if (workspaceFolder === undefined) {
       if (repositories.length === 1) return repositories[0]!.path;
       return yield* new PullRequestForgeError({
+        local: repositories.length === 0 ? "not_a_repository" : "several-repositories",
         detail:
           repositories.length === 0
             ? "No Git checkout is available in this thread. Check workspaceFolder and the task's worktrees."
@@ -495,6 +562,7 @@ const make = Effect.gen(function* () {
       return checkout;
     }
     return yield* new PullRequestForgeError({
+      local: matches.length > 1 ? "several-repositories" : "not_a_repository",
       detail:
         matches.length > 1
           ? `Several Git folders match workspaceFolder. Pass an exact checkout path (${matches.join(", ")}).`
@@ -619,13 +687,16 @@ const make = Effect.gen(function* () {
     ref: PullRequestRef,
     input: { readonly expectedHeadSha: string },
   ) {
-    const stack = yield* pullRequests
-      .stack(ref, { bypassCache: true })
-      .pipe(Effect.mapError(forgeFailure));
+    const read = pullRequests.stack(ref, { bypassCache: true }).pipe(Effect.mapError(forgeFailure));
+    let stack = yield* read;
+    if (stack === null) {
+      const linked = yield* pullRequests.linkStack(ref).pipe(Effect.mapError(forgeFailure));
+      if (linked !== null) stack = yield* read;
+    }
     const end = stack?.layers.findIndex((layer) => layer.number === ref.number) ?? -1;
     if (stack === null || end === -1)
       return yield* new PullRequestForgeError({
-        detail: `PR #${ref.number} is not in a stack this host can merge. Merge it without stack.`,
+        detail: `PR #${ref.number} has no open PR below it to stack with, or this host has no native stacks. Merge it without stack.`,
       });
     const expectedStackHeads: Array<{ readonly number: number; readonly headSha: string }> = [];
     for (const layer of stack.layers.slice(0, end + 1)) {
@@ -722,9 +793,10 @@ const make = Effect.gen(function* () {
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
+    const links = threadPullRequestsOf(thread);
     const opened =
       thread.branchPullRequest === null || thread.branchPullRequest === undefined
-        ? threadPullRequestsOf(thread).findLast(
+        ? links.findLast(
             (link) =>
               link.source === "created" &&
               (link.snapshot === null || link.snapshot.headBranch === thread.branch),
@@ -735,35 +807,40 @@ const make = Effect.gen(function* () {
       project.repositoryIdentity == null
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
-    const named =
-      input.number !== undefined
-        ? { number: input.number, repository: input.repository ?? branchRepository }
-        : branchPullRequest === null
-          ? null
-          : { number: branchPullRequest.number, repository: branchPullRequest.repository };
-    if (named === null) return yield* new PullRequestBranchHasNoneError();
-    const repository = input.repository?.toLowerCase();
+    const repository = (input.repository ?? branchRepository)?.toLowerCase();
+    // The root repository's PR numbers belong to its forge. A repository named explicitly can
+    // belong to another checkout; only a visible link can identify its other host.
+    const rootHost =
+      project.repositoryIdentity == null || project.repositoryIdentity.provider === "unknown"
+        ? null
+        : sourceControlDefinitions
+            .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
+            ?.toLowerCase();
+    const onRoot =
+      input.repository === undefined ||
+      repository === branchRepository?.toLowerCase() ||
+      ownPullRequestRepositories(project.repositoryIdentity).some(
+        ({ key }) => key.repository.toLowerCase() === repository,
+      );
     const matches =
-      repository === undefined || input.number === undefined
+      input.number === undefined
         ? []
-        : visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
-            (link) => link.number === input.number && link.repository.toLowerCase() === repository,
+        : visibleThreadPullRequests(links).filter(
+            (link) =>
+              link.number === input.number &&
+              (repository === undefined || repository === link.repository.toLowerCase()) &&
+              (!onRoot || rootHost == null || rootHost === link.host.toLowerCase()),
           );
     const [link] = matches;
-    const linkedTarget = Effect.gen(function* () {
-      if (repository === undefined || input.number === undefined) {
-        return yield* new PullRequestForgeError({
-          detail: "Pass the linked PR's repository and number in a multi-repository workspace.",
-        });
-      }
-      if (!link) {
-        return yield* new PullRequestForgeError({
-          detail: "Link the PR by URL first, then pass its repository and number.",
-        });
-      }
+    let target: ResolvedTarget;
+    if (input.number === undefined) {
+      if (branchPullRequest === null) return yield* new PullRequestBranchHasNoneError();
+      target = yield* resolveTarget(branchPullRequest, project);
+    } else if (link !== undefined) {
       if (matches.some((other) => !threadPullRequestKeysEqual(link, other))) {
         return yield* new PullRequestForgeError({
-          detail: "This repository and PR number match several hosts in this thread.",
+          detail:
+            "This PR number matches several hosts or repositories in this thread. Specify the linked PR.",
         });
       }
       const resolved = yield* resolveTarget({ url: link.url }, project).pipe(Effect.option);
@@ -772,23 +849,18 @@ const make = Effect.gen(function* () {
           detail: "The linked URL does not match the requested PR. Link a recognized PR URL.",
         });
       }
-      return resolved.value;
-    });
-    const defaultTarget = resolveTarget(named, project).pipe(
-      Effect.catchTags({
-        PullRequestHostRequiredError: () => linkedTarget,
-        PullRequestUrlUnavailableError: (error) =>
-          project.repositoryIdentity?.provider === "unknown" ? linkedTarget : Effect.fail(error),
-      }),
-    );
-    // A PR opened from another checkout can use a different forge from the project root.
-    const useLinkedTarget =
-      link !== undefined &&
-      repository !== branchRepository?.toLowerCase() &&
-      !ownPullRequestRepositories(project.repositoryIdentity).some(
-        ({ key }) => key.repository.toLowerCase() === repository,
+      target = resolved.value;
+    } else {
+      if (input.repository !== undefined && rootHost == null) {
+        return yield* new PullRequestForgeError({
+          detail: "Link the PR by URL first, then pass its repository and number.",
+        });
+      }
+      target = yield* resolveTarget(
+        { number: input.number, repository: input.repository ?? branchRepository },
+        project,
       );
-    const target = yield* useLinkedTarget ? linkedTarget : defaultTarget;
+    }
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
@@ -819,7 +891,7 @@ const make = Effect.gen(function* () {
     let cursor = thread.nextCommentsCursor;
     for (let page = 0; cursor !== undefined && page < THREAD_COMMENT_PAGES; page += 1) {
       const read = yield* pullRequests
-        .threadComments({ ...ref, threadId: thread.id, cursor })
+        .threadComments({ ...ref, threadId: thread.id, cursor }, "conversation")
         .pipe(Effect.option);
       if (Option.isNone(read)) break;
       comments.push(...read.value.comments);
@@ -837,22 +909,13 @@ const make = Effect.gen(function* () {
   ) {
     const wants = (section: PullRequestReadSection) => sections.includes(section);
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
-    // Detail first: when the checkout's own push left its cached head behind, the read that
-    // refreshes it also clears the activity and diff read after it.
-    const detail = yield* git
-      .pullRequestDetail({ cwd, reference: ref })
+    const { detail, activity, diff } = yield* git
+      .pullRequestRead({
+        cwd,
+        reference: ref,
+        diff: wants("diff") ? { cursor: diffCursor } : undefined,
+      })
       .pipe(Effect.mapError(forgeFailure));
-    const [activity, diff] = yield* Effect.all(
-      [
-        pullRequests.activity(ref),
-        wants("diff")
-          ? pullRequests
-              .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
-              .pipe(Effect.asSome)
-          : Effect.succeedNone,
-      ],
-      { concurrency: "unbounded" },
-    ).pipe(Effect.mapError(forgeFailure));
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
     const page =
@@ -905,6 +968,7 @@ const make = Effect.gen(function* () {
                           author: comment.author?.login ?? null,
                           body: comment.body,
                           createdAt: comment.createdAt,
+                          ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                         }),
                       ),
                       moreComments: threadRests[index]!.moreComments,
@@ -919,6 +983,7 @@ const make = Effect.gen(function* () {
                       author: comment.author?.login ?? null,
                       body: comment.body,
                       createdAt: comment.createdAt,
+                      ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                       path: comment.path,
                       reviewState: comment.reviewState,
                     })),
@@ -1308,8 +1373,12 @@ const make = Effect.gen(function* () {
     ),
     pull_request_create: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const thread = yield* requireThread(PullRequestForgeError, undefined);
-        const project = yield* projectOf(thread, PullRequestForgeError);
+        const thread = yield* requireThread(PullRequestForgeError, undefined).pipe(
+          Effect.mapError(projectUnreadable),
+        );
+        const project = yield* projectOf(thread, PullRequestForgeError).pipe(
+          Effect.mapError(projectUnreadable),
+        );
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
@@ -1338,12 +1407,8 @@ const make = Effect.gen(function* () {
                 isPushHooksUnapproved(error)
                   ? error
                   : isPullRequestNotOpened(error)
-                    ? new PullRequestForgeError({
-                        detail: `${error.message} ${error.cause.message}`,
-                        ...forgeFailureReason(error),
-                        cause: error,
-                      })
-                    : forgeFailure(error),
+                    ? createFailure(error, `${error.message} ${error.cause.message}`)
+                    : createFailure(error),
               ),
             );
         // The repository's push hooks are its owner's code. Below Full access the agent's own
@@ -1357,9 +1422,7 @@ const make = Effect.gen(function* () {
           // any push: a decline pushes nothing, whatever the hooks are by now.
           const reply = yield* McpClientInput.answered("push-hooks");
           if (reply !== undefined && reply.answer !== "accepted") {
-            return yield* new PullRequestForgeError({
-              detail: reply.answer === "declined" ? PUSH_HOOKS_DECLINED : PUSH_HOOKS_UNCONFIRMED,
-            });
+            return yield* pushHooksRefused(reply.answer);
           }
           const approved = reply === undefined ? undefined : pushHooksRequestOf(reply.state);
           let approvedDigest: string | null = approved?.digest ?? null;
@@ -1375,7 +1438,10 @@ const make = Effect.gen(function* () {
             );
             if (!isPushHooksUnapproved(outcome)) return outcome;
             if (requests >= PUSH_HOOKS_MAX_REQUESTS) {
-              return yield* new PullRequestForgeError({ detail: PUSH_HOOKS_KEPT_CHANGING });
+              return yield* new PullRequestForgeError({
+                local: "push-hooks-changing",
+                detail: PUSH_HOOKS_KEPT_CHANGING,
+              });
             }
             const pushHooks = pushHooksNamed(cwd, outcome);
             const answer = yield* McpClientInput.askApproval({
@@ -1391,22 +1457,17 @@ const make = Effect.gen(function* () {
             if (answer === "unavailable") {
               hooksSkipped = true;
               return yield* create("off").pipe(
-                Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }),
+                Effect.catchTags({ GitPushHooksUnapprovedError: createFailure }),
               );
             }
-            return yield* new PullRequestForgeError({
-              detail:
-                answer === "declined"
-                  ? PUSH_HOOKS_DECLINED
-                  : answer === "unconfirmed"
-                    ? PUSH_HOOKS_UNCONFIRMED
-                    : // Never read: the question is this call's answer.
-                      "Waiting for approval.",
-            });
+            return yield* answer === "asked"
+              ? // Never read: the question is this call's answer.
+                new PullRequestForgeError({ detail: "Waiting for approval." })
+              : pushHooksRefused(answer);
           }
         });
         const created = yield* fullAccess
-          ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }))
+          ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: createFailure }))
           : createOnceApproved;
         if (created.url === undefined) {
           return yield* new PullRequestForgeError({
@@ -1415,7 +1476,23 @@ const make = Effect.gen(function* () {
         }
         const target = yield* resolveTarget({ url: created.url }, project);
         yield* linkToThread(thread, target);
+        // Best effort: the PR is open either way, and a plain chain still merges layer by layer.
+        const stacked =
+          input.stack === false
+            ? null
+            : yield* pullRequests
+                .linkStack({
+                  projectId: project.id,
+                  host: target.host,
+                  repository: target.repository,
+                  number: target.number,
+                })
+                .pipe(Effect.result);
+        const stack = stacked !== null && Result.isSuccess(stacked) ? stacked.success : null;
         const notes = [
+          ...(stacked !== null && Result.isFailure(stacked)
+            ? [`It is open, but not in a native stack: ${stacked.failure.message}`]
+            : []),
           ...(hooksSkipped ? [PUSH_HOOKS_SKIPPED] : []),
           ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
           ...(created.notDrafted === undefined
@@ -1428,6 +1505,15 @@ const make = Effect.gen(function* () {
           ...identityOf(target),
           headBranch: created.headBranch,
           created: created.status === "created",
+          ...(stack === null
+            ? {}
+            : {
+                stack: {
+                  number: stack.number,
+                  url: stack.url,
+                  numbers: stack.layers.map((layer) => layer.number),
+                },
+              }),
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
           ...(thread.lineage.relationshipToParent === "subagent"
             ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
@@ -1565,7 +1651,11 @@ const make = Effect.gen(function* () {
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const { target, ref } = yield* locate(input);
-        const stack = input.stack === true ? yield* stackMergeScope(ref, input) : {};
+        // A host whose plain merge lands the layers below takes no stack scope.
+        const stack =
+          input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
+            ? yield* stackMergeScope(ref, input)
+            : {};
         yield* pullRequests
           .runAction({
             ...ref,

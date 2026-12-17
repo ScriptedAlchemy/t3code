@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeAssert from "node:assert/strict";
 import * as NodeSqlite from "node:sqlite";
 import { indexDomain, indexIdentity, indexTask } from "@t3tools/plugin-index-progress/metadata";
