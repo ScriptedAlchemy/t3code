@@ -122,6 +122,7 @@ export function RightPanelSurfaceContent(props: {
       return props.files.projectId && visible && props.activeSurfaceId === surface.id ? (
         <Suspense fallback={null}>
           <HostWorkspacePanel
+            key={props.files.workspaceRoot}
             followSession={props.followSession}
             contributionId={surface.contributionId}
             threadRef={threadRef}

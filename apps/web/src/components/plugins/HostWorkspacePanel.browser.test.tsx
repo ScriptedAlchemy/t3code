@@ -833,6 +833,60 @@ it("restores a mounted panel after registry replacement without reviving old pre
   expect(oldRead()).toBeUndefined();
 });
 
+it("retires a mounted panel when its thread moves to another checkout", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("checkout-move", 1);
+  let retained: (() => WorkspacePanelProps["operatorPresence"]) | undefined;
+  using _workspace = await installWorkspace(
+    [{ kind: "activity", threadId: root.id, environmentId: ENVIRONMENT_ID, itemId: "example" }],
+    "1",
+    (read) => {
+      retained = read;
+    },
+  );
+  using _environment = installFakeEnvironment([root], { featurePlugins: [advertisedPlugin] });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+  const panel = screen.getByRole("button", { name: `Open ${root.id}` });
+  const editor = screen.getByRole("textbox", { name: `Message ${root.title}` });
+  const owner = () =>
+    panel
+      .element()
+      .closest("[data-operator-owner-thread-key]")
+      ?.getAttribute("data-operator-owner-thread-key");
+  await expect.element(panel).toBeVisible();
+  await editor.click();
+  await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  const atProjectRoot = panel.element();
+  const projectRootPresence = retained!;
+  const threadKey = owner();
+
+  await act(() =>
+    updateFakeThread({ ...root, worktreePath: "/workspace/render-linked" }, { shell: true }),
+  );
+  await vi.waitFor(() => expect(panel.element()).not.toBe(atProjectRoot));
+  expect(projectRootPresence()).toBeUndefined();
+  expect(owner()).toBe(threadKey);
+  await editor.click();
+  await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  const inWorktree = panel.element();
+  const worktreePresence = retained!;
+
+  // The linked worktree still wins over the project root, so the checkout is unchanged.
+  await act(async () => {
+    updateFakeProject(PROJECT_ID, { workspaceRoot: "/workspace/elsewhere" });
+    await vi.waitFor(() =>
+      expect(
+        readProject({ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID })?.workspaceRoot,
+      ).toBe("/workspace/elsewhere"),
+    );
+  });
+  expect(panel.element()).toBe(inWorktree);
+  expect(worktreePresence()).toBe("focused");
+});
+
 it("withdraws operator presence when workspace permissions are revoked", async () => {
   await using _viewport = await desktopViewport();
   const root = threadWithHistory("presence-forbidden", 1);
