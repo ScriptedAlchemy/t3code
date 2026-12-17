@@ -157,56 +157,54 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       // Provider failures (bad key, rate limit, 5xx) arrive on the assistant
       // `message_end`. Keep only the latest, since Pi can retry and still answer.
       let turnError: string | undefined;
-      yield* Effect.gen(function* () {
-        while (true) {
-          const event = yield* Queue.take(connection.events);
-          if (event["type"] === "agent_settled") break;
-          if (exact && event["type"] === "auto_retry_start") {
-            return yield* new TextGenerationError({
-              operation,
-              detail: "Pi lost the response. Stopped before retrying. Usage is uncertain.",
-            });
-          }
-          const message = event["message"];
-          if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
-            if (exact) {
-              assistantMessages++;
-              const usage = piRecordField(message, "usage");
-              const count = (key: string) =>
-                TextGenerationOperations.tokenCount(piRecordField(usage, key));
-              const input = count("input");
-              const cachedInputTokens = count("cacheRead");
-              const cacheCreationTokens = count("cacheWrite");
-              const snapshot = TextGenerationOperations.featureUsage(
-                {
-                  inputTokens:
-                    input !== undefined &&
-                    cachedInputTokens !== undefined &&
-                    cacheCreationTokens !== undefined
-                      ? input + cachedInputTokens + cacheCreationTokens
-                      : undefined,
-                  cachedInputTokens,
-                  cacheCreationTokens,
-                  outputTokens: count("output"),
-                },
-                assistantMessages === 1 && piRecordString(message, "stopReason") === "stop",
-              );
-              // A message is cumulative. A second message may be a retry or a duplicate;
-              // without a stable message id its counters are only a lower bound.
-              if (snapshot.usageStatus !== "unavailable") {
-                observed = snapshot;
-                yield* report({ ...snapshot, usageStatus: "partial" });
-              }
-            }
-            turnError =
-              piRecordString(message, "stopReason") === "error"
-                ? piTurnErrorDetail(piRecordString(message, "errorMessage"))
-                : undefined;
-            if (exact && turnError)
-              return yield* new TextGenerationError({ operation, detail: turnError });
-          }
+      while (true) {
+        const event = yield* Queue.take(connection.events);
+        if (event["type"] === "agent_settled") break;
+        if (exact && event["type"] === "auto_retry_start") {
+          return yield* new TextGenerationError({
+            operation,
+            detail: "Pi lost the response. Stopped before retrying. Usage is uncertain.",
+          });
         }
-      });
+        const message = event["message"];
+        if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
+          if (exact) {
+            assistantMessages++;
+            const usage = piRecordField(message, "usage");
+            const count = (key: string) =>
+              TextGenerationOperations.tokenCount(piRecordField(usage, key));
+            const input = count("input");
+            const cachedInputTokens = count("cacheRead");
+            const cacheCreationTokens = count("cacheWrite");
+            const snapshot = TextGenerationOperations.featureUsage(
+              {
+                inputTokens:
+                  input !== undefined &&
+                  cachedInputTokens !== undefined &&
+                  cacheCreationTokens !== undefined
+                    ? input + cachedInputTokens + cacheCreationTokens
+                    : undefined,
+                cachedInputTokens,
+                cacheCreationTokens,
+                outputTokens: count("output"),
+              },
+              assistantMessages === 1 && piRecordString(message, "stopReason") === "stop",
+            );
+            // A message is cumulative. A second message may be a retry or a duplicate;
+            // without a stable message id its counters are only a lower bound.
+            if (snapshot.usageStatus !== "unavailable") {
+              observed = snapshot;
+              yield* report({ ...snapshot, usageStatus: "partial" });
+            }
+          }
+          turnError =
+            piRecordString(message, "stopReason") === "error"
+              ? piTurnErrorDetail(piRecordString(message, "errorMessage"))
+              : undefined;
+          if (exact && turnError)
+            return yield* new TextGenerationError({ operation, detail: turnError });
+        }
+      }
       if (exact) {
         if (!observed) yield* report(TextGenerationOperations.featureUsage({}, false));
         else if (assistantMessages === 1 && observed.usageStatus === "complete")

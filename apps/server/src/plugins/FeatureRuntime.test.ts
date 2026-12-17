@@ -939,13 +939,11 @@ describe("feature activation and operations", () => {
     "rechecks %s after a thread read before returning its result",
     (change) =>
       Effect.gen(function* () {
-        let current = thread;
         const caller = { ...principal, scopes: [...principal.scopes] };
         const started = yield* Deferred.make<void>();
         const resume = yield* Deferred.make<void>();
-        const runtime = yield* build(
+        const services = yield* Layer.build(
           fixture({
-            readThread: () => current,
             activate: Effect.succeed([
               implementFeatureOperation(definition, (input) =>
                 Effect.gen(function* () {
@@ -964,14 +962,28 @@ describe("feature activation and operations", () => {
             ]),
           }),
         );
+        const runtime = Context.get(services, FeatureRuntime);
         const result = yield* runtime
           .invoke(request(runtime), caller)
           .pipe(Effect.flip, Effect.forkChild);
         yield* Deferred.await(started);
         if (change === "permission") caller.scopes.length = 0;
-        if (change === "deletion") current = { ...thread, deletedAt: now };
-        if (change === "archive") current = { ...thread, archivedAt: now };
-        if (change === "checkout") current = { ...thread, worktreePath: "/other" };
+        else {
+          const store = Context.get(services, ProjectionStore.ProjectionStoreV2);
+          const thread = yield* store.getThread(threadId);
+          const event = { id: EventId.make(`event:read:${change}`), threadId, occurredAt: now };
+          yield* store.apply(
+            change === "deletion"
+              ? { ...event, type: "thread.deleted", payload: { ...thread, deletedAt: now } }
+              : change === "archive"
+                ? { ...event, type: "thread.archived", payload: { ...thread, archivedAt: now } }
+                : {
+                    ...event,
+                    type: "thread.metadata-updated",
+                    payload: { ...thread, worktreePath: "/other" },
+                  },
+          );
+        }
         yield* Deferred.succeed(resume, undefined);
         expect(yield* Fiber.join(result)).toMatchObject({
           code: change === "permission" ? "forbidden" : "invalid-scope",
