@@ -130,8 +130,18 @@ export const federationEntries = [
     () => import("./FederationMigrations/150_ExecutionEvidenceOwners.ts"),
     ["orchestration_v2_execution_evidence_changes"],
   ],
-  [151, "ProviderThreadMetadata", () => import("./FederationMigrations/151_ProviderThreadMetadata.ts"), []],
-  [152, "IsolateSubagentPromptAnchors", () => import("./FederationMigrations/152_IsolateSubagentPromptAnchors.ts"), []],
+  [
+    151,
+    "ProviderThreadMetadata",
+    () => import("./FederationMigrations/151_ProviderThreadMetadata.ts"),
+    [],
+  ],
+  [
+    152,
+    "IsolateSubagentPromptAnchors",
+    () => import("./FederationMigrations/152_IsolateSubagentPromptAnchors.ts"),
+    [],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);
