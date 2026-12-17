@@ -22,6 +22,20 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { DeviceScreenshotToolkit, DeviceStandardToolkit, DeviceToolkit } from "./tools.ts";
 
+export function openedDeviceSummary(
+  target: DeviceSummary,
+  devices: readonly DeviceSummary[],
+  session: { readonly hostId: DeviceHostId; readonly deviceId: DeviceId },
+): DeviceSummary {
+  return {
+    ...(devices.find(
+      (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
+    ) ?? target),
+    hostId: session.hostId,
+    id: session.deviceId,
+  };
+}
+
 function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
   return device.platform === "ios"
     ? ["--platform", "ios", "--udid", device.id]
@@ -361,13 +375,7 @@ const handlers = {
           ),
         );
       const after = yield* devices.state;
-      const device = {
-        ...(after.devices.find(
-          (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
-        ) ?? target),
-        hostId: session.hostId,
-        id: session.deviceId,
-      };
+      const device = openedDeviceSummary(target, after.devices, session);
       // Target the opened device: an Expo device and its agent-device daemon
       // exist only once its session runs, and Android ids change on boot.
       const opened = {

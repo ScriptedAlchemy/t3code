@@ -111,7 +111,6 @@ function DirectSurface() {
   );
 }
 
-
 interface FixtureModule {
   readonly uiPlugin: UiPlugin;
   readonly runtimeIdentity: {
