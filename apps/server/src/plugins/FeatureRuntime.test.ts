@@ -7,7 +7,6 @@ import {
   PLUGIN_OPERATION_MAX_BYTES,
   PluginPreviewError,
   ProjectId,
-  EventId,
   ThreadId,
   WS_METHODS,
   WsRpcGroup,
