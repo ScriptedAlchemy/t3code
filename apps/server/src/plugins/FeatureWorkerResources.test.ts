@@ -21,6 +21,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as Resources from "./FeatureWorkerResources.ts";
@@ -132,8 +134,10 @@ describe("verified project worker resources", () => {
           .open("watch", "index")
           .pipe(Stream.take(1), Stream.runCollect);
         const ready = decodeReady(output[0]);
+        expect(yield* fs.realPath(ready.cwd)).toBe(
+          yield* fs.realPath(fixture.context.project.workspaceRoot),
+        );
         expect(ready).toMatchObject({
-          cwd: fixture.context.project.workspaceRoot,
           input: "index",
           hasPath: false,
         });
@@ -210,8 +214,21 @@ describe("verified project worker resources", () => {
         if (platform === "win32") return;
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        let executable = "/bin/cat";
+        if (platform === "darwin") {
+          // The copied platform binary needs an ad-hoc signature to run outside its system path.
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "worker-native-fixture-" });
+          executable = path.join(directory, "cat");
+          yield* fs.copyFile("/bin/cat", executable);
+          yield* fs.chmod(executable, 0o755);
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const status = yield* spawner.exitCode(
+            ChildProcess.make("/usr/bin/codesign", ["--force", "--sign", "-", executable]),
+          );
+          expect(status).toBe(0);
+        }
         const fixture = yield* prepare([
-          { id: "native", kind: "native-worker", bytes: yield* fs.readFile("/bin/cat") },
+          { id: "native", kind: "native-worker", bytes: yield* fs.readFile(executable) },
         ]);
         const resources = (yield* fixture.host.prepare(identity, fixture.declaration)).bind(
           fixture.context,
