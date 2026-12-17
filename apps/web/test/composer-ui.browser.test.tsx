@@ -20,7 +20,6 @@ import {
 } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { Suspense, lazy, useLayoutEffect, type ComponentType } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -72,7 +71,6 @@ import {
   installFakeEnvironment,
   rejectPendingCommand,
   threadWithHistory,
-  type FakeDriver,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, fakeTimers, render } from "./render";
@@ -135,20 +133,6 @@ it("queries the mounted palette's backend scope and opens two distinct result de
   ).toBe(true);
 });
 
-vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("./fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
-  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 async function desktopViewport(): Promise<AsyncDisposable> {
   const previous = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 900);
@@ -174,10 +158,12 @@ async function openAnnotationPanel(threadId: ThreadId) {
 // Preserve the real component and read its render arguments. A factory awaiting importOriginal
 // can deadlock this module's ChatView -> SideThreadPane -> ChatView import cycle.
 vi.mock(import("~/components/chat/RightPanelSurfaceContent"), { spy: true });
-
 function acceptAttachmentUploads(): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "composer-ui-image", relativeUrl: "/upload", expiresAt: 0 }),
+  );
+  const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.succeed({ relativeUrl: "/composer-ui-image", expiresAt: 0 }),
   );
   const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
@@ -190,6 +176,7 @@ function acceptAttachmentUploads(): Disposable {
       send.mockRestore();
       status.mockRestore();
       mint[Symbol.dispose]();
+      verify[Symbol.dispose]();
     },
   };
 }

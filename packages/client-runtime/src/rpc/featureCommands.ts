@@ -38,6 +38,7 @@ class FeatureCommandClientFailure extends Schema.TaggedError<
 >()("FeatureCommandClientFailure", {
   code: PluginCommandError.fields.code,
   retryable: Schema.Boolean,
+  cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
 const isScope = Schema.is(PluginOperationScope);
@@ -170,7 +171,8 @@ export const executeFeatureCommand = Effect.fn("FeatureClient.command")(function
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const scope = yield* decodeScope(options.scope).pipe(
       Effect.mapError(
-        () => new FeatureCommandClientFailure({ code: "invalid-scope", retryable: false }),
+        (cause) =>
+          new FeatureCommandClientFailure({ code: "invalid-scope", retryable: false, cause }),
       ),
     );
     if (scope.environmentId !== supervisor.target.environmentId)
@@ -185,7 +187,8 @@ export const executeFeatureCommand = Effect.fn("FeatureClient.command")(function
         return yield* new FeatureCommandClientFailure({ code: "invalid-scope", retryable: false });
       const encoded = yield* encodeInput(input).pipe(
         Effect.mapError(
-          () => new FeatureCommandClientFailure({ code: "invalid-input", retryable: false }),
+          (cause) =>
+            new FeatureCommandClientFailure({ code: "invalid-input", retryable: false, cause }),
         ),
       );
       // A stored receipt is recoverable with absent code. New commands still need a current server registration.
@@ -206,7 +209,8 @@ export const executeFeatureCommand = Effect.fn("FeatureClient.command")(function
           : { expectedRevision: options.expectedRevision }),
       }).pipe(
         Effect.mapError(
-          () => new FeatureCommandClientFailure({ code: "invalid-input", retryable: false }),
+          (cause) =>
+            new FeatureCommandClientFailure({ code: "invalid-input", retryable: false, cause }),
         ),
       );
       const current = yield* SubscriptionRef.get(supervisor.session);
@@ -222,7 +226,7 @@ export const executeFeatureCommand = Effect.fn("FeatureClient.command")(function
       const value = yield* decodeJson(response.value).pipe(
         Effect.flatMap(decodeOutput),
         Effect.mapError(
-          () => new FeatureCommandClientFailure({ code: "internal", retryable: false }),
+          (cause) => new FeatureCommandClientFailure({ code: "internal", retryable: false, cause }),
         ),
       );
       const after = yield* SubscriptionRef.get(supervisor.session);

@@ -151,17 +151,32 @@ export const resolveFeatureService: <Input, Output, Error>(
     provider: binding.provider,
     invoke: (input: Input) =>
       codecs.encodeInput(input).pipe(
+        Effect.tapError((error) =>
+          Effect.logDebug("featureServices invalid-input", {
+            errorType: error instanceof Error ? error.name : typeof error,
+          }),
+        ),
         Effect.mapError(() => new FeatureServiceError({ reason: "invalid-input" })),
         Effect.flatMap(binding.invoke),
         Effect.flatMap((value) =>
-          codecs
-            .decodeOutput(value)
-            .pipe(Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" }))),
+          codecs.decodeOutput(value).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("featureServices invalid-output", {
+                errorType: error instanceof Error ? error.name : typeof error,
+              }),
+            ),
+            Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" })),
+          ),
         ),
         Effect.catchTags({
           FeatureServiceError: (error) =>
             error.reason === "provider-error"
               ? codecs.decodeError(error.encodedError).pipe(
+                  Effect.tapError((error) =>
+                    Effect.logDebug("featureServices incompatible", {
+                      errorType: error instanceof Error ? error.name : typeof error,
+                    }),
+                  ),
                   Effect.mapError(() => new FeatureServiceError({ reason: "incompatible" })),
                   Effect.flatMap((decoded) => Effect.fail(decoded)),
                 )
@@ -200,7 +215,7 @@ export function implementFeatureService<Input, Output, Error>(input: {
     localId: input.localId,
     token: Object.freeze({ id, version, scope, target }),
     definition: input.definition,
-    // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Service acquisition failures are wrapped by the host before activation can publish.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Service acquisition failures are wrapped by the host before activation can publish.
     acquire: input.acquire.pipe(Effect.map((handle) => (value: unknown) => handle(value as Input))),
   });
 }
