@@ -22,7 +22,6 @@ import type {
   WorkspacePanelProps,
   WorkspaceResource,
 } from "@t3tools/plugin-api/ui";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -32,6 +31,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import { pluginPageLink } from "~/components/plugins/pluginPageNavigation";
 import { toastManager } from "~/components/ui/toast";
 import { environmentCatalog } from "~/connection/catalog";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
@@ -53,23 +53,9 @@ import {
   PROJECT_ID,
   threadWithHistory,
   updateFakeThread,
-  type FakeDriver,
   type FakeThread,
-} from "../../../test/fakeEnvironment";
-import { act, render } from "../../../test/render";
-import { pluginPageLink } from "./pluginPageNavigation";
-
-vi.mock(
-  "../../../../../packages/client-runtime/src/connection/driver.ts",
-  async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
-      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-      import("../../../test/fakeEnvironment"),
-      import("effect/Layer"),
-    ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-  },
-);
+} from "./fakeEnvironment";
+import { act, render } from "./render";
 
 const pluginId = "example/request-workspace";
 const contributionId = `${pluginId}/requests`;
