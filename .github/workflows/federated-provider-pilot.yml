@@ -57,15 +57,9 @@ on:
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
-      - apps/server/src/persistence/Migrations/134_FeaturePluginState.ts
-      - apps/server/src/persistence/Migrations/135_FeatureDomainTransactions.ts
-      - apps/server/src/persistence/Migrations/136_FeatureFinalizationContributions.ts
-      - apps/server/src/persistence/Migrations/137_FeatureContextDeliveries.ts
       - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings*
-      - apps/server/src/persistence/Migrations/139_ThreadPolicyCommands*
-      - apps/server/src/persistence/Migrations/140_ThreadPolicyContinuations*
       - apps/server/src/persistence/Migrations/141_ThreadPolicyWorkKeys*
-      - apps/server/src/persistence/Migrations/142_ThreadPolicyApprovals*
+      - apps/server/testkit/PolicyProviderFixture.ts
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
@@ -84,7 +78,7 @@ on:
       - apps/server/src/orchestration-v2/ProviderTurnControlService*
       - apps/server/src/orchestration-v2/ProviderSessionManager*
       - apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService*
-      - apps/server/src/orchestration-v2/Adapters/CodexAdapterV2*
+      - apps/server/src/orchestration-v2/Adapters/CodexAdapter*
       - apps/server/src/orchestration-v2/Domain*
       - apps/server/src/orchestration-v2/EffectOutbox*
       - apps/server/src/orchestration-v2/EffectWorker*
@@ -99,9 +93,14 @@ on:
       - apps/server/src/orchestration-v2/ThreadMessageIntake*
       - apps/server/src/orchestration-v2/UserFacingErrors*
       - apps/server/src/orchestration-v2/runtimeLayer.ts
-      - apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts
-      - apps/server/src/orchestration-v2/testkit/ControlledProvider.ts
-      - apps/server/src/orchestration-v2/testkit/ThreadPolicyChildWorkFixture.ts
+      - apps/server/testkit/ProviderReplayHarness.ts
+      - apps/server/src/persistence/FederationMigrations.ts
+      - apps/server/src/persistence/FederationMigrations/**
+      - apps/server/src/persistence/Sqlite.ts
+      - apps/server/src/persistence/databaseMigrationHead.ts
+      - apps/server/src/cloud/servicePreflight.ts
+      - apps/server/testkit/ControlledProvider.ts
+      - apps/server/testkit/ThreadPolicyChildWorkFixture.ts
       - apps/server/src/provider/**
       - apps/server/src/relay/AgentAwarenessRelay*
       - apps/server/src/usage/**
@@ -147,6 +146,7 @@ on:
       - packages/client-runtime/src/state/threadCommands.ts
       - packages/client-runtime/src/state/runtime.ts
       - packages/client-runtime/src/state/commandPermissions*
+      - packages/client-runtime/stories/CommandPermissions.story.ts
       - packages/client-runtime/src/state/orchestrationV2Projection*
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
@@ -157,6 +157,8 @@ on:
       - packages/client-runtime/src/rpc/testkit/threadPolicyClient.ts
       - packages/client-runtime/src/threadPolicyApproval*
       - packages/client-runtime/src/rpc/client.ts
+      - packages/client-runtime/src/state/environmentServers.ts
+      - packages/client-runtime/stories/RpcSession.story.ts
       - packages/provider-cursor/**
       - packages/provider-fixture/**
       - packages/plugin-api/**
@@ -222,11 +224,14 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code... --filter=@t3tools/evals...
 
-      - name: Typecheck the affected packages
+      - name: Check the affected packages
         id: typecheck
-        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
+        run: >-
+          vp exec effect-tsgo vp check --no-fmt
+          apps/server apps/web apps/desktop packages/client-runtime packages/provider-cursor packages/provider-fixture packages/plugin-api
+          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-thread-context packages/plugin-index-progress packages/contracts scripts evals
 
       - name: Diagnose a failed typecheck with the pinned sibling compiler
         if: failure() && steps.typecheck.outcome == 'failure'
@@ -322,23 +327,21 @@ jobs:
           src/orchestration-v2/PolicyWorkStopDescendants.integration.test.ts
           src/orchestration-v2/ThreadContinuation.integration.test.ts
           src/orchestration-v2/ProjectionMaintenance.test.ts
-          src/orchestration-v2/ThreadPolicyCommands.test.ts
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
           src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
           src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
-          src/orchestration-v2/ProviderTurnStartService.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ProviderSessionManager.test.ts
-          src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts
-          src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
-          src/orchestration-v2/ContextHandoffDelivery.test.ts
+          src/orchestration-v2/Adapters/CodexAdapter.test.ts
+          src/orchestration-v2/ContextHandoffService.test.ts
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
           src/plugins/FinalizationContributions.test.ts
           src/orchestration-v2/PluginTaskWorker.test.ts
-          src/orchestration-v2/FoundationPersistence.test.ts
+          src/orchestration-v2/EffectOutbox.test.ts
+          src/orchestration-v2/EventSink.test.ts
           src/orchestration-v2/EffectWorker.test.ts
           src/orchestration-v2/Orchestrator.control-reads.test.ts
           src/plugins/nodeArtifact.test.ts
@@ -362,15 +365,16 @@ jobs:
           vp test run --maxWorkers=2
           src/providerClients.test.ts
           src/providerPlugins.test.ts
-          src/rpc/session.test.ts
           src/rpc/featureOperations.test.ts
           src/rpc/featureCommands.test.ts
           src/rpc/featureSubscriptions.test.ts
           src/rpc/threadPolicies.test.ts
           src/rpc/threadPolicyApprovals.test.ts
           src/threadPolicyApproval.test.ts
-          src/state/commandPermissions.test.ts
+          src/state/threadPolicyRecovery.test.ts
+          stories/CommandPermissions.story.ts
           src/state/orchestrationV2Projection.test.ts
+          stories/RpcSession.story.ts
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
@@ -554,7 +558,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
