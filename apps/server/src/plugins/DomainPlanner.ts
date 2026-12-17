@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Pure planners derive command-stable identities without introducing asynchronous work into decisions.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Pure planners derive command-stable identities without introducing asynchronous work into decisions.
 import * as NodeCrypto from "node:crypto";
 import {
   CommandId,

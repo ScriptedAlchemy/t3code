@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercise the actual selection CLI used by packaging.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the actual selection CLI used by packaging.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";

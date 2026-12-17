@@ -17,8 +17,8 @@ import {
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
-  type VcsStatusStreamEvent,
   type AuthEnvironmentScope,
+  type VcsStatusStreamEvent,
   type ModelSelection,
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
@@ -70,7 +70,9 @@ const descriptor = {
     repositoryIdentity: true,
     sideChats: true,
     freshContext: true,
+    worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
+    threadStop: true,
   },
 };
 const auth = {
@@ -584,7 +586,7 @@ export const fakeDriver = {
         refusedRouteIds: [],
       }),
     ),
-  preflight: () => Effect.succeed(true),
+  preflight: () => Effect.succeed("ready" as const),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
 export type FakeDriver = typeof fakeDriver;
@@ -613,11 +615,11 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly sessionScopes?: () => ReadonlyArray<AuthEnvironmentScope>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
     readonly capabilities?: Partial<ServerConfig["environment"]["capabilities"]>;
-    readonly sessionScopes?: () => ReadonlyArray<AuthEnvironmentScope>;
   },
 ): Disposable {
   threads = fixtures;
