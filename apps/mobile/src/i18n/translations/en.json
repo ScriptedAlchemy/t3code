@@ -14202,5 +14202,17 @@
   "9100a11cdb76a1c1": "The policy change was refused.",
   "955f4d2c69285351": "Policy reset awaiting confirmation",
   "d26f26807ad6c638": "Retry policy reset",
-  "e833de60096162c8": "Reset to chat policy"
+  "e833de60096162c8": "Reset to chat policy",
+  "09dd3187126d4915": "The response may have been saved. Check its status before responding again.",
+  "33747ce479f9f30c": "Retry response",
+  "35d467ce9a3ccdbe": "Saving response…",
+  "3b920b9d4a91546f": "Expired",
+  "48e82534e6f6302b": "No saved response was found. Retry this response or check its status again.",
+  "5fa3e146fc9bf087": "This connection cannot approve or decline this request.",
+  "8926cd2b89fd6a50": "Check status",
+  "b18e3e588eda37c4": "Approved",
+  "b3b64259d6648e1d": "Decline",
+  "b807e170981d616a": "Open the original thread to respond.",
+  "be748ff005091ead": "The response was not accepted. The request may have changed.",
+  "e0d88cd2b1394a36": "No longer available"
 }

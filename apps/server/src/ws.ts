@@ -20,6 +20,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as PolicyApproval from "./orchestration-v2/PolicyApproval.ts";
 import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -3179,6 +3180,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
   OrchestrationDispatchWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession, clientAnalyticsProps: originProps } = options;
+      const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -3244,6 +3246,14 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                         },
                       )
                   ).pipe(
+                    Effect.provideService(
+                      PolicyApproval.RequestPrincipal,
+                      currentSession.sessionId,
+                    ),
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
+                    ),
                     Effect.provide(intakeContext),
                     Effect.provideService(
                       CanRememberProjectApproval,
@@ -3707,6 +3717,42 @@ const layerWsRpc = (
                   serverEnvironment,
                 ),
               ),
+          [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: (input) =>
+            threadManagement
+              .listThreadPolicyApprovals(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval]: (input) =>
+            startup
+              .enqueueCommand(
+                threadManagement
+                  .respondThreadPolicyApproval(input, currentSession.scopes, currentSessionId)
+                  .pipe(
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
+                    ),
+                  ),
+              )
+              .pipe(
+                Effect.catchTags({
+                  ServerRuntimeStartupError: () =>
+                    new ThreadPolicyOperationError({ code: "unavailable" }),
+                }),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval]: (input) =>
+            threadManagement
+              .recoverThreadPolicyApproval(input, currentSession.scopes, currentSessionId)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
             threadManagement.forceStopThread(input),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
@@ -3885,7 +3931,18 @@ const layerWsRpc = (
                         createdBy: "user",
                         creationSource: input.creationSource ?? "web",
                       });
-                    }).pipe(Effect.provide(intakeContext)),
+                    }).pipe(
+                      Effect.provideService(PolicyApproval.RequestPrincipal, currentSessionId),
+                      Effect.provideService(
+                        ServerEnvironment.ServerEnvironmentIdentity,
+                        serverEnvironment,
+                      ),
+                      Effect.provide(intakeContext),
+                      Effect.provideService(
+                        CanRememberProjectApproval,
+                        currentSession.scopes.includes(AuthSettingsWriteScope),
+                      ),
+                    ),
                   )
                   .pipe(
                     // A resumed launch is a retry of one already counted.

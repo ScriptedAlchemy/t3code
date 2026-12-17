@@ -35,6 +35,7 @@ export interface ThreadPolicyPin {
   readonly supportsRelatedWork: boolean;
   readonly supportsRelatedWorkInterrupts: boolean;
   readonly supportsInitialRelatedWork: boolean;
+  readonly supportsApprovals?: boolean;
   readonly isCurrent: () => boolean;
   readonly routing?: {
     readonly declaration: Extract<
@@ -86,6 +87,7 @@ interface ThreadKindDeclaration {
   readonly supportsRelatedWork: boolean;
   readonly supportsRelatedWorkInterrupts: boolean;
   readonly supportsInitialRelatedWork: boolean;
+  readonly supportsApprovals: boolean;
 }
 
 export class ThreadPolicyResolutionError extends Schema.TaggedError<
@@ -343,6 +345,7 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
     supportsRelatedWork: false,
     supportsRelatedWorkInterrupts: false,
     supportsInitialRelatedWork: false,
+    supportsApprovals: false,
     isCurrent: () => true,
   });
 });
@@ -395,6 +398,7 @@ const make = Effect.gen(function* () {
     const supportsRelatedWork = declared.supportsRelatedWork;
     const supportsRelatedWorkInterrupts = declared.supportsRelatedWorkInterrupts;
     const supportsInitialRelatedWork = declared.supportsInitialRelatedWork;
+    const supportsApprovals = declared.supportsApprovals;
     const routingDeclaration = registration.implementation.declaration.routing;
     const routing =
       routingDeclaration.type === "builtin"
@@ -441,6 +445,7 @@ const make = Effect.gen(function* () {
                       Result.flatMap(decodeRoutingDecisionJson),
                     ),
                   isDecisionValid: (decision) =>
+                    (decision.type !== "needs-approval" || supportsApprovals) &&
                     !requestsUnsupportedWork(
                       decision,
                       supportsRelatedWork,
@@ -530,6 +535,7 @@ const make = Effect.gen(function* () {
       supportsRelatedWork,
       supportsRelatedWorkInterrupts,
       supportsInitialRelatedWork,
+      supportsApprovals,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
       ...(continuation === undefined ? {} : { continuation }),
@@ -552,6 +558,7 @@ const make = Effect.gen(function* () {
               supportsRelatedWork: release.format >= 10,
               supportsRelatedWorkInterrupts: release.format >= 11,
               supportsInitialRelatedWork: release.format >= 12,
+              supportsApprovals: release.format >= 13,
               declaration: copyDeclaration(declaration),
             }),
           );

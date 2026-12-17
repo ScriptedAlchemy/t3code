@@ -262,6 +262,62 @@ export const ThreadPolicyScope = Schema.Struct({
 });
 export type ThreadPolicyScope = typeof ThreadPolicyScope.Type;
 
+export const ThreadPolicyApprovalStatus = Schema.Literals([
+  "pending",
+  "approved",
+  "declined",
+  "expired",
+  "cancelled",
+  "stale",
+]);
+export type ThreadPolicyApprovalStatus = typeof ThreadPolicyApprovalStatus.Type;
+
+export const ThreadPolicyApproval = Schema.Struct({
+  id: Identifier,
+  scope: ThreadPolicyScope,
+  sourceCommandId: CommandId,
+  digest: Identifier,
+  binding: ThreadPolicyBinding,
+  summary: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(1000)),
+  requestedAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+  status: ThreadPolicyApprovalStatus,
+  resolvedAt: Schema.optionalKey(IsoDateTime),
+  resultSequence: Schema.optionalKey(NonNegativeInt),
+});
+export type ThreadPolicyApproval = typeof ThreadPolicyApproval.Type;
+
+export const ThreadPolicyApprovalListInput = Schema.Struct({
+  scope: ThreadPolicyScope,
+  limit: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(100))),
+});
+export type ThreadPolicyApprovalListInput = typeof ThreadPolicyApprovalListInput.Type;
+
+export const ThreadPolicyApprovalRespondRequest = Schema.Struct({
+  scope: ThreadPolicyScope,
+  proposalId: Identifier,
+  commandId: CommandId,
+  digest: Identifier,
+  decision: Schema.Literals(["approve", "decline"]),
+});
+export type ThreadPolicyApprovalRespondRequest = typeof ThreadPolicyApprovalRespondRequest.Type;
+
+export const ThreadPolicyApprovalRespondResult = Schema.Struct({
+  commandId: CommandId,
+  sequence: NonNegativeInt,
+  approval: ThreadPolicyApproval,
+});
+export type ThreadPolicyApprovalRespondResult = typeof ThreadPolicyApprovalRespondResult.Type;
+
+export const ThreadPolicyApprovalRecoveryResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("missing"), commandId: CommandId }),
+  Schema.Struct({
+    status: Schema.Literal("committed"),
+    ...ThreadPolicyApprovalRespondResult.fields,
+  }),
+]);
+export type ThreadPolicyApprovalRecoveryResult = typeof ThreadPolicyApprovalRecoveryResult.Type;
+
 export const ThreadPolicyReadInput = Schema.Struct({
   scope: ThreadPolicyScope,
   beforeRevision: Schema.optional(PositiveInt),

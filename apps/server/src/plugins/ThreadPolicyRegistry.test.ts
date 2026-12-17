@@ -277,6 +277,32 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
 });
 
 describe("selected thread policy registrations", () => {
+  it.effect.each([8, 9, 10, 11, 12, 13] as const)(
+    "allows host approval requests only from format 13, preserving format %s routing",
+    (format) =>
+      Effect.gen(function* () {
+        const proposal = {
+          type: "needs-approval" as const,
+          summary: "Create a review task.",
+          plan: augment().plan,
+        };
+        const { pin } = yield* routingHarness(
+          () => proposal,
+          () => true,
+          format,
+        );
+        const request = { ...routingRequest(), relatedWork: [] };
+        if (format >= 13) {
+          expect(yield* pin.routing!.decide(request)).toEqual(proposal);
+        } else {
+          expect(yield* pin.routing!.decide(request).pipe(Effect.flip)).toMatchObject({
+            reason: "invalid-decision",
+          });
+        }
+        const ordinary = yield* routingHarness(augment, () => true, format);
+        expect(yield* ordinary.pin.routing!.decide(request)).toEqual(augment());
+      }),
+  );
   it.effect.each([8, 9, 10, 11, 12] as const)(
     "gates initial execution ownership and preserves the callback shape for format %s",
     (format) =>

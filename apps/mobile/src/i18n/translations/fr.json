@@ -14467,5 +14467,17 @@
   "9100a11cdb76a1c1": "Le changement de politique a été refusé.",
   "955f4d2c69285351": "Réinitialisation de la politique en attente de confirmation",
   "d26f26807ad6c638": "Réessayer la réinitialisation",
-  "e833de60096162c8": "Rétablir la politique de discussion"
+  "e833de60096162c8": "Rétablir la politique de discussion",
+  "09dd3187126d4915": "La réponse a peut-être été enregistrée. Vérifiez son statut avant de répondre à nouveau.",
+  "33747ce479f9f30c": "Renvoyer la réponse",
+  "35d467ce9a3ccdbe": "Enregistrement de la réponse…",
+  "3b920b9d4a91546f": "Expirée",
+  "48e82534e6f6302b": "Aucune réponse enregistrée n’a été trouvée. Renvoyez cette réponse ou vérifiez à nouveau son statut.",
+  "5fa3e146fc9bf087": "Cette connexion ne permet pas d’approuver ni de refuser cette demande.",
+  "8926cd2b89fd6a50": "Vérifier le statut",
+  "b18e3e588eda37c4": "Approuvée",
+  "b3b64259d6648e1d": "Refuser",
+  "b807e170981d616a": "Ouvrez le fil d’origine pour répondre.",
+  "be748ff005091ead": "La réponse n’a pas été acceptée. La demande a peut-être changé.",
+  "e0d88cd2b1394a36": "N’est plus disponible"
 }

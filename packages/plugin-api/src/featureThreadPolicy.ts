@@ -99,8 +99,17 @@ export const FeatureThreadRoutingInput = Schema.Struct({
 );
 export type FeatureThreadRoutingInput = typeof FeatureThreadRoutingInput.Type;
 
+/**
+ * Format 13 adds a host-owned approval proposal for ordinary existing-thread messages.
+ * The host supplies expiry and approval authority; continuation decisions remain unchanged.
+ */
 export const FeatureThreadRoutingDecision = Schema.Union([
   Schema.Struct({ type: Schema.Literal("augment"), plan: FeatureDomainPlan }),
+  Schema.Struct({
+    type: Schema.Literal("needs-approval"),
+    summary: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(1000)),
+    plan: FeatureDomainPlan,
+  }),
   Schema.Struct({
     type: Schema.Literal("refused"),
     reason: Schema.Literals(["unsupported", "invalid-request"]),

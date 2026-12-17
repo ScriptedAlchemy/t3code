@@ -5,6 +5,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
@@ -134,6 +135,7 @@ export const layerFeatureFinalizations = FinalizationContributions.layer.pipe(
 export const layerThreadPolicyContinuations = ThreadPolicyContinuationStore.layer.pipe(
   Layer.provide(Layer.merge(layerStores, ProjectionStore.layer)),
 );
+export const layerThreadPolicyApprovals = ThreadPolicyApprovalStore.layer;
 const layerFeatureGeneration = GenerationPort.layer.pipe(
   Layer.provide(Layer.merge(layerStores, TextGenerators.layer)),
 );
@@ -147,6 +149,7 @@ export const layerEventSink = EventSink.layerFromStoresWithFeatures.pipe(
       ProjectionStore.layer,
       ThreadViewers.layer,
       layerFeatureFinalizations,
+      layerThreadPolicyApprovals,
     ),
   ),
 );
@@ -301,6 +304,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
     Layer.mergeAll(
       layerThreadPolicyRegistry,
       layerThreadPolicyContinuations,
+      layerThreadPolicyApprovals,
       BackgroundCompactionService.layer,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,

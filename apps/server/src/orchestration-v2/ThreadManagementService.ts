@@ -71,6 +71,7 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as PolicyApproval from "./PolicyApproval.ts";
 import type { DelegatedStopScope } from "./PolicyWorkStop.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -483,6 +484,9 @@ export interface ThreadManagementServiceShape {
   readonly getScopedThreadPolicy: Orchestrator.OrchestratorV2["Service"]["getScopedThreadPolicy"];
   readonly rebindThreadPolicy: Orchestrator.OrchestratorV2["Service"]["rebindThreadPolicy"];
   readonly recoverThreadPolicy: Orchestrator.OrchestratorV2["Service"]["recoverThreadPolicy"];
+  readonly listThreadPolicyApprovals: Orchestrator.OrchestratorV2["Service"]["listThreadPolicyApprovals"];
+  readonly respondThreadPolicyApproval: Orchestrator.OrchestratorV2["Service"]["respondThreadPolicyApproval"];
+  readonly recoverThreadPolicyApproval: Orchestrator.OrchestratorV2["Service"]["recoverThreadPolicyApproval"];
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -1075,7 +1079,7 @@ const make = Effect.gen(function* () {
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
-    });
+    }).pipe(Effect.provideService(PolicyApproval.ProposalsAllowed, false));
     const projection = yield* getProjectThreadRecords(input, ["runs", "messages", "turnItems"], {
       messageIds: [input.messageId],
       runForMessageId: input.messageId,
@@ -2423,6 +2427,9 @@ const make = Effect.gen(function* () {
     getScopedThreadPolicy: orchestrator.getScopedThreadPolicy,
     rebindThreadPolicy: orchestrator.rebindThreadPolicy,
     recoverThreadPolicy: orchestrator.recoverThreadPolicy,
+    listThreadPolicyApprovals: orchestrator.listThreadPolicyApprovals,
+    respondThreadPolicyApproval: orchestrator.respondThreadPolicyApproval,
+    recoverThreadPolicyApproval: orchestrator.recoverThreadPolicyApproval,
     getCheckpointContext,
     getThreadSnapshot,
     getThreadTranscript,

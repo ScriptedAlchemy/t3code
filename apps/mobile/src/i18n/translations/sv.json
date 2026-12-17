@@ -14275,5 +14275,17 @@
   "9100a11cdb76a1c1": "Policyändringen avvisades.",
   "955f4d2c69285351": "Återställningen av policyn väntar på bekräftelse",
   "d26f26807ad6c638": "Försök återställa igen",
-  "e833de60096162c8": "Återställ till chattpolicyn"
+  "e833de60096162c8": "Återställ till chattpolicyn",
+  "09dd3187126d4915": "Svaret kan ha sparats. Kontrollera dess status innan du svarar igen.",
+  "33747ce479f9f30c": "Skicka svaret igen",
+  "35d467ce9a3ccdbe": "Sparar svar…",
+  "3b920b9d4a91546f": "Utgånget",
+  "48e82534e6f6302b": "Inget sparat svar hittades. Skicka samma svar igen eller kontrollera dess status på nytt.",
+  "5fa3e146fc9bf087": "Den här anslutningen kan inte godkänna eller avslå begäran.",
+  "8926cd2b89fd6a50": "Kontrollera status",
+  "b18e3e588eda37c4": "Godkänt",
+  "b3b64259d6648e1d": "Avslå",
+  "b807e170981d616a": "Öppna den ursprungliga tråden för att svara.",
+  "be748ff005091ead": "Svaret accepterades inte. Begäran kan ha ändrats.",
+  "e0d88cd2b1394a36": "Inte längre tillgängligt"
 }

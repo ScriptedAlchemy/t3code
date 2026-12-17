@@ -3,8 +3,6 @@ import {
   AuthOrchestrationOperateScope,
   BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   ThreadPolicyOperationError,
@@ -21,19 +19,17 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  AVAILABLE_CONNECTION_STATE,
-  PrimaryConnectionTarget,
-  type PreparedConnection,
-} from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { RpcPermissionGuard, scopeRequiredError } from "./client.ts";
-import type { WsRpcProtocolClient } from "./protocol.ts";
 import type { RpcSession } from "./session.ts";
+import {
+  policyClientConfig as config,
+  policyClientSession,
+  makePolicyClientHarness as makeHarness,
+} from "./testkit/threadPolicyClient.ts";
 import {
   readFeatureThreadPolicy,
   rebindFeatureThreadPolicy,
@@ -59,36 +55,6 @@ const committed: ThreadPolicyRebindResult = {
   sequence: 17,
   replayed: false,
 };
-const config: ServerConfig = {
-  environment: {
-    environmentId: EnvironmentId.make(scope.environmentId),
-    label: "Environment A",
-    platform: { os: "linux", arch: "x64" },
-    serverVersion: "0.0.0-test",
-    capabilities: { repositoryIdentity: true, connectionProbe: true },
-  },
-  auth: {
-    policy: "loopback-browser",
-    bootstrapMethods: ["one-time-token"],
-    sessionMethods: ["browser-session-cookie", "bearer-access-token"],
-    sessionCookieName: "t3_session",
-  },
-  cwd: "/workspace",
-  keybindingsConfigPath: "/workspace/keybindings.json",
-  keybindings: [],
-  issues: [],
-  providers: [],
-  availableEditors: [],
-  observability: {
-    logsDirectoryPath: "/logs",
-    localTracingEnabled: false,
-    otlpLogsEnabled: false,
-    otlpTracesEnabled: false,
-    otlpMetricsEnabled: false,
-  },
-  settings: DEFAULT_SERVER_SETTINGS,
-  featurePlugins: [],
-};
 
 interface Handlers {
   readonly read?: (
@@ -106,40 +72,15 @@ function session(
   handlers: Handlers = {},
   initialConfig: Effect.Effect<ServerConfig> = Effect.succeed(config),
 ): RpcSession {
-  return {
-    client: {
+  return policyClientSession(
+    {
       [ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy]: handlers.read,
       [ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy]: handlers.rebind,
       [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: handlers.recover,
-    } as unknown as WsRpcProtocolClient,
+    },
     initialConfig,
-    subscribeServerConfig: () => Stream.empty,
-    ready: Effect.void,
-    probe: Effect.void,
-    inboundFrames: Effect.succeed(0),
-    awaitingReply: Effect.succeed(false),
-    closed: Effect.never,
-  };
+  );
 }
-
-const makeHarness = Effect.fn("ThreadPoliciesTest.makeHarness")(function* (initial: RpcSession) {
-  const activeSession = yield* SubscriptionRef.make(Option.some(initial));
-  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-    target: new PrimaryConnectionTarget({
-      environmentId: config.environment.environmentId,
-      label: "A",
-      httpBaseUrl: "https://a.example.test",
-      wsBaseUrl: "wss://a.example.test",
-    }),
-    state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-    session: activeSession,
-    prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-    connect: Effect.void,
-    disconnect: Effect.void,
-    retryNow: Effect.void,
-  });
-  return { activeSession, supervisor };
-});
 
 describe("scoped thread policy client", () => {
   it.effect("reads unavailable policy state and history without a loaded plugin", () =>

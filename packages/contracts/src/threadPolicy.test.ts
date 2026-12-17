@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
   ThreadKindDeclaration,
   ThreadPolicyBinding,
   ThreadPolicyHistoryInput,
@@ -10,6 +11,7 @@ import {
   ThreadPolicyRunWork,
   ThreadPolicyWorkTarget,
   ThreadPolicyInterruptMarker,
+  ThreadPolicyApprovalRespondRequest,
   threadPolicyBindingOf,
   threadPolicySummaryOf,
 } from "./threadPolicy.ts";
@@ -20,6 +22,7 @@ import {
 } from "./orchestrationV2.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
+const isTurnItem = Schema.is(OrchestrationV2TurnItem);
 const decodeBinding = Schema.decodeUnknownSync(ThreadPolicyBinding);
 const bindingJson = Schema.fromJsonString(ThreadPolicyBinding);
 const encodeBindingJson = Schema.encodeSync(bindingJson);
@@ -31,8 +34,76 @@ const decodeWorkOwner = Schema.decodeUnknownSync(ThreadPolicyWorkOwner, {
 const decodeDeclaration = Schema.decodeUnknownSync(ThreadKindDeclaration, {
   onExcessProperty: "error",
 });
+const decodeApprovalRequest = Schema.decodeUnknownSync(ThreadPolicyApprovalRespondRequest, {
+  onExcessProperty: "error",
+});
+const decodeNoticeJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson, {
+  onExcessProperty: "error",
+});
+const encodeNoticeJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
+const decodeInterruptMarker = Schema.decodeUnknownSync(ThreadPolicyInterruptMarker, {
+  onExcessProperty: "error",
+});
+const decodeWorkTarget = Schema.decodeUnknownSync(ThreadPolicyWorkTarget, {
+  onExcessProperty: "error",
+});
+const decodeRunWork = Schema.decodeUnknownSync(ThreadPolicyRunWork, { onExcessProperty: "error" });
+const runWorkJson = Schema.fromJsonString(ThreadPolicyRunWork);
+const encodeRunWorkJson = Schema.encodeSync(runWorkJson);
+const decodeRunWorkJson = Schema.decodeSync(runWorkJson);
 
 describe("thread policy wire compatibility", () => {
+  it("keeps approval authority and executable plans out of the client response request", () => {
+    const request = {
+      scope: { environmentId: "environment", projectId: "project", threadId: "thread" },
+      proposalId: "proposal",
+      commandId: "approve-command",
+      digest: "host-generated-digest",
+      decision: "approve",
+    };
+    expect(decodeApprovalRequest(request)).toEqual(request);
+    expect(() => decodeApprovalRequest({ ...request, principal: "administrator" })).toThrow();
+    expect(() => decodeApprovalRequest({ ...request, plan: { intents: [] } })).toThrow();
+    expect(() => decodeApprovalRequest({ ...request, digest: undefined })).toThrow();
+  });
+  it("round-trips host approval snapshots through runtime and JSON notices", () => {
+    const now = "2026-12-01T10:00:00.000Z";
+    const approval = {
+      id: "approval",
+      scope: { environmentId: "environment", projectId: "project", threadId: "thread" },
+      sourceCommandId: "source-command",
+      digest: "host-generated-digest",
+      binding: BUILTIN_CHAT_POLICY_BINDING,
+      summary: "Create the requested review task.",
+      requestedAt: now,
+      expiresAt: "2026-12-02T10:00:00.000Z",
+      status: "pending",
+    };
+    const notice = decodeNoticeJson({
+      id: "approval-notice",
+      type: "system_notice",
+      threadId: "thread",
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: "Approval requested",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      message: approval.summary,
+      policyApproval: approval,
+    });
+    expect(notice).toMatchObject({ type: "system_notice", policyApproval: approval });
+    expect(encodeNoticeJson(notice)).toMatchObject({
+      policyApproval: approval,
+    });
+    expect(isTurnItem(notice)).toBe(true);
+  });
   it("round-trips a distinct attempt-scoped control marker in runtime and JSON notices", () => {
     const marker = {
       sourceCommandId: "source",
@@ -41,17 +112,13 @@ describe("thread policy wire compatibility", () => {
       providerThreadId: "provider-thread",
       providerTurnId: "turn",
     };
-    const decodeMarker = Schema.decodeUnknownSync(ThreadPolicyInterruptMarker, {
-      onExcessProperty: "error",
-    });
-    expect(decodeMarker(marker)).toEqual(marker);
-    expect(() => decodeMarker({ ...marker, attemptId: undefined })).toThrow();
-    expect(() => decodeMarker({ ...marker, providerSessionId: "private-session" })).toThrow();
+    expect(decodeInterruptMarker(marker)).toEqual(marker);
+    expect(() => decodeInterruptMarker({ ...marker, attemptId: undefined })).toThrow();
+    expect(() =>
+      decodeInterruptMarker({ ...marker, providerSessionId: "private-session" }),
+    ).toThrow();
     const now = "2026-12-01T06:00:00.000Z";
-    const decodeNotice = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson, {
-      onExcessProperty: "error",
-    });
-    const notice = decodeNotice({
+    const notice = decodeNoticeJson({
       id: "interrupt-operation",
       type: "system_notice",
       threadId: "child",
@@ -95,11 +162,8 @@ describe("thread policy wire compatibility", () => {
       childThreadId: "child",
       key: "review",
     };
-    const decodeTarget = Schema.decodeUnknownSync(ThreadPolicyWorkTarget, {
-      onExcessProperty: "error",
-    });
-    expect(decodeTarget(target)).toEqual(target);
-    expect(() => decodeTarget({ key: target.key })).toThrow();
+    expect(decodeWorkTarget(target)).toEqual(target);
+    expect(() => decodeWorkTarget({ key: target.key })).toThrow();
     const provenance = {
       parentThreadId: "parent",
       parentRunId: target.parentRunId,
@@ -116,18 +180,14 @@ describe("thread policy wire compatibility", () => {
       commandId: "source-command",
       queuedOrdinal: 2,
     };
-    const decode = Schema.decodeUnknownSync(ThreadPolicyRunWork, { onExcessProperty: "error" });
-    const codec = Schema.fromJsonString(ThreadPolicyRunWork);
-    expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(decode(provenance)))).toEqual(
-      provenance,
-    );
+    expect(decodeRunWorkJson(encodeRunWorkJson(decodeRunWork(provenance)))).toEqual(provenance);
     const initial = { ...provenance, key: "initial", queuedOrdinal: 1, origin: "create" };
-    expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(decode(initial)))).toEqual(initial);
-    expect(() => decode({ ...provenance, origin: "enqueue" })).toThrow();
-    expect(() => decode({ ...initial, origin: null })).toThrow();
-    expect(() => decode({ ...provenance, owner: undefined })).toThrow();
-    expect(() => decode({ ...provenance, key: "../other" })).toThrow();
-    expect(() => decode({ ...provenance, threadId: "arbitrary-child" })).toThrow();
+    expect(decodeRunWorkJson(encodeRunWorkJson(decodeRunWork(initial)))).toEqual(initial);
+    expect(() => decodeRunWork({ ...provenance, origin: "enqueue" })).toThrow();
+    expect(() => decodeRunWork({ ...initial, origin: null })).toThrow();
+    expect(() => decodeRunWork({ ...provenance, owner: undefined })).toThrow();
+    expect(() => decodeRunWork({ ...provenance, key: "../other" })).toThrow();
+    expect(() => decodeRunWork({ ...provenance, threadId: "arbitrary-child" })).toThrow();
   });
   it("decodes retained ordinary thread events without changing their kind identity", () => {
     const payload = {

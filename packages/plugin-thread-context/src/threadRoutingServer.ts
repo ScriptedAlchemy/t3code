@@ -18,6 +18,10 @@ import {
 
 const decodeConfig = Schema.decodeUnknownSync(ThreadRoutingConfig);
 const decodeState = Schema.decodeUnknownSync(ThreadRoutingState);
+let routingInvocationCount = 0;
+
+/** Observes the emitted conformance fixture without affecting any routing result. */
+export const routingInvocations = () => routingInvocationCount;
 
 export const featurePlugin = {
   ...threadRoutingIdentity,
@@ -37,6 +41,7 @@ export const featurePlugin = {
       declaration: threadRoutingDeclaration,
       config: ThreadRoutingConfig,
       routing: (input) => {
+        routingInvocationCount++;
         if (input.command.text === "/refuse") return { type: "refused", reason: "unsupported" };
         const config = decodeConfig(input.binding.config);
         const state = decodeState(input.snapshot.state);
@@ -93,29 +98,29 @@ export const featurePlugin = {
             },
           ];
         }
-        return {
-          type: "augment",
-          plan: {
-            state: { routed: count },
-            events: [
-              {
-                localId: "routed",
-                version: 1,
-                payload: {
-                  commandId: input.command.commandId,
-                  parentRunId: input.parent.runId,
-                  count,
-                },
+        const plan = {
+          state: { routed: count },
+          events: [
+            {
+              localId: "routed",
+              version: 1,
+              payload: {
+                commandId: input.command.commandId,
+                parentRunId: input.parent.runId,
+                count,
               },
-            ],
-            intents: [
-              { type: "notice.publish", text: `Federated routing accepted request ${count}.` },
-              ...relatedWork,
-            ],
-            jobs: [],
-            result: { count },
-          },
-        };
+            },
+          ],
+          intents: [
+            { type: "notice.publish", text: `Federated routing accepted request ${count}.` },
+            ...relatedWork,
+          ],
+          jobs: [],
+          result: { count },
+        } satisfies FeatureDomainPlan;
+        return input.command.text === "test-approval"
+          ? { type: "needs-approval", summary: "Create a review child for this request.", plan }
+          : { type: "augment", plan };
       },
     },
   ],

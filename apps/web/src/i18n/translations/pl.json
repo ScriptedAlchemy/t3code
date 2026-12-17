@@ -25383,5 +25383,15 @@
   "955f4d2c69285351": "Reset zasad oczekuje na potwierdzenie",
   "cd11b36d7f1d24b5": "Przywróć zasady czatu",
   "912dbcd44925f489": "Ponów resetowanie zasad",
-  "746f7a1706f8c734": "Wiadomości można wysyłać dopiero wtedy, gdy uda się wczytać zasady wątku. Aby kontynuować, przywróć wbudowane zasady czatu."
+  "746f7a1706f8c734": "Wiadomości można wysyłać dopiero wtedy, gdy uda się wczytać zasady wątku. Aby kontynuować, przywróć wbudowane zasady czatu.",
+  "b18e3e588eda37c4": "Zatwierdzono",
+  "e0d88cd2b1394a36": "Już niedostępne",
+  "b807e170981d616a": "Otwórz oryginalny wątek, aby odpowiedzieć.",
+  "48e82534e6f6302b": "Nie znaleziono zapisanej odpowiedzi. Wyślij tę samą odpowiedź ponownie lub jeszcze raz sprawdź jej stan.",
+  "09dd3187126d4915": "Odpowiedź mogła zostać zapisana. Sprawdź jej stan przed ponownym udzieleniem odpowiedzi.",
+  "35d467ce9a3ccdbe": "Zapisywanie odpowiedzi…",
+  "5fa3e146fc9bf087": "To połączenie nie pozwala zatwierdzić ani odrzucić tej prośby.",
+  "be748ff005091ead": "Odpowiedź nie została przyjęta. Prośba mogła się zmienić.",
+  "6000065dab7815ee": "Sprawdź stan",
+  "a223243989b0ce86": "Wyślij odpowiedź ponownie"
 }

@@ -1,6 +1,7 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
+import { ThreadPolicyApprovalCard } from "./ThreadPolicyApprovalCard";
 import {
   WorkLogLabel,
   WorkLogBlock,
@@ -1112,6 +1113,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : NO_STREAMING_TEXT,
   );
   const failureItem = row.projectedItem.item;
+  if (failureItem.type === "system_notice" && failureItem.policyApproval !== undefined) {
+    return (
+      <ThreadPolicyApprovalCard
+        key={`${props.environmentId}:${failureItem.policyApproval.id}`}
+        environmentId={props.environmentId}
+        threadId={failureItem.threadId}
+        approval={failureItem.policyApproval}
+        local={row.projectedItem.visibility === "local"}
+      />
+    );
+  }
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
     const timestamp = new Date(row.createdAt);

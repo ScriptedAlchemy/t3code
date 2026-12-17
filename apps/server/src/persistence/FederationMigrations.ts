@@ -63,6 +63,12 @@ export const federationEntries = [
     () => import("./FederationMigrations/141_ThreadPolicyWorkKeys.ts"),
     ["plugin_thread_policy_work_keys"],
   ],
+  [
+    142,
+    "ThreadPolicyApprovals",
+    () => import("./FederationMigrations/142_ThreadPolicyApprovals.ts"),
+    ["plugin_thread_policy_approvals", "plugin_thread_policy_approval_receipts"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

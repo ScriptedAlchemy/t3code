@@ -8,6 +8,7 @@ import { featureHostCompatibility } from "./featureSharing.ts";
 import { FeatureHostIntent } from "./featureDomain.ts";
 import {
   FeatureThreadContinuationDecision,
+  FeatureThreadRoutingDecision,
   FeatureThreadRelatedWorkSnapshot,
   validateFeatureThreadKindImplementation,
   type FeatureThreadKindDeclaration,
@@ -37,14 +38,38 @@ const implementation = {
   config: Schema.Struct({ label: Schema.String }),
 };
 const selection = (entry: unknown) => ({ format: 1, plugins: [{ enabled: true, release: entry }] });
+const decodeContinuationDecision = Schema.decodeUnknownSync(FeatureThreadContinuationDecision);
 
 describe("feature thread kind admission", () => {
-  it("admits format 12 without changing older release declarations", () => {
-    for (const format of [7, 8, 9, 10, 11, 12]) {
+  it("admits format 13 without changing older release declarations", () => {
+    for (const format of [7, 8, 9, 10, 11, 12, 13]) {
       const entry = { ...release, format };
       expect(decodeFeaturePluginSelection(selection(entry)).plugins[0]?.release).toEqual(entry);
     }
-    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 13 }))).toThrow();
+    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 14 }))).toThrow();
+  });
+  it("admits a bounded routing proposal without plugin approval authority", () => {
+    const decode = Schema.decodeUnknownSync(FeatureThreadRoutingDecision, {
+      onExcessProperty: "error",
+    });
+    const plan = { state: {}, events: [], intents: [], jobs: [], result: null };
+    const decision = { type: "needs-approval", summary: "Create a review task.", plan };
+    expect(decode(decision)).toEqual(decision);
+    expect(decode({ ...decision, summary: "x".repeat(1000) })).toEqual({
+      ...decision,
+      summary: "x".repeat(1000),
+    });
+    for (const invalid of [
+      { ...decision, summary: "" },
+      { ...decision, summary: " untrimmed " },
+      { ...decision, summary: "x".repeat(1001) },
+      { ...decision, approved: true },
+      { ...decision, principal: "user" },
+      { ...decision, expiresAt: "2099-01-01T00:00:00.000Z" },
+      { ...decision, digest: "chosen-digest" },
+    ])
+      expect(() => decode(invalid)).toThrow();
+    expect(() => decodeContinuationDecision(decision)).toThrow();
   });
   it("admits an explicit initial execution key without accepting host ownership fields", () => {
     const decodeIntent = Schema.decodeUnknownSync(FeatureHostIntent, { onExcessProperty: "error" });

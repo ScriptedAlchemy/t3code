@@ -39,6 +39,7 @@ import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
+import { ThreadPolicyApprovalCard } from "./ThreadPolicyApprovalCard";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
 import * as DateTime from "effect/DateTime";
@@ -474,6 +475,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     !wrapLabel && item?.type === "notification" && item.summary === previewText
       ? commandNotificationLabel(item)
       : undefined;
+  if (item?.type === "system_notice" && item.policyApproval !== undefined) {
+    return (
+      <ThreadPolicyApprovalCard
+        key={`${ctx.activeThreadEnvironmentId}:${item.policyApproval.id}`}
+        environmentId={ctx.activeThreadEnvironmentId}
+        threadId={threadRef?.threadId ?? null}
+        approval={item.policyApproval}
+        local={workEntry.projectedItem?.visibility === "local"}
+      />
+    );
+  }
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
