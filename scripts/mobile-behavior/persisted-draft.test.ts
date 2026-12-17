@@ -73,18 +73,29 @@ it.layer(NodeServices.layer)("native draft persistence", (it) => {
     }),
   );
 
-  it.effect("releases the watcher after the native file is atomically replaced", () =>
-    Effect.gen(function* () {
-      const state = yield* fixture();
-      const waiting = yield* waitPersistedDraft(state.directory, key, expected).pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      expect(state.watches).toHaveLength(1);
-      expect(state.watches[0]!.closed).toBe(false);
-      yield* state.publish();
-      yield* Fiber.join(waiting);
-      expect(state.watches[0]!.closed).toBe(true);
-    }),
+  it.effect.each(["delivered", "missed"] as const)(
+    "releases the watcher after atomic replacement with a %s notification",
+    (notification) =>
+      Effect.gen(function* () {
+        const state = yield* fixture();
+        const waiting = yield* waitPersistedDraft(state.directory, key, expected).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        expect(state.watches).toHaveLength(1);
+        expect(state.watches[0]!.closed).toBe(false);
+        const { watcher } = state.watches[0]!;
+        expect(watcher.listenerCount("change")).toBeGreaterThan(0);
+        if (notification === "missed") watcher.removeAllListeners("change");
+        yield* state.publish();
+        if (notification === "missed") {
+          expect(waiting.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("15 seconds");
+        } else {
+          watcher.emit("change", "rename", "drafts.json");
+        }
+        yield* Fiber.join(waiting);
+        expect(state.watches[0]!.closed).toBe(true);
+      }),
   );
 
   it.effect.each([

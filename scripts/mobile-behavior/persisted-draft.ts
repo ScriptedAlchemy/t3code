@@ -46,8 +46,13 @@ export const waitPersistedDraft = Effect.fn("nativeDevice.waitPersistedDraft")(f
   yield* Deferred.await(persisted).pipe(
     Effect.timeoutOrElse({
       duration: "15 seconds",
-      orElse: () =>
-        Effect.fail(new DeviceError({ message: `The real draft ${key} did not persist.` })),
+      orElse: () => {
+        // A directory watch can miss a rename during startup. Check the file before declaring failure.
+        check();
+        return finished
+          ? Effect.void
+          : Effect.fail(new DeviceError({ message: `The real draft ${key} did not persist.` }));
+      },
     }),
   );
 }, Effect.scoped);
