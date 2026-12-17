@@ -444,6 +444,19 @@ Policy approval notices append after the current transcript when first created, 
 
 This is a controlled-provider proof in packaged Linux Electron. It does not claim behavior from a live model, exactly-once external effects, a new crash-recovery boundary, or support for other packaged/native targets. The separate policy and context checkers retain their more exhaustive failure and recovery cases.
 
+## Browser and secret provider extension boundary
+
+The pilot's `web` artifacts contribute to T3's React interface. The embedded browser and the
+statically registered 1Password driver use separate host APIs. Loading that 1Password driver as a
+federated vault, and browser action slots, require the proposed host capabilities. See the
+[architecture](../internals/01_architecture.md#browser-and-secret-provider-extension-boundary).
+
+Prove browser fill with an independently built vault artifact and the actual desktop and server
+browser paths. Cover preview behavior, target changes during approval, one-use consumption, lost
+replies, reference preservation and redaction. Prove write and refresh flows separately. Chrome
+extension compatibility requires a run with the exact packaged browser and extension. See the
+[extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481).
+
 ## Remaining limits
 
 The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron. The context, routing and continuation fixtures have emitted Node and SQLite proofs, plus the packaged composition scenario above. The combined policy checks add cold load-order comparison and abrupt host-process recovery at the boundaries described above. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas, with opt-in controlled execution for conformance checks; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit and environment/project default selection, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter; format 12 explicitly owns an opted-in original child execution. Formats 13 and 14 retain inert routing and continuation approvals with host-owned response recovery, expiry and Stop. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, distribution defaults, replacement routing, policy-owned restart, child-source continuation and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
