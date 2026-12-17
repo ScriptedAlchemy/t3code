@@ -165,6 +165,9 @@ const make = Effect.gen(function* () {
       catch: () => new ThreadPolicyResolutionError({ reason: "invalid-config" }),
     }).pipe(
       Effect.flatMap(Effect.fromResult),
+      Effect.tapError((error) =>
+        Effect.logDebug("Thread policy configuration rejected", { errorTag: error._tag }),
+      ),
       Effect.mapError(() => new ThreadPolicyResolutionError({ reason: "invalid-config" })),
     );
     if (!sameJson(normalized, binding.config))
