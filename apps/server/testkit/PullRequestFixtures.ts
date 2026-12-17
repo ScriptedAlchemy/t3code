@@ -144,6 +144,7 @@ export function pullRequestServiceTestLayer(
     threadComments: unused("PullRequestService.threadComments"),
     diff: unused("PullRequestService.diff"),
     diffFileContents: unused("PullRequestService.diffFileContents"),
+    readRevisionFile: unused("PullRequestService.readRevisionFile"),
     filesViewed: unused("PullRequestService.filesViewed"),
     setFilesViewed: unused("PullRequestService.setFilesViewed"),
     changeBreakdown: unused("PullRequestService.changeBreakdown"),

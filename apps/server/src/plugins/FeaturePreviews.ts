@@ -613,8 +613,8 @@ const make = Effect.gen(function* () {
             x: request.x,
             y: request.y,
           }).pipe(
-            // oxlint-disable-next-line t3code/require-error-cause -- Do not expose private adapter errors to the caller.
             Effect.catchCause(() =>
+              // oxlint-disable-next-line t3code/require-error-cause -- Do not expose private adapter errors to the caller.
               Effect.fail(new PluginPreviewError({ code: "input-uncertain" })),
             ),
           );

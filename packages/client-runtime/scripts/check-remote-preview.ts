@@ -1,3 +1,5 @@
+/// <reference types="node" />
+/// <reference lib="es2024.promise" />
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers, effecttsgo/global-fetch -- Standalone acceptance CLI for a separately connected viewer.
 import * as NodeCrypto from "node:crypto";
 import { AuthWebSocketTicketResult, PluginPreviewSessionInput } from "@t3tools/contracts";

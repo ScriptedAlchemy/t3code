@@ -80,6 +80,7 @@ function fixture(
             register: unexpected,
             watch: unexpected,
             agentFrame: unexpected,
+            click: unexpected,
             stop: unexpected,
             stopThread: unexpected,
             boundThreadCount: () => 0,

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+// oxlint-disable effecttsgo/node-builtin-import -- This standalone proof reads the emitted artifacts from disk.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

@@ -63,6 +63,16 @@ const request = {
   }),
   policy: { tools: "none", history: "isolated", workspace: "none" } as const,
 };
+const projectionLayer = (overrides: Partial<ProjectionStore.ProjectionStoreV2["Service"]>) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.map(ProjectionStore.ProjectionStoreV2, (store) => ({ ...store, ...overrides })),
+  ).pipe(
+    Layer.provide(ProjectionStore.layer),
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(SqlitePersistence.layerMemory),
+  );
+
 const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
 
 const claimTask = Effect.fn("GenerationPort.test.claimTask")(function* (taskId = "scoring-task") {
@@ -494,7 +504,7 @@ it.effect(
       prompts.push(input.prompt);
       return TextGenerationOperations.decodeJsonReply(input, "fixture", '{"score":1}');
     };
-    const projection = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    const projection = projectionLayer({
       getThreadShell: (id) => {
         assert.equal(id, scope.threadId);
         return Effect.succeed({ projectId, deletedAt: null } as OrchestrationV2ThreadShell);
@@ -568,7 +578,7 @@ it.effect(
     const worktree = "/claimed-worktree";
     const id = "a".repeat(40);
     const services = Layer.mergeAll(
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      projectionLayer({
         getThreadShell: (id) => {
           assert.equal(id, scope.threadId);
           return Effect.succeed({
@@ -578,13 +588,17 @@ it.effect(
           } as OrchestrationV2ThreadShell);
         },
       }),
-      Layer.mock(ProjectStore.ProjectStoreV2)({
-        get: (id) => {
-          assert.equal(id, scope.projectId);
-          return Effect.succeedSome({ workspaceRoot: "/project" } as ProjectStore.ProjectRow);
-        },
-      }),
-      Layer.mock(VcsProcess.VcsProcess)({
+      Layer.effect(
+        ProjectStore.ProjectStoreV2,
+        Effect.map(ProjectStore.ProjectStoreV2, (store) => ({
+          ...store,
+          get: (id) => {
+            assert.equal(id, scope.projectId);
+            return Effect.succeedSome({ workspaceRoot: "/project" } as ProjectStore.ProjectRow);
+          },
+        })),
+      ).pipe(Layer.provide(ProjectStore.layer), Layer.provide(SqlitePersistence.layerMemory)),
+      Layer.succeed(VcsProcess.VcsProcess, {
         run: (input) => {
           assert.equal(input.cwd, worktree);
           const stdout = input.args.includes("rev-parse")
