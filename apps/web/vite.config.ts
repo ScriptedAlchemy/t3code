@@ -10,11 +10,12 @@ import * as Hash from "effect/Hash";
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { publicEnvDefine } from "./rsbuild/publicEnv";
 
-// Rsbuild builds and serves the app (rsbuild.config.ts). This config only runs Vitest and
-// declares vp tasks, so it carries just the plugins that change app source under test.
+// Rsbuild builds and serves the app (rsbuild.config.ts). This Vitest config
+// carries just the plugins that change app source under test.
 
 const unitTestProject = {
   extends: true,
+  resolve: { alias: [{ find: /^gt-react$/, replacement: "gt-react/testing" }] },
   test: {
     name: "unit",
     include: ["src/**/*.test.{ts,tsx}"],
@@ -22,6 +23,7 @@ const unitTestProject = {
     hookTimeout: 15_000,
     testTimeout: 15_000,
     setupFiles: [
+      "./test/i18n.ts",
       "../../packages/shared/src/testing/longTempDir.ts",
       "../../packages/shared/src/testing/providerEnv.ts",
       "../../packages/shared/src/testing/gitEnv.ts",
@@ -118,15 +120,6 @@ function appBuildsWithRsbuildPlugin(): Plugin {
 }
 
 export default defineConfig({
-  run: {
-    tasks: {
-      // A local tsbuildinfo is leftover build state, not a typecheck input.
-      typecheck: {
-        command: "effect-tsgo tsrs --noEmit",
-        cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
-      },
-    },
-  },
   assetsInclude: ["**/*.wasm"],
   plugins: [
     appBuildsWithRsbuildPlugin(),

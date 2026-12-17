@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Replay receipts fingerprint bounded JSON without exposing host database handles.
+// oxlint-disable effecttsgo/node-builtin-import -- Replay receipts fingerprint bounded JSON without exposing host database handles.
 import * as NodeCrypto from "node:crypto";
 
 import type { EnvironmentId, ProjectId, PluginOperationScope } from "@t3tools/contracts";
@@ -112,6 +112,13 @@ const decodeRecords = Schema.decodeUnknownEffect(Schema.Array(StoredRecord));
 const decodeQuery = Schema.decodeUnknownEffect(FeatureProjectStorageQuery);
 const decodeCommit = Schema.decodeUnknownSync(FeatureProjectStorageCommit);
 const decodeKey = Schema.decodeUnknownEffect(FeatureProjectStorageRecord.fields.key);
+const validateStorageInput = <A>(decoded: Effect.Effect<A, Schema.SchemaError>) =>
+  decoded.pipe(
+    Effect.tapError((error) =>
+      Effect.logDebug("Invalid project storage input", { issue: error.issue._tag }),
+    ),
+    Effect.mapError(() => new FeatureProjectStorageError({ reason: "invalid-input" })),
+  );
 const decodeJson = Schema.decodeUnknownSync(FeatureProjectStorageJson);
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(FeatureProjectStorageRecord));
 const encodeMigrations = Schema.encodeEffect(
@@ -251,9 +258,7 @@ const make = Effect.gen(function* () {
       });
       const read = Effect.fn("FeatureProjectStorage.read")(
         function* (collectionId: string, inputKey: string) {
-          const key = yield* decodeKey(inputKey).pipe(
-            Effect.mapError(() => new FeatureProjectStorageError({ reason: "invalid-input" })),
-          );
+          const key = yield* decodeKey(inputKey).pipe(validateStorageInput);
           const { projectId, collection, workerCurrent } = yield* authorize(collectionId);
           const metadata = yield* readMetadata(projectId, collectionId, collection);
           const [row] = yield* sql`
@@ -280,9 +285,7 @@ const make = Effect.gen(function* () {
       );
       const list = Effect.fn("FeatureProjectStorage.list")(
         function* (collectionId: string, input: FeatureProjectStorageQuery) {
-          const query = yield* decodeQuery(input).pipe(
-            Effect.mapError(() => new FeatureProjectStorageError({ reason: "invalid-input" })),
-          );
+          const query = yield* decodeQuery(input).pipe(validateStorageInput);
           const { projectId, collection, workerCurrent } = yield* authorize(collectionId);
           const metadata = yield* readMetadata(projectId, collectionId, collection);
           const revision = metadata?.revision ?? 0;

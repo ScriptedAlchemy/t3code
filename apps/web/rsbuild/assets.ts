@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Rsbuild plugins run before an Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Rsbuild plugins run before an Effect runtime exists.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

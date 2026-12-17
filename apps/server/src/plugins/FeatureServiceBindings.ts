@@ -135,11 +135,16 @@ export function bindFeatureServices(input: {
           }
           const execute = Effect.gen(function* () {
             if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
-            const decoded = yield* codecs
-              .decodeInput(value)
-              .pipe(Effect.mapError(() => new FeatureServiceError({ reason: "invalid-input" })));
+            const decoded = yield* codecs.decodeInput(value).pipe(
+              Effect.tapError((error) =>
+                Effect.logDebug("FeatureServiceBindings invalid-input", {
+                  errorType: error instanceof Error ? error.name : typeof error,
+                }),
+              ),
+              Effect.mapError(() => new FeatureServiceError({ reason: "invalid-input" })),
+            );
             if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
-            // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The declared service error is encoded before returning to its consumer.
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The declared service error is encoded before returning to its consumer.
             const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
               Effect.mapError((cause) => new ServiceHandlerError({ cause })),
               Effect.provideService(
@@ -161,6 +166,11 @@ export function bindFeatureServices(input: {
                   isServiceError(error.cause)
                     ? Effect.fail(error.cause)
                     : codecs.encodeError(error.cause).pipe(
+                        Effect.tapError((error) =>
+                          Effect.logDebug("FeatureServiceBindings internal", {
+                            errorType: error instanceof Error ? error.name : typeof error,
+                          }),
+                        ),
                         Effect.mapError(() => new FeatureServiceError({ reason: "internal" })),
                         Effect.flatMap((encodedError) =>
                           Effect.fail(
@@ -170,9 +180,14 @@ export function bindFeatureServices(input: {
                       ),
               }),
             );
-            const encoded = yield* codecs
-              .encodeOutput(result)
-              .pipe(Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" })));
+            const encoded = yield* codecs.encodeOutput(result).pipe(
+              Effect.tapError((error) =>
+                Effect.logDebug("FeatureServiceBindings invalid-output", {
+                  errorType: error instanceof Error ? error.name : typeof error,
+                }),
+              ),
+              Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" })),
+            );
             if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
             return encoded;
           }).pipe(
