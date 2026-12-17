@@ -42,6 +42,8 @@ export type WorkspaceResource = ResourceScope &
         readonly name: string;
       }
     | { readonly kind: "thread"; readonly targetThreadId: string }
+    /** threadId is the canonical request owner, including requests from native child agents. */
+    | { readonly kind: "runtime-request"; readonly requestId: string }
     | {
         readonly kind: "pull-request";
         readonly repository: string;
@@ -125,6 +127,8 @@ export function workspaceResourceKey(resource: WorkspaceResource): string {
       return JSON.stringify([...scope, resource.hostId, resource.deviceId, resource.platform]);
     case "thread":
       return JSON.stringify([...scope, resource.targetThreadId]);
+    case "runtime-request":
+      return JSON.stringify([...scope, resource.requestId]);
     case "pull-request":
       return JSON.stringify([
         ...scope,

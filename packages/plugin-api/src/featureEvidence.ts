@@ -16,7 +16,9 @@ const identifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(5
 const revision = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128));
 const limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 
-export const FeatureEvidenceDeclaration = Schema.Struct({ version: Schema.Literals(["1", "2"]) });
+export const FeatureEvidenceDeclaration = Schema.Struct({
+  version: Schema.Literals(["1", "2", "3"]),
+});
 
 export class FeatureEvidenceError extends Schema.TaggedError<
   FeatureEvidenceError,
@@ -33,12 +35,28 @@ export class FeatureEvidenceError extends Schema.TaggedError<
   ]),
 }) {}
 
-export const FeatureEvidenceKind = Schema.Literals(["thread", "message", "run", "turn-item"]);
+export const FeatureEvidenceKind = Schema.Literals([
+  "thread",
+  "message",
+  "run",
+  "turn-item",
+  "node",
+  "subagent",
+  "runtime-request",
+  "provider-thread",
+]);
 export type FeatureEvidenceKind = typeof FeatureEvidenceKind.Type;
 
 export const FeatureEvidenceQuery = Schema.Struct({
   kind: FeatureEvidenceKind,
   runId: Schema.optionalKey(RunId),
+  /**
+   * Version 3: pending/running/waiting nodes and subagents; pending runtime requests;
+   * queued/preparing/starting/running/waiting runs; active provider threads or native pending
+   * background tasks. Stored statuses do not prove the enclosing run is still active.
+   * Invalid for thread/message/turn-item. Absence includes settled records.
+   */
+  activeOnly: Schema.optionalKey(Schema.Literal(true)),
   revision: Schema.optionalKey(revision),
   cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
   limit,
@@ -147,7 +165,12 @@ export class FeatureEvidence extends Context.Service<
   {
     /** Revision covers persisted project/thread state, not uncommitted filesystem contents. */
     readonly readWorkspace: Effect.Effect<FeatureEvidenceWorkspace, FeatureEvidenceError>;
-    /** Canonical records owned by this thread, ordered by id; inherited fork history is excluded. */
+    /**
+     * Canonical records owned by this thread, ordered by id; inherited fork history is excluded.
+     * Version 3 adds execution records; a provider without appThreadId belongs through its owner node.
+     * Requests stay owned by this scope; node ancestry identifies implicated work, not request authority.
+     * runId filters apply only to message/run/turn-item/node/subagent.
+     */
     readonly query: (
       query: FeatureEvidenceQuery,
     ) => Effect.Effect<FeatureEvidencePage, FeatureEvidenceError>;
@@ -161,7 +184,8 @@ export class FeatureEvidence extends Context.Service<
     ) => Effect.Effect<FeatureEvidenceRecord, FeatureEvidenceError>;
     /**
      * Durable metadata catch-up through a fixed watermark, including deletion/workspace changes.
-     * Resync-required invalidates the old cursor: rebuild from current evidence before advancing.
+     * Version 3 includes coalesced execution-owner invalidations, not a replay of every mutation.
+     * Resync-required after pruning or incomplete coverage means rebuild before advancing.
      */
     readonly readChanges: (
       query: FeatureEvidenceChangesQuery,
@@ -178,7 +202,9 @@ export class FeatureEvidence extends Context.Service<
   }
 >()("@t3tools/plugin-api/featureEvidence") {}
 
-export const FeatureProjectEvidenceDeclaration = Schema.Struct({ version: Schema.Literal("1") });
+export const FeatureProjectEvidenceDeclaration = Schema.Struct({
+  version: Schema.Literals(["1", "2"]),
+});
 
 export const FeatureProjectEvidenceChangesQuery = Schema.Struct({
   cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
@@ -206,14 +232,18 @@ export type FeatureProjectEvidenceChanges = typeof FeatureProjectEvidenceChanges
 export class FeatureProjectEvidence extends Context.Service<
   FeatureProjectEvidence,
   {
-    /** Every record read rechecks current project membership, including a previously selected thread. */
+    /**
+     * Every read rechecks project membership. Declaration 1 grants thread evidence 2;
+     * declaration 2 grants thread evidence 3, including execution records and active queries.
+     */
     readonly thread: (
       threadId: ThreadId,
     ) => Effect.Effect<FeatureEvidence["Service"], FeatureEvidenceError>;
     /**
-     * A missing/expired cursor requires rebuilding from current worktrees before persisting the
-     * returned cursor. Empty `more` pages advance across unrelated events; keep consuming them.
+     * Rebuild missing/expired cursors from current worktrees before persisting; consume empty `more` pages.
      * Removed membership deletes derived data without granting access to the departed thread.
+     * Version 2 includes coalesced execution invalidations, not a full execution event log.
+     * Changes beyond a pinned watermark appear in the next window.
      */
     readonly readChanges: (
       query: FeatureProjectEvidenceChangesQuery,

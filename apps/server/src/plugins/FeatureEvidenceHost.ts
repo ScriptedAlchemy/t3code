@@ -50,6 +50,7 @@ const Cursor = Schema.fromJsonString(
     revision: FeatureEvidencePage.fields.revision,
     kind: FeatureEvidenceQuery.fields.kind,
     runId: Schema.NullOr(RunId),
+    activeOnly: Schema.optionalKey(Schema.Literal(true)),
     afterId: Schema.String.check(Schema.isMaxLength(512)),
   }),
 );
@@ -73,6 +74,9 @@ const ProjectCursor = Schema.fromJsonString(
     workerId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2_048)),
     afterSequence: FeatureEvidenceChangesQuery.fields.afterSequence,
     throughSequence: Schema.NullOr(FeatureEvidenceChangesQuery.fields.afterSequence),
+    evidenceVersion: Schema.optionalKey(Schema.Literal("2")),
+    coveredAfter: Schema.optionalKey(FeatureEvidenceChangesQuery.fields.afterSequence),
+    afterThreadId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
   }),
 );
 const decodeProjectCursor = Schema.decodeUnknownEffect(ProjectCursor);
@@ -83,6 +87,9 @@ const encodeProjectCursor = Schema.encodeEffect(ProjectCursor);
 const decodeProjectQuery = Schema.decodeUnknownEffect(FeatureProjectEvidenceChangesQuery);
 const decodeProjectChanges = Schema.decodeUnknownEffect(FeatureProjectEvidenceChanges);
 const decodeThreadId = Schema.decodeUnknownEffect(ThreadId);
+const executionKinds = new Set(["node", "subagent", "runtime-request", "provider-thread"]);
+const kindsWithoutRun = new Set(["thread", "runtime-request", "provider-thread"]);
+const kindsWithoutActiveStatus = new Set(["thread", "message", "turn-item"]);
 
 const asInvalidEvidence = (reason: "invalid-scope" | "invalid-input") =>
   // oxlint-disable-next-line t3code/require-error-cause -- Parser failures can contain evidence queries or other private data.
@@ -109,12 +116,13 @@ export class FeatureEvidenceHost extends Context.Service<
   {
     readonly bind: (input: {
       readonly scope: PluginOperationScope;
-      readonly version?: "1" | "2";
+      readonly version?: "1" | "2" | "3";
       readonly isCurrent: Effect.Effect<boolean, FeatureEvidenceError>;
     }) => FeatureEvidence["Service"];
     readonly bindProject: (input: {
       readonly projectId: ProjectId;
       readonly workerId: string;
+      readonly version?: "1" | "2";
       readonly isCurrent: Effect.Effect<boolean, FeatureEvidenceError>;
       readonly awaitClosed?: Effect.Effect<void>;
     }) => FeatureProjectEvidence["Service"];
@@ -148,12 +156,16 @@ const make = Effect.gen(function* () {
       if (Option.isNone(project) || thread === null || thread.projectId !== scope.projectId)
         return yield* new FeatureEvidenceError({ reason: "invalid-scope" });
       const pruned = yield* events.prunedThroughSequence;
-      const sequence = yield* events.scopeRevision(scope);
+      const sequence = yield* events.scopeRevision({
+        ...scope,
+        ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
+      });
+      const coveredAfter = version === "3" ? yield* events.executionEvidenceCoveredAfter : 0;
       const watermark = Math.max(pruned, yield* events.latestApplicationSequence);
       return {
         scope,
         // Pruning may remove the scope's last event; the prune mark prevents revisions regressing.
-        revision: `core:${Math.max(sequence, pruned)}`,
+        revision: `core:${Math.max(sequence, pruned, coveredAfter)}`,
         watermark,
         projectTitle: project.value.title.slice(0, 2_048),
         threadTitle: thread.title.slice(0, 2_048),
@@ -193,7 +205,7 @@ const make = Effect.gen(function* () {
     return FeatureEvidence.of({
       readWorkspace: read(true, decodeWorkspace),
       readLinkedPullRequest: Effect.fn("FeatureEvidence.readLinkedPullRequest")(function* (input) {
-        if (version !== "2") return yield* new FeatureEvidenceError({ reason: "undeclared" });
+        if (version === "1") return yield* new FeatureEvidenceError({ reason: "undeclared" });
         const query = yield* decodeLinkedPullRequestQuery(input).pipe(
           asInvalidEvidence("invalid-input"),
         );
@@ -309,9 +321,16 @@ const make = Effect.gen(function* () {
       }),
       query: Effect.fn("FeatureEvidence.query")(function* (input) {
         const query = yield* decodeQuery(input).pipe(asInvalidEvidence("invalid-input"));
-        if (query.kind === "thread" && version !== "2")
+        if (
+          (query.kind === "thread" && version === "1") ||
+          (executionKinds.has(query.kind) && version !== "3") ||
+          (query.activeOnly === true && version !== "3")
+        )
           return yield* new FeatureEvidenceError({ reason: "undeclared" });
-        if (query.kind === "thread" && query.runId !== undefined)
+        if (
+          (kindsWithoutRun.has(query.kind) && query.runId !== undefined) ||
+          (kindsWithoutActiveStatus.has(query.kind) && query.activeOnly === true)
+        )
           return yield* new FeatureEvidenceError({ reason: "invalid-input" });
         const cursor =
           query.cursor === undefined
@@ -324,6 +343,7 @@ const make = Effect.gen(function* () {
             cursor.scope.threadId !== scope.threadId ||
             cursor.kind !== query.kind ||
             cursor.runId !== (query.runId ?? null) ||
+            cursor.activeOnly !== query.activeOnly ||
             (query.revision !== undefined && query.revision !== cursor.revision))
         )
           return yield* new FeatureEvidenceError({ reason: "invalid-input" });
@@ -335,6 +355,7 @@ const make = Effect.gen(function* () {
               threadId: scope.threadId,
               kind: query.kind,
               ...(query.runId === undefined ? {} : { runId: query.runId }),
+              ...(query.activeOnly === undefined ? {} : { activeOnly: query.activeOnly }),
               ...(cursor === undefined ? {} : { afterId: cursor.afterId }),
               limit: query.limit + 1,
             });
@@ -348,6 +369,7 @@ const make = Effect.gen(function* () {
                     revision: snapshot.revision,
                     kind: query.kind,
                     runId: query.runId ?? null,
+                    ...(query.activeOnly === undefined ? {} : { activeOnly: query.activeOnly }),
                     afterId: last.id,
                   })
                 : null;
@@ -363,7 +385,10 @@ const make = Effect.gen(function* () {
       }),
       readRecord: Effect.fn("FeatureEvidence.readRecord")(function* (input) {
         const query = yield* decodeRecordQuery(input).pipe(asInvalidEvidence("invalid-input"));
-        if (query.kind === "thread" && version !== "2")
+        if (
+          (query.kind === "thread" && version === "1") ||
+          (executionKinds.has(query.kind) && version !== "3")
+        )
           return yield* new FeatureEvidenceError({ reason: "undeclared" });
         return yield* read(false, (snapshot) =>
           Effect.gen(function* () {
@@ -397,7 +422,8 @@ const make = Effect.gen(function* () {
             if (throughSequence > snapshot.watermark || query.afterSequence > throughSequence)
               return yield* new FeatureEvidenceError({ reason: "invalid-input" });
             const prunedThroughSequence = yield* events.prunedThroughSequence;
-            if (query.afterSequence < prunedThroughSequence)
+            const coveredAfter = version === "3" ? yield* events.executionEvidenceCoveredAfter : 0;
+            if (query.afterSequence < Math.max(prunedThroughSequence, coveredAfter))
               return {
                 items: [],
                 nextSequence: query.afterSequence,
@@ -410,6 +436,7 @@ const make = Effect.gen(function* () {
               afterSequence: query.afterSequence,
               throughSequence,
               limit: query.limit + 1,
+              ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
             });
             const items = rows.slice(0, query.limit);
             const more = rows.length > query.limit;
@@ -427,7 +454,13 @@ const make = Effect.gen(function* () {
   };
   return FeatureEvidenceHost.of({
     bind,
-    bindProject: ({ projectId, workerId, isCurrent, awaitClosed = Effect.never }) => {
+    bindProject: ({
+      projectId,
+      workerId,
+      version = "1",
+      isCurrent,
+      awaitClosed = Effect.never,
+    }) => {
       const current = Effect.gen(function* () {
         if (!(yield* isCurrent)) return yield* new FeatureEvidenceError({ reason: "stale" });
         const project = yield* projects.get(projectId);
@@ -449,10 +482,20 @@ const make = Effect.gen(function* () {
               cursor.environmentId !== environmentId ||
               cursor.projectId !== projectId ||
               cursor.workerId !== workerId ||
-              cursor.throughSequence !== null
+              cursor.throughSequence !== null ||
+              (version === "1" && cursor.evidenceVersion !== undefined)
             )
               return yield* new FeatureEvidenceError({ reason: "invalid-input" });
             yield* current;
+            if (version === "2") {
+              const coveredAfter = yield* events.executionEvidenceCoveredAfter;
+              if (
+                cursor.evidenceVersion !== "2" ||
+                cursor.coveredAfter !== coveredAfter ||
+                cursor.afterSequence < coveredAfter
+              )
+                return yield* new FeatureEvidenceError({ reason: "stale" });
+            }
             const watermark = Math.max(
               yield* events.latestApplicationSequence,
               yield* events.prunedThroughSequence,
@@ -480,7 +523,7 @@ const make = Effect.gen(function* () {
           const evidence = bind({
             scope: { environmentId, projectId, threadId },
             isCurrent,
-            version: "2",
+            version: version === "2" ? "3" : "2",
           });
           yield* evidence.readWorkspace;
           return evidence;
@@ -495,7 +538,8 @@ const make = Effect.gen(function* () {
             cursor !== undefined &&
             (cursor.environmentId !== environmentId ||
               cursor.projectId !== projectId ||
-              cursor.workerId !== workerId)
+              cursor.workerId !== workerId ||
+              (version === "1" && cursor.evidenceVersion !== undefined))
           )
             return yield* new FeatureEvidenceError({ reason: "invalid-input" });
           return yield* sql
@@ -503,18 +547,29 @@ const make = Effect.gen(function* () {
               Effect.gen(function* () {
                 yield* current;
                 const pruned = yield* events.prunedThroughSequence;
+                const coveredAfter =
+                  version === "2" ? yield* events.executionEvidenceCoveredAfter : 0;
                 const watermark = Math.max(pruned, yield* events.latestApplicationSequence);
                 const through = cursor?.throughSequence ?? watermark;
                 if (through > watermark || (cursor !== undefined && cursor.afterSequence > through))
                   return yield* new FeatureEvidenceError({ reason: "invalid-input" });
                 const page =
-                  cursor === undefined || cursor.afterSequence < pruned
+                  cursor === undefined ||
+                  cursor.afterSequence < Math.max(pruned, coveredAfter) ||
+                  (version === "2" &&
+                    (cursor.evidenceVersion !== "2" || cursor.coveredAfter !== coveredAfter))
                     ? undefined
                     : yield* events.readProjectChanges({
                         projectId,
                         afterSequence: cursor.afterSequence,
                         throughSequence: through,
                         limit: query.limit,
+                        ...(version === "2"
+                          ? { includeExecutionInvalidations: true as const }
+                          : {}),
+                        ...(version === "2" && cursor.afterThreadId !== undefined
+                          ? { afterThreadId: cursor.afterThreadId }
+                          : {}),
                       });
                 const resync = page === undefined || page.resync;
                 return yield* decodeProjectChanges({
@@ -527,6 +582,10 @@ const make = Effect.gen(function* () {
                     workerId,
                     afterSequence: resync ? watermark : page.nextSequence,
                     throughSequence: !resync && page.more ? through : null,
+                    ...(version === "2" ? { evidenceVersion: "2" as const, coveredAfter } : {}),
+                    ...(version === "2" && !resync && page.nextThreadId !== undefined
+                      ? { afterThreadId: page.nextThreadId }
+                      : {}),
                   }),
                 });
               }),

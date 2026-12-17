@@ -312,6 +312,7 @@ const make = Effect.gen(function* () {
                   : input.evidence!({
                       projectId: project.projectId,
                       workerId,
+                      version: declaration.evidence.version,
                       isCurrent: current.pipe(
                         Effect.tapError((error) =>
                           Effect.logDebug("Project evidence scope unavailable", {

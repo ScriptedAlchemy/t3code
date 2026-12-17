@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
+import { pendingRequestNavigationAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -33,6 +35,7 @@ import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { getUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { ensureLocalApi } from "~/localApi";
 import { readThreadPreviewState } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -71,22 +74,19 @@ function WorkspacePanelInstance(props: {
   readonly connection: object | null;
 }) {
   const gt = useGT();
-  const activityState = useAtomValue(
-    workspaceActivityAtom(
-      JSON.stringify([
-        props.scope,
-        {
-          agent: gt`Agent`,
-          fileChange: gt`File change`,
-          fileSearch: gt`File search`,
-          webSearch: gt`Web search`,
-          command: gt`Command`,
-          tool: gt`Tool`,
-          checkpoint: gt`Checkpoint`,
-        },
-      ]),
-    ),
-  );
+  const activityKey = JSON.stringify([
+    props.scope,
+    {
+      agent: gt`Agent`,
+      fileChange: gt`File change`,
+      fileSearch: gt`File search`,
+      webSearch: gt`Web search`,
+      command: gt`Command`,
+      tool: gt`Tool`,
+      checkpoint: gt`Checkpoint`,
+    },
+  ]);
+  const activityState = useAtomValue(workspaceActivityAtom(activityKey));
   const activity = activityState.snapshot;
   const [owner] = useState(() => createActivityController(activity));
   const [captures] = useState(() => createWorkspaceObservationOwner(props.scope));
@@ -127,6 +127,28 @@ function WorkspacePanelInstance(props: {
     captures.isActive() &&
     connection !== null &&
     readPreparedConnection(props.threadRef.environmentId) === connection;
+  const resolveRuntimeRequest = (
+    resource: Extract<WorkspaceResource, { kind: "runtime-request" }>,
+  ) => {
+    if (
+      !isCurrent() ||
+      !readEnvironmentScope(props.threadRef.environmentId, AuthOrchestrationReadScope)
+    )
+      return null;
+    const source = scopeThreadRef(props.threadRef.environmentId, resource.threadId as ThreadId);
+    return resolveWorkspaceRuntimeRequest({
+      scope,
+      resource,
+      sourceThreadIds: appAtomRegistry.get(workspaceActivityAtom(activityKey)).sourceThreadIds,
+      root:
+        appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(props.threadRef))
+          ?.projection ?? null,
+      rootStatus: appAtomRegistry.get(environmentThreadDetails.statusAtom(props.threadRef)),
+      owner:
+        appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(source))?.projection ?? null,
+      ownerStatus: appAtomRegistry.get(environmentThreadDetails.statusAtom(source)),
+    });
+  };
   const attachObservation = useStableCallback(
     (observation: WorkspaceObservation): WorkspaceActionResult => {
       if (!resourceAllowed(observation.resource))
@@ -257,6 +279,8 @@ function WorkspacePanelInstance(props: {
           resource.targetThreadId !== scope.threadId &&
           resourceAllowed({ ...resource, threadId: resource.targetThreadId })
         );
+      case "runtime-request":
+        return resolveRuntimeRequest(resource) !== null;
       case "diff":
       case "command":
       case "activity":
@@ -266,6 +290,26 @@ function WorkspacePanelInstance(props: {
   const openResource = useStableCallback((resource: WorkspaceResource): WorkspaceActionResult => {
     if (!isCurrent()) return { status: "refused", reason: "inactive" };
     if (!resourceAllowed(resource)) return { status: "refused", reason: "scope-mismatch" };
+    if (resource.kind === "runtime-request") {
+      if (!readEnvironmentScope(props.threadRef.environmentId, AuthOrchestrationReadScope))
+        return { status: "refused", reason: "permission-denied" };
+      const request = resolveRuntimeRequest(resource);
+      if (request === null) return { status: "refused", reason: "unavailable" };
+      const target = scopeThreadRef(props.threadRef.environmentId, resource.threadId as ThreadId);
+      appAtomRegistry.set(pendingRequestNavigationAtom, { ...target, requestId: request.id });
+      const panels = useRightPanelStore.getState();
+      const ownThread = target.threadId === props.threadRef.threadId;
+      if (ownThread) panels.close(props.threadRef);
+      else panels.openThread(props.threadRef, target.threadId);
+      const selector = `[data-runtime-request-id="${CSS.escape(request.id)}"]`;
+      requestWorkspaceFocus({
+        area: ownThread ? (request.kind === "user_input" ? "composer" : "conversation") : "panel",
+        selector: ownThread
+          ? selector
+          : `[data-side-chat-pane="${CSS.escape(target.threadId)}"] ${selector}`,
+      });
+      return { status: "completed" };
+    }
     if (!canOpenResource(resource)) return { status: "refused", reason: "unavailable" };
     const panels = useRightPanelStore.getState();
     const sourceRef = scopeThreadRef(

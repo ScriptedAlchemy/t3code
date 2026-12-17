@@ -113,6 +113,23 @@ export const federationEntries = [
     () => import("./FederationMigrations/148_ThreadProjectEvidenceIndex.ts"),
     [],
   ],
+  [
+    149,
+    "ExecutionEvidenceIndexes",
+    () => import("./FederationMigrations/149_ExecutionEvidenceIndexes.ts"),
+    [
+      "orchestration_v2_projection_runs_evidence_active_idx",
+      "orchestration_v2_projection_nodes_evidence_active_idx",
+      "orchestration_v2_projection_subagents_evidence_active_idx",
+      "orchestration_v2_projection_runtime_requests_evidence_active_idx",
+    ],
+  ],
+  [
+    150,
+    "ExecutionEvidenceOwners",
+    () => import("./FederationMigrations/150_ExecutionEvidenceOwners.ts"),
+    ["orchestration_v2_execution_evidence_changes"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);
@@ -123,7 +140,11 @@ export const migrationSchemaSql = `SELECT name FROM sqlite_master
   WHERE type = 'table' AND name COLLATE NOCASE NOT IN (
     'orchestration_v2_routing_coordinator_child',
     'idx_orchestration_events_thread_project_evidence',
-    'idx_orchestration_events_thread_pr_evidence'
+    'idx_orchestration_events_thread_pr_evidence',
+    'orchestration_v2_projection_runs_evidence_active_idx',
+    'orchestration_v2_projection_nodes_evidence_active_idx',
+    'orchestration_v2_projection_subagents_evidence_active_idx',
+    'orchestration_v2_projection_runtime_requests_evidence_active_idx'
   )
   UNION ALL SELECT name FROM pragma_index_list('orchestration_v2_projection_runs')
   WHERE name = 'orchestration_v2_routing_coordinator_child' AND "unique" = 1 AND partial = 1
@@ -131,7 +152,15 @@ export const migrationSchemaSql = `SELECT name FROM sqlite_master
   WHERE partial = 1 AND name IN (
     'idx_orchestration_events_thread_project_evidence',
     'idx_orchestration_events_thread_pr_evidence'
-  )`;
+  )
+  UNION ALL SELECT name FROM pragma_index_list('orchestration_v2_projection_runs')
+  WHERE name = 'orchestration_v2_projection_runs_evidence_active_idx' AND partial = 1
+  UNION ALL SELECT name FROM pragma_index_list('orchestration_v2_projection_nodes')
+  WHERE name = 'orchestration_v2_projection_nodes_evidence_active_idx' AND partial = 1
+  UNION ALL SELECT name FROM pragma_index_list('orchestration_v2_projection_subagents')
+  WHERE name = 'orchestration_v2_projection_subagents_evidence_active_idx' AND partial = 1
+  UNION ALL SELECT name FROM pragma_index_list('orchestration_v2_projection_runtime_requests')
+  WHERE name = 'orchestration_v2_projection_runtime_requests_evidence_active_idx' AND partial = 1`;
 
 type Row = { readonly id: number; readonly name: string };
 export interface DatabaseHistory {
