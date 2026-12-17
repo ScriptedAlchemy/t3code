@@ -9,10 +9,10 @@ import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { msg, plural, part } from "gt-react";
+import { mSource, getLocale, msg, plural, part } from "gt-react";
 
-import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import { composerContextFailureMessage } from "../../federation/composerContext";
+import type { MessageResolver } from "../../i18n/messages";
 
 type ComposerSubmitEvent = { preventDefault: () => void };
 
@@ -34,6 +34,7 @@ export type ComposerExtensionValidation = {
 function getComposerExtensionValidationMessage(
   input: ComposerSubmissionInput,
   extension: ComposerExtensionValidation | undefined,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (!extension) return null;
   const contexts = extension.snapshot.extensionContexts ?? [];
@@ -66,7 +67,7 @@ function getComposerExtensionValidationMessage(
   if (contextFailure) return composerContextFailureMessage(contextFailure);
   if (input.submissionTarget === "pending-user-input") {
     return contexts.length > 0
-      ? m(msg("Remove extension context before answering this question."))
+      ? resolve(msg("Remove extension context before answering this question."))
       : null;
   }
   try {
@@ -81,14 +82,14 @@ function getComposerExtensionValidationMessage(
     });
     return result.decision === "allow" ? null : result.message;
   } catch {
-    return m(msg("A composer extension could not validate this message."));
+    return resolve(msg("A composer extension could not validate this message."));
   }
 }
 
 export function getComposerPromptLengthValidationMessage(
   prompt: string,
-  resolve: MessageResolver = m,
-  locale: string = getActiveLocale(),
+  resolve: MessageResolver = mSource,
+  locale: string = getLocale(),
 ): string | null {
   const normalizedPrompt = prompt.trim();
   const inputLength = Math.max(
@@ -111,7 +112,7 @@ export function getComposerPromptLengthValidationMessage(
 
 export function getComposerSubmissionValidationMessage(
   options: ComposerSubmissionInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   return options.submissionTarget === "provider-turn"
     ? getComposerPromptLengthValidationMessage(options.providerInput ?? options.prompt, resolve)
@@ -146,6 +147,7 @@ function withFinalAttachmentCount(
 
 export function submitComposerDraft(
   options: ComposerSubmissionInput & {
+    resolve?: MessageResolver;
     event: ComposerSubmitEvent | undefined;
     onSend: (event?: ComposerSubmitEvent) => boolean | void;
     extension?: ComposerExtensionValidation;
@@ -167,8 +169,8 @@ export function submitComposerDraft(
       snapshot: { ...extension.snapshot, extensionContexts: options.readExtensionContexts() },
     };
   const validationMessage =
-    getComposerSubmissionValidationMessage(options) ??
-    getComposerExtensionValidationMessage(options, extension);
+    getComposerSubmissionValidationMessage(options, options.resolve) ??
+    getComposerExtensionValidationMessage(options, extension, options.resolve);
   if (validationMessage) {
     options.event?.preventDefault();
     return { validationMessage, didDispatch: false };

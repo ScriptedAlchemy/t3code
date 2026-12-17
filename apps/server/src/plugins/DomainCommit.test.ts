@@ -888,9 +888,9 @@ describe("domain command transactions", () => {
                 ...delegate,
                 enqueue: (effects) =>
                   delegate.enqueue(effects).pipe(Effect.andThen(publication ? Effect.void : pause)),
-                notifyAvailable: (count) =>
+                notifyAvailable: (lanes, count) =>
                   (publication ? pause.pipe(Effect.orDie) : Effect.void).pipe(
-                    Effect.andThen(delegate.notifyAvailable(count)),
+                    Effect.andThen(delegate.notifyAvailable(lanes, count)),
                   ),
               }),
             }),

@@ -29,8 +29,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as PolicyProviderFixture from "../orchestration-v2/testkit/PolicyProviderFixture.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as PolicyProviderFixture from "../../testkit/PolicyProviderFixture.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 
 const environmentId = EnvironmentId.make("environment:previews");

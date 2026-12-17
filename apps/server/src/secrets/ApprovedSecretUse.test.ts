@@ -40,7 +40,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
-import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -49,8 +48,9 @@ import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { planProjectCommand } from "../orchestration-v2/ProjectCommands.ts";
-import { makeControlledProvider } from "../orchestration-v2/testkit/ControlledProvider.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { layerGrantor, layerWithThreadState } from "../../testkit/SecretApprovalHarness.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
@@ -227,14 +227,18 @@ const withBroker = <A, E, R>(
           ),
           Layer.provide(catalogLayer),
         )
-      : Layer.mock(Settings.ServerSettingsService)({
-          getSettings: Effect.sync(() => current),
-          getSecretUseSnapshot: () =>
-            Effect.sync(() => ({ settings: current, revision: String(revision) })),
-          subscribeChanges: PubSub.subscribe(changes).pipe(
-            Effect.map((subscription) => Stream.fromSubscription(subscription)),
-          ),
-        });
+      : Layer.effect(
+          Settings.ServerSettingsService,
+          Effect.map(Settings.ServerSettingsService, (real) => ({
+            ...real,
+            getSettings: Effect.sync(() => current),
+            getSecretUseSnapshot: () =>
+              Effect.sync(() => ({ settings: current, revision: String(revision) })),
+            subscribeChanges: PubSub.subscribe(changes).pipe(
+              Effect.map((subscription) => Stream.fromSubscription(subscription)),
+            ),
+          })),
+        ).pipe(Layer.provide(Settings.layerTest()));
     const dependencies = Layer.mergeAll(
       Layer.mock(BrowserCredentialTargets.BrowserCredentialTargets)({
         validateRequest: (binding, requestId) =>
@@ -245,23 +249,11 @@ const withBroker = <A, E, R>(
       }),
       settings,
       catalogLayer,
-      Layer.mock(SessionStore.SessionStore)({
-        cookieName: "t3-secret-test",
-        legacyCookieName: undefined,
-        listActive: () =>
-          Effect.sync(() =>
-            state.activeSession
-              ? ([
-                  {
-                    ...principal,
-                    expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00Z"),
-                  },
-                ] as never)
-              : [],
-          ),
-        awaitInvalidation: () => Deferred.await(revoked),
+      layerGrantor(principal, {
+        isActive: () => state.activeSession,
+        invalidated: Deferred.await(revoked),
       }),
-      Layer.mock(Threads.ThreadManagementService)({
+      layerWithThreadState({
         getThreadEventSequence: () => Effect.succeed(0),
         streamStoredEventsFrom: () => Stream.never,
         getThreadRecords: () =>
@@ -469,7 +461,6 @@ it.effect.each([
     const runtime = ProviderReplayHarness.layerWithRegistry(
       { name: "approved-secret-stop" },
       provider.layer,
-      { useRealThreadManagement: true },
     );
     const definition = defineSecretProvider({
       kind,
@@ -499,15 +490,7 @@ it.effect.each([
             descriptors: [],
             isAvailable: (candidate) => candidate === kind,
           }),
-          Layer.mock(SessionStore.SessionStore)({
-            cookieName: "t3-secret-test",
-            legacyCookieName: undefined,
-            listActive: () =>
-              Effect.succeed([
-                { ...principal, expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00Z") },
-              ] as never),
-            awaitInvalidation: () => Effect.never,
-          }),
+          layerGrantor(principal),
         ),
       ),
       Layer.provideMerge(runtime),
