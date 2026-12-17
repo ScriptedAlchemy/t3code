@@ -56,8 +56,8 @@ import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
-import { makeControlledProvider } from "../src/orchestration-v2/testkit/ControlledProvider.ts";
-import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { makeControlledProvider } from "../testkit/ControlledProvider.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
@@ -145,12 +145,7 @@ function runtimeLayer(
   return ProviderReplayHarness.layerWithRegistry(
     { name: "emitted-thread-routing" },
     providerLayer,
-    {
-      databaseLayer: database,
-      runEffectWorker: false,
-      runContinuationWorker: false,
-      useRealThreadManagement: true,
-    },
+    { environmentId, databaseLayer: database, runEffectWorker: false },
   ).pipe(Layer.provideMerge(Layer.merge(feature, routing)));
 }
 
