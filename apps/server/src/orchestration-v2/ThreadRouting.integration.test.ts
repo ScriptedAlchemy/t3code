@@ -22,7 +22,6 @@ import type {
   FeatureThreadKindDeclaration,
   FeatureThreadKindImplementation,
 } from "@t3tools/plugin-api/feature-thread-policy";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -38,7 +37,7 @@ import * as DomainRegistry from "../plugins/DomainRegistry.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -46,7 +45,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const environmentId = EnvironmentId.make("routing-environment");
 const projectId = ProjectId.make("routing-project");
@@ -109,20 +108,16 @@ const selection = {
   configVersion: 1,
   config: {},
 };
-const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
-  Effect.map(ProviderAdapter.ProviderAdapterV2, (adapter) => [adapter]),
-).pipe(
-  Layer.provide(
-    Layer.mock(ProviderAdapter.ProviderAdapterV2)({
-      instanceId: providerInstanceId,
-      driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-    }),
-  ),
-);
+const providerLayer = ProviderAdapterRegistry.layerSingle({
+  instanceId: providerInstanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("Routing must not start a provider session"),
+});
 
 function layerRuntime(name: string) {
-  const database = Layer.fresh(SqlitePersistence.layerMemory);
+  const database = SqlitePersistence.layerMemory;
   const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(environmentId),
   });
@@ -138,7 +133,6 @@ function layerRuntime(name: string) {
   return ProviderReplayHarness.layerWithRegistry({ name }, providerLayer, {
     databaseLayer: database,
     runEffectWorker: false,
-    runContinuationWorker: false,
   }).pipe(Layer.provideMerge(Layer.mergeAll(features, stores, routing, environment)));
 }
 

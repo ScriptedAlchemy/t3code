@@ -215,6 +215,9 @@ const make = Effect.gen(function* () {
       catch: () => new ThreadPolicyResolutionError({ reason: "invalid-config" }),
     }).pipe(
       Effect.flatMap(Effect.fromResult),
+      Effect.tapError((error) =>
+        Effect.logDebug("Thread policy configuration rejected", { errorTag: error._tag }),
+      ),
       Effect.mapError(() => new ThreadPolicyResolutionError({ reason: "invalid-config" })),
     );
     if (!sameJson(normalized, binding.config))
@@ -241,6 +244,9 @@ const make = Effect.gen(function* () {
                 catch: () => new ThreadPolicyDecisionError({ reason: "invalid-input" }),
               }).pipe(
                 Effect.flatMap(Effect.fromResult),
+                Effect.tapError((error) =>
+                  Effect.logDebug("Thread routing input rejected", { errorTag: error._tag }),
+                ),
                 Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-input" })),
               );
               if (
@@ -268,6 +274,9 @@ const make = Effect.gen(function* () {
                 catch: () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
               }).pipe(
                 Effect.flatMap(Effect.fromResult),
+                Effect.tapError((error) =>
+                  Effect.logDebug("Thread routing decision rejected", { errorTag: error._tag }),
+                ),
                 Effect.mapError(
                   () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
                 ),
