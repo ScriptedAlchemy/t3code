@@ -805,7 +805,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   FeatureRuntime.layerWithDomains.pipe(
     Layer.provide(
       Layer.mergeAll(
-        ProjectionStoreV2.layer,
         RuntimeLayer.layerFeatureDomainRegistries,
         RuntimeLayer.layerFeatureFinalizations,
         RuntimeLayer.layerFeatureContextRegistry,
@@ -817,7 +816,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         DomainStore.layer,
         FeatureSubscriptions.layer.pipe(Layer.provide(DomainStore.layer)),
         FeatureResources.layer,
-      ),
+      ).pipe(Layer.provideMerge(ProjectionStoreV2.layer)),
     ),
   ),
   AgentAwarenessRelay.layer,
