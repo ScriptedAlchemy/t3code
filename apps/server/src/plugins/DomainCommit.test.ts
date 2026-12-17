@@ -63,6 +63,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import { liveThreadsLayer } from "../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -678,14 +679,7 @@ describe("domain command transactions", () => {
               projectStorage: [{ declaration: notes, schema: Counter, migrations: [] }],
             },
           }),
-        ).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              SecureRandom.layerWebCrypto,
-              Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
-            ),
-          ),
-        );
+        ).pipe(Layer.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, FeatureStateStore.layer)));
         yield* Effect.gen(function* () {
           const runtime = yield* FeatureRuntime.FeatureRuntime;
           expect(runtime.tools).toHaveLength(2);
@@ -696,11 +690,11 @@ describe("domain command transactions", () => {
               McpHttpServer.withFeatureRuntime,
               Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
               Layer.provide(SecureRandom.layerWebCrypto),
-              Layer.provide(
-                Layer.mock(ThreadManagement.ThreadManagementService)({
-                  getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
-                }),
-              ),
+              Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+                ...threads,
+                getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
+              })),
+              Layer.provide(liveThreadsLayer),
             ),
           );
           const server = Context.get(mcp, McpServer.McpServer);
