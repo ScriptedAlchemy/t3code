@@ -12,7 +12,11 @@ export default defineConfig(async (environment) => {
     test: {
       ...host.test,
       name: "feature-federation",
-      include: ["test/feature-ui.browser.test.tsx", "test/feature-layout.browser.test.tsx"],
+      include: [
+        "test/feature-ui.browser.test.tsx",
+        "test/feature-layout.browser.test.tsx",
+        "test/feature-transaction.browser.test.tsx",
+      ],
     },
   };
 });

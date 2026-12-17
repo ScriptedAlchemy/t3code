@@ -200,6 +200,9 @@ const layerSourceControlProviderRegistryTest = SourceControlProviderRegistry.lay
 );
 
 const layerPlatformTest = Layer.mergeAll(
+  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:runtime-layer-test")),
+  }),
   layerProjectSetupScriptRunnerNoScript,
   layerSourceControlProviderRegistryTest,
   layerGitVcsDriverTest,

@@ -2,6 +2,8 @@ import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId } from "@t3tools/contracts";
+import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import type {
   ManagedPolicyDocument,
   ProviderDriverKind,
@@ -419,6 +421,11 @@ export function layerWithRegistry<Error>(
     ThreadCommandExecutor.layer,
     WorktreeSetupTracker.layer,
   ).pipe(
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:provider-replay")),
+      }),
+    ),
     Layer.provideMerge(layerLeaves),
     Layer.provide(
       CheckpointStore.layer.pipe(

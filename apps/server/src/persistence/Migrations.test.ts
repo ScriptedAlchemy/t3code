@@ -1,3 +1,4 @@
+import domainTransactions from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import featureState from "./FederationMigrations/134_FeaturePluginState.ts";
 import { federationManifest } from "./FederationMigrations.ts";
 import { assert, describe, it } from "@effect/vitest";
@@ -70,6 +71,28 @@ describe("runMigrations", () => {
         yield* sql`UPDATE federation_sql_migrations SET name='Unknown' WHERE migration_id=134`;
         assert.include((yield* Effect.flip(runMigrations())).message, "134_Unknown");
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("retains legacy domain command receipts across the upstream 135 collision", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 134 });
+      yield* sql`UPDATE effect_sql_migrations SET migration_id=154 WHERE migration_id=134`;
+      yield* featureState;
+      yield* domainTransactions;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES (134,'FeaturePluginState'),(135,'FeatureDomainTransactions')`;
+      yield* sql`INSERT INTO plugin_domain_commands VALUES ('example','domain','command','{"ok":true}')`;
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=135`,
+        [{ name: "FeatureDomainTransactions" }],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT receipt_json FROM plugin_domain_commands`, [
+        { receipt_json: '{"ok":true}' },
+      ]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("rolls back the ledger split when the missing search refresh fails", () =>

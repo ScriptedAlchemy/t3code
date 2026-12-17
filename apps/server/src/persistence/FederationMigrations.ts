@@ -9,6 +9,20 @@ export const federationEntries = [
     () => import("./FederationMigrations/134_FeaturePluginState.ts"),
     ["plugin_feature_state", "plugin_feature_state_migrations", "plugin_feature_state_adoptions"],
   ],
+  [
+    135,
+    "FeatureDomainTransactions",
+    () => import("./FederationMigrations/135_FeatureDomainTransactions.ts"),
+    [
+      "plugin_domain_namespaces",
+      "plugin_domain_task_definitions",
+      "plugin_domain_aggregates",
+      "plugin_domain_commands",
+      "plugin_domain_events",
+      "plugin_domain_relations",
+      "plugin_domain_core_revisions",
+    ],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

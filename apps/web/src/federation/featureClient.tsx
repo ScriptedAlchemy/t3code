@@ -4,6 +4,11 @@ import {
   invokeFeatureOperation,
   resolveFeatureOperation,
 } from "@t3tools/client-runtime/rpc/feature-operations";
+import {
+  executeFeatureCommand,
+  resolveFeatureCommand,
+  createFeatureCommandTransport,
+} from "@t3tools/client-runtime/rpc/feature-commands";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   environmentConnectionAtom,
@@ -29,11 +34,14 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession, useEnvironmentScope } from "../state/session";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
 
+const featureCommandTransport = createFeatureCommandTransport(connectionAtomRuntime);
+
 function createHostFeatureClient(
   owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">,
   session: RpcSession | null,
   config: ServerConfig | null,
   canRead: boolean,
+  canOperate: boolean,
   lifetime: ReturnType<typeof createFeatureClientLifetime>,
 ): FeatureClient {
   const ownsScope = (scope: FeatureScope) =>
@@ -85,7 +93,70 @@ function createHostFeatureClient(
       retryable: false,
     };
   };
-  return { availability, invoke };
+  const commandAvailability: FeatureClient["commandAvailability"] = (
+    identity,
+    domainId,
+    definition,
+    scope,
+  ) => {
+    if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
+    if (session === null) return { available: false, code: "unavailable" };
+    if (!canOperate) return { available: false, code: "forbidden" };
+    return resolveFeatureCommand(config, identity, domainId, definition, scope);
+  };
+  const command: FeatureClient["command"] = async (
+    identity,
+    domainId,
+    definition,
+    input,
+    options,
+  ) => {
+    const failure = (
+      code: "cancelled" | "invalid-scope" | "unavailable" | "forbidden",
+      uncertain = false,
+    ) => ({
+      ok: false as const,
+      commandId: options.commandId,
+      code,
+      retryable: code === "unavailable" || uncertain,
+      uncertain,
+    });
+    if (options.signal?.aborted) return failure("cancelled");
+    if (!ownsScope(options.scope)) return failure("invalid-scope");
+    if (!canOperate) return failure("forbidden");
+    if (session === null) return failure("unavailable");
+    const lifetimeRequest = lifetime.begin(options.signal);
+    if (lifetimeRequest === null) return failure("cancelled");
+    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
+      Effect.flatMap((registry) =>
+        registry.run(
+          EnvironmentId.make(owner.environmentId),
+          executeFeatureCommand(identity, domainId, definition, input, {
+            scope: options.scope,
+            commandId: options.commandId,
+            requestId: SecureRandom.uuidV4Unsafe(),
+            expectedSession: session,
+            send: (expectedSession, input) =>
+              featureCommandTransport.run(appAtomRegistry, {
+                environmentId: EnvironmentId.make(owner.environmentId),
+                input: { ...input, expectedSession },
+              }),
+            ...(options.expectedRevision === undefined
+              ? {}
+              : { expectedRevision: options.expectedRevision }),
+            ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+          }),
+        ),
+      ),
+      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    );
+    const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
+    lifetimeRequest.release();
+    if (lifetimeRequest.signal.aborted) return failure("cancelled", true);
+    if (Exit.isSuccess(result)) return result.value;
+    return failure(Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable", true);
+  };
+  return { availability, invoke, commandAvailability, command };
 }
 
 export function HostFeatureClientProvider(props: {
@@ -105,7 +176,15 @@ export function HostFeatureClientProvider(props: {
   );
   const config = useAtomValue(environmentSession.initialConfigValueAtom(environmentId));
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
-  const client = createHostFeatureClient(props.snapshot, session, config, canRead, lifetime);
+  const client = createHostFeatureClient(
+    props.snapshot,
+    session,
+    config,
+    canRead,
+    canOperate,
+    lifetime,
+  );
   return <FeatureClientProvider client={client}>{props.children}</FeatureClientProvider>;
 }

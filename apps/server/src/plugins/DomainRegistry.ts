@@ -1,0 +1,80 @@
+import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+
+export interface PinnedDomainRegistration {
+  readonly pluginId: string;
+  readonly releaseId: string;
+  readonly generation: string;
+  readonly domain: FeatureDomainImplementation;
+  readonly scope: Scope.Scope;
+  readonly isCurrent: () => boolean;
+}
+
+export class DomainRegistryError extends Schema.TaggedError<
+  DomainRegistryError,
+  { readonly brand: unique symbol }
+>()("DomainRegistryError", {
+  reason: Schema.Literals(["duplicate", "closed"]),
+}) {}
+
+export class DomainRegistry extends Context.Service<
+  DomainRegistry,
+  {
+    readonly get: (pluginId: string, domainId: string) => PinnedDomainRegistration | undefined;
+    readonly entries: () => ReadonlyArray<PinnedDomainRegistration>;
+    readonly register: (input: {
+      readonly pluginId: string;
+      readonly releaseId: string;
+      readonly generation: string;
+      readonly domain: FeatureDomainImplementation;
+      readonly isAdmitted?: () => boolean;
+    }) => Effect.Effect<PinnedDomainRegistration, DomainRegistryError, Scope.Scope>;
+  }
+>()("t3/plugins/DomainRegistry") {}
+
+const keyOf = (pluginId: string, domainId: string) => `${pluginId}\0${domainId}`;
+
+const make = Effect.sync(() => {
+  const registrations = new Map<string, PinnedDomainRegistration>();
+  return DomainRegistry.of({
+    get: (pluginId, domainId) => {
+      const registration = registrations.get(keyOf(pluginId, domainId));
+      return registration?.isCurrent() ? registration : undefined;
+    },
+    entries: () => Object.freeze([...registrations.values()].filter((entry) => entry.isCurrent())),
+    register: Effect.fn("DomainRegistry.register")(function* (input) {
+      const scope = yield* Effect.scope;
+      const key = keyOf(input.pluginId, input.domain.declaration.localId);
+      let live = true;
+      const registration: PinnedDomainRegistration = Object.freeze({
+        pluginId: input.pluginId,
+        releaseId: input.releaseId,
+        generation: input.generation,
+        domain: input.domain,
+        scope,
+        isCurrent: () =>
+          live && registrations.get(key) === registration && (input.isAdmitted?.() ?? true),
+      });
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          live = false;
+          if (registrations.get(key) === registration) registrations.delete(key);
+        }),
+      );
+      return yield* Effect.suspend(() => {
+        if (!live) return Effect.fail(new DomainRegistryError({ reason: "closed" }));
+        if (registrations.has(key))
+          return Effect.fail(new DomainRegistryError({ reason: "duplicate" }));
+        registrations.set(key, registration);
+        return Effect.succeed(registration);
+      });
+    }),
+  });
+});
+
+export const layer = Layer.effect(DomainRegistry, make);

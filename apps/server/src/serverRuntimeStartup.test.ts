@@ -268,6 +268,7 @@ const layerStartupDependencies = (options: {
   ).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
+        ServerEnvironment.layerIdentity,
         ProjectionStore.layer,
         ProviderAdapterRegistry.layerFromAdapters([]),
         ProviderContinuationRequests.layer,
