@@ -182,10 +182,12 @@ export const layerEmpty = Layer.succeed(FeatureRuntime, {
   tools: [],
   invoke: unavailable,
   invokeTool: unavailable,
-  invokeCommandTool: ({ requestId, commandId }) =>
-    Effect.fail(
-      new PluginCommandError({ requestId, commandId, code: "unavailable", retryable: false }),
-    ),
+  invokeCommandTool: Effect.fn("FeatureRuntime.invokeCommandTool")(
+    ({ requestId, commandId }: FeatureCommandToolInput) =>
+      Effect.fail(
+        new PluginCommandError({ requestId, commandId, code: "unavailable", retryable: false }),
+      ),
+  ),
   subscribe: ({ requestId }) =>
     Stream.fail(new PluginSubscriptionError({ requestId, code: "unavailable", retryable: false })),
 });

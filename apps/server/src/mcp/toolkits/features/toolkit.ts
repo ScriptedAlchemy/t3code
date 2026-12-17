@@ -259,6 +259,11 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
                     return yield* new PluginPreviewError({ code: "forbidden" });
                 }).pipe(
                   Effect.provide(context),
+                  Effect.tapError((error) =>
+                    Effect.logDebug("Native preview input denied", {
+                      errorType: error instanceof Error ? error.name : typeof error,
+                    }),
+                  ),
                   Effect.mapError(() => new PluginPreviewError({ code: "forbidden" })),
                 );
                 yield* previews.value.click(

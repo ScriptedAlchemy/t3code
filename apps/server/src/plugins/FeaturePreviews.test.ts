@@ -45,7 +45,7 @@ import * as PolicyProviderFixture from "../../testkit/PolicyProviderFixture.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import * as FeatureRuntime from "./FeatureRuntime.ts";
-import * as DomainCommit from "./DomainCommit.ts";
+import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 
 const environmentId = EnvironmentId.make("environment:previews");
 const projectId = ProjectId.make("project:previews");
@@ -244,18 +244,15 @@ describe("shared feature preview sessions", () => {
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(FeaturePreviews.FeaturePreviews, f.registry),
-              Layer.mock(FeatureRuntime.FeatureRuntime)({
-                catalog: [],
-                distributionThreadPolicyDefault: undefined,
-                tools: [],
-              }),
-              Layer.mock(DomainCommit.DomainCommit)({}),
-              Layer.mock(ThreadManagement.ThreadManagementService)({
-                getThreadShell: (id) => Effect.sync(() => liveThreadShell(id, { runtimeMode })),
-              }),
+              FeatureRuntime.layerEmpty,
               SecureRandom.layerWebCrypto,
             ),
           ),
+          Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+            ...threads,
+            getThreadShell: (id) => Effect.sync(() => liveThreadShell(id, { runtimeMode })),
+          })),
+          Layer.provide(makeMcpTestBaseLayer({ name: "feature-preview-tools" })),
         ),
       );
       const server = Context.get(mcp, McpServer.McpServer);
