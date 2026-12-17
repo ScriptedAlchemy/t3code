@@ -477,8 +477,12 @@ jobs:
           src/scheduledTasks/ScheduledTaskService.interval.test.ts
           src/orchestration-v2/runtimeLayer.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureEvidenceHost.test.ts
           src/plugins/FeatureServices.integration.test.ts
           src/plugins/FeatureStateStore.test.ts
+          src/plugins/FeatureProjectStorageStore.test.ts
+          src/plugins/FeatureProjectWorkers.test.ts
+          src/plugins/FeatureWorkerResources.test.ts
           src/plugins/DomainCommit.test.ts
           src/plugins/DomainStore.test.ts
           src/plugins/FeatureSubscriptions.test.ts
@@ -515,6 +519,7 @@ jobs:
           src/orchestration-v2/ProviderSessionManager.test.ts
           src/orchestration-v2/Adapters/CodexAdapter.test.ts
           src/orchestration-v2/ContextHandoffService.test.ts
+          src/orchestration-v2/ContextHandoffBudget.test.ts
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
           src/plugins/GenerationWorkspace.test.ts
