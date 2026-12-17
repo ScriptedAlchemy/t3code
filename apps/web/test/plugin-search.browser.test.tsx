@@ -11,50 +11,14 @@ import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import reactPackageJson from "react/package.json";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 
-import { installUiComposition } from "../../federation/uiComposition";
-import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
-import { act, render } from "../../../test/render";
-import {
-  ENVIRONMENT_ID,
-  PROJECT_ID,
-  answerRpc,
-  installFakeEnvironment,
-  type FakeDriver,
-} from "../../../test/fakeEnvironment";
-import { usePluginSearch } from "./usePluginSearch";
-
-const closed = Deferred.makeUnsafe<never, ConnectionTransientError>();
-const reopen = Deferred.makeUnsafe<void>();
-
-vi.mock(
-  "../../../../../packages/client-runtime/src/connection/driver.ts",
-  async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
-      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-      import("../../../test/fakeEnvironment"),
-      import("effect/Layer"),
-    ]);
-    let attempts = 0;
-    const driver: FakeDriver = {
-      ...fakeDriver,
-      connect: (entry) =>
-        Effect.gen(function* () {
-          const first = attempts++ === 0;
-          if (!first) yield* Deferred.await(reopen);
-          const lease = yield* fakeDriver.connect(entry);
-          return {
-            ...lease,
-            session: { ...lease.session, closed: first ? Deferred.await(closed) : Effect.never },
-          };
-        }),
-    };
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, driver) };
-  },
-);
+import { installUiComposition } from "~/federation/uiComposition";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { act, render } from "./render";
+import { ENVIRONMENT_ID, PROJECT_ID, answerRpc, installFakeEnvironment } from "./fakeEnvironment";
+import { usePluginSearch } from "~/components/plugins/usePluginSearch";
 
 const release: UiPluginRelease = {
   format: 1,
@@ -113,7 +77,15 @@ it("hides a prior session's search batch on reconnect and never publishes its he
   const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
   registry.register(release, { uiPlugin });
   using _composition = { [Symbol.dispose]: installUiComposition(registry) };
+  const closed = Deferred.makeUnsafe<never, ConnectionTransientError>();
+  const reopen = Deferred.makeUnsafe<void>();
+  let first = true;
   using _environment = installFakeEnvironment([], {
+    openSession: (session) => {
+      if (!first) return Deferred.await(reopen).pipe(Effect.as(session));
+      first = false;
+      return Effect.succeed({ ...session, closed: Deferred.await(closed) });
+    },
     featurePlugins: [
       {
         pluginId: release.pluginId,

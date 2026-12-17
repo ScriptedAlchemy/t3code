@@ -220,9 +220,6 @@ function acceptAttachmentUploads(beforeLoad?: () => Promise<void>): Disposable {
   const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
     Effect.succeed({ relativeUrl: "/api/assets/attachment/verified.txt", expiresAt: 0 }),
   );
-  const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
-    Effect.succeed({ relativeUrl: "/composer-ui-image", expiresAt: 0 }),
-  );
   const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,

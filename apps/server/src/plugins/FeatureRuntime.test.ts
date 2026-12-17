@@ -8,6 +8,7 @@ import {
   PLUGIN_OPERATION_MAX_BYTES,
   PluginPreviewError,
   ProjectId,
+  ProviderInstanceId,
   ThreadId,
   WS_METHODS,
   WsRpcGroup,
@@ -862,7 +863,8 @@ describe("feature activation and operations", () => {
             ]),
           }).pipe(
             Layer.provide(
-              Layer.mock(FeatureProviders)({
+              Layer.succeed(FeatureProviders, {
+                generate: () => Effect.die("Model discovery must not generate text"),
                 models: (id) =>
                   Effect.sync(() => {
                     expect(id).toBe(projectId);

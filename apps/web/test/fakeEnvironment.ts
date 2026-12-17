@@ -559,7 +559,14 @@ const client = new Proxy(handlers, {
 
 const sessionClosers = new Set<Deferred.Deferred<never, ConnectionAttemptError>>();
 
-/** Each connection owns its session so tests can disconnect it while a request is pending. */
+type OpenSession = (
+  session: EnvironmentConnectionLease["session"],
+) => Effect.Effect<EnvironmentConnectionLease["session"]>;
+
+const openDefaultSession: OpenSession = Effect.succeed;
+let openSession = openDefaultSession;
+
+/** ConnectionDriver for browser tests using the environment fixtures. */
 export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
@@ -573,6 +580,17 @@ export const fakeDriver = {
         }),
         (closer) => Effect.sync(() => sessionClosers.delete(closer)),
       );
+      const connectedSession = yield* openSession({
+        client: client as unknown as WsRpcProtocolClient,
+        initialConfig: Effect.sync(serverConfig),
+        subscribeServerConfig: subscribeConfig,
+        ready: Effect.void,
+        probe: Effect.void,
+        inboundFrames: Effect.succeed(0),
+        awaitingReply: Effect.succeed(false),
+        closed: Deferred.await(closed),
+      });
+      yield* connectedSession.ready;
       return {
         prepared: {
           environmentId: ENVIRONMENT_ID,
@@ -582,16 +600,7 @@ export const fakeDriver = {
           httpAuthorization: null,
           target: entry.target,
         },
-        session: {
-          client: client as unknown as WsRpcProtocolClient,
-          initialConfig: Effect.sync(serverConfig),
-          subscribeServerConfig: subscribeConfig,
-          ready: Effect.void,
-          probe: Effect.void,
-          inboundFrames: Effect.succeed(0),
-          awaitingReply: Effect.succeed(false),
-          closed: Deferred.await(closed),
-        },
+        session: connectedSession,
         refusedRouteIds: [],
       };
     }),
@@ -627,6 +636,7 @@ export function installFakeEnvironment(
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
+    readonly openSession?: OpenSession;
     readonly providers?: ReadonlyArray<unknown>;
     readonly sessionScopes?: () => ReadonlyArray<AuthEnvironmentScope>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
@@ -636,6 +646,7 @@ export function installFakeEnvironment(
   },
 ): Disposable {
   threads = fixtures;
+  openSession = options?.openSession ?? openDefaultSession;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
@@ -686,6 +697,7 @@ export function installFakeEnvironment(
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      openSession = openDefaultSession;
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
       dispatched = [];
       acceptCommands = false;

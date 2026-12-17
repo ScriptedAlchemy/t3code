@@ -258,7 +258,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     });
 
     // Offline repair holds exclusive access, so set-based deletes in one transaction skip per-page commits and correlated head lookups.
-    const pruneEventsOffline = Effect.fnUntraced(function* (throughSequence: number, head: number, legacyProjectPrunedThrough: number) {
+    const pruneEventsOffline = Effect.fnUntraced(function* (
+      throughSequence: number,
+      head: number,
+      legacyProjectPrunedThrough: number,
+    ) {
       if (throughSequence <= 0) return 0;
       return yield* sql
         .withTransaction(

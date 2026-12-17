@@ -341,56 +341,58 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each([false, true])("reports the previous project after pruning between two thread moves (offline=%s)", (offline) =>
-  Effect.gen(function* () {
-    const sink = yield* EventSink.EventSinkV2;
-    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
-    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-    const now = yield* DateTime.now;
-    const threadId = ThreadId.make("thread:project-moves");
-    const initial = makeThread(threadId, now);
-    const move = (projectId: ProjectId) =>
-      sink.write({
-        events: [
-          {
-            id: EventId.make(`move:${projectId}`),
-            type: "thread.metadata-updated",
-            threadId,
-            occurredAt: now,
-            payload: { ...initial, projectId },
-          },
-        ],
-      });
-    const middle = ProjectId.make("middle");
-    const destination = ProjectId.make("destination");
-    yield* sink.write({ events: [threadCreated(initial, now)] });
-    yield* move(middle);
-    yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], 0)] });
-    const afterSequence = yield* events.latestApplicationSequence;
-    yield* maintenance.pruneEventStore(Effect.void, { offline });
-    yield* TestClock.adjust("24 hours");
-    yield* maintenance.pruneEventStore(Effect.void, { offline });
-    assert.equal(yield* events.prunedThroughSequence, afterSequence);
-    yield* move(destination);
-    const throughSequence = yield* events.latestApplicationSequence;
-    const changes = (projectId: ProjectId) =>
-      events.readProjectChanges({
-        projectId,
-        afterSequence,
-        throughSequence,
-        limit: 1,
-        includeExecutionInvalidations: true,
-      });
-    assert.deepEqual(
-      (yield* changes(middle)).items.map((row) => row.membership),
-      ["removed"],
-    );
-    assert.deepEqual((yield* changes(initial.projectId)).items, []);
-    assert.deepEqual(
-      (yield* changes(destination)).items.map((row) => row.membership),
-      ["present"],
-    );
-  }).pipe(Effect.provide(layerTest)),
+it.effect.each([false, true])(
+  "reports the previous project after pruning between two thread moves (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:project-moves");
+      const initial = makeThread(threadId, now);
+      const move = (projectId: ProjectId) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(`move:${projectId}`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...initial, projectId },
+            },
+          ],
+        });
+      const middle = ProjectId.make("middle");
+      const destination = ProjectId.make("destination");
+      yield* sink.write({ events: [threadCreated(initial, now)] });
+      yield* move(middle);
+      yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], 0)] });
+      const afterSequence = yield* events.latestApplicationSequence;
+      yield* maintenance.pruneEventStore(Effect.void, { offline });
+      yield* TestClock.adjust("24 hours");
+      yield* maintenance.pruneEventStore(Effect.void, { offline });
+      assert.equal(yield* events.prunedThroughSequence, afterSequence);
+      yield* move(destination);
+      const throughSequence = yield* events.latestApplicationSequence;
+      const changes = (projectId: ProjectId) =>
+        events.readProjectChanges({
+          projectId,
+          afterSequence,
+          throughSequence,
+          limit: 1,
+          includeExecutionInvalidations: true,
+        });
+      assert.deepEqual(
+        (yield* changes(middle)).items.map((row) => row.membership),
+        ["removed"],
+      );
+      assert.deepEqual((yield* changes(initial.projectId)).items, []);
+      assert.deepEqual(
+        (yield* changes(destination)).items.map((row) => row.membership),
+        ["present"],
+      );
+    }).pipe(Effect.provide(layerTest)),
 );
 
 const layerEvidence = FeatureEvidenceHost.layer.pipe(
@@ -410,128 +412,130 @@ const layerEvidence = FeatureEvidenceHost.layer.pipe(
   ),
 );
 
-it.effect.each([false, true])("resyncs a saved project snapshot after a move from a legacy-pruned owner (offline=%s)", (offline) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const sink = yield* EventSink.EventSinkV2;
-    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
-    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-    const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
-    const now = yield* DateTime.now;
-    const threadId = ThreadId.make("thread:legacy-pruned-owner");
-    const initial = makeThread(threadId, now);
-    const middle = ProjectId.make("legacy-pruned-middle");
-    const destination = ProjectId.make("legacy-pruned-destination");
-    const nowIso = DateTime.formatIso(now);
-    for (const projectId of [initial.projectId, middle, destination]) {
-      yield* sink.commitProjectCommand({
-        commandId: CommandId.make(`create:${projectId}`),
-        projectId,
-        commandType: "project.create",
-        acceptedAt: now,
-        event: {
-          eventId: EventId.make(`create:${projectId}`),
-          aggregateKind: "project",
-          aggregateId: projectId,
-          commandId: null,
-          causationEventId: null,
-          correlationId: null,
-          metadata: {},
-          occurredAt: nowIso,
-          type: "project.created",
-          payload: {
-            projectId,
-            title: projectId,
-            workspaceRoot: `/workspace/${projectId}`,
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: nowIso,
-            updatedAt: nowIso,
+it.effect.each([false, true])(
+  "resyncs a saved project snapshot after a move from a legacy-pruned owner (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:legacy-pruned-owner");
+      const initial = makeThread(threadId, now);
+      const middle = ProjectId.make("legacy-pruned-middle");
+      const destination = ProjectId.make("legacy-pruned-destination");
+      const nowIso = DateTime.formatIso(now);
+      for (const projectId of [initial.projectId, middle, destination]) {
+        yield* sink.commitProjectCommand({
+          commandId: CommandId.make(`create:${projectId}`),
+          projectId,
+          commandType: "project.create",
+          acceptedAt: now,
+          event: {
+            eventId: EventId.make(`create:${projectId}`),
+            aggregateKind: "project",
+            aggregateId: projectId,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            occurredAt: nowIso,
+            type: "project.created",
+            payload: {
+              projectId,
+              title: projectId,
+              workspaceRoot: `/workspace/${projectId}`,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
           },
-        },
-      });
-    }
-    const move = (projectId: ProjectId, suffix = String(projectId)) =>
-      sink.write({
-        events: [
-          {
-            id: EventId.make(`legacy-move:${suffix}`),
-            type: "thread.metadata-updated",
-            threadId,
-            occurredAt: now,
-            payload: { ...initial, projectId },
-          },
-        ],
-      });
-    yield* sink.write({ events: [threadCreated(initial, now)] });
-    yield* move(middle);
-    const bind = (projectId = middle) =>
-      host.bindProject({
-        projectId,
-        workerId: "legacy-prune-indexer",
-        version: "2",
-        isCurrent: Effect.succeed(true),
-      });
-    const worker = bind();
-    const older = yield* worker.readChanges({ limit: 10 });
-    yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], 0)] });
-    const legacyPrunedThrough = yield* events.latestApplicationSequence;
+        });
+      }
+      const move = (projectId: ProjectId, suffix = String(projectId)) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(`legacy-move:${suffix}`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...initial, projectId },
+            },
+          ],
+        });
+      yield* sink.write({ events: [threadCreated(initial, now)] });
+      yield* move(middle);
+      const bind = (projectId = middle) =>
+        host.bindProject({
+          projectId,
+          workerId: "legacy-prune-indexer",
+          version: "2",
+          isCurrent: Effect.succeed(true),
+        });
+      const worker = bind();
+      const older = yield* worker.readChanges({ limit: 10 });
+      yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], 0)] });
+      const legacyPrunedThrough = yield* events.latestApplicationSequence;
 
-    // The old pruner kept creation and the stream head, but removed the intervening move.
-    yield* sql.withTransaction(
-      Effect.gen(function* () {
-        yield* sql`INSERT INTO orchestration_v2_projection_metadata
+      // The old pruner kept creation and the stream head, but removed the intervening move.
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`INSERT INTO orchestration_v2_projection_metadata
           (projection_name, schema_version, last_sequence, updated_at)
           VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 1, ${legacyPrunedThrough}, ${nowIso})`;
-        yield* sql`DELETE FROM orchestration_events WHERE event_id = ${`legacy-move:${middle}`}`;
-      }),
-    );
-    assert.deepEqual(yield* remainingEventIds(threadId), [
-      "event:turn-item-compaction:thread",
-      "event:turn-item-compaction:command:0",
-    ]);
-    yield* runMigrations();
-    assert.equal(yield* events.executionEvidenceCoveredAfter, legacyPrunedThrough);
-    assert.equal(
-      (yield* worker.readChanges({ cursor: older.cursor, limit: 10 })).completeness,
-      "resync-required",
-    );
-    const saved = yield* worker.readChanges({ limit: 10 });
-    assert.equal(saved.watermark, legacyPrunedThrough);
-    const snapshot = yield* worker.thread(threadId);
-    assert.equal((yield* snapshot.readWorkspace).scope.projectId, middle);
+          yield* sql`DELETE FROM orchestration_events WHERE event_id = ${`legacy-move:${middle}`}`;
+        }),
+      );
+      assert.deepEqual(yield* remainingEventIds(threadId), [
+        "event:turn-item-compaction:thread",
+        "event:turn-item-compaction:command:0",
+      ]);
+      yield* runMigrations();
+      assert.equal(yield* events.executionEvidenceCoveredAfter, legacyPrunedThrough);
+      assert.equal(
+        (yield* worker.readChanges({ cursor: older.cursor, limit: 10 })).completeness,
+        "resync-required",
+      );
+      const saved = yield* worker.readChanges({ limit: 10 });
+      assert.equal(saved.watermark, legacyPrunedThrough);
+      const snapshot = yield* worker.thread(threadId);
+      assert.equal((yield* snapshot.readWorkspace).scope.projectId, middle);
 
-    yield* move(destination);
-    const resumed = bind();
-    const recovery = yield* resumed.readChanges({ cursor: saved.cursor, limit: 10 });
-    assert.deepEqual(recovery.items, []);
-    assert.equal(recovery.completeness, "resync-required");
-    assert.equal((yield* resumed.thread(threadId).pipe(Effect.flip)).reason, "invalid-scope");
-    assert.equal(
-      (yield* resumed.readChanges({ cursor: recovery.cursor, limit: 10 })).completeness,
-      "complete",
-    );
+      yield* move(destination);
+      const resumed = bind();
+      const recovery = yield* resumed.readChanges({ cursor: saved.cursor, limit: 10 });
+      assert.deepEqual(recovery.items, []);
+      assert.equal(recovery.completeness, "resync-required");
+      assert.equal((yield* resumed.thread(threadId).pipe(Effect.flip)).reason, "invalid-scope");
+      assert.equal(
+        (yield* resumed.readChanges({ cursor: recovery.cursor, limit: 10 })).completeness,
+        "complete",
+      );
 
-    yield* move(initial.projectId);
-    const unrelated = yield* resumed.readChanges({ cursor: recovery.cursor, limit: 10 });
-    assert.equal(unrelated.completeness, "complete");
-    assert.deepEqual(unrelated.items, []);
-    yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], 1)] });
-    const originalOwner = bind(initial.projectId);
-    const returned = yield* originalOwner.readChanges({ limit: 10 });
-    yield* maintenance.pruneEventStore(Effect.void, { offline });
-    yield* TestClock.adjust("24 hours");
-    yield* maintenance.pruneEventStore(Effect.void, { offline });
-    assert.equal(yield* events.prunedThroughSequence, returned.watermark);
+      yield* move(initial.projectId);
+      const unrelated = yield* resumed.readChanges({ cursor: recovery.cursor, limit: 10 });
+      assert.equal(unrelated.completeness, "complete");
+      assert.deepEqual(unrelated.items, []);
+      yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], 1)] });
+      const originalOwner = bind(initial.projectId);
+      const returned = yield* originalOwner.readChanges({ limit: 10 });
+      yield* maintenance.pruneEventStore(Effect.void, { offline });
+      yield* TestClock.adjust("24 hours");
+      yield* maintenance.pruneEventStore(Effect.void, { offline });
+      assert.equal(yield* events.prunedThroughSequence, returned.watermark);
 
-    yield* move(destination, "second-destination");
-    const removal = yield* originalOwner.readChanges({ cursor: returned.cursor, limit: 10 });
-    assert.equal(removal.completeness, "complete");
-    assert.deepEqual(
-      removal.items.map(({ threadId, membership }) => ({ threadId, membership })),
-      [{ threadId, membership: "removed" }],
-    );
-  }).pipe(Effect.provide(layerEvidence)),
+      yield* move(destination, "second-destination");
+      const removal = yield* originalOwner.readChanges({ cursor: returned.cursor, limit: 10 });
+      assert.equal(removal.completeness, "complete");
+      assert.deepEqual(
+        removal.items.map(({ threadId, membership }) => ({ threadId, membership })),
+        [{ threadId, membership: "removed" }],
+      );
+    }).pipe(Effect.provide(layerEvidence)),
 );
 
 it.effect.each([false, true])(

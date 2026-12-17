@@ -723,16 +723,32 @@ it.effect(
         GenerationPort.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
-              Layer.mock(TextGenerators.TextGenerators)({
-                runner: () => Effect.die("HTTP lookup"),
-              }),
+              Layer.effect(
+                TextGenerators.TextGenerators,
+                Effect.map(TextGenerators.make, (generators) => ({
+                  ...generators,
+                  runner: () => Effect.die("HTTP lookup"),
+                })),
+              ).pipe(
+                Layer.provide(ServerSettings.layerTest({})),
+                Layer.provide(FetchHttpClient.layer),
+                Layer.provide(
+                  SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }).pipe(
+                    Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+                  ),
+                ),
+              ),
               FeatureProviders.layer.pipe(
                 Layer.provide(
                   Layer.mergeAll(
-                    Layer.mock(Registry.ProviderInstanceRegistry)({
-                      listInstances: Effect.succeed([instance]),
-                      getInstance: (id) => Effect.succeed(id === account ? instance : undefined),
-                    }),
+                    Layer.effect(
+                      Registry.ProviderInstanceRegistry,
+                      Effect.map(Registry.ProviderInstanceRegistry, (registry) => ({
+                        ...registry,
+                        listInstances: Effect.succeed([instance]),
+                        getInstance: (id) => Effect.succeed(id === account ? instance : undefined),
+                      })),
+                    ).pipe(Layer.provide(Registry.layerEmpty)),
                     ServerSettings.layerTest({
                       providerInstances: { [account]: { driver, enabled: true, config: {} } },
                       projectSettingsOverrides: {
