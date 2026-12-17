@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthNativeInputScope,
@@ -39,11 +41,11 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as PolicyProviderFixture from "../orchestration-v2/testkit/PolicyProviderFixture.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as PolicyProviderFixture from "../../testkit/PolicyProviderFixture.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import * as FeatureRuntime from "./FeatureRuntime.ts";
-import * as DomainCommit from "./DomainCommit.ts";
+import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 
 const environmentId = EnvironmentId.make("environment:previews");
 const projectId = ProjectId.make("project:previews");
@@ -133,15 +135,27 @@ function layer(
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(selectedEnvironment),
         }),
-        Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          findThread: (id) =>
-            readAvailable()
-              ? Effect.succeed(readThread(id))
-              : Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId: id })),
-        }),
+        Layer.effect(
+          ProjectStore.ProjectStoreV2,
+          Effect.map(ProjectStore.ProjectStoreV2, (real) => ({
+            ...real,
+            get: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+          })),
+        ).pipe(Layer.provide(ProjectStore.layer), Layer.provide(SqlitePersistence.layerMemory)),
+        Layer.effect(
+          ProjectionStore.ProjectionStoreV2,
+          Effect.map(ProjectionStore.ProjectionStoreV2, (real) => ({
+            ...real,
+            findThread: (id) =>
+              readAvailable()
+                ? Effect.succeed(readThread(id))
+                : Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId: id })),
+          })),
+        ).pipe(
+          Layer.provide(ProjectionStore.layer),
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(SqlitePersistence.layerMemory),
+        ),
       ),
     ),
   );
@@ -230,18 +244,15 @@ describe("shared feature preview sessions", () => {
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(FeaturePreviews.FeaturePreviews, f.registry),
-              Layer.mock(FeatureRuntime.FeatureRuntime)({
-                catalog: [],
-                distributionThreadPolicyDefault: undefined,
-                tools: [],
-              }),
-              Layer.mock(DomainCommit.DomainCommit)({}),
-              Layer.mock(ThreadManagement.ThreadManagementService)({
-                getThreadShell: (id) => Effect.sync(() => liveThreadShell(id, { runtimeMode })),
-              }),
+              FeatureRuntime.layerEmpty,
               SecureRandom.layerWebCrypto,
             ),
           ),
+          Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+            ...threads,
+            getThreadShell: (id) => Effect.sync(() => liveThreadShell(id, { runtimeMode })),
+          })),
+          Layer.provide(makeMcpTestBaseLayer({ name: "feature-preview-tools" })),
         ),
       );
       const server = Context.get(mcp, McpServer.McpServer);

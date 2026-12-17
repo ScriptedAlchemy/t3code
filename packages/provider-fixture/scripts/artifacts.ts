@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Owns the loopback HTTP server used by artifact and packaged-app checks.
+// oxlint-disable effecttsgo/node-builtin-import -- Owns the loopback HTTP server used by artifact and packaged-app checks.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";

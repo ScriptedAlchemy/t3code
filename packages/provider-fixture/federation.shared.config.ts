@@ -1,4 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Match relative imports to the host's shared module identity.
 import * as NodeURL from "node:url";
 import { providerShareConfig } from "@t3tools/plugin-api/sharing";
 

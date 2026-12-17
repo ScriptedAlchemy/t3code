@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Match resolved public imports to the host's shared module identity.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Match resolved public imports to the host's shared module identity.
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import {

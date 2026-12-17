@@ -427,8 +427,8 @@ export function createHostFeatureClient(
 }
 
 interface HostClientContribution {
-  readonly isCurrent?: () => boolean;
-  readonly subscribe?: (listener: () => void) => () => void;
+  readonly isCurrent?: (() => boolean) | undefined;
+  readonly subscribe?: ((listener: () => void) => () => void) | undefined;
 }
 
 export function HostFeatureClientProvider(
@@ -473,6 +473,28 @@ function ConnectedHostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  return (
+    <SessionFeatureClientProvider
+      {...props}
+      session={session}
+      config={config}
+      canRead={canRead}
+      canOperate={canOperate}
+    />
+  );
+}
+
+export function SessionFeatureClientProvider(
+  props: HostClientContribution & {
+    readonly owner: HostFeatureOwner;
+    readonly children?: ReactNode;
+    readonly session: RpcSession | null;
+    readonly config: ServerConfig | null;
+    readonly canRead: boolean;
+    readonly canOperate: boolean;
+  },
+) {
+  const { session, config, canRead, canOperate } = props;
   const container = getWebServiceContainer();
   const { owner, isCurrent, subscribe } = props;
   const [binding, setBinding] = useState(() => ({

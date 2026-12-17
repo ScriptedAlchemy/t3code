@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- This executable proves independently built artifacts across fresh OS processes.
-// @effect-diagnostics globalConsole:off -- The executable emits bounded synthetic proof evidence.
+// oxlint-disable effecttsgo/node-builtin-import -- This executable proves independently built artifacts across fresh OS processes.
+// oxlint-disable effecttsgo/global-console -- The executable emits bounded synthetic proof evidence.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";

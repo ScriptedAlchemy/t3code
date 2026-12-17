@@ -86,7 +86,7 @@ const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boo
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
-// instance kept live restamps what it reports.
+// instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
 const withLivePresentation = (
   instance: ProviderInstance,
   created: ProviderInstanceConfig,
@@ -94,7 +94,10 @@ const withLivePresentation = (
 ) => {
   let current = created;
   const restamp = <S extends ServerProvider>(snapshot: S): S => {
-    const next: { -readonly [K in keyof S]: S[K] } = { ...snapshot };
+    const next: { -readonly [K in keyof S]: S[K] } = {
+      ...snapshot,
+      investigatesCheckout: instance.investigatesCheckout === true,
+    };
     for (const key of ["displayName", "accentColor"] as const) {
       const value = current[key];
       if (value === created[key]) continue;
@@ -812,6 +815,19 @@ export const makeProviderInstanceRegistry = Effect.fn(
 
   return { registry, mutator };
 });
+
+export const layerEmpty: Layer.Layer<ProviderInstanceRegistry> = Layer.effect(
+  ProviderInstanceRegistry,
+  Effect.map(PubSub.unbounded<void>(), (changes) =>
+    ProviderInstanceRegistry.of({
+      getInstance: Effect.fn("ProviderInstanceRegistry.getInstance")(() => Effect.undefined),
+      listInstances: Effect.succeed([]),
+      listUnavailable: Effect.succeed([]),
+      streamChanges: Stream.fromPubSub(changes),
+      subscribeChanges: PubSub.subscribe(changes),
+    }),
+  ),
+);
 
 export const layer = <R>(input: {
   readonly drivers: ReadonlyArray<AnyProviderDriver<R>>;

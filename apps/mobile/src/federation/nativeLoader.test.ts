@@ -200,7 +200,7 @@ describe("native artifact loading", () => {
           ),
         );
         const page = fixture.mount();
-        // @effect-diagnostics-next-line abortControllerInEffect:off -- Exercise the caller-owned AbortSignal at the native Promise API boundary.
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Exercise the caller-owned AbortSignal at the native Promise API boundary.
         const abort = new AbortController();
         const cancelled = page.controller.service("notes", fixture.definition, 1, {
           signal: abort.signal,

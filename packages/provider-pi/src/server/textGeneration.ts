@@ -160,7 +160,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       yield* Effect.gen(function* () {
         while (true) {
           const event = yield* Queue.take(connection.events);
-          if (event["type"] === "agent_settled") return;
+          if (event["type"] === "agent_settled") break;
           if (exact && event["type"] === "auto_retry_start") {
             return yield* new TextGenerationError({
               operation,

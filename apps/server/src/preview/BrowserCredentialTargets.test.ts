@@ -14,7 +14,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Targets from "./BrowserCredentialTargets.ts";
 
 const environmentId = EnvironmentId.make("credential-environment");
@@ -27,12 +26,7 @@ const caller = {
   },
 };
 const secretRef = SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef");
-const layer = Targets.layer.pipe(
-  Layer.provide(
-    Layer.mock(ServerEnvironment.ServerEnvironment)({
-      getEnvironmentId: Effect.succeed(environmentId),
-    }),
-  ),
+const layer = Layer.effect(Targets.BrowserCredentialTargets, Targets.make(environmentId)).pipe(
   Layer.provide(NodeCrypto.layer),
 );
 
@@ -81,6 +75,7 @@ const setup = Effect.gen(function* () {
       }),
   });
   const binding = yield* targets.prepare(caller, { tabId: "tab", selector: "#password" });
+  // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- This fills a browser credential field.
   const fill = targets.fill(caller, { useId: binding.useId, secretRef }, (_binding, sink) =>
     Effect.gen(function* () {
       state.reads++;
@@ -144,6 +139,7 @@ it.effect("a concurrent claimant and different ref cannot repeat a dispatched fi
     assert.equal(
       (yield* targets
         .fill(
+          // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- This fills a browser credential field.
           caller,
           {
             useId: binding.useId,
@@ -164,6 +160,7 @@ it.effect("navigation during a provider await refuses the sink and spends the at
     yield* targets.bindRequest(caller, binding.useId, "card");
     const reading = yield* Deferred.make<void>();
     const releaseRead = yield* Deferred.make<void>();
+    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- This fills a browser credential field.
     const fill = targets.fill(caller, { useId: binding.useId, secretRef }, (_binding, sink) =>
       Effect.gen(function* () {
         state.reads++;

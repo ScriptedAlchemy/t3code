@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - CDP identities and deadlines belong to the native Promise boundary.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- CDP identities and deadlines belong to the native Promise boundary.
 import { BrowserCredentialError, type BrowserCredentialReceipt } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
@@ -184,7 +184,7 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
       ).catch(() => undefined);
     await bounded(cdp.send("Runtime.releaseObject", { objectId }), deadline).catch(() => undefined);
   };
-  const close = Effect.promise(async () => {
+  const close = Effect.gen(function* () {
     if (!open) return;
     open = false;
     notifyInvalidated?.();
@@ -195,14 +195,18 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
     cdp.off("Runtime.executionContextsCleared", changed);
     cdp.off("Runtime.executionContextDestroyed", contextDestroyed);
     cdp.off("Runtime.bindingCalled", onBinding);
-    await Promise.all(
-      [...objects].map((objectId) => disposeObject(objectId, objectId === bindingObjectId)),
+    yield* Effect.forEach(
+      [...objects],
+      (objectId) => Effect.promise(() => disposeObject(objectId, objectId === bindingObjectId)),
+      { concurrency: 4, discard: true },
     );
     objects.clear();
-    await bounded(
-      cdp.send("Runtime.removeBinding", { name: bindingName }),
-      performance.now() + 1_000,
-    ).catch(() => undefined);
+    yield* Effect.promise(() =>
+      bounded(
+        cdp.send("Runtime.removeBinding", { name: bindingName }),
+        performance.now() + 1_000,
+      ).catch(() => undefined),
+    );
   });
   yield* Effect.addFinalizer(() => close);
   const retain = (objectId: string, binding = false) => {
