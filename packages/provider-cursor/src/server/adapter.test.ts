@@ -551,10 +551,11 @@ describe("CursorAdapter", () => {
                   runId,
                   wait: Effect.gen(function* () {
                     if (summaryCompleted !== undefined) {
+                      yield* input.onDelta!({ type: "summary-started" });
                       yield* input.onDelta!({
                         type: "summary-completed",
                         ...summaryCompleted,
-                      }).pipe(Effect.orDie);
+                      });
                     }
                     return cursorRunResult(status, {
                       id: runId,
@@ -562,7 +563,7 @@ describe("CursorAdapter", () => {
                       ...(status === "error" ? { error: { message: "transient failure" } } : {}),
                       model: { id: input.options?.model?.id ?? "composer-2.5" },
                     });
-                  }),
+                  }).pipe(Effect.orDie),
                   cancel: Effect.void,
                 });
               }),

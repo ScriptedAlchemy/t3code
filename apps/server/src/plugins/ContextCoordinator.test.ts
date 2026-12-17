@@ -1,3 +1,4 @@
+import { evidenceRevision, evidenceRevisionSql } from "../persistence/OrchestrationEventStore.ts";
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProviderRuntimeRecovery from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
@@ -1521,48 +1522,63 @@ it.effect.each(["ready", "retry", "pending-work", "inherited", "history-gap", "s
   (mode) => {
     const thread = Thread.ref("context-transition");
     let proposals = 0;
-    let revision = "core:1";
-    const contribution = source({
-      pluginId: "example/summary",
-      items: [],
-      evidence: (scope) => ({
-        ...unavailableEvidence("unavailable"),
-        readWorkspace: Effect.sync(() => ({
-          scope,
-          revision,
-          watermark: 1,
-          projectTitle: "Project",
-          threadTitle: "Thread",
-          workspaceRoot: "/project",
-          cwd: "/project",
-          worktreePath: null,
-          branch: null,
-          projectDeleted: false,
-          threadDeleted: false,
-          projectArchived: false,
-          threadArchived: false,
-        })),
-      }),
-
-      transition: ({ coverage }) =>
-        Effect.sync(() => {
-          proposals++;
-          if (mode === "stale") {
-            if (proposals > 1) return { action: "continue" as const };
-            revision = "core:2";
-          }
-          return { action: "restart" as const, coverage, summary: "PRESERVED_SUMMARY" };
-        }),
-    });
     const story = Story.make({
       name: "context-transition",
       providers: {
         codex: { scriptEnsureThread: true, pendingBackgroundWork: mode === "pending-work" },
       },
       configureContext: (registry) =>
-        registry
-          .configure(selectionFor([contribution]))
-          .pipe(Effect.andThen(registry.register(contribution))),
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES ('project:context-transition', 'Project', '/project', '[]', '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z')`.pipe(
+            Effect.orDie,
+          );
+
+          const contribution = source({
+            pluginId: "example/summary",
+            items: [],
+            evidence: (scope) => ({
+              ...unavailableEvidence("unavailable"),
+              readWorkspace: Effect.gen(function* () {
+                const [row] = yield* sql<{
+                  sequence: number;
+                }>`SELECT ${evidenceRevisionSql(sql, scope, "thread")} AS sequence`.pipe(
+                  Effect.orDie,
+                );
+                const watermark = row!.sequence;
+                return {
+                  scope,
+                  revision: evidenceRevision(
+                    mode === "stale" && proposals === 0 ? watermark - 1 : watermark,
+                    "thread",
+                  ),
+                  watermark,
+                  projectTitle: "Project",
+                  threadTitle: "Thread",
+                  workspaceRoot: "/project",
+                  cwd: "/project",
+                  worktreePath: null,
+                  branch: null,
+                  projectDeleted: false,
+                  threadDeleted: false,
+                  projectArchived: false,
+                  threadArchived: false,
+                };
+              }),
+            }),
+
+            transition: ({ coverage }) =>
+              Effect.sync(() => {
+                proposals++;
+                if (mode === "stale" && proposals > 1) return { action: "continue" as const };
+                return { action: "restart" as const, coverage, summary: "PRESERVED_SUMMARY" };
+              }),
+          });
+          yield* registry
+            .configure(selectionFor([contribution]))
+            .pipe(Effect.andThen(registry.register(contribution)));
+        }),
       wrapProjectionStore: (store) => ({
         ...store,
         getTurnStartContext: (id, runId) =>
