@@ -159,6 +159,60 @@ it("seeds relocated cache entries without allowing writes into shipped resources
   }
 });
 
+it("keeps both Windows server entries when the warmed cache exceeds its file budget", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const resources = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-windows-cache-"));
+  try {
+    const dist = NodePath.join(resources, "server.asar/apps/server/dist");
+    NodeFS.mkdirSync(dist, { recursive: true });
+    const chunks = Array.from({ length: 128 }, (_, index) => `chunk-${index}.mjs`);
+    for (const chunk of chunks) {
+      NodeFS.writeFileSync(NodePath.join(dist, chunk), "export const answer = 42;");
+    }
+    NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 43;");
+    NodeFS.writeFileSync(
+      NodePath.join(dist, "server-fixture.mjs"),
+      chunks.map((chunk) => `import "./${chunk}";`).join("\n"),
+    );
+    const helper = new URL("./server-compile-cache.ts", import.meta.url).href;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import {generatePreparedServerCache} from ${JSON.stringify(helper)};
+         Object.defineProperty(process, "platform", { value: "win32" });
+         await generatePreparedServerCache(${JSON.stringify(resources)});`,
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          NODE_COMPILE_CACHE: undefined,
+          NODE_DISABLE_COMPILE_CACHE: undefined,
+        },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const prepared = NodePath.join(resources, "server-compile-cache");
+    const manifest = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(prepared, "manifest.json"), "utf8"),
+    );
+    expect(manifest.entries).toHaveLength(128);
+    expect(manifest.entries.map((entry: { module: string }) => entry.module)).toEqual(
+      expect.arrayContaining([
+        "server.asar/apps/server/dist/binCli-fixture.mjs",
+        "server.asar/apps/server/dist/server-fixture.mjs",
+      ]),
+    );
+    expect(NodeFS.readdirSync(prepared).sort()).toEqual(
+      ["manifest.json", ...manifest.entries.map((entry: { file: string }) => entry.file)].sort(),
+    );
+  } finally {
+    NodeFS.rmSync(resources, { recursive: true, force: true });
+  }
+});
+
 it.each(["app"])(
   "generates %s.asar cache with the consumer engine and falls back after damage",
   async (archive) => {
