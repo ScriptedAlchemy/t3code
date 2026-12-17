@@ -3,7 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { runMigrations } from "../Migrations.ts";
+import { BUILD_MIGRATION_HEAD, runMigrations } from "../Migrations.ts";
 
 const owner = {
   pluginId: "example/thread-child-work",
@@ -40,7 +40,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("141_ThreadPolicyWork
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 140 });
+        yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
         const events = [
           ["legacy-initial", "child-a", legacyPolicyWork("initial", "task-a", "create-a")],
           ["legacy-follow-up", "child-b", legacyPolicyWork("follow-up", "task-b", "enqueue-b")],
