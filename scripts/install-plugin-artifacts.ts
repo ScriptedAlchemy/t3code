@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- Standalone maintainer command prepares immutable local artifact sets.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone maintainer command prepares immutable local artifact sets.
 
 import * as NodeFSP from "node:fs/promises";
 import * as NodeUtil from "node:util";

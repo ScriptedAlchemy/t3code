@@ -1,3 +1,5 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -106,11 +108,14 @@ const claimTask = Effect.fn("GenerationPort.test.claimTask")(function* (taskId =
   } satisfies FeatureTaskClaim;
 });
 
+const generatorLayer = (run: TextGenerationOperations.Runner) =>
+  Layer.succeed(TextGenerators.TextGenerators, {
+    runner: () => Effect.succeed(run),
+    listModels: () => Effect.succeed({ models: [] }),
+  });
+
 const mockLayer = (run: TextGenerationOperations.Runner) =>
-  GenerationPort.layer.pipe(
-    Layer.provideMerge(layerOutbox),
-    Layer.provide(Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.succeed(run) })),
-  );
+  GenerationPort.layer.pipe(Layer.provideMerge(layerOutbox), Layer.provide(generatorLayer(run)));
 
 it.effect(
   "uses the exact configured HTTP model with only supplied evidence and structured output",
@@ -158,7 +163,11 @@ it.effect(
           }),
         ),
         Layer.provide(FetchHttpClient.layer),
-        Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        Layer.provide(
+          SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }).pipe(
+            Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
       );
       const layer = GenerationPort.layer.pipe(
         Layer.provideMerge(layerOutbox),
@@ -352,11 +361,7 @@ it.effect(
           );
         const boundPort = yield* GenerationPort.GenerationPort.pipe(
           Effect.provide(
-            Layer.fresh(GenerationPort.layer).pipe(
-              Layer.provide(
-                Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.succeed(never) }),
-              ),
-            ),
+            Layer.fresh(GenerationPort.layer).pipe(Layer.provide(generatorLayer(never))),
           ),
         );
         const bound = yield* boundPort
@@ -436,17 +441,14 @@ it.effect("keeps output validation inside the deadline and hides provider failur
         Effect.provide(
           Layer.fresh(GenerationPort.layer).pipe(
             Layer.provide(
-              Layer.mock(TextGenerators.TextGenerators)({
-                runner: () =>
-                  Effect.succeed(() =>
-                    Effect.fail(
-                      new TextGenerationError({
-                        operation: "generateFeature",
-                        detail: "private provider response and credential",
-                      }),
-                    ),
-                  ),
-              }),
+              generatorLayer(() =>
+                Effect.fail(
+                  new TextGenerationError({
+                    operation: "generateFeature",
+                    detail: "private provider response and credential",
+                  }),
+                ),
+              ),
             ),
           ),
         ),

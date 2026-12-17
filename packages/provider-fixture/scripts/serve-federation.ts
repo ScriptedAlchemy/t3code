@@ -1,4 +1,4 @@
-// @effect-diagnostics globalConsole:off -- CLI diagnostics for the independently served test artifact.
+// oxlint-disable effecttsgo/global-console -- CLI diagnostics for the independently served test artifact.
 import { serveFixtureArtifacts } from "./artifacts.ts";
 
 const port = Number(process.argv[2] ?? "3102");
