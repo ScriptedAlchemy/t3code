@@ -647,7 +647,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   }) => runCodexJson({ operation: "generateFeature", cwd, modelSelection, prompt, outputSchema });
 
   return {
-    ...TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson),
+    ...TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson, {
+      enforcesOutputSchema: true,
+    }),
     generateFeature,
   };
 });

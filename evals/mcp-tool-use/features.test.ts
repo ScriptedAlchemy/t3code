@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The committed cases and harness capture are eval inputs.
+// oxlint-disable effecttsgo/node-builtin-import -- The committed cases and harness capture are eval inputs.
 import * as NodeFS from "node:fs";
 import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
