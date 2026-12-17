@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- This executable drives the actual native browser boundary.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -119,6 +118,7 @@ const proof = Effect.gen(function* () {
     return binding;
   });
   const fill = (useId: string) =>
+    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- This fills a browser credential field.
     targets.fill(caller, { useId, secretRef }, (_binding, sink) =>
       Effect.sync(() => {
         reads++;
