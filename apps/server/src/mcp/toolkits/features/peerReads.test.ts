@@ -4,6 +4,7 @@ import {
   PluginOperationJson,
   RunId,
   EnvironmentId,
+  EventId,
   ProviderInstanceId,
   ThreadId,
   type ExecutionEnvironmentDescriptor,
@@ -31,6 +32,7 @@ import * as Scope from "effect/Scope";
 import { McpSchema, McpServer } from "effect/ai";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
+import { makeMcpTestBaseLayer } from "../../../../testkit/McpToolkitSupport.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
@@ -219,61 +221,82 @@ const fixture = (
         ),
       ];
       const shell = remote ? thereThread : hereThread;
+      const base = makeMcpTestBaseLayer({ environmentDescriptor: host }).pipe(
+        Layer.tap((context) => {
+          const at = DateTime.formatIso(shell.createdAt);
+          return Context.get(context, ProjectStore.ProjectStoreV2).apply({
+            aggregateKind: "project",
+            aggregateId: shell.projectId,
+            occurredAt: at,
+            sequence: 1,
+            eventId: EventId.make("event:project:created"),
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId: shell.projectId,
+              title: host.label,
+              workspaceRoot: "/unused/test",
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: at,
+              updatedAt: DateTime.formatIso(shell.updatedAt),
+            },
+          });
+        }),
+      );
       return Layer.build(
-        FeatureRuntime.layerFromSelectionWithDomains(
-          { format: 1, plugins: [{ enabled: true, release: selected }] },
-          () =>
-            Promise.resolve({
-              featurePlugin: { ...selected, target: "node", activate: Effect.succeed(handlers) },
-            }),
+        Layer.merge(
+          DomainCommit.layer,
+          FeatureRuntime.layerFromSelectionWithDomains(
+            { format: 1, plugins: [{ enabled: true, release: selected }] },
+            () =>
+              Promise.resolve({
+                featurePlugin: { ...selected, target: "node", activate: Effect.succeed(handlers) },
+              }),
+          ),
         ).pipe(
-          Layer.provide(
+          Layer.provideMerge(
             Layer.mergeAll(
               Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
                 getEnvironmentId: Effect.succeed(host.environmentId),
               }),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                findThread: (id) =>
-                  Effect.sync(() =>
-                    id === shell.id
-                      ? idleThreadProjection(remote ? state.remote : state.source).thread
-                      : null,
-                  ),
-              }),
-              Layer.mock(ProjectStore.ProjectStoreV2)({
-                get: (id) =>
-                  Effect.succeed(
-                    id === shell.projectId
-                      ? Option.some({
-                          projectId: id,
-                          title: host.label,
-                          workspaceRoot: "/unused/test",
-                          hasCustomTitle: true,
-                          defaultModelSelection: null,
-                          defaultThreadEnvMode: null,
-                          autoPull: false,
-                          faviconPath: null,
-                          projectIcon: null,
-                          scripts: [],
-                          trackedFolders: [],
-                          pinnedAt: null,
-                          archivedAt: null,
-                          deletedAt: null,
-                          createdAt: DateTime.formatIso(shell.createdAt),
-                          updatedAt: DateTime.formatIso(shell.updatedAt),
-                        })
-                      : Option.none(),
-                  ),
-              }),
-              Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
-              Layer.mock(DomainStore.DomainStore)({}),
+              Layer.effect(
+                ProjectionStore.ProjectionStoreV2,
+                Effect.map(ProjectionStore.ProjectionStoreV2, (store) => ({
+                  ...store,
+                  findThread: (id) =>
+                    Effect.sync(() =>
+                      id === shell.id
+                        ? idleThreadProjection(remote ? state.remote : state.source).thread
+                        : null,
+                    ),
+                })),
+              ),
+              FeatureStateStore.layer,
+              DomainStore.layer,
               DomainRegistry.layer,
               TaskRegistry.layer,
               SecureRandom.layerWebCrypto,
             ),
           ),
+          Layer.provideMerge(base),
         ),
-      ).pipe(Effect.map((context) => Context.get(context, FeatureRuntime.FeatureRuntime)));
+      ).pipe(
+        Effect.map((context) => ({
+          runtime: Context.get(context, FeatureRuntime.FeatureRuntime),
+          services: Layer.succeedContext(
+            Context.pick(
+              DomainCommit.DomainCommit,
+              ThreadManagement.ThreadManagementService,
+            )(context),
+          ),
+          threads: Context.get(context, ThreadManagement.ThreadManagementService),
+          links: Context.get(context, PeerLinks.PeerLinks),
+        })),
+      );
     };
 
     const register = (runtime: FeatureRuntime.FeatureRuntime["Service"]) =>
@@ -281,7 +304,7 @@ const fixture = (
         McpHttpServer.withFeatureRuntime,
         Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, runtime)),
         Layer.provide(SecureRandom.layerWebCrypto),
-        Layer.provide(Layer.mock(DomainCommit.DomainCommit)({})),
+
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       );
     const call = (
@@ -299,11 +322,9 @@ const fixture = (
     const parent = yield* Effect.scope;
     const remoteLifetime = yield* Scope.fork(parent);
     const localLifetime = yield* Scope.fork(parent);
-    const remoteRuntime = yield* buildRuntime(there).pipe(Scope.provide(remoteLifetime));
+    const remoteHost = yield* buildRuntime(there).pipe(Scope.provide(remoteLifetime));
     const remote = yield* Layer.build(
-      register(remoteRuntime).pipe(
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-      ),
+      register(remoteHost.runtime).pipe(Layer.provide(remoteHost.services)),
     );
     const remoteServer = Context.get(remote, McpServer.McpServer);
     const denied = new OrchestratorMcpFailure({
@@ -338,7 +359,9 @@ const fixture = (
       lastReachedAt: null,
       lastError: null,
     };
-    const links = Layer.mock(PeerLinks.PeerLinks)({
+    const localHost = yield* buildRuntime(here).pipe(Scope.provide(localLifetime));
+    const links = Layer.succeed(PeerLinks.PeerLinks, {
+      ...localHost.links,
       disabled: options.denyOrigin ? "Disabled by policy" : undefined,
       names: Effect.sync(() => (state.linked ? [link] : [])),
       get: (id) =>
@@ -346,15 +369,18 @@ const fixture = (
           state.linked && id === there.environmentId ? Option.some(link) : Option.none(),
         ),
     });
-    const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+    const threads = Layer.succeed(ThreadManagement.ThreadManagementService, {
+      ...localHost.threads,
       getThreadShell: (id) => Effect.sync(() => (id === hereThread.id ? state.source : null)),
     });
     const forwarding = PeerForwarding.layer.pipe(
       Layer.provide(Layer.mergeAll(client, Digest.layerWebCrypto, threads, links)),
     );
-    const localRuntime = yield* buildRuntime(here).pipe(Scope.provide(localLifetime));
     const host = yield* Layer.build(
-      register(localRuntime).pipe(Layer.provide(Layer.mergeAll(forwarding, links, threads))),
+      register(localHost.runtime).pipe(
+        Layer.provide(Layer.mergeAll(forwarding, links, threads)),
+        Layer.provide(localHost.services),
+      ),
     );
     const run = (scope = hereScope) =>
       call(Context.get(host, McpServer.McpServer), scope, toolName(pluginId, summary.localId), {
