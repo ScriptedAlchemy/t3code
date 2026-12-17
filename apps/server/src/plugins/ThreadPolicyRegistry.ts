@@ -249,6 +249,9 @@ const decidePolicy = Effect.fn("ThreadPolicyRegistry.decidePolicy")(function* <
     catch: () => new ThreadPolicyDecisionError({ reason: "invalid-input" }),
   }).pipe(
     Effect.flatMap(Effect.fromResult),
+    Effect.tapError((error) =>
+      Effect.logDebug("Thread policy input rejected", { errorType: typeof error }),
+    ),
     Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-input" })),
   );
   if (!policy.isInputValid(input))
@@ -259,6 +262,9 @@ const decidePolicy = Effect.fn("ThreadPolicyRegistry.decidePolicy")(function* <
     catch: () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
   }).pipe(
     Effect.flatMap(Effect.fromResult),
+    Effect.tapError((error) =>
+      Effect.logDebug("Thread policy decision rejected", { errorType: typeof error }),
+    ),
     Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-decision" })),
   );
   if (!policy.isCurrent()) return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
@@ -347,6 +353,9 @@ const make = Effect.gen(function* () {
       catch: () => new ThreadPolicyResolutionError({ reason: "invalid-config" }),
     }).pipe(
       Effect.flatMap(Effect.fromResult),
+      Effect.tapError((error) =>
+        Effect.logDebug("Thread policy configuration rejected", { errorTag: error._tag }),
+      ),
       Effect.mapError(() => new ThreadPolicyResolutionError({ reason: "invalid-config" })),
     );
     if (!sameJson(normalized, binding.config))
