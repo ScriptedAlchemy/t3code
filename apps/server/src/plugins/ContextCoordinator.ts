@@ -51,6 +51,7 @@ export class ContextPreparationError extends Schema.TaggedError<
     "invalid-input",
   ]),
   pluginId: Schema.optionalKey(Schema.String),
+  cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
 class ContextCallbackError extends Schema.TaggedError<
@@ -73,7 +74,7 @@ const invoke = <Args extends ReadonlyArray<unknown>, A>(
   >,
   ...args: Args
 ) =>
-  // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote callbacks have an unknown failure ABI; normalize it immediately at the host boundary.
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Remote callbacks have an unknown failure ABI; normalize it immediately at the host boundary.
   Effect.suspend(() => callback(...args)).pipe(
     Effect.mapError((cause) => new ContextCallbackError({ cause })),
   );
@@ -175,7 +176,9 @@ export const layer = Layer.effect(
         ...turn,
         text: shown ? input.text : "",
         scope: { environmentId, projectId, threadId },
-      }).pipe(Effect.mapError(() => new ContextPreparationError({ reason: "invalid-input" })));
+      }).pipe(
+        Effect.mapError((cause) => new ContextPreparationError({ reason: "invalid-input", cause })),
+      );
       Object.freeze(request.scope);
       return Object.freeze(shown ? request : { ...request, text: input.text });
     });
@@ -535,6 +538,11 @@ export const layer = Layer.effect(
               registration.evidence?.(request.scope, Effect.sync(registration.isCurrent)) ??
               unavailableEvidence("undeclared");
             const workspace = yield* evidence.readWorkspace.pipe(
+              Effect.tapError((error) =>
+                Effect.logDebug("Context transition workspace unavailable", {
+                  reason: error.reason,
+                }),
+              ),
               Effect.mapError(
                 () =>
                   new ContextPreparationError({ reason: "unavailable", pluginId: entry.pluginId }),
@@ -565,6 +573,9 @@ export const layer = Layer.effect(
               inconsistent,
             ).pipe(
               Effect.flatMap(Schema.decodeEffect(FeatureContextTransition)),
+              Effect.tapError((error) =>
+                Effect.logDebug("Context transition proposal failed", { errorType: error._tag }),
+              ),
               Effect.mapError(
                 () =>
                   new ContextPreparationError({

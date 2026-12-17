@@ -41,6 +41,11 @@ async function browserConfig(t, scope) {
   // The browser must send the exact runtime scope without rewriting requests in transit.
   config.plugins.push({
     name: "review-fixture-scope",
+    resolveId(source, importer) {
+      if (source === "./driver.ts" && importer?.endsWith("/client-runtime/src/connection/layer.ts")) {
+        return NodePath.join(web, "test/composer-ui.driver.ts");
+      }
+    },
     enforce: "pre",
     transform(code, id) {
       if (id.endsWith("/test/fakeEnvironment.ts")) {

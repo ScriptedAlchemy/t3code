@@ -6,7 +6,8 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page } from "vite-plus/test/browser";
@@ -22,7 +23,6 @@ import {
   PROJECT_ID,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { render } from "./render";
@@ -40,28 +40,6 @@ declare module "vite-plus/test/browser" {
     reviewRead: (input: PluginOperationInput) => Promise<unknown>;
   }
 }
-
-vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("./fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
-  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
-
-const diff = vi.hoisted(() => ({ patch: "" }));
-vi.mock(import("~/state/pullRequests"), async (original) => {
-  const actual = await original();
-  const { AsyncResult, Atom } = await import("effect/reactivity");
-  const patch = Atom.make(() =>
-    AsyncResult.success({ patch: diff.patch, truncated: false, nextCursor: null }),
-  );
-  return {
-    ...actual,
-    pullRequestEnvironment: { ...actual.pullRequestEnvironment, diff: (() => patch) as never },
-  };
-});
 
 it("opens an installed index match in the host review and refuses a stale selection", async () => {
   const { plugin, head, text, scope, workspaceRoot } = await commands.reviewFixture();
@@ -88,7 +66,7 @@ it("opens an installed index match in the host review and refuses a stale select
     threadId: owner.id,
   });
   const [signature, body, ...rest] = text.trimEnd().split("\n");
-  diff.patch = [
+  const patch = [
     `diff --git a/${path} b/${path}`,
     `--- a/${path}`,
     `+++ b/${path}`,
@@ -99,6 +77,8 @@ it("opens an installed index match in the host review and refuses a stale select
     ...rest.map((line) => " " + line),
     "",
   ].join("\n");
+  const diff = Atom.make(() => AsyncResult.success({ patch, truncated: false, nextCursor: null }));
+  using _diff = vi.spyOn(pullRequestEnvironment, "diff").mockReturnValue(diff);
   const detail: PullRequestDetailView = {
     provider: SourceControlProviderKind.make("github"),
     projectTitle: "Project",

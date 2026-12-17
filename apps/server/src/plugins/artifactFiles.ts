@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This adapter owns no-follow file handles and the pre-readiness loopback asset server.
+// oxlint-disable effecttsgo/node-builtin-import -- This adapter owns no-follow file handles and the pre-readiness loopback asset server.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeFS from "node:fs";

@@ -207,7 +207,7 @@ const make = Effect.gen(function* () {
         );
     }).pipe(
       Scope.provide(parent),
-      Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(parent, exit) : Effect.void)),
+      Effect.onError((cause) => Scope.close(parent, Exit.failCause(cause))),
     );
     if (!isLive()) return yield* new ProjectWorkersError({ reason: "unavailable" });
     const workerScope = yield* Scope.fork(parent, "parallel");
@@ -299,7 +299,12 @@ const make = Effect.gen(function* () {
               sameProjectFolders(latest.value.trackedFolders, project.trackedFolders) &&
               (declaration.includeArchived === true || latest.value.archivedAt === null)
             );
-          }).pipe(Effect.mapError(() => new FeatureProjectStorageError({ reason: "storage" })));
+          }).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("Project worker state check failed", { errorType: error._tag }),
+            ),
+            Effect.mapError(() => new FeatureProjectStorageError({ reason: "storage" })),
+          );
           const context: FeatureProjectWorker["Service"] = {
             get project() {
               return Object.freeze({
@@ -317,6 +322,11 @@ const make = Effect.gen(function* () {
             worktrees: Effect.fn("FeatureProjectWorker.worktrees")(
               function* (input) {
                 const query = yield* decodeWorktreeQuery(input).pipe(
+                  Effect.tapError((error) =>
+                    Effect.logDebug("Invalid project worker worktree query", {
+                      issue: error.issue._tag,
+                    }),
+                  ),
                   Effect.mapError(() => new FeatureProjectWorkerError({ reason: "invalid-input" })),
                 );
                 if (!(yield* current))
@@ -356,7 +366,7 @@ const make = Effect.gen(function* () {
           };
           entry.status = { ...entry.status, generation, attempt, status: "running" };
           const result = yield* Effect.exit(
-            // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The remote worker's failure ABI is normalized at its host lifetime boundary.
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote worker's failure ABI is normalized at its host lifetime boundary.
             worker.run.pipe(
               Effect.mapError((cause) => new WorkerCallbackError({ cause })),
               Effect.provideService(FeatureProjectWorker, context),
@@ -369,6 +379,11 @@ const make = Effect.gen(function* () {
                       workerId,
                       version: declaration.evidence.version,
                       isCurrent: current.pipe(
+                        Effect.tapError((error) =>
+                          Effect.logDebug("Project evidence scope unavailable", {
+                            reason: error.reason,
+                          }),
+                        ),
                         Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })),
                       ),
                       awaitClosed: Deferred.await(closed),
