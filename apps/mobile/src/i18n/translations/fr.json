@@ -14496,13 +14496,7 @@
       "plural",
       {
         "=1": "Voir l’aperçu",
-        "other": [
-          "Voir ",
-          [
-            "count"
-          ],
-          " aperçus"
-        ]
+        "other": ["Voir ", ["count"], " aperçus"]
       }
     ]
   ],

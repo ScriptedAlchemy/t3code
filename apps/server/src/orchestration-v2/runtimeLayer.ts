@@ -153,7 +153,6 @@ export const layerEventSink = EventSink.layerFromStoresWithFeatures.pipe(
       ProjectionStore.layer,
       ThreadViewers.layer,
       layerFeatureFinalizations,
-      layerFeaturePreviews,
       layerThreadPolicyApprovals,
     ),
   ),

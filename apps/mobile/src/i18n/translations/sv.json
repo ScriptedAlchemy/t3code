@@ -14304,13 +14304,7 @@
       "plural",
       {
         "=1": "Visa förhandsvisning",
-        "other": [
-          "Visa ",
-          [
-            "count"
-          ],
-          " förhandsvisningar"
-        ]
+        "other": ["Visa ", ["count"], " förhandsvisningar"]
       }
     ]
   ],

@@ -15572,13 +15572,7 @@
       "plural",
       {
         "=1": "Pokaż podgląd",
-        "other": [
-          "Pokaż podglądy (",
-          [
-            "count"
-          ],
-          ")"
-        ]
+        "other": ["Pokaż podglądy (", ["count"], ")"]
       }
     ]
   ],

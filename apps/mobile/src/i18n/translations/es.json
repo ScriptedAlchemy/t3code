@@ -14451,13 +14451,7 @@
       "plural",
       {
         "=1": "Ver vista previa",
-        "other": [
-          "Ver ",
-          [
-            "count"
-          ],
-          " vistas previas"
-        ]
+        "other": ["Ver ", ["count"], " vistas previas"]
       }
     ]
   ],

@@ -14435,13 +14435,7 @@
       "plural",
       {
         "=1": "Ver prévia",
-        "other": [
-          "Ver ",
-          [
-            "count"
-          ],
-          " prévias"
-        ]
+        "other": ["Ver ", ["count"], " prévias"]
       }
     ]
   ],

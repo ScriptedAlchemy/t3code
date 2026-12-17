@@ -14231,13 +14231,7 @@
       "plural",
       {
         "=1": "View preview",
-        "other": [
-          "View ",
-          [
-            "count"
-          ],
-          " previews"
-        ]
+        "other": ["View ", ["count"], " previews"]
       }
     ]
   ],

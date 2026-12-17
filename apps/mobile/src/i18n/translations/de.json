@@ -14488,12 +14488,7 @@
       "plural",
       {
         "=1": "Vorschau ansehen",
-        "other": [
-          [
-            "count"
-          ],
-          " Vorschauen ansehen"
-        ]
+        "other": [["count"], " Vorschauen ansehen"]
       }
     ]
   ],
