@@ -49,6 +49,13 @@ const decodeInput = Schema.decodeUnknownEffect(PluginOperationJson);
 const encodeInput = Schema.encodeEffect(Schema.fromJsonString(PluginOperationJson));
 const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeFrame = Schema.decodeUnknownSync(Schema.fromJsonString(PluginOperationJson));
+const validateWorkerInput = <A>(effect: Effect.Effect<A, Schema.SchemaError>) =>
+  effect.pipe(
+    Effect.tapError((error) =>
+      Effect.logDebug("Invalid project worker resource input", { issue: error.issue._tag }),
+    ),
+    Effect.mapError(() => new FeatureResourceError({ code: "invalid-input" })),
+  );
 const isResourceError = Schema.is(FeatureResourceError);
 const normalizeError = (cause: unknown) =>
   isResourceError(cause) ? cause : new FeatureResourceError({ code: "internal" });
@@ -147,9 +154,14 @@ const make = Effect.gen(function* () {
     >();
     if (selected.length > 0) {
       const selectedRoot = Option.isSome(artifacts)
-        ? yield* artifacts.value
-            .resourceRoot(release)
-            .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })))
+        ? yield* artifacts.value.resourceRoot(release).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("Project worker resource root unavailable", {
+                operation: error.operation,
+              }),
+            ),
+            Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
+          )
         : root;
       if (selectedRoot === undefined)
         return yield* new FeatureResourceError({ code: "unavailable" });
@@ -204,6 +216,11 @@ const make = Effect.gen(function* () {
       ? yield* resolveNodeExecutable("Plugin helpers", environment).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(Path.Path, path),
+          Effect.tapError((error) =>
+            Effect.logDebug("Project worker Node executable unavailable", {
+              errorType: error._tag,
+            }),
+          ),
           Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
         )
       : undefined;
@@ -228,12 +245,8 @@ const make = Effect.gen(function* () {
                 const resource = resources.get(localId);
                 if (resource === undefined || resource.declaration.kind === "data")
                   return yield* new FeatureResourceError({ code: "unavailable" });
-                const value = yield* decodeInput(input).pipe(
-                  Effect.mapError(() => new FeatureResourceError({ code: "invalid-input" })),
-                );
-                const encoded = yield* encodeInput(value).pipe(
-                  Effect.mapError(() => new FeatureResourceError({ code: "invalid-input" })),
-                );
+                const value = yield* decodeInput(input).pipe(validateWorkerInput);
+                const encoded = yield* encodeInput(value).pipe(validateWorkerInput);
                 if (new TextEncoder().encode(encoded).length > resource.declaration.maxInputBytes)
                   return yield* new FeatureResourceError({ code: "invalid-input" });
                 yield* Effect.acquireRelease(
@@ -256,7 +269,7 @@ const make = Effect.gen(function* () {
                   generation: worker.generation,
                   cache: worker.cache,
                   input: value,
-                }).pipe(Effect.mapError(() => new FeatureResourceError({ code: "invalid-input" })));
+                }).pipe(validateWorkerInput);
                 const stdin = envelope + "\n";
                 if (
                   new TextEncoder().encode(stdin).length >

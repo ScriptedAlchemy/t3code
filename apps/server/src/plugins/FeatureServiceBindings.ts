@@ -105,7 +105,12 @@ export function bindFeatureServices(input: {
             if (!isCurrent()) return false;
             if (worker !== undefined && !(yield* worker.isCurrent)) return false;
             return isCurrent();
-          }).pipe(Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })));
+          }).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("Feature service worker state unavailable", { reason: error.reason }),
+            ),
+            Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
+          );
           if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
           if (
             callerScope.environmentId !== input.environmentId ||
