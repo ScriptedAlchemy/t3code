@@ -17,12 +17,18 @@ import {
   type PluginCommandInput,
 } from "@t3tools/contracts";
 import { FeatureTaskContext } from "@t3tools/plugin-api/feature-domain";
+import {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+} from "@t3tools/plugin-api/feature-project-storage";
+import * as FeatureProjectStorageStore from "../src/plugins/FeatureProjectStorageStore.ts";
 import { FeatureInvocation } from "@t3tools/plugin-api/feature-server";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import {
   transactionDomain,
   transactionIdentity,
   transactionRelease,
+  transactionProjectRead,
 } from "@t3tools/plugin-thread-context/transaction-metadata";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -181,6 +187,7 @@ function runtimeLayer(
   ).pipe(Layer.provideMerge(database));
   const infrastructure = Layer.mergeAll(
     stores,
+    FeatureProjectStorageStore.layer.pipe(Layer.provide(stores)),
     EventSink.layerFromStoresWithDomains.pipe(Layer.provide(stores)),
     DomainRegistry.layer,
     TaskRegistry.layer,
@@ -260,6 +267,11 @@ const checkFeatureDomainRuntime = Effect.gen(function* () {
       NodeAssert.equal(selected?.available, true);
       NodeAssert.equal(module.runtimeIdentity.FeatureInvocation, FeatureInvocation);
       NodeAssert.equal(module.runtimeIdentity.FeatureTaskContext, FeatureTaskContext);
+      NodeAssert.equal(module.runtimeIdentity.FeatureProjectStorage, FeatureProjectStorage);
+      NodeAssert.equal(
+        module.runtimeIdentity.FeatureProjectStorageWriter,
+        FeatureProjectStorageWriter,
+      );
       NodeAssert.equal(module.runtimeIdentity.effectGen, Effect.gen);
       NodeAssert.equal(module.runtimeIdentity.contextService, Context.Service);
     });
@@ -381,6 +393,25 @@ const checkFeatureDomainRuntime = Effect.gen(function* () {
         count: 2,
         phase: "completed",
         taskId: queuedTaskId,
+      });
+    });
+    const shared = yield* runtime.invoke(
+      {
+        ...transactionIdentity,
+        generation: runtime.catalog[0]!.generation!,
+        operationId: transactionProjectRead.localId,
+        operationVersion: transactionProjectRead.version,
+        requestId: "project-records-from-companion",
+        scope: { ...scope, threadId: companionId },
+        input: {},
+      },
+      principal,
+    );
+    yield* assert("project-collection", () => {
+      NodeAssert.deepStrictEqual(shared.value, {
+        revision: 1,
+        complete: true,
+        records: [{ key: queuedTaskId, schemaVersion: 1, value: { count: 2, threadId } }],
       });
     });
     const accepted = yield* domain.execute(

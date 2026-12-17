@@ -42,6 +42,11 @@ import {
 } from "@t3tools/plugin-api/feature-server";
 import { FeatureServices, FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
+import {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+} from "@t3tools/plugin-api/feature-project-storage";
+import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -200,6 +205,7 @@ interface Activation {
   readonly generation: string;
   readonly scope: Scope.Closeable;
   readonly operations: ReadonlyMap<string, ReturnType<typeof compileOperation>>;
+  readonly projectStorage: FeatureProjectStorageStore.ProjectStorageBinding;
   readonly subscriptions: ReadonlyMap<string, PluginSubscriptionDeclaration>;
   readonly closed: Deferred.Deferred<void>;
   readonly services: ReadonlyMap<string, ActivatedFeatureService>;
@@ -249,6 +255,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     yield* Effect.serviceOption(FeatureEvidenceHost.FeatureEvidenceHost),
   );
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
+  const projectStorageStore = Option.getOrUndefined(
+    yield* Effect.serviceOption(FeatureProjectStorageStore.FeatureProjectStorageStore),
+  );
   yield* stateStore.reserve(selected);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -424,6 +433,17 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       const plugin = definitions.get(release.pluginId)!;
       if (release.evidence !== undefined && evidenceHost === undefined)
         return yield* new FeatureActivationError({ cause: "Feature evidence is unavailable." });
+      if (release.projectStorage !== undefined && projectStorageStore === undefined)
+        return yield* new FeatureActivationError({
+          cause: "Feature project collections are unavailable.",
+        });
+      const projectStorage =
+        projectStorageStore?.bind({
+          pluginId: release.pluginId,
+          environmentId,
+          collections: plugin.projectStorage ?? [],
+          isCurrent: () => ready && isAdmitted(),
+        }) ?? FeatureProjectStorageStore.unavailableProjectStorage;
       if (release.previews !== undefined && previews === undefined)
         return yield* new FeatureActivationError({ cause: "Feature previews are unavailable." });
       if (plugin.domains !== undefined && domainServices === undefined) {
@@ -474,6 +494,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote failure is unknown until the host wraps it at this boundary.
       const handlers = yield* plugin.activate.pipe(
         Effect.provideService(FeatureState, state),
+        Effect.provideService(FeatureProjectStorage, projectStorage.reader),
         Effect.provideService(FeatureServices, serviceBindings),
         Scope.provide(scope),
         Effect.mapError((cause) => new FeatureActivationError({ cause })),
@@ -493,6 +514,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote acquisition failure is wrapped at the activation boundary.
         const handle = yield* implementation.acquire.pipe(
           Effect.provideService(FeatureState, state),
+          Effect.provideService(FeatureProjectStorageWriter, projectStorage.writer),
+          Effect.provideService(FeatureProjectStorage, projectStorage.reader),
           Effect.provideService(FeatureServices, serviceBindings),
           Scope.provide(scope),
           Effect.mapError((cause) => new FeatureActivationError({ cause })),
@@ -552,6 +575,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               generation,
               domain,
               ...(resources === undefined ? {} : { resources }),
+              projectStorage,
               isAdmitted,
             })
             .pipe(Scope.provide(scope));
@@ -560,6 +584,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               { ...registration, isCurrent: () => ready && registration.isCurrent() },
               serviceBindings,
               bindEvidence,
+              projectStorage,
             )
             .pipe(Scope.provide(scope));
         }
@@ -577,6 +602,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             releaseId: release.releaseId,
             generation,
             declaration: implementation.declaration,
+            projectStorage: projectStorage.reader,
+            services: serviceBindings,
             implementation,
             isCurrent: isAdmitted,
             evidence: bindEvidence,
@@ -725,6 +752,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         closed: activationClosed,
         services,
         evidence: bindEvidence,
+        projectStorage,
       };
     }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
     const result = yield* Effect.exit(candidate);
@@ -928,6 +956,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             ),
           ),
         ),
+        Effect.provideService(FeatureProjectStorage, activation.projectStorage.reader),
         Effect.provideService(FeatureInvocation, {
           scope,
           principal: Object.freeze({ sessionId: principal.sessionId }),
@@ -1202,4 +1231,4 @@ export const layerWithDomains = Layer.unwrap(
       layerFromSelectionWithDomains(selection, loadRemote, providerPlugins),
     ),
   ),
-).pipe(Layer.provide(FeatureStateStore.layer));
+).pipe(Layer.provide(FeatureStateStore.layer), Layer.provide(FeatureProjectStorageStore.layer));

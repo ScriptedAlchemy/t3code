@@ -135,7 +135,7 @@ describe("runMigrations", () => {
       yield* sql`INSERT INTO plugin_finalization_receipts VALUES
         ('plugin','score',1,'thread','run','terminal','task','{}')`;
       for (const [id, name, load] of federationEntries) {
-        if (id < 142 || id > 146) continue;
+        if (id < 142 || id > 147) continue;
         yield* (yield* Effect.promise(load)).default;
         yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
       }
@@ -160,6 +160,14 @@ describe("runMigrations", () => {
       assert.deepStrictEqual(
         yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=146`,
         [{ name: "ThreadRoutingCoordinators" }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=147`,
+        [{ name: "FeatureProjectCollections" }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id=147`,
+        [{ name: "WorkflowStepThreadIndex" }],
       );
       const addCoordinator = (runId: string, ordinal: number) => sql`
         INSERT INTO orchestration_v2_projection_runs

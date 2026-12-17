@@ -98,6 +98,10 @@
       "types": "./src/featureServer.ts",
       "import": "./src/featureServer.ts"
     },
+    "./feature-project-storage": {
+      "types": "./src/featureProjectStorage.ts",
+      "import": "./src/featureProjectStorage.ts"
+    },
     "./feature-state": {
       "types": "./src/featureState.ts",
       "import": "./src/featureState.ts"

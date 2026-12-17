@@ -333,6 +333,7 @@ export const layer = Layer.effect(
                 commandVersion: request.commandVersion,
                 fingerprint,
                 logicalTime,
+                sessionId: principal.sessionId,
                 plan,
               });
               const outcome = yield* Effect.result(sink.commitFeatureCommand(compiled));

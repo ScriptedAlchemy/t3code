@@ -9,6 +9,10 @@ import * as Schema from "effect/Schema";
 
 import { ProviderPluginRelease } from "./release.ts";
 import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./featureState.ts";
+import {
+  FeatureProjectCollectionDeclaration,
+  validateFeatureProjectCollectionDeclaration,
+} from "./featureProjectStorage.ts";
 import { FeatureDomainDeclaration, validateFeatureDomainDeclaration } from "./featureDomain.ts";
 import { FeatureFinalizationDeclaration } from "./featureFinalization.ts";
 import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
@@ -45,7 +49,7 @@ export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
   format: Schema.Literals([
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
   ]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
@@ -78,6 +82,9 @@ export const FeaturePluginRelease = Schema.Struct({
     Schema.NonEmptyArray(FeatureThreadKindDeclaration).check(Schema.isMaxLength(32)),
   ),
   state: Schema.optionalKey(FeatureStateDeclaration),
+  projectStorage: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureProjectCollectionDeclaration).check(Schema.isMaxLength(16)),
+  ),
   domains: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureDomainDeclaration).check(Schema.isMaxLength(32)),
   ),
@@ -230,6 +237,15 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
 }
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {
+  if (release.projectStorage !== undefined && release.format < 23)
+    throw new Error("Project collections require manifest format 23 or later.");
+  const collectionIds = new Set<string>();
+  for (const declaration of release.projectStorage ?? []) {
+    validateFeatureProjectCollectionDeclaration(declaration);
+    if (collectionIds.has(declaration.localId))
+      throw new Error("A feature declares duplicate project collections.");
+    collectionIds.add(declaration.localId);
+  }
   if (
     release.format < 17 &&
     (release.providedServices !== undefined ||

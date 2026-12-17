@@ -101,6 +101,12 @@ export const federationEntries = [
     () => import("./FederationMigrations/146_ThreadRoutingCoordinators.ts"),
     ["orchestration_v2_routing_coordinator_child"],
   ],
+  [
+    147,
+    "FeatureProjectCollections",
+    () => import("./FederationMigrations/147_FeatureProjectCollections.ts"),
+    ["plugin_project_collections", "plugin_project_records", "plugin_project_commits"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

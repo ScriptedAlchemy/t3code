@@ -19,6 +19,11 @@ import type * as Scope from "effect/Scope";
 import { FeatureStateJson, FeatureStateMigrationDeclaration } from "./featureState.ts";
 import type { FeatureGeneration } from "./featureGeneration.ts";
 import type { FeatureEvidence } from "./featureEvidence.ts";
+import {
+  FeatureProjectStorageWrite,
+  type FeatureProjectStorage,
+  type FeatureProjectStorageWriter,
+} from "./featureProjectStorage.ts";
 import type { FeatureResources } from "./featureResources.ts";
 import type { FeatureServiceInvocation, FeatureServices } from "./featureServices.ts";
 
@@ -157,6 +162,15 @@ export const FeatureDomainPlan = Schema.Struct({
   intents: bounded(FeatureHostIntent),
   jobs: bounded(FeatureTaskRequest),
   result: PluginOperationJson,
+  projectWrites: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureProjectStorageWrite).check(
+      Schema.isMaxLength(16),
+      Schema.makeFilter(
+        (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 262_144,
+        { message: "Project collection writes exceed the plan budget." },
+      ),
+    ),
+  ),
 }).check(
   Schema.makeFilter(
     (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 524_288,
@@ -274,6 +288,8 @@ export interface FeatureTaskDefinition<Input, Error> extends FeatureTaskDeclarat
     | FeatureTaskContext
     | FeatureGeneration
     | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureProjectStorageWriter
     | FeatureResources
     | FeatureServices
     | FeatureServiceInvocation
@@ -292,6 +308,8 @@ export interface FeatureTaskHandler extends FeatureTaskDeclaration {
     | FeatureTaskContext
     | FeatureGeneration
     | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureProjectStorageWriter
     | FeatureResources
     | FeatureServices
     | FeatureServiceInvocation

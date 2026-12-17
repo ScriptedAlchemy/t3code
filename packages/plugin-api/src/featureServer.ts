@@ -22,6 +22,11 @@ import {
 } from "./featurePreview.ts";
 import { FeaturePluginRelease } from "./featureRelease.ts";
 import {
+  validateFeatureProjectCollections,
+  type FeatureProjectCollectionImplementation,
+  type FeatureProjectStorage,
+} from "./featureProjectStorage.ts";
+import {
   validateFeatureServiceImplementations,
   type FeatureServiceImplementation,
   type FeatureServiceInvocation,
@@ -73,7 +78,12 @@ export interface FeatureOperationHandler {
   ) => Effect.Effect<
     unknown,
     unknown,
-    FeatureInvocation | FeatureServiceInvocation | FeaturePreviews | FeatureEvidence | Scope.Scope
+    | FeatureInvocation
+    | FeatureEvidence
+    | FeatureServiceInvocation
+    | FeaturePreviews
+    | FeatureProjectStorage
+    | Scope.Scope
   >;
 }
 
@@ -84,7 +94,12 @@ export function implementFeatureOperation<Input, Output, Error>(
   ) => Effect.Effect<
     Output,
     Error | FeatureDomainReadError | PluginPreviewError | FeatureEvidenceError,
-    FeatureInvocation | FeatureServiceInvocation | FeaturePreviews | FeatureEvidence | Scope.Scope
+    | FeatureInvocation
+    | FeatureEvidence
+    | FeatureServiceInvocation
+    | FeaturePreviews
+    | FeatureProjectStorage
+    | Scope.Scope
   >,
 ): FeatureOperationHandler {
   return Object.freeze({
@@ -97,6 +112,7 @@ export function implementFeatureOperation<Input, Output, Error>(
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
   readonly state?: FeatureStateImplementation;
+  readonly projectStorage?: ReadonlyArray<FeatureProjectCollectionImplementation>;
   readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
   readonly contexts?: ReadonlyArray<FeatureContextImplementation>;
   readonly threadKinds?: ReadonlyArray<FeatureThreadKindImplementation>;
@@ -105,7 +121,7 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
-    Scope.Scope | FeatureState | FeatureServices
+    Scope.Scope | FeatureState | FeatureServices | FeatureProjectStorage
   >;
 }
 
@@ -116,6 +132,7 @@ const ServerFeatureModule = Schema.Struct({
     hostApiVersion: FeaturePluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
     state: Schema.optionalKey(Schema.Unknown),
+    projectStorage: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     contexts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     threadKinds: Schema.optionalKey(Schema.Array(Schema.Unknown)),
@@ -141,6 +158,7 @@ export function validateServerFeaturePluginIdentity(
     throw new Error(`Feature plugin '${release.pluginId}' exported a different release.`);
   }
   const {
+    projectStorage: exportedProjectStorage,
     domains: exportedDomains,
     contexts: exportedContexts,
     threadKinds: exportedThreadKinds,
@@ -148,6 +166,10 @@ export function validateServerFeaturePluginIdentity(
     previews: exportedPreviews,
     ...base
   } = featurePlugin;
+  const projectStorage = validateFeatureProjectCollections(
+    exportedProjectStorage,
+    release.projectStorage,
+  );
   const providedServices = validateFeatureServiceImplementations(
     exportedServices,
     release.providedServices,
@@ -179,6 +201,7 @@ export function validateServerFeaturePluginIdentity(
   );
   const validated = {
     ...base,
+    ...(projectStorage.length === 0 ? {} : { projectStorage }),
     ...(domains === undefined ? {} : { domains }),
     ...(contexts === undefined ? {} : { contexts }),
     ...(threadKinds === undefined ? {} : { threadKinds }),

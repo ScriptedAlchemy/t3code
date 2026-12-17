@@ -5,6 +5,8 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, PluginPreviewError, ProjectId, ThreadId } from "@t3tools/contracts";
+import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
+import { unavailableProjectStorage } from "../src/plugins/FeatureProjectStorageStore.ts";
 import { FeaturePreviews } from "@t3tools/plugin-api/feature-preview";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { unavailableEvidence } from "../src/plugins/FeatureEvidenceHost.ts";
@@ -140,6 +142,7 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
     const active = yield* plugin.activate.pipe(
       Effect.provideService(FeatureState, { snapshot }),
+      Effect.provideService(FeatureProjectStorage, unavailableProjectStorage.reader),
       Effect.provideService(FeatureServices, {
         resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
       }),
@@ -157,6 +160,7 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
     );
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
     const result = yield* handlers[0]!.handle({}).pipe(
+      Effect.provideService(FeatureProjectStorage, unavailableProjectStorage.reader),
       Effect.provideService(FeatureServiceInvocation, {
         scope: { type: "thread", ...scope },
         principal: { sessionId: "feature-proof-session" },

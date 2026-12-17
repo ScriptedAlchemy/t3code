@@ -9,6 +9,11 @@ import {
   implementFeatureOperation,
   type ServerFeaturePlugin,
 } from "@t3tools/plugin-api/feature-server";
+import {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+  FeatureProjectStorageError,
+} from "@t3tools/plugin-api/feature-project-storage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -21,6 +26,8 @@ import {
   transactionIdentity,
   transactionRead,
   transactionTask,
+  transactionProjectCollection,
+  transactionProjectRead,
 } from "./transactionMetadata.ts";
 
 const decodeState = Schema.decodeUnknownSync(TransactionState);
@@ -83,10 +90,27 @@ const domain: FeatureDomainImplementation = {
     defineFeatureTask({
       ...transactionTask,
       payload: Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThan(0)) }),
-      error: Schema.Never,
+      error: FeatureProjectStorageError,
       run: Effect.fn("TransactionFixture.settle")(function* (payload) {
         const context = yield* FeatureTaskContext;
         const state = yield* decodeStateEffect(context.snapshot.state).pipe(Effect.orDie);
+        const reader = yield* FeatureProjectStorage;
+        const writer = yield* FeatureProjectStorageWriter;
+        const previous = yield* reader.read(
+          transactionProjectCollection.localId,
+          context.claim.taskId,
+        );
+        yield* writer.commit(transactionProjectCollection.localId, {
+          mutationId: "settled",
+          expectedRevision: previous.revision,
+          changes: [
+            {
+              type: "put",
+              key: context.claim.taskId,
+              value: { count: payload.count, threadId: context.claim.scope.threadId },
+            },
+          ],
+        });
         yield* Effect.sync(() => {
           executions += 1;
         });
@@ -119,6 +143,13 @@ export const featurePlugin = {
   ...transactionIdentity,
   target: "node",
   domains: [domain],
+  projectStorage: [
+    {
+      declaration: transactionProjectCollection,
+      schema: Schema.Struct({ count: Schema.Int, threadId: Schema.String }),
+      migrations: [],
+    },
+  ],
   activate: Effect.gen(function* () {
     yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -130,6 +161,13 @@ export const featurePlugin = {
         }),
     );
     return [
+      implementFeatureOperation(
+        transactionProjectRead,
+        Effect.fn("TransactionFixture.projectRecords")(function* () {
+          const storage = yield* FeatureProjectStorage;
+          return yield* storage.list(transactionProjectCollection.localId, {});
+        }),
+      ),
       implementFeatureOperation(
         transactionRead,
         Effect.fn("TransactionFixture.context")(function* () {
@@ -145,6 +183,8 @@ export const featurePlugin = {
 export const runtimeIdentity = {
   FeatureInvocation,
   FeatureTaskContext,
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
   effectGen: Effect.gen,
   contextService: Context.Service,
   counts: () => ({ activations, finalizations, decisions, executions }),

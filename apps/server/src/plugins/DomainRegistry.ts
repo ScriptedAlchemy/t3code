@@ -1,4 +1,5 @@
 import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
+import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import type { FeatureResources } from "@t3tools/plugin-api/feature-resources";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -13,6 +14,7 @@ export interface PinnedDomainRegistration {
   readonly domain: FeatureDomainImplementation;
   readonly scope: Scope.Scope;
   readonly resources?: FeatureResources["Service"];
+  readonly projectStorage?: ProjectStorageBinding;
   readonly isCurrent: () => boolean;
 }
 
@@ -34,6 +36,7 @@ export class DomainRegistry extends Context.Service<
       readonly generation: string;
       readonly domain: FeatureDomainImplementation;
       readonly resources?: FeatureResources["Service"];
+      readonly projectStorage?: ProjectStorageBinding;
       readonly isAdmitted?: () => boolean;
     }) => Effect.Effect<PinnedDomainRegistration, DomainRegistryError, Scope.Scope>;
   }
@@ -59,6 +62,7 @@ const make = Effect.sync(() => {
         generation: input.generation,
         domain: input.domain,
         ...(input.resources === undefined ? {} : { resources: input.resources }),
+        ...(input.projectStorage === undefined ? {} : { projectStorage: input.projectStorage }),
         scope,
         isCurrent: () =>
           live && registrations.get(key) === registration && (input.isAdmitted?.() ?? true),
