@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalFetch:off - This browser transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser transport runs without an Effect runtime.
 import {
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
   PLUGIN_PREVIEW_OBSERVATION_HEADER,

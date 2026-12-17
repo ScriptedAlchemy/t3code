@@ -45,8 +45,8 @@ import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
-import { makeControlledProvider } from "../src/orchestration-v2/testkit/ControlledProvider.ts";
-import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { makeControlledProvider } from "../testkit/ControlledProvider.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
@@ -141,7 +141,7 @@ function runtimeLayer(
         {
           databaseLayer: database,
           runEffectWorker: false,
-          runContinuationWorker: false,
+          environmentId,
           serverSettings,
         },
       ),
