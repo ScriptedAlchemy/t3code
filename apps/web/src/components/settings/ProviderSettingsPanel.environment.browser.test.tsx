@@ -1,5 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
+  getProviderPluginClients,
+  initializeProviderPluginClients,
+} from "@t3tools/client-runtime/provider-plugins";
+import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
@@ -251,6 +255,68 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it.each([false, true])(
+    "explains a parked plugin without activating its editor (saved enabled=%s)",
+    async (enabled) => {
+      await setup();
+      const original = getProviderPluginClients();
+      const instanceId = ProviderInstanceId.make("grok_build_work");
+      const driver = ProviderDriverKind.make("cursor");
+      const saved = {
+        driver,
+        enabled,
+        displayName: "Grok Build work",
+        config: { binaryPath: "/saved/grok-build" },
+      };
+      state.settings = {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        providerInstances: { [instanceId]: saved },
+      };
+      const reason = "This provider's plugin is unavailable on this device.";
+      await setProviders([
+        {
+          ...provider(),
+          instanceId,
+          driver,
+          displayName: saved.displayName,
+          enabled: false,
+          installed: false,
+          status: "disabled",
+          availability: "unavailable",
+          unavailableReason: reason,
+          message: reason,
+          auth: { status: "authenticated", email: "previous@example.test" },
+        },
+      ]);
+      initializeProviderPluginClients([
+        {
+          pluginId: "t3/builtin",
+          releaseId: "grok-build-v1",
+          hostApiVersion: "1",
+          driverKinds: [driver],
+          available: true,
+        },
+      ]);
+      try {
+        await using _screen = await render(panel({ targetInstanceId: instanceId }));
+        await expect
+          .element(page.getByRole("switch", { name: "Enable Grok Build work" }))
+          .toBeDisabled();
+        await expect.element(page.getByText(/Its configuration is preserved/)).toBeVisible();
+        const status = page.getByRole("heading", { name: "Status", exact: true });
+        await expect.element(status).toBeVisible();
+        const statusRow = page.elementLocator(status.element().parentElement!);
+        await expect.element(statusRow.getByText("Unavailable", { exact: true })).toBeVisible();
+        await expect.element(statusRow.getByText(reason, { exact: false })).toBeVisible();
+        await expect
+          .element(page.getByRole("textbox", { name: "Binary path" }))
+          .not.toBeInTheDocument();
+      } finally {
+        initializeProviderPluginClients(original);
+      }
+    },
+  );
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);
@@ -447,6 +513,15 @@ describe("EnvironmentProviderSettings instance removal", () => {
       }),
     );
   });
+  it("lets a provider manager without settings access turn on automatic CLI updates", async () => {
+    await setup();
+    state.canWriteSettings = false;
+    await using _screen = await render(panel());
+    await userEvent.click(page.getByRole("switch", { name: "Automatically update provider CLIs" }));
+
+    expect(state.updateSettings).toHaveBeenCalledWith({ autoUpdateProviders: true });
+  });
+
   it("records the latest server checkedAt on refresh completion after a concurrent provider push", async () => {
     await setup();
     const initial = provider();

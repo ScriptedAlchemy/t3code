@@ -1,5 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useGT } from "gt-react-native";
+import { providerPluginUnavailableReason } from "@t3tools/client-runtime/provider-plugins";
+import { RegistryContext } from "@effect/atom-react";
+import { useMessages, useGT } from "gt-react-native";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
   isAtomCommandInterrupted,
@@ -11,11 +13,11 @@ import {
   type ProviderInstanceMutation,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
-import { m } from "../../i18n/messages";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -32,7 +34,15 @@ import type { SettingsTarget } from "./settings-environment-filter";
 import { CliProxySwitchRow } from "./CliProxySwitchRow";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
+  const m = useMessages();
   const gt = useGT();
+  const registry = useContext(RegistryContext);
+  const unavailable = providerPluginUnavailableReason(
+    "claudeAgent",
+    environment.serverConfig.providerPlugins,
+    undefined,
+    m,
+  );
   const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
     reportDefect: false,
@@ -42,6 +52,19 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   const [error, setError] = useState<string | null>(null);
   async function run(providerInstanceMutation: ProviderInstanceMutation) {
     if (pendingRef.current) return false;
+    const config =
+      registry.get(serverEnvironment.configValueAtom(environment.environmentId)) ??
+      environment.serverConfig;
+    const reason = providerPluginUnavailableReason(
+      "claudeAgent",
+      config.providerPlugins,
+      undefined,
+      m,
+    );
+    if (reason !== undefined) {
+      setError(reason);
+      return false;
+    }
     pendingRef.current = true;
     setPending(true);
     setError(null);
@@ -62,24 +85,27 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
     }
     return false;
   }
-  return { run, pending, error, setError };
+  return { run, pending, error, setError, unavailable };
 }
 
 export function ClaudeAccount({
   environment,
   provider,
+  divider,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
+  readonly divider: boolean;
 }) {
   const gt = useGT();
   const [editing, setEditing] = useState(false);
-  const { run, pending, error } = useProviderInstanceMutation(environment);
+  const { run, pending, error, unavailable } = useProviderInstanceMutation(environment);
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
   const status =
-    provider.availability === "unavailable"
+    unavailable ??
+    (provider.availability === "unavailable"
       ? (provider.unavailableReason ?? provider.message ?? gt`Unavailable`)
       : !provider.enabled
         ? gt`Turned off`
@@ -89,7 +115,7 @@ export function ClaudeAccount({
             ? gt`Not signed in`
             : !provider.installed
               ? gt`Not installed`
-              : null;
+              : null);
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -126,17 +152,20 @@ export function ClaudeAccount({
     );
   }
   return (
-    <View className="border-t border-border-subtle">
+    <View className={divider ? "border-t border-border-subtle" : undefined}>
       <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
+        <ProviderIcon provider={provider.driver} size={22} />
         <View className="min-w-0 shrink grow gap-0.5">
           <Text textRole="body" className="text-foreground" numberOfLines={1}>
             {name}
           </Text>
           <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
-            {[status, configDir || gt`Default config folder`].filter(Boolean).join(" · ")}
+            {[name === "Claude" ? null : "Claude", status, configDir || gt`Default config folder`]
+              .filter(Boolean)
+              .join(" · ")}
           </Text>
         </View>
-        {editing ? null : (
+        {editing || unavailable !== undefined ? null : (
           <Menu
             accessible
             accessibilityRole="button"
@@ -157,8 +186,10 @@ export function ClaudeAccount({
           </Menu>
         )}
       </View>
-      <CliProxySwitchRow environment={environment} provider={provider} />
-      {editing ? (
+      {unavailable === undefined ? (
+        <CliProxySwitchRow environment={environment} provider={provider} />
+      ) : null}
+      {editing && unavailable === undefined ? (
         <ClaudeAccountForm
           environment={environment}
           instanceId={provider.instanceId}
@@ -176,10 +207,17 @@ export function ClaudeAccount({
 
 export function AddClaudeAccount({ environment }: { readonly environment: SettingsTarget }) {
   const gt = useGT();
+  const m = useMessages();
   const [adding, setAdding] = useState(false);
+  const unavailable = providerPluginUnavailableReason(
+    "claudeAgent",
+    environment.serverConfig.providerPlugins,
+    undefined,
+    m,
+  );
   return (
     <View className="border-t border-border-subtle">
-      {adding ? (
+      {adding && unavailable === undefined ? (
         <ClaudeAccountForm
           environment={environment}
           instanceId={null}
@@ -190,8 +228,14 @@ export function AddClaudeAccount({ environment }: { readonly environment: Settin
         <ListActionRow
           icon="plus"
           label={gt`Add ${{ provider: "Claude" }} account`}
-          description={gt`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`}
-          onPress={() => setAdding(true)}
+          disabled={unavailable !== undefined}
+          description={
+            unavailable ??
+            gt`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`
+          }
+          onPress={() => {
+            if (unavailable === undefined) setAdding(true);
+          }}
         />
       )}
     </View>
@@ -209,16 +253,21 @@ function ClaudeAccountForm({
   readonly initial: ClaudeAccountDraft;
   readonly onDone: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [draft, setDraft] = useState(initial);
-  const { run, pending, error, setError } = useProviderInstanceMutation(environment);
+  const { run, pending, error, setError, unavailable } = useProviderInstanceMutation(environment);
   function save() {
-    const plan = planClaudeAccountSave({
-      providerInstances: environment.serverConfig.settings.providerInstances,
-      policy: environment.serverConfig.managedPolicy,
-      instanceId,
-      draft,
-    });
+    if (unavailable !== undefined) return;
+    const plan = planClaudeAccountSave(
+      {
+        providerInstances: environment.serverConfig.settings.providerInstances,
+        policy: environment.serverConfig.managedPolicy,
+        instanceId,
+        draft,
+      },
+      m,
+    );
     if ("error" in plan) {
       setError(plan.error);
       return;
@@ -240,6 +289,16 @@ function ClaudeAccountForm({
         value={draft[key]}
         onChangeText={(value) => setDraft((current) => ({ ...current, [key]: value }))}
       />
+    );
+  }
+  if (unavailable !== undefined) {
+    return (
+      <View className="gap-2 px-4 py-3">
+        <Text accessibilityRole="alert" className="text-foreground-muted">
+          {unavailable}
+        </Text>
+        <ControlPill variant="pill" label={gt`Cancel`} onPress={onDone} />
+      </View>
     );
   }
   return (

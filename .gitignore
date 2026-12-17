@@ -9,6 +9,7 @@ apps/*/dist-exe
 infra/*/dist
 .astro
 packages/*/dist
+examples/*/dist
 .env
 .env.local
 build/
@@ -62,3 +63,8 @@ release-local/
 
 # Vitest cache
 apps/server/.vitest/
+
+/apps/web/public/federation/grok/
+/apps/web/public/federation/.grok-stage-*/
+/apps/web/public/federation/fixture/
+/apps/web/public/federation/.fixture-stage-*/

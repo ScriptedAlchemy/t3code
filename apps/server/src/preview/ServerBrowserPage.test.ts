@@ -17,9 +17,23 @@ import {
 } from "vite-plus/test";
 
 import * as NodeVM from "node:vm";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Read the model-facing examples without loading the server toolkit into a Playwright test.
+import * as NodeFS from "node:fs";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { SessionControl } from "./SessionControl.ts";
+
+describe("browser operation diagnostics", () => {
+  it("does not classify quoted page text in a call log as a selector diagnostic", () => {
+    const cause = new Error(
+      'locator.click: Target page, context or browser has been closed\nCall log:\n  - waiting for getByText("Unexpected token while parsing selector")',
+    );
+    expect(ServerBrowserPage.toOperationError(cause)).toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+      message: "locator.click: Target page, context or browser has been closed",
+    });
+  });
+});
 
 describe("snapshot deadline diagnostics", () => {
   const never = () => new Promise<never>(() => {});
@@ -169,6 +183,50 @@ describe("server browser element refs", () => {
   };
   const repeatedRows = `<ul>${Array.from({ length: 5 }, (_, i) => `<li>row ${i + 1}<button data-testid="delete-row" onclick="this.parentElement.remove()">delete</button></li>`).join("")}</ul>`;
 
+  it("clicks refs using the syntax advertised by the tools and invalid-selector hints", async () => {
+    await page.setContent(
+      '<button onclick="document.body.dataset.clicks = String(Number(document.body.dataset.clicks ?? 0) + 1)">Click test button</button>',
+    );
+    const snapshot = await takeSnapshot();
+    const ref = /\[ref=([^\]]+)\]/.exec(String(snapshot.accessibilityTree))?.[1];
+    expect(ref).toBeDefined();
+
+    let clicks = 0;
+    for (const source of [
+      new URL("../mcp/toolkits/preview/tools.ts", import.meta.url),
+      new URL("../../../../packages/contracts/src/previewAutomation.ts", import.meta.url),
+    ]) {
+      const examples = Array.from(
+        NodeFS.readFileSync(source, "utf8").matchAll(/aria-ref[^\s<]*<ref>/g),
+        ([example]) => example,
+      );
+      expect(examples.length).toBeGreaterThan(0);
+      for (const example of examples) {
+        await ServerBrowserPage.click(page, {
+          locator: example.replace("<ref>", ref!),
+          timeoutMs: 1_000,
+        });
+        clicks++;
+        expect(await page.locator("body").getAttribute("data-clicks")).toBe(String(clicks));
+      }
+    }
+  });
+
+  it("classifies malformed CSS while preserving valid aria-ref tag selectors", async () => {
+    await page.setContent(
+      "<aria-ref onclick=\"document.body.dataset.clicked = 'first'\">First</aria-ref><aria-ref>Second</aria-ref>",
+    );
+    await expect(
+      ServerBrowserPage.click(page, { locator: "aria-ref:t3-test-e1", timeoutMs: 1_000 }).catch(
+        (cause: unknown) => {
+          throw ServerBrowserPage.toOperationError(cause);
+        },
+      ),
+    ).rejects.toMatchObject({ tag: "PreviewAutomationInvalidSelectorError" });
+    await ServerBrowserPage.click(page, { locator: "aria-ref:first-of-type", timeoutMs: 1_000 });
+    expect(await page.locator("body").getAttribute("data-clicked")).toBe("first");
+  });
+
   it("clicks the fifth repeated delete control without touching row one", async () => {
     await page.setContent(repeatedRows);
     const result = await takeSnapshot();
@@ -234,6 +292,21 @@ describe("server browser element refs", () => {
       "inside iframe",
     );
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
+
+    // Non-US characters use insertText, so there is no keyup to wait for after input.
+    await page
+      .frameLocator("iframe")
+      .getByRole("textbox")
+      .evaluate((field) =>
+        field.setAttribute("oninput", "parent.document.querySelector('input').focus()"),
+      );
+    await expect(ServerBrowserPage.type(page, { locator, text: "📖draft" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.frameLocator("iframe").getByRole("textbox").inputValue()).toBe(
+      "inside iframe📖",
+    );
+    expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
   it("types into a field that builds its value from keydown, with and without clear", async () => {
@@ -264,6 +337,58 @@ describe("server browser element refs", () => {
     await ServerBrowserPage.type(page, { locator: "#t", text: "one\r\ntwo" });
     expect(await page.locator("#t").inputValue()).toBe("one\ntwo");
     expect(await page.locator("#sent").inputValue()).toBe("");
+  });
+
+  it("clears just the targeted paragraph while the editor holds focus", async () => {
+    await page.setContent("<div contenteditable><p id=p>old</p><p>keep</p><input value=old></div>");
+    await ServerBrowserPage.type(page, { locator: "#p", clear: true, text: "new" });
+    expect(await page.locator("p").allTextContents()).toEqual(["new", "keep"]);
+    await ServerBrowserPage.type(page, { locator: "input", clear: true, text: "inside" });
+    expect(await page.locator("input").inputValue()).toBe("inside");
+  });
+
+  it("stops typing when clearing the target or typing a character moves focus", async () => {
+    await page.setContent(
+      `<label for=a>Title</label><input id=a value=old oninput="b.focus()"><input id=b value=keep onkeydown="this.value+=event.key">`,
+    );
+    await expect(
+      ServerBrowserPage.type(page, { locator: "text=Title", clear: true, text: "draft" }),
+    ).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+      message: expect.stringContaining("0 of 5"),
+    });
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+
+    expect(await page.locator("#a").inputValue()).toBe("");
+    await page.locator("#a").focus();
+    // Only the first key re-checks focus; later keys learn of the blur asynchronously, so a slow
+    // runner can count blocked keys as sent. The field values show what really landed.
+    await expect(ServerBrowserPage.type(page, { text: "draft" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+      message: expect.stringMatching(/Sent [1-5] of 5/),
+    });
+    expect(await page.locator("#a").inputValue()).toBe("d");
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+
+    // Focus can move during the last keydown, before the browser inserts the character.
+    await page.setContent(`<input id=a onkeydown="b.focus()"><input id=b value=keep>`);
+    await expect(ServerBrowserPage.type(page, { locator: "#a", text: "x" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.locator("#b").inputValue()).toBe("keep");
+    await ServerBrowserPage.type(page, { text: "!" });
+    expect(await page.locator("#b").inputValue()).toContain("!");
+
+    // The last keydown can also remove the field, so its character never arrives.
+    await page.setContent(
+      `<input id=a onkeydown="this.remove()"><script>keys="";onkeypress=e=>keys+=e.key</script>`,
+    );
+    await expect(ServerBrowserPage.type(page, { locator: "#a", text: "x" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.evaluate("keys")).toBe("");
+    await page.setContent(`<input id=a oninput="if(this.value==='xy')this.remove()">`);
+    await ServerBrowserPage.type(page, { locator: "#a", text: "xy" });
   });
 
   it("shows dotted fields as dots wherever their value appears, keeping text values and refs", async () => {
@@ -335,14 +460,13 @@ describe("server browser element refs", () => {
     await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
   });
 
-  it.each(["aria-ref=e1"])(
-    "does not allow native refs to bypass generation validation (%s)",
-    async (locator) => {
-      await page.setContent("<button>continue</button>");
-      await takeSnapshot();
-      await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
-    },
-  );
+  it("does not allow native refs to bypass generation validation", async () => {
+    await page.setContent("<button>continue</button>");
+    await takeSnapshot();
+    await expect(ServerBrowserPage.click(page, { locator: "aria-ref=e1" })).rejects.toThrow(
+      /stale/,
+    );
+  });
 
   it.each([
     ['<option value="eu">Paris</option><option value="eu"> Berlin </option>', "Berlin"],

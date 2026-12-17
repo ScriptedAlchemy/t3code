@@ -27,7 +27,12 @@ import {
   ReviewerCandidates,
   ViewerPermissions,
 } from "./pullRequestReads.graphql.ts";
-import { ReviewThreadComments, ReviewThreads } from "./pullRequestReviews.graphql.ts";
+import {
+  ConversationThreadComments,
+  PullRequestConversation,
+  ReviewThreadComments,
+  ReviewThreads,
+} from "./pullRequestReviews.graphql.ts";
 
 const through =
   <S extends Schema.Codec<unknown, unknown>, A>(schema: S, map: (result: S["Type"]) => A | null) =>
@@ -47,6 +52,7 @@ const user = (login: string, fields: Record<string, unknown> = {}) => ({
 });
 
 const row = (fields: Record<string, unknown>) => ({
+  id: "PR_1",
   number: 1,
   title: "Add the pull requests page",
   url: "https://github.com/pingdotgg/t3code/pull/1",
@@ -812,7 +818,6 @@ describe("viewer permission decoding", () => {
         ),
       ),
     ).toEqual({
-      mergeCapabilities: { merge: true, squash: false, rebase: true },
       autoMergeAllowed: true,
       canWrite: false,
       canTriage: false,
@@ -910,16 +915,10 @@ describe("review thread decoding", () => {
 });
 
 describe("ReviewThreads", () => {
-  it("caps the initial query after the 104-point rate-limit regression", () => {
-    const match = ReviewThreads.document.match(
-      /reviewThreads\(first:(\d+)[\s\S]*?\.\.\.ThreadComment[\s\S]*$/u,
-    );
-    const comments = ReviewThreads.document.match(/comments\(first:(\d+)\)\{totalCount/u);
-
-    expect(match).not.toBeNull();
-    expect(comments).not.toBeNull();
-    if (match === null || comments === null) throw new Error("expected review-thread connections");
-    expect(Number(match[1]) * Number(comments[1])).toBeLessThanOrEqual(1_000);
+  it("omits expensive review details from conversation queries", () => {
+    for (const query of [PullRequestConversation, ConversationThreadComments]) {
+      expect(query.document).not.toMatch(/reactors|reactionGroups|commits\(|reviewRequests/u);
+    }
   });
 });
 

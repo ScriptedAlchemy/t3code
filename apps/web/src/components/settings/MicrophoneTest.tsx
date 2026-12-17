@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { MICROPHONE_PERMISSION_ERROR } from "@t3tools/client-runtime/voice-input";
 import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
@@ -7,7 +7,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { requestMicrophone } from "../../speech/requestMicrophone";
-import workletUrl from "../../speech/pcmWorklet.ts?worker&url";
 import { VoiceWaveform } from "../chat/VoiceInputPill";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -150,7 +149,8 @@ export function MicrophoneTest({
       }
       const context = new AudioContext();
       current.context = context;
-      await context.audioWorklet.addModule(workletUrl);
+      const { audioWorklet } = context;
+      await audioWorklet.addModule(new URL("../../speech/pcmWorklet.ts", import.meta.url));
       if (capture.current !== current) return;
       const worklet = new AudioWorkletNode(context, "t3-pcm-capture", {
         channelCount: 1,
@@ -187,7 +187,7 @@ export function MicrophoneTest({
           : name === "NotFoundError"
             ? gt`No microphone found.`
             : cause instanceof Error
-              ? (errorDisplayMessage(cause, m) ?? cause.message)
+              ? (errorDisplayMessage(cause, messages) ?? cause.message)
               : gt`Could not access the microphone.`,
       );
     }

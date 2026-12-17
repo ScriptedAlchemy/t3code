@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { Spinner } from "~/components/ui/spinner";
 
 import {
@@ -871,21 +872,23 @@ export function ProviderInstanceCard({
   const gt = useGT();
   const m = useMessages();
   const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  const unavailable = liveProvider?.availability === "unavailable";
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
-  const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
-  const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
+  const compatibility = enabled && !unavailable ? liveProvider?.compatibilityAdvisory : undefined;
+  const statusKey = enabled || unavailable ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
   const useCliProxy = usesCliProxy(instance.driver, instance.config);
-  const providerSummary = enabled
-    ? getProviderSummary(effectiveProvider, m)
-    : {
-        headline: gt({
-          context: "provider status",
-        })`Disabled`,
-        detail: null,
-      };
+  const providerSummary =
+    enabled || unavailable
+      ? getProviderSummary(effectiveProvider, m)
+      : {
+          headline: gt({
+            context: "provider status",
+          })`Disabled`,
+          detail: null,
+        };
   const summary =
-    !useCliProxy || !enabled
+    !useCliProxy || !enabled || !driverOption
       ? providerSummary
       : {
           headline:
@@ -897,9 +900,10 @@ export function ProviderInstanceCard({
           detail: providerSummary.detail,
         };
   const authEmail = liveProvider?.auth.email?.trim();
-  const isAuthenticated = !useCliProxy && enabled && liveProvider?.auth.status === "authenticated";
+  const isAuthenticated =
+    !useCliProxy && !unavailable && enabled && liveProvider?.auth.status === "authenticated";
   const authLabel =
-    enabled && liveProvider?.auth.status === "authenticated"
+    enabled && !unavailable && liveProvider?.auth.status === "authenticated"
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
       : null;
   const versionLabel = getProviderVersionLabel(liveProvider?.version);
@@ -925,11 +929,12 @@ export function ProviderInstanceCard({
       : null);
   const updateCommand = versionAdvisory?.updateCommand ?? null;
   const updateState = liveProvider?.updateState;
-  const updateProgress = isUpdating
-    ? ((updateState?.status === "queued" || updateState?.status === "running"
-        ? updateState.message
-        : null) ?? gt`Starting update`)
-    : null;
+  const updateProgress =
+    isUpdating && !unavailable
+      ? ((updateState?.status === "queued" || updateState?.status === "running"
+          ? updateState.message
+          : null) ?? gt`Starting update`)
+      : null;
   const updateProblem =
     !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
       ? updateState.message
@@ -947,7 +952,7 @@ export function ProviderInstanceCard({
     : versionAdvisory?.targetVersion
       ? onInstallRecommended
       : onRunUpdate;
-  const urlAuthAction = useCliProxy ? undefined : liveProvider?.auth.action;
+  const urlAuthAction = useCliProxy || unavailable ? undefined : liveProvider?.auth.action;
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
@@ -972,7 +977,7 @@ export function ProviderInstanceCard({
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy ${{ provider: providerName }} update command`,
-          description: error.message,
+          description: thrownErrorMessage(error, m) ?? error.message,
         }),
       );
     },
@@ -1098,9 +1103,9 @@ export function ProviderInstanceCard({
           : (readConfigString(instance.config, "registryIconUrl") ?? undefined)
       }
       showBadge={Boolean(accentColor)}
-      className="size-5"
+      className="h-5 min-w-5"
+      size="compact"
       iconClassName="size-4 text-foreground/80"
-      badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
     />
   );
 
@@ -1271,7 +1276,9 @@ export function ProviderInstanceCard({
           {titleIconNode}
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-sm font-medium text-foreground">{displayName}</span>
+              <span dir="auto" className="truncate text-sm font-medium text-foreground">
+                {displayName}
+              </span>
               {versionLabel ? (
                 <code className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">
                   {versionLabel}
@@ -1475,6 +1482,8 @@ export function ProviderInstanceCard({
               />
               <DraftInput
                 id={`provider-instance-${instanceId}-display-name`}
+                aria-label={gt`Display name`}
+                dir="auto"
                 size="sm"
                 className="min-w-0 flex-1 @min-[32rem]/settings-row:w-56"
                 value={instance.displayName ?? ""}

@@ -5,7 +5,6 @@ import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -20,48 +19,49 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@t3tools/provider-core/server/adapterDriver";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
-import { DeepSeekSettings } from "../settings.ts";
+import type { DeepSeekSettings } from "../settings.ts";
 import { DEEPSEEK_DRIVER_KIND, makeDeepSeekAcpRuntime } from "./acpSupport.ts";
-
-const DEFAULT_DEEPSEEK_SETTINGS = Schema.decodeSync(DeepSeekSettings)({});
 
 /** Capabilities stay at the shared ACP baseline until a live `dsh` session proves more. */
 const DeepSeekProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
-  tools: { ...AcpProviderCapabilitiesV2.tools, supportsMcpTools: true },
+  ...AcpProviderCapabilities,
+  tools: { ...AcpProviderCapabilities.tools, supportsMcpTools: true },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 export interface DeepSeekAdapterV2Options {
-  readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+  readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: DeepSeekSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
 }
 
-function makeDeepSeekAcpAdapterFlavor(options: DeepSeekAdapterV2Options): AcpAdapterV2Flavor {
+function makeDeepSeekAcpAdapterFlavor(options: DeepSeekAdapterV2Options): AcpAdapterFlavor {
   return {
     driver: DEEPSEEK_DRIVER_KIND,
     runtimeHarness: "deepseek",
     capabilities: DeepSeekProviderCapabilitiesV2,
-    makeRuntime: ({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }) =>
-      makeDeepSeekAcpRuntime({
-        ...input,
+    makeRuntime: (input: AcpAdapterRuntimeInput) => {
+      const { runtimePolicy: _runtimePolicy, processEnvironment, ...runtimeInput } = input;
+      return makeDeepSeekAcpRuntime({
+        ...runtimeInput,
         deepSeekSettings: options.settings,
         environment: { ...options.environment, ...processEnvironment },
-      }),
+      });
+    },
   };
 }
 
 export const makeDeepSeekAdapterV2 = Effect.fn("makeDeepSeekAdapterV2")(function* (
   options: DeepSeekAdapterV2Options,
 ) {
-  return yield* makeAcpAdapterV2({
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeDeepSeekAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
@@ -83,9 +83,6 @@ export const makeDeepSeekAdapterV2Driver: ProviderAdapterDriver<
   DeepSeekSettings,
   DeepSeekAdapterV2DriverEnv
 > = {
-  driverKind: DEEPSEEK_DRIVER_KIND,
-  configSchema: DeepSeekSettings,
-  defaultConfig: (): DeepSeekSettings => DEFAULT_DEEPSEEK_SETTINGS,
   create: Effect.fn("DeepSeekAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<DeepSeekSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
