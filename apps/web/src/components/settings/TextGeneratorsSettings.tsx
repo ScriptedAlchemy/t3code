@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { AsyncResult } from "effect/reactivity";
+import { formatEnvironmentQueryError } from "~/state/query";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { CheckIcon, MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
@@ -173,9 +174,12 @@ export function TextGeneratorsSettings({
                     </Menu>
                     <Switch
                       checked={config.enabled}
-                      onCheckedChange={(enabled) =>
-                        updateSettings({ textGenerators: { [id]: { ...config, enabled } } })
-                      }
+                      onCheckedChange={(enabled) => {
+                        const next = { ...config, enabled };
+                        updateSettings({
+                          textGenerators: { [id]: acceptsUpdates ? { update: next } : next },
+                        });
+                      }}
                       aria-label={gt`Enable ${{ name }}`}
                     />
                   </div>
@@ -274,7 +278,8 @@ const TASKS = [
  * shows each text task's model picker, so any of them can switch to it. The key goes once to the
  * environment's secret storage; settings keep only a redaction marker.
  */
-function TextGeneratorWizard({
+export function TextGeneratorWizard({
+  checkConfig = checkTextGeneratorConfig,
   environmentId,
   editing,
   generators,
@@ -284,6 +289,7 @@ function TextGeneratorWizard({
   newId,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly checkConfig?: typeof checkTextGeneratorConfig;
   readonly editing: Editing;
   readonly generators: Readonly<Record<ProviderInstanceId, TextGeneratorConfig>>;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -350,7 +356,7 @@ function TextGeneratorWizard({
     setChecking(true);
     setCheckError(null);
     // The form is disabled while this runs, so the checked config is the one saved below.
-    const result = await checkTextGeneratorConfig(environmentId, id, config.value);
+    const result = await checkConfig(environmentId, id, config.value);
     setChecking(false);
     if ("error" in result) {
       setCheckError(result.error);
@@ -421,8 +427,8 @@ function TextGeneratorWizard({
                             aria-checked={selected}
                             className={
                               selected
-                                ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-primary/5 px-2 py-3 text-sm font-medium text-foreground ring-1 ring-primary ring-inset outline-none focus-visible:ring-2 focus-visible:ring-inset"
-                                : "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                                ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-primary/5 px-2 py-3 text-sm font-medium text-foreground ring-1 ring-primary ring-inset outline-none focus-visible:ring-2 focus-visible:ring-inset forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2 forced-colors:focus-visible:outline-4 forced-colors:focus-visible:outline-double forced-colors:focus-visible:-outline-offset-4"
+                                : "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2"
                             }
                             onClick={() => {
                               setPreset(candidate);
@@ -808,7 +814,8 @@ function TextGeneratorModelsDialog({
     }
   };
   const models = AsyncResult.isSuccess(result) ? result.value : null;
-  const error = Option.getOrUndefined(AsyncResult.error(result));
+  const error =
+    result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, messages) : undefined;
   return (
     <Dialog
       open

@@ -1,6 +1,7 @@
 import {
-  EnvironmentId,
   ProjectId,
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
   ThreadId,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
@@ -18,9 +19,7 @@ import {
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { Button } from "~/components/ui/button";
-import { GTProvider } from "gt-react";
-
-import de from "../src/i18n/translations/de.json";
+import { setLocale } from "gt-react";
 import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -29,6 +28,7 @@ import "~/index.css";
 import { BrowserExtensionSurface } from "~/components/preview/BrowserExtensionSurface";
 import { HostWorkspacePanel } from "~/components/plugins/HostWorkspacePanel";
 import { PreviewChromeRow } from "~/components/preview/PreviewChromeRow";
+import { previewBridge } from "~/components/preview/previewBridge";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import {
@@ -37,22 +37,15 @@ import {
   useThreadPreviewState,
   type DesktopPreviewOverlay,
 } from "~/previewStateStore";
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { appAtomRegistry, AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
 import { act, render } from "./render";
 import { createTestFederationHost } from "./federationHost";
-
-const mocks = vi.hoisted(() => ({
-  connection: {},
-  canOperate: true,
-  navigate: vi.fn(async (_tabId: string, _url: string) => {}),
-  reload: vi.fn(async (_tabId: string) => {}),
-  streamNavigate: vi.fn((_url: string) => true),
-  streamReload: vi.fn(() => true),
-  streamTakeControl: vi.fn(() => true),
-}));
+import { ENVIRONMENT_ID, installFakeEnvironment } from "./fakeEnvironment";
 
 it("supplies the public feature client to real browser and workspace contributions", async () => {
+  using _environment = installFakeEnvironment([]);
   const release: UiPluginRelease = {
     ...browserActionRelease(),
     contributions: [
@@ -118,34 +111,6 @@ function DirectSurface() {
   );
 }
 
-vi.mock(import("~/state/session"), async (original) => {
-  const base = await original();
-  const { Atom, AsyncResult } = await import("effect/reactivity");
-  const Option = await import("effect/Option");
-  const transport = Atom.make(AsyncResult.success(Option.some(mocks.connection)));
-  return {
-    ...base,
-    environmentSession: {
-      ...base.environmentSession,
-      transportSessionAtom: (() => transport) as never,
-    },
-    useEnvironmentScope: () => mocks.canOperate,
-    readEnvironmentScope: () => mocks.canOperate,
-  };
-});
-vi.mock(import("~/state/environments"), async (original) => ({
-  ...(await original()),
-  readPrimaryEnvironmentId: () => null,
-}));
-vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
-  ...(await original()),
-  previewBridge: { navigate: mocks.navigate, refresh: mocks.reload } as never,
-}));
-vi.mock(import("~/browserHistoryStore"), async (original) => ({
-  ...(await original()),
-  recordVisitForThread: () => {},
-}));
-
 interface FixtureModule {
   readonly uiPlugin: UiPlugin;
   readonly runtimeIdentity: {
@@ -174,7 +139,6 @@ function ControllerSwapAction() {
   );
 }
 
-let remote: FixtureModule | null = null;
 async function loadFixture(release: UiPluginRelease) {
   const name = `browser_fixture_${release.pluginId.replace(/[^a-zA-Z0-9_]/g, "_")}`;
   const runtime = createTestFederationHost();
@@ -185,12 +149,11 @@ async function loadFixture(release: UiPluginRelease) {
   expect(loaded?.runtimeIdentity.useState).toBe(useState);
   expect(loaded?.runtimeIdentity.useBrowserController).toBe(useBrowserController);
   expect(loaded?.runtimeIdentity.BrowserParts).toBe(BrowserParts);
-  remote = loaded ?? null;
   return loaded;
 }
 
 const threadRef = {
-  environmentId: EnvironmentId.make("browser-fixture-environment"),
+  environmentId: ENVIRONMENT_ID,
   threadId: ThreadId.make("browser-fixture-thread"),
 };
 const initialSession: PreviewSessionSnapshot = {
@@ -221,19 +184,12 @@ const desktop: DesktopPreviewOverlay = {
 function PreviewFixture(props: {
   readonly visible: boolean;
   readonly streamControl: "human" | "other";
+  readonly stream: ServerBrowserHandle;
 }) {
   const state = useThreadPreviewState(threadRef);
   const session = state.activeTabId ? state.sessions[state.activeTabId] : undefined;
   const input = useRef<HTMLInputElement | null>(null);
-  const stream = useRef<ServerBrowserHandle | null>({
-    navigate: mocks.streamNavigate,
-    reload: mocks.streamReload,
-    takeControl: mocks.streamTakeControl,
-    history: () => {},
-    stopLoading: () => {},
-    viewport: () => {},
-    canvas: () => null,
-  });
+  const stream = useRef<ServerBrowserHandle | null>(props.stream);
   const renderer = session?.runtime === "server" ? "streamed" : "native";
   return (
     <div className="mx-auto max-w-4xl rounded-lg border bg-background">
@@ -275,33 +231,49 @@ function PreviewFixture(props: {
   );
 }
 
-function view(visible = true, streamControl: "human" | "other" = "human", locale = "en") {
-  return (
-    <GTProvider
-      locale={locale}
-      translations={
-        locale === "de" ? ({ de } as unknown as Record<string, Record<string, never>>) : {}
-      }
-    >
-      <AppAtomRegistryProvider>
-        <PreviewFixture visible={visible} streamControl={streamControl} />
-      </AppAtomRegistryProvider>
-    </GTProvider>
-  );
-}
-
 it("loads an independent browser action into the real preview chrome and revokes stale host handles", async () => {
-  mocks.navigate.mockClear();
-  mocks.reload.mockClear();
-  mocks.streamNavigate.mockClear();
-  mocks.streamReload.mockClear();
-  mocks.canOperate = true;
+  let canOperate = true;
+  using _environment = installFakeEnvironment([], {
+    sessionScopes: () =>
+      canOperate
+        ? AuthStandardClientScopes
+        : AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationOperateScope),
+  });
+  if (!previewBridge) throw new Error("expected the native preview fixture");
+  const navigate = vi.mocked(previewBridge.navigate).mockClear();
+  const refresh = vi.mocked(previewBridge.refresh).mockClear();
+  const stream = {
+    navigate: vi.fn((_url: string) => true),
+    reload: vi.fn(() => true),
+    takeControl: vi.fn(() => true),
+    history: () => {},
+    stopLoading: () => {},
+    viewport: () => {},
+    canvas: () => null,
+  } satisfies ServerBrowserHandle;
+  const view = (visible = true, streamControl: "human" | "other" = "human") => (
+    <AppAtomRegistryProvider>
+      <PreviewFixture visible={visible} streamControl={streamControl} stream={stream} />
+    </AppAtomRegistryProvider>
+  );
+  const changePermission = async (enabled: boolean) => {
+    canOperate = enabled;
+    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+    await expect
+      .poll(() => readEnvironmentScope(ENVIRONMENT_ID, AuthOrchestrationOperateScope))
+      .toBe(enabled);
+  };
+  const remote: { module: FixtureModule | null } = { module: null };
   const installed = await initializeFederatedUiPlugins(
     {
       format: 1,
       plugins: [{ enabled: true, release: browserActionRelease() }],
     },
-    loadFixture,
+    async (release) => {
+      const loaded = await loadFixture(release);
+      remote.module = loaded ?? null;
+      return loaded;
+    },
   );
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
@@ -324,27 +296,29 @@ it("loads an independent browser action into the real preview chrome and revokes
   const hostStatus = screen.getByRole("status", { name: "" }).filter({ hasText: "Done" });
   await expect.element(hostStatus).toBeVisible();
   await expect.element(hostStatus).not.toHaveClass("sr-only");
-  expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(
     previewRuntimeTabId(threadRef, "epoch-a", initialSession.tabId),
     "https://example.com/federated-browser",
   );
   await userEvent.click(screen.getByRole("button", { name: "Reload", exact: true }));
-  expect(mocks.reload).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
   await expect.element(screen.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Float preview over chat" }))
     .toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Capture screenshot" })).toBeVisible();
   await page.screenshot({ path: "__screenshots__/browser-plugin-native.png" });
-  const retained = remote?.runtimeIdentity.getRetainedController();
+  const fixture = remote.module;
+  if (!fixture) throw new Error("expected the emitted browser fixture");
+  const retained = fixture.runtimeIdentity.getRetainedController();
   if (!retained) throw new Error("expected the emitted fixture's host controller");
 
-  mocks.canOperate = false;
+  await changePermission(false);
   expect(await retained.actions.reload()).toEqual({
     status: "refused",
     reason: "permission-denied",
   });
-  mocks.canOperate = true;
+  await changePermission(true);
   let stale: Awaited<ReturnType<BrowserController["actions"]["reload"]>> | undefined;
   await act(async () => {
     reconcilePreviewServerSessions(threadRef, {
@@ -357,34 +331,35 @@ it("loads an independent browser action into the real preview chrome and revokes
   expect(stale).toEqual(expect.objectContaining({ status: "refused" }));
   await expect.element(screen.getByRole("button", { name: "Reload", exact: true })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "Reload", exact: true }));
-  expect(mocks.streamReload).toHaveBeenCalledTimes(1);
-  expect(mocks.reload).toHaveBeenCalledTimes(1);
+  expect(stream.reload).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
 
-  const streamed = remote?.runtimeIdentity.getRetainedController();
+  const streamed = fixture.runtimeIdentity.getRetainedController();
   if (!streamed) throw new Error("expected the new stream controller");
-  mocks.streamReload.mockReturnValue(false);
+  stream.reload.mockReturnValue(false);
   expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
   // Another viewer holds control: the first click takes control and runs the action,
   // so the button stays enabled instead of demanding a second click.
-  mocks.streamReload.mockReturnValue(true);
-  mocks.streamTakeControl.mockClear();
+  stream.reload.mockReturnValue(true);
+  stream.takeControl.mockClear();
   await screen.rerender(view(true, "other"));
   const reload = screen.getByRole("button", { name: "Reload", exact: true });
   await expect.element(reload).toBeEnabled();
   await userEvent.click(reload);
-  expect(mocks.streamTakeControl).toHaveBeenCalledTimes(1);
-  expect(mocks.streamReload).toHaveBeenCalledTimes(3);
+  expect(stream.takeControl).toHaveBeenCalledTimes(1);
+  expect(stream.reload).toHaveBeenCalledTimes(3);
   await page.screenshot({ path: "__screenshots__/browser-plugin-observer.png" });
-  await screen.rerender(view(true, "human", "de"));
+  await act(() => setLocale("de"));
+  await screen.rerender(view());
   await expect.element(screen.getByRole("button", { name: "Testseite öffnen" })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "Neu laden" }));
   await expect.element(screen.getByRole("status").filter({ hasText: "Fertig" })).toBeVisible();
-  expect(mocks.streamReload).toHaveBeenCalledTimes(4);
+  expect(stream.reload).toHaveBeenCalledTimes(4);
   await screen.rerender(view(false, "human"));
   expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
   await screen.unmount();
   expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
-  expect(mocks.reload).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
 
 it("follows a replacement controller on the same public browser surface", async () => {

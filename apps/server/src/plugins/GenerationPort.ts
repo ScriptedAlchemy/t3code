@@ -85,6 +85,10 @@ const capabilities: FeatureGenerationCapabilities = Object.freeze({
   maxPromptBytes: 65_536,
 });
 
+const asGenerationFailure = (code: "internal" | "invalid-input" | "invalid-output") =>
+  // oxlint-disable-next-line t3code/require-error-cause -- Parser and storage errors can include private host data.
+  Effect.mapError(() => new FeatureGenerationError({ code, retryable: code === "internal" }));
+
 const make = Effect.gen(function* () {
   const generators = yield* TextGenerators.TextGenerators;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -127,13 +131,7 @@ const make = Effect.gen(function* () {
       const assertCurrent = Effect.fn("GenerationPort.assertCurrent")(function* () {
         if (!active || !isCurrent())
           return yield* new FeatureGenerationError({ code: "unavailable", retryable: true });
-        const current = yield* outbox
-          .isClaimCurrent(fence)
-          .pipe(
-            Effect.mapError(
-              () => new FeatureGenerationError({ code: "internal", retryable: true }),
-            ),
-          );
+        const current = yield* outbox.isClaimCurrent(fence).pipe(asGenerationFailure("internal"));
         if (!current) return yield* new FeatureGenerationError({ code: "stale", retryable: false });
         if (!active || !isCurrent())
           return yield* new FeatureGenerationError({ code: "unavailable", retryable: true });
@@ -142,11 +140,7 @@ const make = Effect.gen(function* () {
       const generate = Effect.fn("GenerationPort.generate")(function* <Output>(
         request: FeatureGenerationRequest<Output>,
       ) {
-        const input = yield* decodeRequest(request).pipe(
-          Effect.mapError(
-            () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
-          ),
-        );
+        const input = yield* decodeRequest(request).pipe(asGenerationFailure("invalid-input"));
         if (
           (input.policy.tools === "read-only" &&
             (!hasWorkspace || input.policy.workspace !== "read-only")) ||
@@ -173,12 +167,7 @@ const make = Effect.gen(function* () {
             };
           },
           catch: () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
-        }).pipe(
-          Effect.flatMap(encodeJsonSchema),
-          Effect.mapError(
-            () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
-          ),
-        );
+        }).pipe(Effect.flatMap(encodeJsonSchema), asGenerationFailure("invalid-input"));
 
         const selection = Object.freeze({
           instanceId: input.modelSelection.instanceId,
@@ -208,10 +197,10 @@ const make = Effect.gen(function* () {
             Option.isSome(projections)
           ) {
             const store = projections.value;
-            const readError = () =>
-              new FeatureGenerationError({ code: "internal", retryable: true });
             const readThread = Effect.fn("GenerationPort.readClaimedThread")(function* () {
-              const thread = yield* store.getThreadShell(threadId).pipe(Effect.mapError(readError));
+              const thread = yield* store
+                .getThreadShell(threadId)
+                .pipe(asGenerationFailure("internal"));
               if (!thread || thread.projectId !== projectId || thread.deletedAt !== null)
                 return yield* new FeatureGenerationError({ code: "stale", retryable: false });
               return thread;
@@ -219,7 +208,9 @@ const make = Effect.gen(function* () {
             const thread = yield* readThread();
             let workspaceRoot: string | undefined;
             if (input.workspaceFiles && Option.isSome(projects) && Option.isSome(vcs)) {
-              const project = yield* projects.value.get(projectId).pipe(Effect.mapError(readError));
+              const project = yield* projects.value
+                .get(projectId)
+                .pipe(asGenerationFailure("internal"));
               if (Option.isNone(project))
                 return yield* new FeatureGenerationError({ code: "stale", retryable: false });
               const cwd = thread.worktreePath ?? project.value.workspaceRoot;
@@ -228,7 +219,7 @@ const make = Effect.gen(function* () {
               if (input.policy.tools === "read-only") {
                 // This tool uses a bounded structured reply. The host verifies every selected
                 // index before it reads content, and retains the original total token ceiling.
-                const names = yield* encodeFileNames(files).pipe(Effect.mapError(readError));
+                const names = yield* encodeFileNames(files).pipe(asGenerationFailure("internal"));
                 const toolPrompt =
                   taskPrompt +
                   '\n\nSelect workspace files needed for this task. Return only JSON of the form {"readWorkspaceFiles":[0]}. Use zero-based indices from this list, or [] to skip reading. File paths (JSON):\n' +
@@ -276,7 +267,7 @@ const make = Effect.gen(function* () {
                   beforePosition: Number.MAX_SAFE_INTEGER,
                   limit: 24,
                 })
-                .pipe(Effect.mapError(readError));
+                .pipe(asGenerationFailure("internal"));
               const history = page.items.flatMap(({ item }) => {
                 if (item.type !== "user_message" && item.type !== "assistant_message") return [];
                 if (item.textOmitted || (item.type === "assistant_message" && item.streaming))
@@ -293,7 +284,7 @@ const make = Effect.gen(function* () {
               const selected: string[] = [];
               let size = encoder.encode("\n\nRecent thread messages (JSON lines):\n").byteLength;
               for (const message of history.reverse()) {
-                const line = yield* encodeMessage(message).pipe(Effect.mapError(readError));
+                const line = yield* encodeMessage(message).pipe(asGenerationFailure("internal"));
                 size += encoder.encode(line).byteLength + 1;
                 if (size > remaining) break;
                 selected.push(line);
@@ -313,7 +304,9 @@ const make = Effect.gen(function* () {
             )
               return yield* new FeatureGenerationError({ code: "stale", retryable: false });
             if (workspaceRoot !== undefined && Option.isSome(projects)) {
-              const project = yield* projects.value.get(projectId).pipe(Effect.mapError(readError));
+              const project = yield* projects.value
+                .get(projectId)
+                .pipe(asGenerationFailure("internal"));
               if (
                 Option.isNone(project) ||
                 (latest.worktreePath ?? project.value.workspaceRoot) !== workspaceRoot
@@ -332,15 +325,9 @@ const make = Effect.gen(function* () {
             maxOutputTokens: outputBudget,
           }).pipe(Effect.mapError(providerError));
           yield* assertCurrent();
-          const json = yield* decodeJson(result).pipe(
-            Effect.mapError(
-              () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
-            ),
-          );
+          const json = yield* decodeJson(result).pipe(asGenerationFailure("invalid-output"));
           const value = yield* Schema.decodeEffect(output)(json).pipe(
-            Effect.mapError(
-              () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
-            ),
+            asGenerationFailure("invalid-output"),
           );
           yield* assertCurrent();
           return value;
@@ -370,9 +357,7 @@ const make = Effect.gen(function* () {
         generate,
         capabilities: Effect.fn("GenerationPort.capabilities")(function* (selection) {
           const decoded = yield* decodeModelSelection(selection).pipe(
-            Effect.mapError(
-              () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
-            ),
+            asGenerationFailure("invalid-input"),
           );
           yield* assertCurrent();
           const runner = yield* generators.runner(decoded.instanceId);

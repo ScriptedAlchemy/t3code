@@ -2,7 +2,6 @@ import { defineConfig, loadEnv, rspack } from "@rsbuild/core";
 import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
 import { pluginReact } from "@rsbuild/plugin-react";
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
-import { rspack as gtCompiler } from "@generaltranslation/compiler";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
 import { featureClientShareKeys, featureShareConfig } from "@t3tools/plugin-api/feature-sharing";
 import { providerClientShareKeys, providerShareConfig } from "@t3tools/plugin-api/sharing";
@@ -58,8 +57,9 @@ const hostShared = Object.fromEntries(
   ),
 );
 
-export default defineConfig(({ command }) => {
+export default defineConfig(async ({ command }) => {
   const isBuild = command === "build";
+  const gtCompiler = isBuild ? (await import("@generaltranslation/compiler")).rspack() : undefined;
   return {
     root,
     plugins: [
@@ -146,13 +146,34 @@ export default defineConfig(({ command }) => {
       // apps/server and the CLI archive smoke test read Vite's manifest path and entry shape.
       manifest: {
         filename: ".vite/manifest.json",
-        generate: ({ files }) =>
-          Object.fromEntries(
+        generate: ({ files, manifestData }) => {
+          const assets = Object.fromEntries(
             files
-              .map((file) => file.path.replace(/^\//, ""))
-              .filter((file) => file.startsWith("assets/") && !file.endsWith(".map"))
+              .map(({ path }) => path.replace(/^\//, ""))
+              .filter((path) => path.startsWith("assets/") && !path.endsWith(".map"))
               .map((file) => [file, { file }]),
-          ),
+          );
+          const main = files.find(
+            ({ chunk, path }) => chunk?.name === "app-main" && path.endsWith(".js"),
+          );
+          const application = [...(main?.chunk?.groupsIterable ?? [])].find(
+            (group) => group.name === "app-main",
+          );
+          if (main && application) {
+            // bootstrap imports main before React mounts, so include the initial HTML scripts
+            // and main's required siblings in the startup graph CI checks.
+            const file = main.path.replace(/^\//, "");
+            const imports = [
+              ...new Set(
+                [...(manifestData.entries.index?.initial?.js ?? []), ...application.getFiles()].map(
+                  (path) => path.replace(/^\//, ""),
+                ),
+              ),
+            ].filter((path) => path !== file && path.endsWith(".js"));
+            return { ...assets, "src/main.tsx": { file, imports } };
+          }
+          return assets;
+        },
       },
     },
     performance: {
@@ -175,8 +196,8 @@ export default defineConfig(({ command }) => {
         },
         plugins: [
           tanstackRouter({ target: "react", autoCodeSplitting: true }),
-          // Hashes each <T> and message template before React Compiler reads the file. Builds only until generaltranslation/gt#3093: it doubles dev start, and the runtime computes the same hashes.
-          ...(isBuild ? [gtCompiler()] : []),
+          // Precompute hashes in builds without loading GT's compiler in dev (generaltranslation/gt#3093).
+          ...(gtCompiler ? [gtCompiler] : []),
         ],
       },
     },
