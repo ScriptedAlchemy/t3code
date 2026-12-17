@@ -123,6 +123,7 @@ export class ThreadPolicyRegistryError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ThreadPolicyRegistryError", {
   reason: Schema.Literals(["duplicate", "closed", "undeclared", "incompatible"]),
+  cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
 class ThreadPolicyDecisionError extends Schema.TaggedError<
@@ -298,6 +299,9 @@ const decidePolicy = Effect.fn("ThreadPolicyRegistry.decidePolicy")(function* <
     catch: () => new ThreadPolicyDecisionError({ reason: "invalid-input" }),
   }).pipe(
     Effect.flatMap(Effect.fromResult),
+    Effect.tapError((error) =>
+      Effect.logDebug("Thread policy input rejected", { errorType: typeof error }),
+    ),
     Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-input" })),
   );
   if (!policy.isInputValid(input))
@@ -308,6 +312,9 @@ const decidePolicy = Effect.fn("ThreadPolicyRegistry.decidePolicy")(function* <
     catch: () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
   }).pipe(
     Effect.flatMap(Effect.fromResult),
+    Effect.tapError((error) =>
+      Effect.logDebug("Thread policy decision rejected", { errorType: typeof error }),
+    ),
     Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-decision" })),
   );
   if (!policy.isCurrent()) return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
@@ -402,6 +409,9 @@ const make = Effect.gen(function* () {
       catch: () => new ThreadPolicyResolutionError({ reason: "invalid-config" }),
     }).pipe(
       Effect.flatMap(Effect.fromResult),
+      Effect.tapError((error) =>
+        Effect.logDebug("Thread policy configuration rejected", { errorTag: error._tag }),
+      ),
       Effect.mapError(() => new ThreadPolicyResolutionError({ reason: "invalid-config" })),
     );
     if (!sameJson(normalized, binding.config))
@@ -570,13 +580,15 @@ const make = Effect.gen(function* () {
     configure: Effect.fn("ThreadPolicyRegistry.configure")(function* (selection) {
       yield* Effect.try({
         try: () => validateDistributionThreadPolicy(selection),
-        catch: () => new ThreadPolicyRegistryError({ reason: "incompatible" }),
+        catch: (cause) => new ThreadPolicyRegistryError({ reason: "incompatible", cause }),
       });
       const nextDefault =
         selection.defaultThreadPolicySelection === undefined
           ? undefined
           : yield* copyBinding({ ...selection.defaultThreadPolicySelection, revision: 1 }).pipe(
-              Effect.mapError(() => new ThreadPolicyRegistryError({ reason: "incompatible" })),
+              Effect.mapError(
+                (cause) => new ThreadPolicyRegistryError({ reason: "incompatible", cause }),
+              ),
             );
       const selected = new Map<string, ThreadKindDeclaration>();
       for (const { enabled, release } of selection.plugins) {

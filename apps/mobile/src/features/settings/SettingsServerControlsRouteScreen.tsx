@@ -1,7 +1,11 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  codexMcpToolApprovalKey,
+} from "@t3tools/contracts";
 import {
   matchingThreadPolicyDefaultChoice,
   threadPolicyDefaultChoices,
@@ -21,7 +25,7 @@ import {
   type ProjectScopedServerSettingKey,
 } from "@t3tools/contracts";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -33,6 +37,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
@@ -50,7 +55,13 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  T3_TOOLS_TITLE,
+  alwaysAllowedCount,
+  projectToolApprovals,
+  revokeToolApprovalWrites,
+  supportsSharedSettingsSync,
+} from "@t3tools/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -199,6 +210,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const operable = useEnvironmentsWithScope(selectedTargets, AuthOrchestrationOperateScope);
   const projectSelected = selectedProjectKey !== null;
   const targets = resolveMobileSettingsTargets(
     selectedTargets,
@@ -217,6 +229,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const canWriteSettings =
     targets.length > 0 &&
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
+  const canChangeThreadType = targets.every((target) =>
+    operable.has(target.environment.environmentId),
+  );
+  const resetsThreadType =
+    props.page === "threads" &&
+    targets.some((target) => target.sources.defaultThreadPolicySelection === "project");
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
@@ -227,6 +245,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     reference === null ||
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const writeSettings = useSettingsWriter();
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const rememberedApprovals =
+    props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const write = (patch: ServerSettingsPatch) => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
@@ -238,6 +259,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     }
     if (
       !hasConnectedSelection ||
+      (patch.defaultThreadPolicySelection !== undefined &&
+        !targets.every((target) =>
+          readEnvironmentScope(target.environment.environmentId, AuthOrchestrationOperateScope),
+        )) ||
       !targets.every((target) =>
         readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
@@ -262,6 +287,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const clearProjectOverrides = () => {
     if (
       writeInFlight.current ||
+      (resetsThreadType &&
+        !targets.every((target) =>
+          readEnvironmentScope(target.environment.environmentId, AuthOrchestrationOperateScope),
+        )) ||
       !targets.every((target) =>
         readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
@@ -337,7 +366,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   PAGE_PROJECT_KEYS[props.page].some((key) => target.sources[key] === "project"),
                 )}
                 pending={pendingWrites > 0}
-                disabled={!canWriteSettings}
+                disabled={!canWriteSettings || (resetsThreadType && !canChangeThreadType)}
                 onClear={clearProjectOverrides}
               />
             ) : null}
@@ -412,7 +441,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       label={threadPolicyDefaultLabel(choice, m)}
                       selected={threadTypeMatch?.id === choice.id}
                       separated={index > 0}
-                      disabled={disabledFor("defaultThreadPolicySelection")}
+                      disabled={!canChangeThreadType || disabledFor("defaultThreadPolicySelection")}
                       onPress={() => write({ defaultThreadPolicySelection: choice.value })}
                     />
                   ))}
@@ -452,6 +481,98 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
+                {rememberedApprovals.length > 0 ? (
+                  <SettingsSection>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: approvalsOpen }}
+                      accessibilityLabel={[
+                        m(T3_TOOLS_TITLE),
+                        m(alwaysAllowedCount(rememberedApprovals.length)),
+                      ].join(", ")}
+                      className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-60"
+                      onPress={() => setApprovalsOpen(!approvalsOpen)}
+                    >
+                      <SymbolView
+                        name="wrench.and.screwdriver"
+                        size={22}
+                        tintColorClassName="accent-icon"
+                      />
+                      <Text textRole="body" className="flex-1 text-foreground">
+                        {m(T3_TOOLS_TITLE)}
+                      </Text>
+                      <Text
+                        textRole="footnote"
+                        className="max-w-[40%] text-right text-foreground-muted"
+                      >
+                        {m(alwaysAllowedCount(rememberedApprovals.length))}
+                      </Text>
+                      <SymbolView
+                        name={approvalsOpen ? "chevron.down" : "chevron.right"}
+                        size={16}
+                        tintColorClassName="accent-chevron"
+                      />
+                    </Pressable>
+                    {approvalsOpen ? (
+                      <>
+                        {rememberedApprovals.map((entry) => {
+                          const { approval, environmentId, detail } = entry;
+                          const disabled = !writableEnvironments.has(environmentId);
+                          return (
+                            <View
+                              key={JSON.stringify([
+                                environmentId,
+                                codexMcpToolApprovalKey(approval),
+                              ])}
+                              className="min-h-16 flex-row items-center gap-2 border-t border-border-subtle ps-4 pe-1"
+                            >
+                              <View className="min-w-0 flex-1 gap-1 py-3">
+                                <Text textRole="body" className="text-foreground">
+                                  {approval.tool}
+                                </Text>
+                                <Text textRole="footnote" className="text-foreground-muted">
+                                  {detail}
+                                </Text>
+                              </View>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
+                                className="min-h-[48px] justify-center px-3 active:opacity-60 disabled:opacity-45"
+                                disabled={disabled}
+                                onPress={() =>
+                                  void writeSettings(targets, revokeToolApprovalWrites([entry]))
+                                }
+                              >
+                                <Text className="text-sm font-t3-medium text-primary-text">{gt`Revoke`}</Text>
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={gt`Reset all`}
+                          className="min-h-[48px] items-center justify-center border-t border-border-subtle px-4 active:opacity-60 disabled:opacity-45"
+                          disabled={
+                            !rememberedApprovals.every(({ environmentId }) =>
+                              writableEnvironments.has(environmentId),
+                            )
+                          }
+                          onPress={() =>
+                            void writeSettings(
+                              targets,
+                              revokeToolApprovalWrites(rememberedApprovals),
+                            )
+                          }
+                        >
+                          <Text
+                            textRole="body"
+                            className="text-danger-foreground"
+                          >{gt`Reset all`}</Text>
+                        </Pressable>
+                      </>
+                    ) : null}
+                  </SettingsSection>
+                ) : null}
               </>
             ) : null}
 
