@@ -47,8 +47,8 @@ import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import { planProjectCommand } from "../src/orchestration-v2/ProjectCommands.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
-import * as PolicyProviderFixture from "../src/orchestration-v2/testkit/PolicyProviderFixture.ts";
-import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as PolicyProviderFixture from "../testkit/PolicyProviderFixture.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
@@ -129,7 +129,7 @@ function runtimeLayer(
   return ProviderReplayHarness.layerWithRegistry(
     { name: "emitted-thread-continuation" },
     PolicyProviderFixture.layerProvider(providerInstanceId),
-    { databaseLayer: database, runEffectWorker: false, runContinuationWorker: false },
+    { environmentId, databaseLayer: database, runEffectWorker: false },
   ).pipe(
     Layer.provideMerge(
       Layer.mergeAll(feature, routing, continuation, PolicyProviderFixture.startedTurnsLayer),

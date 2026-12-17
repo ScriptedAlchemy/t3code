@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
-import type { ProviderAdapterV2SteerInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterSteerInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -39,7 +39,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   providerInstanceId,
   decodeState,
@@ -56,7 +56,7 @@ import {
   awaitProviderTurn,
   awaitRunStatus,
   seedActivePolicyExecution,
-} from "./testkit/ThreadPolicyChildWorkFixture.ts";
+} from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 
 const steer = (
   threadId: ThreadId,
@@ -70,7 +70,7 @@ const steer = (
 
 const makeSteerableProvider = Effect.fn("ThreadPolicyChildWork.integration.makeSteerableProvider")(
   function* (beforeExact: Effect.Effect<void> = Effect.void) {
-    const steerCalls = yield* Ref.make<ReadonlyArray<ProviderAdapterV2SteerInput>>([]);
+    const steerCalls = yield* Ref.make<ReadonlyArray<ProviderAdapterSteerInput>>([]);
     const provider = yield* makeControlledProvider(providerInstanceId, {
       beforeExact,
       onSteer: (input) => Ref.update(steerCalls, (calls) => [...calls, input]),
