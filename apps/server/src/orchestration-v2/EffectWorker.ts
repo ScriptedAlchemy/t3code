@@ -1038,7 +1038,10 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                         ),
                       ),
                     })
-                  : yield* generationPort.forTask({ claim, isCurrent: () => !closed && registered.isCurrent() });
+                  : yield* generationPort.forTask({
+                      claim,
+                      isCurrent: () => !closed && registered.isCurrent(),
+                    });
               const original = preparation.value;
               let settlement = original;
               let used = false;
@@ -1112,10 +1115,10 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                               errorType: error instanceof Error ? error.name : typeof error,
                             }),
                           ),
-                          Effect.map((live) => live && !closed && registered.isCurrent()),
                           Effect.mapError(
                             () => new FeatureProjectStorageError({ reason: "storage" }),
                           ),
+                          Effect.map((live) => live && !closed && registered.isCurrent()),
                         )
                       : Effect.succeed(false),
                   ),

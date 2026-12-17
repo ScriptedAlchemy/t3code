@@ -347,9 +347,7 @@ const make = Effect.gen(function* () {
           Effect.flatMap((result) =>
             Effect.gen(function* () {
               yield* assertCurrent();
-              const json = yield* decodeJson(result).pipe(
-                asGenerationFailure("invalid-output"),
-              );
+              const json = yield* decodeJson(result).pipe(asGenerationFailure("invalid-output"));
               const value = yield* Schema.decodeEffect(output)(json).pipe(
                 asGenerationFailure("invalid-output"),
               );

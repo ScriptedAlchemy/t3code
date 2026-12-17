@@ -616,7 +616,9 @@ const makeEventStore = Effect.gen(function* () {
           ? event.payload
           : undefined;
     const promptKey =
-      subagent === undefined ? undefined : yield* encodeJson([event.threadId, event.type, subagent.id]);
+      subagent === undefined
+        ? undefined
+        : yield* encodeJson([event.threadId, event.type, subagent.id]);
     if (promptKey !== undefined && prompts !== undefined) {
       if (prompts.has(promptKey)) return undefined;
       prompts.add(promptKey);
