@@ -484,14 +484,16 @@ function ConnectedHostFeatureClientProvider(props: {
   );
 }
 
-export function SessionFeatureClientProvider(props: {
-  readonly owner: HostFeatureOwner;
-  readonly children?: ReactNode;
-  readonly session: RpcSession | null;
-  readonly config: ServerConfig | null;
-  readonly canRead: boolean;
-  readonly canOperate: boolean;
-}) {
+export function SessionFeatureClientProvider(
+  props: HostClientContribution & {
+    readonly owner: HostFeatureOwner;
+    readonly children?: ReactNode;
+    readonly session: RpcSession | null;
+    readonly config: ServerConfig | null;
+    readonly canRead: boolean;
+    readonly canOperate: boolean;
+  },
+) {
   const { session, config, canRead, canOperate } = props;
   const container = getWebServiceContainer();
   const { owner, isCurrent, subscribe } = props;
