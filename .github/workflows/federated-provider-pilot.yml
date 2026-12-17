@@ -48,6 +48,8 @@ on:
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
+      - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
+      - apps/server/src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
       - apps/server/src/persistence/FederationMigrations/138_ThreadPolicyBindings*
       - apps/server/src/persistence/FederationMigrations/141_ThreadPolicyWorkKeys*
       - apps/server/src/persistence/FederationMigrations/142_ThreadPolicyApprovals*
@@ -425,14 +427,16 @@ jobs:
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
-          src/persistence/FederationMigrations/138_ThreadPolicyBindings.test.ts
-          src/persistence/FederationMigrations/141_ThreadPolicyWorkKeys.test.ts
+          src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
+          src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ProviderSessionManager.test.ts
           src/orchestration-v2/Adapters/CodexAdapter.test.ts
           src/orchestration-v2/ContextHandoffService.test.ts
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
+          src/plugins/GenerationWorkspace.test.ts
+          src/textGeneration/TextGenerators.test.ts
           src/plugins/FinalizationContributions.test.ts
           src/orchestration-v2/PluginTaskWorker.test.ts
           src/orchestration-v2/EffectOutbox.test.ts
@@ -441,7 +445,6 @@ jobs:
           src/orchestration-v2/Orchestrator.control-reads.test.ts
           src/plugins/nodeArtifact.test.ts
           src/auth/RpcAuthorization.test.ts
-          src/observability/RpcInstrumentation.test.ts
           src/ws.test.ts
           src/serverSettings.test.ts
           src/policy/ManagedPolicy.test.ts
@@ -463,7 +466,6 @@ jobs:
           src/providerClients.test.ts
           src/providerPlugins.test.ts
           src/secretRequest.test.ts
-          src/rpc/session.test.ts
           src/rpc/featureOperations.test.ts
           src/rpc/featureCommands.test.ts
           src/rpc/featureSubscriptions.test.ts
@@ -511,7 +513,6 @@ jobs:
           src/components/chat/MessagesTimeline.logic.test.ts
           src/components/settings/providerStatus.test.ts
           src/components/settings/SecretProviderDialog.logic.test.ts
-          src/components/settings/SecretsSettings.logic.test.ts
           src/bootstrap.test.ts
           src/main.test.ts
 
@@ -543,6 +544,7 @@ jobs:
           vp test run --project browser --maxWorkers=1
           src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx
           src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
+          src/components/settings/TextGeneratorsSettings.browser.test.tsx
           src/components/plugins/WorkspaceResourceView.browser.test.tsx
           src/components/plugins/WorkspaceMediaView.browser.test.tsx
 

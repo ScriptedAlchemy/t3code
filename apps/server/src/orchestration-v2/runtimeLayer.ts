@@ -7,6 +7,7 @@ import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.t
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -142,7 +143,9 @@ export const layerThreadPolicyContinuations = ThreadPolicyContinuationStore.laye
 );
 export const layerThreadPolicyApprovals = ThreadPolicyApprovalStore.layer;
 const layerFeatureGeneration = GenerationPort.layer.pipe(
-  Layer.provide(Layer.merge(layerStores, TextGenerators.layer)),
+  Layer.provide(
+    Layer.mergeAll(layerStores, ProjectionStore.layer, TextGenerators.layer, VcsProcess.layer),
+  ),
 );
 
 // The server provides this same layer to thread subscriptions; memoized, they share one registry.
