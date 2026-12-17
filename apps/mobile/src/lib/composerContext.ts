@@ -5,8 +5,7 @@ import {
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { videoMimeType } from "@t3tools/shared/video";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { type M, mSource, msg } from "gt-react-native";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
@@ -53,6 +52,7 @@ export function assistantCitationDraftWithinLimit(text: string): boolean {
 export function composerContextSendBlockReason(
   context?: OrchestrationMessageContext,
   text?: string,
+  m: M = mSource,
 ): string | null {
   if (
     text &&

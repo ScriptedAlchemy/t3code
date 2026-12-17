@@ -68,6 +68,7 @@ const readCanonicalRun = Effect.fn("ScoringFixture.readCanonicalRun")(function* 
   if (record.completeness !== "complete")
     return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
   const run = yield* decodeRun(record.json).pipe(
+    // oxlint-disable-next-line t3code/require-error-cause -- A decode failure can contain private run data.
     Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })),
   );
   evidenceReads += 1;

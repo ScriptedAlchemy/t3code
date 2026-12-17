@@ -548,7 +548,7 @@ it("loads unlisted sibling and deep project requests into the host chat", async 
 
   // The desktop host draws a popped-out thread in a separate document, never in the side pane.
   const ref = scopeThreadRef(ENVIRONMENT_ID, sibling.id);
-  await openThreadPopout(ref);
+  expect(await openThreadPopout(ref, () => import("~/components/threadPopoutChat"))).toBe(true);
   const popout = threadPopoutWindow(ref)?.document;
   expect(popout).toBeDefined();
   if (!popout) throw new Error("The thread pop-out did not open.");
