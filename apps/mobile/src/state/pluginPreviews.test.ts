@@ -1,11 +1,5 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => undefined }));
-vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("./session", () => ({ environmentSession: {} }));
-vi.mock("./server", () => ({ serverEnvironment: {} }));
-
-const { pluginPreviewFrameUrl } = await import("./pluginPreviews");
+import { describe, expect, it } from "vite-plus/test";
+import { pluginPreviewFrameUrl } from "./pluginPreviewFrameUrl";
 
 const INPUT = {
   environmentId: "env_1",

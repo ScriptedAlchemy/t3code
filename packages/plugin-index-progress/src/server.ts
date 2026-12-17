@@ -106,19 +106,14 @@ const domain: FeatureDomainImplementation = {
         }
         const helper = yield* resources
           .run(indexHelper.localId, { text: sources[input.offset]! })
-          .pipe(
-            Effect.flatMap((value) =>
-              decodeHelperOutput(value).pipe(
-                Effect.mapError(() => new FeatureResourceError({ code: "invalid-output" })),
-              ),
-            ),
-            Effect.result,
-          );
+          .pipe(Effect.flatMap(decodeHelperOutput), Effect.result);
         if (Result.isFailure(helper)) {
           const state: IndexState = {
             ...previous,
             status: "failed",
-            failureCode: helper.failure.code,
+            failureCode: Schema.isSchemaError(helper.failure)
+              ? "invalid-output"
+              : helper.failure.code,
           };
           return { state, events: [progress(state)], intents: [], jobs: [], result: state };
         }

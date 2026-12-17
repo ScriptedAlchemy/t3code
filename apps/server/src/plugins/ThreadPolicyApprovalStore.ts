@@ -8,6 +8,7 @@ import {
   ThreadPolicyApprovalRespondResult,
   ThreadPolicyScope,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -17,7 +18,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { canonicalJson } from "./DomainPlanner.ts";
+import { canonicalJson, stableId } from "./DomainPlanner.ts";
+
+export const approvalNoticeId = (proposalId: string) =>
+  TurnItemId.make(stableId("thread-policy-approval-notice", proposalId));
 
 const Principal = Schema.String.check(
   Schema.isNonEmpty(),

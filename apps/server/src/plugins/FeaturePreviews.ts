@@ -110,11 +110,15 @@ const MAX_CAPTURES = 16;
 const MAX_MEDIA_BYTES = 67_108_864;
 const CAPTURE_INTERVAL_MS = 1000;
 
-const make = Effect.gen(function* () {
+// Never serialize storage errors, decoded input or adapter receipts in a viewer response.
+const publicFailure = (code: PluginPreviewError["code"]) => () => new PluginPreviewError({ code });
+
+export const make = Effect.fnUntraced(function* (
+  projects: Pick<ProjectStore.ProjectStoreV2["Service"], "get">,
+  threads: Pick<ProjectionStore.ProjectionStoreV2["Service"], "findThread">,
+) {
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* identity.getEnvironmentId;
-  const projects = yield* ProjectStore.ProjectStoreV2;
-  const threads = yield* ProjectionStore.ProjectionStoreV2;
   const random = yield* SecureRandom.SecureRandom;
   const clock = yield* Clock.Clock;
   const ownerScope = yield* Scope.Scope;
@@ -155,10 +159,10 @@ const make = Effect.gen(function* () {
       return yield* new PluginPreviewError({ code: "invalid-scope" });
     const thread = yield* threads
       .findThread(scope.threadId)
-      .pipe(Effect.mapError(() => new PluginPreviewError({ code: "internal" })));
+      .pipe(Effect.mapError(publicFailure("internal")));
     const project = yield* projects
       .get(scope.projectId)
-      .pipe(Effect.mapError(() => new PluginPreviewError({ code: "internal" })));
+      .pipe(Effect.mapError(publicFailure("internal")));
     if (
       thread === null ||
       thread.deletedAt !== null ||
@@ -175,7 +179,7 @@ const make = Effect.gen(function* () {
     if (!principal.scopes.includes(permission))
       return yield* new PluginPreviewError({ code: "forbidden" });
     const request = yield* decodeSessionInput(input).pipe(
-      Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
+      Effect.mapError(publicFailure("invalid-input")),
     );
     const session = sessions.get(request.sessionId);
     if (
@@ -231,7 +235,7 @@ const make = Effect.gen(function* () {
         const work = Effect.raceFirst(
           Effect.gen(function* () {
             const captured = yield* Effect.suspend(() =>
-              // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The external adapter's errors are normalized before admitting a frame.
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external adapter's errors are normalized before admitting a frame.
               session.registration.implementation.capture({
                 scope: session.snapshot.scope,
                 target: session.snapshot.target,
@@ -243,11 +247,9 @@ const make = Effect.gen(function* () {
                 duration: 10_000,
                 orElse: () => Effect.fail(new PluginPreviewError({ code: "capture" })),
               }),
-              Effect.catchCause(() => Effect.fail(new PluginPreviewError({ code: "capture" }))),
+              Effect.catchCause(() => Effect.fail(publicFailure("capture")())),
               Effect.flatMap((value) =>
-                decodeCapture(value).pipe(
-                  Effect.mapError(() => new PluginPreviewError({ code: "capture" })),
-                ),
+                decodeCapture(value).pipe(Effect.mapError(publicFailure("capture"))),
               ),
             );
             if (!validPreviewImage(captured))
@@ -360,7 +362,7 @@ const make = Effect.gen(function* () {
       ) {
         if (!live) return yield* new PluginPreviewError({ code: "ended" });
         const handle = yield* decodeHandle(inputHandle).pipe(
-          Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
+          Effect.mapError(publicFailure("invalid-input")),
         );
         const session = sessions.get(handle.sessionId);
         if (
@@ -391,7 +393,7 @@ const make = Effect.gen(function* () {
             epoch === epochOf(threadId);
           yield* validateScope(input.scope);
           const resolved = yield* decodeTarget(target).pipe(
-            Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
+            Effect.mapError(publicFailure("invalid-input")),
           );
           if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
           const handle = { sessionId: yield* random.uuidV4(), incarnation: yield* random.uuidV4() };
@@ -546,4 +548,12 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(FeaturePreviews, make);
+export const layer = Layer.effect(
+  FeaturePreviews,
+  Effect.gen(function* () {
+    return yield* make(
+      yield* ProjectStore.ProjectStoreV2,
+      yield* ProjectionStore.ProjectionStoreV2,
+    );
+  }),
+);

@@ -3,7 +3,6 @@ import {
   CommandId,
   OrchestrationV2Command,
   ThreadPolicyRefusal,
-  TurnItemId,
   threadPolicyBindingOf,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
@@ -17,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { canonicalJson, stableId } from "../plugins/DomainPlanner.ts";
-import { StoredApproval } from "../plugins/ThreadPolicyApprovalStore.ts";
+import { approvalNoticeId, StoredApproval } from "../plugins/ThreadPolicyApprovalStore.ts";
 import { CapturedRoutingApproval } from "../plugins/ThreadPolicyRouting.ts";
 import { CapturedContinuationApproval } from "../plugins/ThreadPolicyContinuation.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -311,7 +310,7 @@ export function notice(
     occurredAt: now,
     payload: {
       type: "system_notice",
-      id: TurnItemId.make(stableId("thread-policy-approval-notice", approval.id)),
+      id: approvalNoticeId(approval.id),
       threadId: approval.scope.threadId,
       runId: null,
       nodeId: null,

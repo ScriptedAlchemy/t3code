@@ -130,7 +130,7 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
   const context = { ...scope, projectTitle: "Federated project", threadTitle: "Federated thread" };
   const before = runtimeIdentity.activationCounts();
   yield* Effect.gen(function* () {
-    // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The external ABI erases plugin errors; the checker translates them at its boundary.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
     const active = yield* plugin.activate.pipe(
       Effect.provideService(FeatureState, { snapshot }),
       Effect.mapError((cause) => new FeatureFederationCheckError({ stage: "activation", cause })),
@@ -145,7 +145,7 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
         finalizations: before.finalizations,
       }),
     );
-    // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- External operation errors are translated to the checker's typed failure.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
     const result = yield* handlers[0]!.handle({}).pipe(
       Effect.provideService(FeaturePreviews, {
         open: Effect.fn("checkFeatureFederation.previewOpen")(() =>

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Adoption receipts fingerprint bounded JSON, without exposing a database or filesystem capability to plugins.
+// oxlint-disable effecttsgo/node-builtin-import -- Adoption receipts fingerprint bounded JSON, without exposing a database or filesystem capability to plugins.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -244,7 +244,7 @@ const make = Effect.gen(function* () {
     let schemaVersion = row.schemaVersion;
     let minimumReaderVersion = row.minimumReaderVersion;
     for (const migration of implementation.migrations.slice(row.schemaVersion)) {
-      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The host validates the remote migration result and wraps its unknown error at this boundary.
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The host validates the remote migration result and wraps its unknown error at this boundary.
       const migrated = yield* Effect.suspend(() => migration.migrate(freezeJson(value))).pipe(
         Effect.mapError(
           (cause) =>
