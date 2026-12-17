@@ -445,6 +445,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         ? FeatureEvidenceHost.unavailableEvidence("undeclared")
         : (evidenceHost?.bind({
             scope,
+            version: release.evidence.version,
             isCurrent: isCurrent.pipe(Effect.map((current) => current && isAdmitted())),
           }) ?? FeatureEvidenceHost.unavailableEvidence("unavailable"));
     const activationClosed = yield* Deferred.make<void>();
@@ -467,7 +468,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         return yield* new FeatureActivationError({
           cause: "Feature project workers are unavailable.",
         });
-      if (release.evidence !== undefined && evidenceHost === undefined)
+      if (
+        (release.evidence !== undefined ||
+          release.projectWorkers?.some((worker) => worker.evidence !== undefined)) &&
+        evidenceHost === undefined
+      )
         return yield* new FeatureActivationError({ cause: "Feature evidence is unavailable." });
       if (release.projectStorage !== undefined && projectStorageStore === undefined)
         return yield* new FeatureActivationError({
@@ -809,6 +814,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             state,
             isCurrent: () => ready && isAdmitted(),
             awaitReady: Deferred.await(readySignal),
+            ...(evidenceHost === undefined ? {} : { evidence: evidenceHost.bindProject }),
           })
           .pipe(
             Scope.provide(scope),

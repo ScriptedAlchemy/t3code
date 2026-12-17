@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  OrchestrationV2AppThreadJson,
   OrchestrationV2ConversationMessageJson,
   ProjectId,
   ProviderInstanceId,
@@ -17,6 +18,7 @@ import {
 import type { FeatureEvidenceRecord } from "@t3tools/plugin-api/feature-evidence";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -42,6 +44,7 @@ const providerInstanceId = ProviderInstanceId.make("evidence-provider");
 const decodeMessage = Schema.decodeEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
 );
+const decodeThread = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2AppThreadJson));
 const thread = (id = scope.threadId): OrchestrationV2AppThread => ({
   id,
   projectId: scope.projectId,
@@ -54,6 +57,12 @@ const thread = (id = scope.threadId): OrchestrationV2AppThread => ({
   interactionMode: "default",
   branch: null,
   worktreePath: null,
+  linkedPullRequest: {
+    projectId: scope.projectId,
+    repository: "example/repo",
+    number: 7,
+    url: "https://github.com/example/repo/pull/7",
+  },
   activeProviderThreadId: null,
   lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
   forkedFrom: null,
@@ -111,21 +120,23 @@ const commit = Effect.fn("EvidenceTest.commit")(function* (
   const sql = yield* SqlClient.SqlClient;
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  yield* sql.withTransaction(
+  const stored = yield* sql.withTransaction(
     Effect.gen(function* () {
-      yield* events.appendAgentEvents({ events: changes });
+      const stored = yield* events.appendAgentEvents({ events: changes });
       for (const change of changes) yield* projections.apply(change);
+      return stored;
     }),
   );
+  yield* events.publishCommitted(stored);
 });
 
-const seed = Effect.gen(function* () {
+const createProject = Effect.fn("EvidenceTest.createProject")(function* (projectId: ProjectId) {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const project = yield* events.appendProjectEvent({
-    eventId: EventId.make("evidence-project-created"),
+    eventId: EventId.make(`created:${projectId}`),
     aggregateKind: "project",
-    aggregateId: scope.projectId,
+    aggregateId: projectId,
     commandId: null,
     causationEventId: null,
     correlationId: null,
@@ -133,7 +144,7 @@ const seed = Effect.gen(function* () {
     occurredAt: DateTime.formatIso(now),
     type: "project.created",
     payload: {
-      projectId: scope.projectId,
+      projectId,
       title: "Evidence project",
       workspaceRoot: "/workspace/project",
       defaultModelSelection: null,
@@ -143,6 +154,10 @@ const seed = Effect.gen(function* () {
     },
   });
   yield* projects.apply(project);
+});
+
+const seed = Effect.gen(function* () {
+  yield* createProject(scope.projectId);
   yield* commit([
     {
       ...event("thread-created", { type: "thread.created", payload: thread() }),
@@ -153,6 +168,184 @@ const seed = Effect.gen(function* () {
 });
 
 describe("scope-bound canonical feature evidence", () => {
+  it.effect(
+    "catches up inactive project threads, removes moved/deleted sources and revokes saved capabilities",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        let current = true;
+        const worker = host.bindProject({
+          projectId: scope.projectId,
+          workerId: "indexer",
+          isCurrent: Effect.sync(() => current),
+        });
+        const baseline = yield* worker.readChanges({ limit: 1 });
+        expect(baseline.completeness).toBe("resync-required");
+        const wake = yield* worker.awaitChange(baseline.cursor).pipe(Effect.forkChild);
+        const selected = yield* worker.thread(scope.threadId);
+        expect((yield* selected.query({ kind: "thread", limit: 1 })).items[0]?.id).toBe(
+          scope.threadId,
+        );
+        const otherProject = ProjectId.make("other-project");
+        yield* createProject(otherProject);
+        const otherThread = { ...thread(ThreadId.make("other-thread")), projectId: otherProject };
+        yield* commit([
+          {
+            id: EventId.make("other-thread-created"),
+            threadId: otherThread.id,
+            occurredAt: now,
+            type: "thread.created",
+            payload: otherThread,
+          },
+          {
+            id: EventId.make("own-message"),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "message.updated",
+            payload: message("owned", "Canonical background evidence"),
+          },
+        ]);
+        yield* Fiber.join(wake);
+        yield* worker.awaitChange(baseline.cursor);
+        expect((yield* worker.thread(otherThread.id).pipe(Effect.flip)).reason).toBe(
+          "invalid-scope",
+        );
+        const first = yield* worker.readChanges({ cursor: baseline.cursor, limit: 1 });
+        expect(first.items).toEqual([]);
+        expect(first.completeness).toBe("more");
+        expect((yield* worker.awaitChange(first.cursor).pipe(Effect.flip)).reason).toBe(
+          "invalid-input",
+        );
+        yield* commit([
+          {
+            id: EventId.make("late-message"),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "message.updated",
+            payload: message("late", "After the fixed watermark"),
+          },
+        ]);
+        const skipped = yield* worker.readChanges({ cursor: first.cursor, limit: 1 });
+        expect(skipped.items).toEqual([]);
+        expect(skipped.completeness).toBe("more");
+        const pinned = yield* worker.readChanges({ cursor: skipped.cursor, limit: 1 });
+        expect(pinned.watermark).toBe(first.watermark);
+        expect(pinned.completeness).toBe("complete");
+        expect(pinned.items).toMatchObject([
+          { threadId: scope.threadId, eventType: "message.updated", membership: "present" },
+        ]);
+        const resumed = host.bindProject({
+          projectId: scope.projectId,
+          workerId: "indexer",
+          isCurrent: Effect.succeed(true),
+        });
+        const caughtUp = yield* resumed.readChanges({ cursor: pinned.cursor, limit: 100 });
+        expect(caughtUp.items).toHaveLength(1);
+        expect(caughtUp.items[0]?.sequence).toBeGreaterThan(pinned.watermark);
+        expect(
+          (yield* host
+            .bindProject({
+              projectId: otherProject,
+              workerId: "indexer",
+              isCurrent: Effect.succeed(true),
+            })
+            .readChanges({ cursor: caughtUp.cursor, limit: 1 })
+            .pipe(Effect.flip)).reason,
+        ).toBe("invalid-input");
+        expect(
+          (yield* host
+            .bindProject({
+              projectId: scope.projectId,
+              workerId: "other-worker",
+              isCurrent: Effect.succeed(true),
+            })
+            .readChanges({ cursor: caughtUp.cursor, limit: 1 })
+            .pipe(Effect.flip)).reason,
+        ).toBe("invalid-input");
+        const moved = { ...thread(), projectId: otherProject };
+        yield* commit([
+          {
+            id: EventId.make("thread-moved-project"),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "thread.metadata-updated",
+            payload: moved,
+          },
+        ]);
+        const removal = yield* worker.readChanges({ cursor: caughtUp.cursor, limit: 100 });
+        expect(removal.items).toMatchObject([
+          { threadId: scope.threadId, eventType: "thread.metadata-updated", membership: "removed" },
+        ]);
+        expect((yield* selected.readWorkspace.pipe(Effect.flip)).reason).toBe("invalid-scope");
+        const nextOwner = host.bindProject({
+          projectId: otherProject,
+          workerId: "indexer",
+          isCurrent: Effect.sync(() => current),
+        });
+        const nextCursor = yield* nextOwner.readChanges({ limit: 100 });
+        const nextThread = yield* nextOwner.thread(scope.threadId);
+        const finalProject = ProjectId.make("final-project");
+        yield* createProject(finalProject);
+        const movedAgain = { ...moved, projectId: finalProject };
+        yield* commit([
+          {
+            id: EventId.make("thread-moved-again"),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "thread.metadata-updated",
+            payload: movedAgain,
+          },
+        ]);
+        expect((yield* worker.readChanges({ cursor: caughtUp.cursor, limit: 100 })).items).toEqual(
+          removal.items,
+        );
+        expect(
+          (yield* nextOwner.readChanges({ cursor: nextCursor.cursor, limit: 100 })).items,
+        ).toMatchObject([
+          { threadId: scope.threadId, eventType: "thread.metadata-updated", membership: "removed" },
+        ]);
+        expect((yield* nextThread.readWorkspace.pipe(Effect.flip)).reason).toBe("invalid-scope");
+        const finalOwner = host.bindProject({
+          projectId: finalProject,
+          workerId: "indexer",
+          isCurrent: Effect.sync(() => current),
+        });
+        const finalCursor = yield* finalOwner.readChanges({ limit: 100 });
+        const finalThread = yield* finalOwner.thread(scope.threadId);
+        yield* commit([
+          {
+            id: EventId.make("moved-thread-deleted"),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "thread.deleted",
+            payload: { ...movedAgain, deletedAt: now },
+          },
+        ]);
+        const deletion = yield* finalOwner.readChanges({ cursor: finalCursor.cursor, limit: 100 });
+        expect(deletion.items).toMatchObject([
+          { threadId: scope.threadId, eventType: "thread.deleted", membership: "removed" },
+        ]);
+        expect(
+          (yield* finalThread.query({ kind: "message", limit: 1 }).pipe(Effect.flip)).reason,
+        ).toBe("invalid-scope");
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_metadata(projection_name, schema_version, last_sequence, updated_at)
+        VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 1, ${deletion.watermark}, ${DateTime.formatIso(now)})`;
+        const expired = yield* worker.readChanges({ cursor: baseline.cursor, limit: 100 });
+        expect(expired.completeness).toBe("resync-required");
+        expect(expired.items).toEqual([]);
+        const idle = yield* worker.awaitChange(expired.cursor).pipe(Effect.forkChild);
+        yield* Fiber.interrupt(idle);
+        current = false;
+        expect(
+          (yield* worker.readChanges({ cursor: expired.cursor, limit: 1 }).pipe(Effect.flip))
+            .reason,
+        ).toBe("stale");
+        expect((yield* nextThread.readWorkspace.pipe(Effect.flip)).reason).toBe("stale");
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "fences canonical revisions, pruning and deletion in the final context transaction",
     () =>
@@ -282,7 +475,28 @@ describe("scope-bound canonical feature evidence", () => {
         ]);
         const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
         let current = true;
-        const evidence = host.bind({ scope, isCurrent: Effect.sync(() => current) });
+        const evidence = host.bind({ scope, version: "2", isCurrent: Effect.sync(() => current) });
+        const threadPage = yield* evidence.query({ kind: "thread", limit: 1 });
+        expect(threadPage.items).toMatchObject([{ id: scope.threadId, runId: null }]);
+        const threadRecord = yield* evidence.readRecord({
+          kind: "thread",
+          id: scope.threadId,
+          revision: threadPage.revision,
+          offset: 0,
+          limit: 8_192,
+        });
+        const canonicalThread = yield* decodeThread(threadRecord.json);
+        expect(canonicalThread.linkedPullRequest).toEqual(thread().linkedPullRequest);
+        expect(canonicalThread.lineage).toEqual(thread().lineage);
+        expect(
+          (yield* host
+            .bind({ scope, version: "1", isCurrent: Effect.succeed(true) })
+            .query({ kind: "thread", limit: 1 })
+            .pipe(Effect.flip)).reason,
+        ).toBe("undeclared");
+        expect(
+          (yield* evidence.query({ kind: "thread", runId, limit: 1 }).pipe(Effect.flip)).reason,
+        ).toBe("invalid-input");
         const first = yield* evidence.query({ kind: "message", runId, limit: 1 });
         expect(first.items.map((item) => item.id)).toEqual(["message:a"]);
         expect(first.completeness).toBe("more");
@@ -371,6 +585,47 @@ describe("scope-bound canonical feature evidence", () => {
         );
         expect(Result.isFailure(stalePage) && stalePage.failure.reason).toBe("stale");
         expect(Result.isFailure(staleRecord) && staleRecord.failure.reason).toBe("stale");
+        const beforeLink = yield* evidence.readWorkspace;
+        const link = {
+          host: "github.com",
+          repository: "example/repo",
+          number: 7,
+          url: "https://github.com/example/repo/pull/7",
+          source: "manual" as const,
+          linkedAt: DateTime.formatIso(now),
+          snapshot: null,
+          stack: null,
+        };
+        yield* commit([
+          {
+            id: EventId.make("link-pr"),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "thread.pull-request-link-updated",
+            payload: link,
+          },
+        ]);
+        expect(
+          (yield* evidence
+            .readRecord({
+              kind: "thread",
+              id: scope.threadId,
+              revision: beforeLink.revision,
+              offset: 0,
+              limit: 8_192,
+            })
+            .pipe(Effect.flip)).reason,
+        ).toBe("stale");
+        const linkedPage = yield* evidence.query({ kind: "thread", limit: 1 });
+        const linkedRecord = yield* evidence.readRecord({
+          kind: "thread",
+          id: scope.threadId,
+          revision: linkedPage.revision,
+          offset: 0,
+          limit: 8_192,
+        });
+        const linkedThread = yield* decodeThread(linkedRecord.json);
+        expect(linkedThread.pullRequests).toContainEqual(link);
         current = false;
         const closed = yield* Effect.result(evidence.readWorkspace);
         expect(Result.isFailure(closed) && closed.failure.reason).toBe("stale");

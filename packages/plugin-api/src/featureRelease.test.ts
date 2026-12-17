@@ -55,6 +55,16 @@ describe("paired feature release admission", () => {
     expect(decode(evidenceRelease).plugins[0]?.release).toEqual(evidenceRelease);
     expect(() => decode({ ...evidenceRelease, format: 21 })).toThrow("format 22");
     expect(decode(release).plugins[0]?.release.evidence).toBeUndefined();
+    const canonical = { ...evidenceRelease, format: 28, evidence: { version: "2" } };
+    expect(decode(canonical).plugins[0]?.release.evidence?.version).toBe("2");
+    expect(() => decode({ ...canonical, format: 27 })).toThrow("format 28");
+    const worker = { localId: "index", version: 1, evidence: { version: "1" } };
+    expect(
+      decode({ ...canonical, projectWorkers: [worker] }).plugins[0]?.release.projectWorkers,
+    ).toEqual([worker]);
+    expect(() => decode({ ...evidenceRelease, format: 27, projectWorkers: [worker] })).toThrow(
+      "format 28",
+    );
   });
   it("requires format 26 before admitting sidebar collection behavior", () => {
     const collectionRelease = {

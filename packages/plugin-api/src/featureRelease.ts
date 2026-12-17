@@ -72,7 +72,7 @@ export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 export const FeaturePluginRelease = Schema.Struct({
   format: Schema.Literals([
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-    27,
+    27, 28,
   ]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
@@ -268,6 +268,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   const workerIds = new Set<string>();
   for (const worker of release.projectWorkers ?? []) {
     validateFeatureProjectWorkerDeclaration(worker);
+    if (worker.evidence !== undefined && release.format < 28)
+      throw new Error("Project worker evidence requires manifest format 28 or later.");
     if (workerIds.has(worker.localId))
       throw new Error("A feature declares duplicate project workers.");
     workerIds.add(worker.localId);
@@ -347,6 +349,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   }
   if (release.evidence !== undefined && release.format < 22)
     throw new Error("Feature evidence requires manifest format 22 or later.");
+  if (release.evidence?.version === "2" && release.format < 28)
+    throw new Error("Canonical thread evidence requires manifest format 28 or later.");
   if (release.previews !== undefined) {
     if (release.format < 16)
       throw new Error("Feature previews require manifest format 16 or later.");

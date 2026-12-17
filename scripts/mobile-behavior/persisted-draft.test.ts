@@ -78,6 +78,7 @@ it.layer(NodeServices.layer)("native draft persistence", (it) => {
     (notification) =>
       Effect.gen(function* () {
         const state = yield* fixture();
+        if (notification === "missed") yield* state.publish({ text: "Previous draft." });
         const waiting = yield* waitPersistedDraft(state.directory, key, expected).pipe(
           Effect.forkScoped({ startImmediately: true }),
         );
@@ -89,7 +90,7 @@ it.layer(NodeServices.layer)("native draft persistence", (it) => {
         yield* state.publish();
         if (notification === "missed") {
           expect(waiting.pollUnsafe()).toBeUndefined();
-          yield* TestClock.adjust("15 seconds");
+          yield* TestClock.adjust("250 millis");
         } else {
           watcher.emit("change", "rename", "drafts.json");
         }

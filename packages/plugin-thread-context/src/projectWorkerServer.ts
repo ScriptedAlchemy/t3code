@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 
 import {
   ProjectIndex,
@@ -39,6 +40,8 @@ export interface ProjectWorkerProbe {
   readonly text: string;
   readonly revision: number;
   readonly worktrees: number;
+  readonly canonicalThreads: ReadonlyArray<string>;
+  readonly changedThreads: ReadonlyArray<string>;
 }
 class ProjectWorkerProbeError extends Schema.TaggedError<ProjectWorkerProbeError>()(
   "ProjectWorkerProbeError",
@@ -58,6 +61,8 @@ const worker: FeatureProjectWorkerImplementation = {
     const resources = yield* FeatureProjectWorkerResources;
     const reader = yield* FeatureProjectStorage;
     const writer = yield* FeatureProjectStorageWriter;
+    const evidence = yield* FeatureProjectEvidence;
+    let evidenceCursor: string | undefined;
     const output = probes;
     if (output === undefined) return yield* new ProjectWorkerProbeError({});
     const previous = yield* reader.read(projectIndexCollection.localId, "cursor");
@@ -83,7 +88,28 @@ const worker: FeatureProjectWorkerImplementation = {
               expectedRevision: snapshot.revision,
               changes: [{ type: "put", key: "cursor", value }],
             });
-            const worktrees = yield* context.worktrees({});
+            const changedThreads = new Set<string>();
+            while (true) {
+              const changes = yield* evidence.readChanges({
+                limit: 100,
+                ...(evidenceCursor === undefined ? {} : { cursor: evidenceCursor }),
+              });
+              for (const change of changes.items)
+                if (change.threadId !== null) changedThreads.add(change.threadId);
+              evidenceCursor = changes.cursor;
+              if (changes.completeness !== "more") break;
+            }
+            const canonicalThreads: string[] = [];
+            let worktrees = yield* context.worktrees({});
+            while (true) {
+              for (const worktree of worktrees.items) {
+                const source = yield* evidence.thread(worktree.threadId);
+                const page = yield* source.query({ kind: "thread", limit: 1 });
+                for (const item of page.items) canonicalThreads.push(item.id);
+              }
+              if (worktrees.complete) break;
+              worktrees = yield* context.worktrees({ afterThreadId: worktrees.nextThreadId! });
+            }
             latest = {
               kind: "indexed",
               projectId: context.project.projectId,
@@ -94,7 +120,9 @@ const worker: FeatureProjectWorkerImplementation = {
               version: frame.version,
               text: frame.text,
               revision: receipt.revision,
-              worktrees: worktrees.items.length,
+              worktrees: canonicalThreads.length,
+              canonicalThreads,
+              changedThreads: [...changedThreads],
             };
             yield* Queue.offer(output, latest);
           }),
@@ -127,5 +155,6 @@ export const runtimeIdentity = {
   FeatureProjectWorkerResources,
   FeatureProjectStorage,
   FeatureProjectStorageWriter,
+  FeatureProjectEvidence,
   streamRunForEach: Stream.runForEach,
 };

@@ -107,16 +107,31 @@ export const federationEntries = [
     () => import("./FederationMigrations/147_FeatureProjectCollections.ts"),
     ["plugin_project_collections", "plugin_project_records", "plugin_project_commits"],
   ],
+  [
+    148,
+    "ThreadProjectEvidenceIndex",
+    () => import("./FederationMigrations/148_ThreadProjectEvidenceIndex.ts"),
+    [],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);
 export const federationTable = "federation_sql_migrations";
 
-// Both startup and read-only preflight must see the coordinator receipt's index-only schema.
+// Both startup and read-only preflight must see the same partial indexes.
 export const migrationSchemaSql = `SELECT name FROM sqlite_master
-  WHERE type = 'table' AND name <> 'orchestration_v2_routing_coordinator_child'
+  WHERE type = 'table' AND name COLLATE NOCASE NOT IN (
+    'orchestration_v2_routing_coordinator_child',
+    'idx_orchestration_events_thread_project_evidence',
+    'idx_orchestration_events_thread_pr_evidence'
+  )
   UNION ALL SELECT name FROM pragma_index_list('orchestration_v2_projection_runs')
-  WHERE name = 'orchestration_v2_routing_coordinator_child' AND "unique" = 1 AND partial = 1`;
+  WHERE name = 'orchestration_v2_routing_coordinator_child' AND "unique" = 1 AND partial = 1
+  UNION ALL SELECT name FROM pragma_index_list('orchestration_events')
+  WHERE partial = 1 AND name IN (
+    'idx_orchestration_events_thread_project_evidence',
+    'idx_orchestration_events_thread_pr_evidence'
+  )`;
 
 type Row = { readonly id: number; readonly name: string };
 export interface DatabaseHistory {
@@ -161,6 +176,13 @@ export function normalizeHistory({ upstream, federation, tables }: DatabaseHisto
     if (required.some((table) => names.has(table) !== applied)) {
       return { reason: "The federation schema and migration history disagree." };
     }
+  }
+  const evidenceApplied = receipts.some(({ id }) => id === 148);
+  if (
+    names.has("idx_orchestration_events_thread_project_evidence") !== evidenceApplied ||
+    names.has("idx_orchestration_events_thread_pr_evidence") !== evidenceApplied
+  ) {
+    return { reason: "The project evidence indexes and federation migration history disagree." };
   }
   if (!legacy) return { upstream, legacy, federationCount: receipts.length };
   const prefix = upstream.filter((row) => row.id < 134);

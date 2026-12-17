@@ -58,6 +58,7 @@ import * as FeatureProjectWorkers from "../src/plugins/FeatureProjectWorkers.ts"
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as FeatureWorkerResources from "../src/plugins/FeatureWorkerResources.ts";
+import * as FeatureEvidenceHost from "../src/plugins/FeatureEvidenceHost.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
@@ -249,6 +250,14 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
       DomainRegistry.layer,
       TaskRegistry.layer,
       FeatureProjectStorageStore.layer.pipe(Layer.provide(Layer.succeedContext(stores))),
+      FeatureEvidenceHost.layer.pipe(
+        Layer.provide(Layer.succeedContext(stores)),
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+      ),
       FeatureProjectWorkers.layerFromCacheRoot(path.join(root, "cache")).pipe(
         Layer.provide(Layer.succeedContext(stores)),
         Layer.provide(
@@ -330,6 +339,8 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
       NodeAssert.equal(updated.text, "updated index");
       NodeAssert.equal(updated.version, 2);
       NodeAssert.equal(updated.worktrees, 1);
+      NodeAssert.deepEqual(updated.canonicalThreads, [threadId]);
+      NodeAssert.deepEqual(updated.changedThreads, [threadId]);
       NodeAssert.equal(persisted.index.text, "updated index");
       NodeAssert.equal(persisted.index.model, "project-worker-fixture-v1\n");
       NodeAssert.equal(persisted.revision, updated.revision);

@@ -1,4 +1,12 @@
-import { PluginOperationScope, RunId } from "@t3tools/contracts";
+import {
+  PluginOperationScope,
+  PullRequestActivity,
+  PullRequestChecks,
+  PullRequestDetail,
+  RunId,
+  ThreadId,
+  ThreadPullRequestKey,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -8,7 +16,7 @@ const identifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(5
 const revision = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128));
 const limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 
-export const FeatureEvidenceDeclaration = Schema.Struct({ version: Schema.Literal("1") });
+export const FeatureEvidenceDeclaration = Schema.Struct({ version: Schema.Literals(["1", "2"]) });
 
 export class FeatureEvidenceError extends Schema.TaggedError<
   FeatureEvidenceError,
@@ -25,7 +33,7 @@ export class FeatureEvidenceError extends Schema.TaggedError<
   ]),
 }) {}
 
-export const FeatureEvidenceKind = Schema.Literals(["message", "run", "turn-item"]);
+export const FeatureEvidenceKind = Schema.Literals(["thread", "message", "run", "turn-item"]);
 export type FeatureEvidenceKind = typeof FeatureEvidenceKind.Type;
 
 export const FeatureEvidenceQuery = Schema.Struct({
@@ -107,6 +115,32 @@ export const FeatureEvidenceChanges = Schema.Struct({
 });
 export type FeatureEvidenceChanges = typeof FeatureEvidenceChanges.Type;
 
+export const FeatureLinkedPullRequestQuery = Schema.Struct({
+  linkKey: ThreadPullRequestKey,
+  part: Schema.Literals(["detail", "activity", "checks"]),
+});
+export type FeatureLinkedPullRequestQuery = typeof FeatureLinkedPullRequestQuery.Type;
+
+const linkedPullRequestSource = { revision, linkKey: ThreadPullRequestKey };
+export const FeatureLinkedPullRequest = Schema.Union([
+  Schema.Struct({
+    ...linkedPullRequestSource,
+    part: Schema.Literal("detail"),
+    value: PullRequestDetail,
+  }),
+  Schema.Struct({
+    ...linkedPullRequestSource,
+    part: Schema.Literal("activity"),
+    value: PullRequestActivity,
+  }),
+  Schema.Struct({
+    ...linkedPullRequestSource,
+    part: Schema.Literal("checks"),
+    value: Schema.NullOr(PullRequestChecks),
+  }),
+]);
+export type FeatureLinkedPullRequest = typeof FeatureLinkedPullRequest.Type;
+
 /** Bound to an admitted invocation's environment, project and thread; no caller-selected scope. */
 export class FeatureEvidence extends Context.Service<
   FeatureEvidence,
@@ -132,5 +166,62 @@ export class FeatureEvidence extends Context.Service<
     readonly readChanges: (
       query: FeatureEvidenceChangesQuery,
     ) => Effect.Effect<FeatureEvidenceChanges, FeatureEvidenceError>;
+    /**
+     * Version 2: host credentials/cache read canonical links; link/membership/workspace changes fail stale.
+     * Revision is the local scope after I/O; message/run traffic does not invalidate the read.
+     * Parts are independent: retain optional observedAt/headSha, truncation and null (unavailable) checks.
+     * Neither exact base SHA nor head-pinned checks is guaranteed; resolve exact attribution through Git.
+     */
+    readonly readLinkedPullRequest: (
+      query: FeatureLinkedPullRequestQuery,
+    ) => Effect.Effect<FeatureLinkedPullRequest, FeatureEvidenceError>;
   }
 >()("@t3tools/plugin-api/featureEvidence") {}
+
+export const FeatureProjectEvidenceDeclaration = Schema.Struct({ version: Schema.Literal("1") });
+
+export const FeatureProjectEvidenceChangesQuery = Schema.Struct({
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
+  limit,
+});
+export type FeatureProjectEvidenceChangesQuery = typeof FeatureProjectEvidenceChangesQuery.Type;
+
+export const FeatureProjectEvidenceChanges = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      sequence: position,
+      subject: Schema.Literals(["thread", "project"]),
+      eventType: Schema.String.check(Schema.isMaxLength(128)),
+      threadId: Schema.NullOr(ThreadId),
+      membership: Schema.Literals(["present", "removed"]),
+    }),
+  ).check(Schema.isMaxLength(100)),
+  cursor: Schema.String.check(Schema.isMaxLength(4_096)),
+  watermark: position,
+  completeness: Schema.Literals(["complete", "more", "resync-required"]),
+});
+export type FeatureProjectEvidenceChanges = typeof FeatureProjectEvidenceChanges.Type;
+
+/** Canonical reads for one admitted project worker; cursors survive its legitimate restarts. */
+export class FeatureProjectEvidence extends Context.Service<
+  FeatureProjectEvidence,
+  {
+    /** Every record read rechecks current project membership, including a previously selected thread. */
+    readonly thread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<FeatureEvidence["Service"], FeatureEvidenceError>;
+    /**
+     * A missing/expired cursor requires rebuilding from current worktrees before persisting the
+     * returned cursor. Empty `more` pages advance across unrelated events; keep consuming them.
+     * Removed membership deletes derived data without granting access to the departed thread.
+     */
+    readonly readChanges: (
+      query: FeatureProjectEvidenceChangesQuery,
+    ) => Effect.Effect<FeatureProjectEvidenceChanges, FeatureEvidenceError>;
+    /**
+     * Interruptible, coalesced wake hint after a completed read. A hint may concern another
+     * project: drain readChanges again and persist its cursor before waiting; never spin on it.
+     */
+    readonly awaitChange: (cursor: string) => Effect.Effect<void, FeatureEvidenceError>;
+  }
+>()("@t3tools/plugin-api/featureEvidence/FeatureProjectEvidence") {}

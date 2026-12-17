@@ -135,7 +135,7 @@ describe("runMigrations", () => {
       yield* sql`INSERT INTO plugin_finalization_receipts VALUES
         ('plugin','score',1,'thread','run','terminal','task','{}')`;
       for (const [id, name, load] of federationEntries) {
-        if (id < 142 || id > 147) continue;
+        if (id < 142 || id > 148) continue;
         yield* (yield* Effect.promise(load)).default;
         yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
       }
@@ -169,6 +169,14 @@ describe("runMigrations", () => {
         yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id=147`,
         [{ name: "WorkflowStepThreadIndex" }],
       );
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=148`,
+        [{ name: "ThreadProjectEvidenceIndex" }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id=148`,
+        [{ name: "HomeWidgets" }],
+      );
       const addCoordinator = (runId: string, ordinal: number) => sql`
         INSERT INTO orchestration_v2_projection_runs
           (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
@@ -194,6 +202,8 @@ describe("runMigrations", () => {
         { task_id: "task" },
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
+      yield* sql`DROP INDEX idx_orchestration_events_thread_pr_evidence`;
+      assert.include((yield* Effect.flip(runMigrations())).message, "project evidence indexes");
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

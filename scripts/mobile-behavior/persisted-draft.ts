@@ -43,7 +43,13 @@ export const waitPersistedDraft = Effect.fn("nativeDevice.waitPersistedDraft")(f
       }),
   );
   check();
+  // Directory notifications can be missed when the native client replaces the file.
+  const recheck = Effect.sleep("250 millis").pipe(
+    Effect.andThen(Effect.sync(check)),
+    Effect.forever,
+  );
   yield* Deferred.await(persisted).pipe(
+    Effect.raceFirst(recheck),
     Effect.timeoutOrElse({
       duration: "15 seconds",
       orElse: () => {
