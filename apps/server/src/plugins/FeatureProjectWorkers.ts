@@ -246,7 +246,7 @@ const make = Effect.gen(function* () {
             );
           }).pipe(
             Effect.tapError((error) =>
-              Effect.logDebug("Project worker scope lookup failed", { errorType: error._tag }),
+              Effect.logDebug("Project worker state check failed", { errorType: error._tag }),
             ),
             Effect.mapError(() => new FeatureProjectStorageError({ reason: "storage" })),
           );
@@ -267,7 +267,9 @@ const make = Effect.gen(function* () {
               function* (input) {
                 const query = yield* decodeWorktreeQuery(input).pipe(
                   Effect.tapError((error) =>
-                    Effect.logDebug("Invalid project worktree query", { errorType: error._tag }),
+                    Effect.logDebug("Invalid project worker worktree query", {
+                      issue: error.issue._tag,
+                    }),
                   ),
                   Effect.mapError(() => new FeatureProjectWorkerError({ reason: "invalid-input" })),
                 );
