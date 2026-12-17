@@ -15,6 +15,9 @@ export const contextPolicyIdentity = {
 
 export const ContextPolicyState = Schema.Struct({
   instruction: Schema.NullOr(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1_024))),
+  restartSummary: Schema.optionalKey(
+    Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4_096)),
+  ),
 });
 
 export const setContextPolicy = defineFeatureCommand({
@@ -40,11 +43,13 @@ export const contextPolicyDeclaration = {
   policy: "required",
   maxTokens: 64,
   phases: ["start", "steer"],
+  sessionTransition: "1",
 } as const satisfies FeatureContextDeclaration;
 
 export function contextPolicyRelease(nodeEntry: string): FeaturePluginRelease {
   return {
-    format: 6,
+    format: 25,
+    evidence: { version: "1" },
     ...contextPolicyIdentity,
     ...featureHostCompatibility,
     domains: [contextPolicyDomain],

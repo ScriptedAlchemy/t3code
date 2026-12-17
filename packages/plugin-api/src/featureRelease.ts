@@ -67,7 +67,7 @@ export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
   format: Schema.Literals([
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
   ]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
@@ -361,6 +361,13 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     if (release.format < 6) throw new Error("Feature context requires manifest format 6 or later.");
     const ids = new Set<string>();
     for (const context of release.contexts) {
+      if (
+        context.sessionTransition !== undefined &&
+        (release.format < 25 || !context.phases.includes("start") || release.evidence === undefined)
+      )
+        throw new Error(
+          "Context session transitions require format 25, start phase and canonical evidence.",
+        );
       if (ids.has(context.localId) || new Set(context.phases).size !== context.phases.length)
         throw new Error("A feature declares a duplicate context contributor or phase.");
       ids.add(context.localId);

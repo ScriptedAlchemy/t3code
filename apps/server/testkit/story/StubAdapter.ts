@@ -32,6 +32,7 @@ export interface StoryProviderConfig {
   };
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
+  readonly pendingBackgroundWork?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
@@ -189,11 +190,24 @@ export const make = (input: {
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
         events: Stream.fromQueue(events),
-        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({ threadId }) {
+        hasPendingBackgroundWork: Effect.succeed(input.config.pendingBackgroundWork === true),
+        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({
+          threadId,
+          forceNewNativeThread,
+        }) {
           if (input.config.scriptEnsureThread) {
             yield* calls.suspend("ensureThread", { ...base, threadId });
           }
-          return newProviderThread(threadId, now, null);
+          const thread = newProviderThread(threadId, now, null);
+          return forceNewNativeThread && input.config.scriptEnsureThread
+            ? {
+                ...thread,
+                nativeThreadRef: {
+                  ...thread.nativeThreadRef!,
+                  nativeId: `replacement:${instanceId}:${threadId}`,
+                },
+              }
+            : thread;
         }),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {

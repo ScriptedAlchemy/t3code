@@ -436,7 +436,7 @@ describe("native startup after an uncertain open", () => {
               : undefined,
             false,
             condition === "uncertain accept"
-              ? new DeviceError({ message: "Open dispatched; response unavailable." })
+              ? new DeviceError({ message: "Open dispatched; response unavailable. ETIMEDOUT" })
               : undefined,
           );
           const startup = yield* startupFixture(native);
@@ -450,6 +450,61 @@ describe("native startup after an uncertain open", () => {
           expect(startup.observed.lastProbeResult).toBeNull();
         }),
       ),
+  );
+
+  it.effect.each(["open-failed", "loading", "ready"] as const)(
+    "checks the owned probe and requires a fresh alert read after stalled %s reads",
+    (phase) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const native = yield* fixture();
+          native.state.alertVisible = false;
+          let reads = 0;
+          const skip = phase === "open-failed" ? 0 : 1;
+          const startup = yield* startupFixture({
+            ...native,
+            runOnce: (args) => {
+              if (args[1] === "get" && ++reads > skip && reads <= skip + 2)
+                return Effect.sleep("30 seconds").pipe(
+                  Effect.andThen(
+                    Effect.fail(new DeviceError({ message: "agent-device ETIMEDOUT" })),
+                  ),
+                );
+              return native.runOnce(args);
+            },
+          });
+          if (phase === "ready") startup.state.probeResult = "object";
+          const opening = yield* startup.run().pipe(Effect.forkScoped({ startImmediately: true }));
+          startup.state.probeResult = "object";
+          yield* TestClock.adjust("65 seconds");
+          yield* Fiber.join(opening);
+          expect(startup.state.openCalls).toBe(1);
+          expect(native.state.openPresses).toBe(0);
+          expect(startup.observed.lastProbeResult).toBe("object");
+          expect(reads).toBe(skip + 3);
+          if (phase !== "ready")
+            expect(yield* startup.prompt(phase === "loading" ? "loading-0" : phase)).toBeNull();
+          expect(yield* startup.prompt("ready")).toMatchObject({ decision: "absent" });
+        }),
+      ),
+  );
+
+  it.effect("never accepts a ready probe alone if XCTest stays unreachable", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const native = yield* fixture();
+        const startup = yield* startupFixture({
+          ...native,
+          runOnce: () => Effect.fail(new DeviceError({ message: "agent-device ETIMEDOUT" })),
+        });
+        startup.state.probeResult = "object";
+        const error = yield* startup.run().pipe(Effect.flip);
+        expect(error.message).toContain("ETIMEDOUT");
+        expect(startup.observed.lastProbeResult).toBe("object");
+        expect(startup.state.openCalls).toBe(1);
+        expect(native.state.openPresses).toBe(0);
+      }),
+    ),
   );
 
   it.effect("checks the native prompt even when an acknowledged launch's probe is ready", () =>

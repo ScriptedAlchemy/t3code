@@ -89,6 +89,24 @@ describe("feature context contracts", () => {
   });
 
   it("requires implementation policy and version to match the selected declaration", () => {
+    const transition = { ...declaration, sessionTransition: "1" as const };
+    expect(() =>
+      validateFeatureContextImplementation(
+        { ...implementation, declaration: transition },
+        transition,
+      ),
+    ).toThrow();
+    expect(() =>
+      decodeFeaturePluginSelection(selection({ ...release, contexts: [transition] })),
+    ).toThrow();
+    expect(() =>
+      decodeFeaturePluginSelection(selection({ ...release, format: 25, contexts: [transition] })),
+    ).toThrow();
+    expect(
+      decodeFeaturePluginSelection(
+        selection({ ...release, format: 25, evidence: { version: "1" }, contexts: [transition] }),
+      ).plugins,
+    ).toHaveLength(1);
     expect(() =>
       validateFeatureContextImplementation(
         { ...implementation, declaration: { ...declaration, policy: "optional" } },

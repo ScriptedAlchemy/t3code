@@ -196,6 +196,9 @@ export const enabledInstanceSettings = (variant: {
 });
 
 export interface ProviderReplayLayerOptions {
+  readonly configureContext?: (
+    registry: ContextRegistry.ContextRegistry["Service"],
+  ) => Effect.Effect<void, ContextRegistry.ContextRegistryError, Scope.Scope>;
   readonly environmentId?: EnvironmentId;
   readonly databaseLayer?: Layer.Layer<
     SqlClient.SqlClient,
@@ -424,9 +427,13 @@ export function layerWithRegistry<Error>(
   const layerReplayRuntime = Layer.mergeAll(
     RuntimeLayer.layerCore,
     // Replay builds the provider services without starting the feature plugin host.
-    Layer.effectDiscard(ContextRegistry.ContextRegistry.use((registry) => registry.finish)).pipe(
-      Layer.provide(RuntimeLayer.layerFeatureContextRegistry),
-    ),
+    Layer.effectDiscard(
+      ContextRegistry.ContextRegistry.use((registry) =>
+        options.configureContext === undefined
+          ? registry.finish
+          : options.configureContext(registry).pipe(Effect.andThen(registry.finish), Effect.orDie),
+      ),
+    ).pipe(Layer.provide(RuntimeLayer.layerFeatureContextRegistry)),
     RuntimeLayer.layerEventSink,
     EffectOutbox.layer,
     // The same memoized instances the orchestrator and run execution service use.

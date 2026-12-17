@@ -233,6 +233,8 @@ it.layer(replay)("context steering", (it) => {
           Effect.sync(() => void steered.push(input)),
       } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
       const coordinator = ContextCoordinator.ContextCoordinator.of({
+        hasSessionTransitions: Effect.succeed(false),
+        prepareSessionTransition: () => Effect.succeedNone,
         hasContributors: () => Effect.succeed(true),
         checkReplay: () => Effect.void,
         deliver: (input, send) =>

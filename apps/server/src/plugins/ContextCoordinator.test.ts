@@ -1,3 +1,4 @@
+import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
 import * as Ref from "effect/Ref";
 import {
   makeCapturingCodexAdapter,
@@ -97,6 +98,7 @@ function source(options: {
   readonly revalidate?: FeatureContextImplementation["revalidate"];
   readonly readDomainSnapshot?: FeatureContextInvocation["Service"]["readDomainSnapshot"];
   readonly evidence?: Source["evidence"];
+  readonly transition?: FeatureContextImplementation["transition"];
 }): Source {
   const declaration: FeatureContextDeclaration = {
     localId: options.localId ?? "context",
@@ -105,6 +107,7 @@ function source(options: {
     policy: options.policy ?? "required",
     maxTokens: options.maxTokens ?? 4_096,
     phases: ["start", "steer"],
+    ...(options.transition === undefined ? {} : { sessionTransition: "1" as const }),
   };
   return {
     pluginId: options.pluginId,
@@ -114,6 +117,7 @@ function source(options: {
     declaration,
     implementation: {
       declaration,
+      ...(options.transition === undefined ? {} : { transition: options.transition }),
       collect:
         options.collect ??
         (() => Effect.succeed(options.items ?? [item("policy", "Use approved policy.")])),
@@ -240,6 +244,79 @@ const classifyFailure = (error: ProviderFailure) =>
   error.kind === "refused" ? ("unsent" as const) : ("uncertain" as const);
 
 describe("coordinated plugin context", () => {
+  it.effect.each(["ready", "wrong-coverage", "changed-source", "oversized"] as const)(
+    "fences native-session transition summaries against canonical coverage: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        let revision = "core:1";
+        let policyCurrent = true;
+        const { coordinator, close } = yield* harness([
+          source({
+            pluginId: "example/summary",
+            evidence: () => ({
+              ...unavailableEvidence("unavailable"),
+              readWorkspace: Effect.sync(() => ({
+                scope,
+                revision,
+                watermark: 1,
+                projectTitle: "Project",
+                threadTitle: "Thread",
+                workspaceRoot: "/project",
+                cwd: "/project",
+                worktreePath: null,
+                branch: null,
+                projectDeleted: false,
+                threadDeleted: false,
+                projectArchived: false,
+                threadArchived: false,
+              })),
+            }),
+            transition: (request) =>
+              Effect.sync(() => {
+                if (mode === "changed-source") revision = "core:2";
+                return {
+                  action: "restart" as const,
+                  coverage: {
+                    ...request.coverage,
+                    throughRunOrdinal: mode === "wrong-coverage" ? 9 : 2,
+                  },
+                  summary:
+                    mode === "oversized" ? "x".repeat(2_000) : "Preserved decisions and work.",
+                };
+              }),
+          }),
+        ]);
+        const result = yield* coordinator
+          .prepareSessionTransition({
+            turn: { ...input().turn, nativeThreadId: "native:before" },
+            coverage: Effect.succeed({ fromRunOrdinal: 1, throughRunOrdinal: 2 }),
+            budgetBytes: 1_024,
+            isCurrent: Effect.succeed(true),
+            isGenerationCurrent: () => policyCurrent,
+          })
+          .pipe(Effect.result);
+        if (mode !== "ready") {
+          expect(result._tag).toBe("Failure");
+          return;
+        }
+        expect(result._tag).toBe("Success");
+        if (result._tag !== "Success" || result.success._tag !== "Some") return;
+        const pin = result.success.value;
+        expect(yield* pin.isCurrent).toBe(true);
+        expect(pin.isGenerationCurrent()).toBe(true);
+        policyCurrent = false;
+        expect(pin.isGenerationCurrent()).toBe(false);
+        expect(yield* pin.isCurrent).toBe(false);
+        policyCurrent = true;
+        revision = "core:2";
+        expect(yield* pin.isCurrent).toBe(false);
+        revision = "core:1";
+        yield* close("example/summary");
+        expect(yield* pin.isCurrent).toBe(false);
+        expect(pin.isGenerationCurrent()).toBe(false);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("fences canonical evidence again after a later contributor changes the source", () =>
     Effect.gen(function* () {
       let revision = "core:1";
@@ -1316,4 +1393,132 @@ it.effect.each(["ready", "missing", "unloaded"] as const)(
         expect(turns[0]?.text).toContain("Review the source.");
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
+);
+
+it.effect.each(["ready", "retry", "pending-work", "inherited", "history-gap", "stale"] as const)(
+  "preserves native conversation history through a plugin transition: %s",
+  (mode) => {
+    const thread = Thread.ref("context-transition");
+    let proposals = 0;
+    let revision = "core:1";
+    const contribution = source({
+      pluginId: "example/summary",
+      items: [],
+      evidence: (scope) => ({
+        ...unavailableEvidence("unavailable"),
+        readWorkspace: Effect.sync(() => ({
+          scope,
+          revision,
+          watermark: 1,
+          projectTitle: "Project",
+          threadTitle: "Thread",
+          workspaceRoot: "/project",
+          cwd: "/project",
+          worktreePath: null,
+          branch: null,
+          projectDeleted: false,
+          threadDeleted: false,
+          projectArchived: false,
+          threadArchived: false,
+        })),
+      }),
+
+      transition: ({ coverage }) =>
+        Effect.sync(() => {
+          proposals++;
+          if (mode === "stale") {
+            if (proposals > 1) return { action: "continue" as const };
+            revision = "core:2";
+          }
+          return { action: "restart" as const, coverage, summary: "PRESERVED_SUMMARY" };
+        }),
+    });
+    const story = Story.make({
+      name: "context-transition",
+      providers: {
+        codex: { scriptEnsureThread: true, pendingBackgroundWork: mode === "pending-work" },
+      },
+      configureContext: (registry) =>
+        registry
+          .configure(selectionFor([contribution]))
+          .pipe(Effect.andThen(registry.register(contribution))),
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getTurnStartContext: (id, runId) =>
+          store.getTurnStartContext(id, runId).pipe(
+            Effect.map((projection) => {
+              if (projection.runs.length < 2) return projection;
+              if (mode === "history-gap") return { ...projection, runs: projection.runs.slice(1) };
+              if (mode === "inherited")
+                return {
+                  ...projection,
+                  thread: {
+                    ...projection.thread,
+                    lineage: {
+                      ...projection.thread.lineage,
+                      parentThreadId: ThreadId.make("parent"),
+                    },
+                  },
+                };
+              return projection;
+            }),
+          ),
+      }),
+    });
+    const replace = mode === "ready" || mode === "retry";
+    return story(
+      Story.when(Thread.create(thread), Thread.send(thread, "Original")),
+      Story.call(Provider.ensureThread, { threadId: thread }),
+      Story.succeed(Provider.ensureThread),
+      Story.turnStarts(thread, "Original"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "Continue.")),
+      ...(mode === "stale"
+        ? [
+            Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
+              expect(proposals).toBe(1);
+              expect(contextHandoffs).toHaveLength(0);
+              expect(providerThreads[0]?.status).not.toBe("error");
+            }),
+            Story.advance("1 second"),
+          ]
+        : []),
+      ...(mode === "retry"
+        ? [
+            Story.call(Provider.ensureThread, { threadId: thread }),
+            Story.fail(
+              Provider.ensureThread,
+              Provider.ensureThreadError(new Error("Temporary opening failure")),
+            ),
+            Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
+              expect(providerThreads[0]?.status).toBe("error");
+              expect(contextHandoffs[0]?.summaryText).toBe("PRESERVED_SUMMARY");
+            }),
+            Story.advance("1 second"),
+          ]
+        : []),
+      ...(replace
+        ? [
+            Story.call(Provider.ensureThread, { threadId: thread }),
+            Story.succeed(Provider.ensureThread),
+            Story.turnStarts(thread, /PRESERVED_SUMMARY/),
+          ]
+        : [Story.turnStarts(thread, "Continue.")]),
+      Story.events(thread, (events) => {
+        const handoffs = events.filter(
+          (event) =>
+            event.type === "context-handoff.updated" &&
+            event.payload.sessionTransition &&
+            !event.payload.delivery,
+        );
+        const abandoned = events.find(
+          (event) => event.type === "provider-thread.updated" && event.payload.status === "error",
+        );
+        expect(proposals).toBe(mode === "stale" ? 2 : replace ? 1 : 0);
+        expect(handoffs).toHaveLength(replace ? 1 : 0);
+        if (replace) expect(events.indexOf(handoffs[0]!)).toBeLessThan(events.indexOf(abandoned!));
+        else expect(abandoned).toBeUndefined();
+      }),
+    );
+  },
 );

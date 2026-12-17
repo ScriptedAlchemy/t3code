@@ -198,6 +198,10 @@ export interface EventSinkV2Shape {
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
+    /** Host-only source fence, evaluated before writes in the same transaction as the events. */
+    readonly onlyIf?: Effect.Effect<boolean>;
+    /** Pure host lifetime check after writes and the publication-lane wait, before SQL COMMIT. */
+    readonly finalAdmission?: () => boolean;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
@@ -1089,6 +1093,7 @@ const layerBase: Layer.Layer<
 
     const writeIfRunCurrentEffect = Effect.fn("orchestrationV2.EventSink.writeIfRunCurrent")(
       function* (input: Parameters<EventSinkV2Shape["writeIfRunCurrent"]>[0]) {
+        const finalAdmission = input.finalAdmission;
         yield* Effect.annotateCurrentSpan({
           "orchestration_v2.command_id": input.commandId ?? null,
           "orchestration_v2.event_count": input.events.length,
@@ -1122,6 +1127,11 @@ const layerBase: Layer.Layer<
                 storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
               };
             }
+            if (input.onlyIf !== undefined && !(yield* input.onlyIf))
+              return {
+                committed: false as const,
+                storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+              };
             if (input.unlessInterruptRequested !== undefined) {
               const { requestId, resultId } = input.unlessInterruptRequested;
               const pending = yield* sql<{ readonly pending: number }>`
@@ -1200,6 +1210,16 @@ const layerBase: Layer.Layer<
               }
               yield* publishStoredEvents(result.storedEvents, result.outcomes);
             }),
+          "background",
+          finalAdmission === undefined
+            ? undefined
+            : (result) =>
+                result.committed && !finalAdmission()
+                  ? new EventSinkWriteError({
+                      eventCount: input.events.length,
+                      ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                    })
+                  : undefined,
         );
       },
     );
