@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { PersistenceDecodeError } from "./Errors.ts";
+import { migrateFederationThrough } from "../../testkit/FederationMigrationFixtures.ts";
 import { runMigrations } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { toShellApplicationEvent } from "../orchestration-v2/ShellStream.ts";
@@ -511,7 +512,7 @@ it.effect("upgrades recoverable prompt references and reports lost anchors only 
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-    yield* runMigrations({ toMigrationInclusive: 151 });
+    yield* migrateFederationThrough(151);
     const now = yield* DateTime.now;
     const sourceId = ThreadId.make("thread:historical-anchor");
     const threadId = ThreadId.make("thread:historical-borrower");

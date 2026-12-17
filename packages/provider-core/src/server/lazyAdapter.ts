@@ -21,6 +21,7 @@ import type {
   ProviderSelectionTransitionInput,
   ProviderSelectionTransitionPlan,
 } from "./selectionTransition.ts";
+import type { ProviderInstance } from "./driver.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -165,73 +166,99 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
   });
 });
 
-export interface LazyProviderTextGenerationOptions<E, R> {
+export interface LazyProviderTextGenerationOptions<
+  E,
+  R,
+  Service extends ProviderTextGeneration = ProviderTextGeneration,
+> {
   readonly driver: ProviderDriverKind;
-  readonly load: Effect.Effect<ProviderTextGeneration, E, R | Scope.Scope>;
+  readonly load: Effect.Effect<Service, E, R | Scope.Scope>;
 }
 
 /**
  * Defers importing and constructing a provider's text-generation service until a
  * text-generation method is invoked.
  */
-export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.makeLazy")(
-  function* <E, R>(options: LazyProviderTextGenerationOptions<E, R>) {
-    const ownerScope = yield* Effect.scope;
-    const services = yield* Effect.context<R>();
+const lazyTextGeneration = Effect.fn("ProviderTextGeneration.makeLazy")(function* <
+  E,
+  R,
+  Service extends ProviderTextGeneration,
+>(options: LazyProviderTextGenerationOptions<E, R, Service>) {
+  const ownerScope = yield* Effect.scope;
+  const services = yield* Effect.context<R>();
 
-    const cache = yield* Cache.makeWith(
-      (_key: "textGeneration") =>
-        Effect.gen(function* () {
-          const scope = yield* Scope.fork(ownerScope);
-          return yield* options.load.pipe(
-            failOnDefect,
-            Scope.provide(scope),
-            Effect.provide(services),
-            Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
-          );
-        }),
-      {
-        capacity: 1,
-        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-      },
+  const cache = yield* Cache.makeWith(
+    (_key: "textGeneration") =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.fork(ownerScope);
+        return yield* options.load.pipe(
+          failOnDefect,
+          Scope.provide(scope),
+          Effect.provide(services),
+          Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+        );
+      }),
+    {
+      capacity: 1,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    },
+  );
+
+  const resolve = (operation: string) =>
+    Cache.get(cache, "textGeneration").pipe(
+      Effect.mapError((cause) =>
+        isTextGenerationError(cause)
+          ? cause
+          : new TextGenerationError({
+              operation,
+              detail: `Failed to load ${options.driver} text generation.`,
+              cause,
+            }),
+      ),
     );
 
-    const resolve = (operation: string) =>
-      Cache.get(cache, "textGeneration").pipe(
-        Effect.mapError((cause) =>
-          isTextGenerationError(cause)
-            ? cause
-            : new TextGenerationError({
-                operation,
-                detail: `Failed to load ${options.driver} text generation.`,
-                cause,
-              }),
-        ),
-      );
+  const ordinary = {
+    generateTranscriptionPostProcessing: (input) =>
+      Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
+        service.generateTranscriptionPostProcessing(input),
+      ),
+    generateCommitMessage: (input) =>
+      Effect.flatMap(resolve("generateCommitMessage"), (service) =>
+        service.generateCommitMessage(input),
+      ),
+    generatePrContent: (input) =>
+      Effect.flatMap(resolve("generatePrContent"), (service) => service.generatePrContent(input)),
+    generateBranchName: (input) =>
+      Effect.flatMap(resolve("generateBranchName"), (service) => service.generateBranchName(input)),
+    generateThreadTitle: (input) =>
+      Effect.flatMap(resolve("generateThreadTitle"), (service) =>
+        service.generateThreadTitle(input),
+      ),
+    generateReviewGuide: (input) =>
+      Effect.flatMap(resolve("generateReviewGuide"), (service) =>
+        service.generateReviewGuide(input),
+      ),
+  } satisfies ProviderTextGeneration;
+  return { ordinary, resolve };
+});
 
-    return {
-      generateTranscriptionPostProcessing: (input) =>
-        Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
-          service.generateTranscriptionPostProcessing(input),
-        ),
-      generateCommitMessage: (input) =>
-        Effect.flatMap(resolve("generateCommitMessage"), (service) =>
-          service.generateCommitMessage(input),
-        ),
-      generatePrContent: (input) =>
-        Effect.flatMap(resolve("generatePrContent"), (service) => service.generatePrContent(input)),
-      generateBranchName: (input) =>
-        Effect.flatMap(resolve("generateBranchName"), (service) =>
-          service.generateBranchName(input),
-        ),
-      generateThreadTitle: (input) =>
-        Effect.flatMap(resolve("generateThreadTitle"), (service) =>
-          service.generateThreadTitle(input),
-        ),
-      generateReviewGuide: (input) =>
-        Effect.flatMap(resolve("generateReviewGuide"), (service) =>
-          service.generateReviewGuide(input),
-        ),
-    } satisfies ProviderTextGeneration;
-  },
-);
+export const makeLazyProviderTextGeneration = <E, R>(
+  options: LazyProviderTextGenerationOptions<E, R>,
+) => Effect.map(lazyTextGeneration(options), ({ ordinary }) => ordinary);
+
+type FeatureTextGeneration = Required<ProviderInstance["textGeneration"]>;
+
+// Capability discovery runs before the provider module loads. Only advertise feature
+// generation for drivers that can run the selected model in isolation.
+export const makeLazyFeatureTextGeneration = <E, R>(
+  options: LazyProviderTextGenerationOptions<E, R, FeatureTextGeneration>,
+) =>
+  Effect.map(
+    lazyTextGeneration(options),
+    ({ ordinary, resolve }) =>
+      ({
+        ...ordinary,
+        generateFeature: (input) =>
+          Effect.flatMap(resolve("generateFeature"), (service) => service.generateFeature(input)),
+      }) satisfies FeatureTextGeneration,
+  );
