@@ -1,3 +1,4 @@
+import * as FeatureProviderDispatches from "../textGeneration/FeatureProviderDispatches.ts";
 import { FeatureProviders } from "../textGeneration/FeatureProviders.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -830,6 +831,7 @@ describe("feature activation and operations", () => {
 
   it.effect("lists eligible project models only for a live invocation with a generation task", () =>
     Effect.gen(function* () {
+      const dispatches = yield* FeatureProviderDispatches.make;
       let lookups = 0;
       let escaped: FeatureInvocation["Service"]["generationModels"];
       for (const enabled of [false, true]) {
@@ -865,6 +867,7 @@ describe("feature activation and operations", () => {
             Layer.provide(
               Layer.succeed(FeatureProviders, {
                 generate: () => Effect.die("Model discovery must not generate text"),
+                listDispatches: dispatches.listForTask,
                 models: (id) =>
                   Effect.sync(() => {
                     expect(id).toBe(projectId);
@@ -886,7 +889,10 @@ describe("feature activation and operations", () => {
         if (escaped) expect((yield* escaped.pipe(Effect.flip)).reason).toBe("unavailable");
       }
       expect(lookups).toBe(1);
-    }).pipe(Effect.scoped),
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(SqlitePersistence.layerMemory, SecureRandom.layerWebCrypto)),
+    ),
   );
 
   it.effect("pins an admitted release and derives the actor and thread context on the host", () =>
