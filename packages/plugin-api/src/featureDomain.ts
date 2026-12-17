@@ -1,4 +1,11 @@
-import { PluginOperationJson, PluginOperationScope, ThreadId } from "@t3tools/contracts";
+import {
+  ModelSelection,
+  PluginOperationJson,
+  PluginOperationScope,
+  ProviderInteractionMode,
+  RuntimeMode,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -47,7 +54,7 @@ export type FeatureTaskDeclaration = typeof FeatureTaskDeclaration.Type;
 export const FeatureDomainDeclaration = Schema.Struct({
   localId: FeatureDomainIdentifier,
   stateVersion: Version,
-  commands: Schema.NonEmptyArray(FeatureDomainCommandDeclaration).check(Schema.isMaxLength(32)),
+  commands: bounded(FeatureDomainCommandDeclaration),
   events: bounded(FeatureDomainEventDeclaration),
   tasks: bounded(FeatureTaskDeclaration),
 });
@@ -85,6 +92,17 @@ export const FeatureHostIntent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("work.cancel"),
     key: Schema.optionalKey(FeatureDomainIdentifier),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("related-work.create"),
+    key: FeatureDomainIdentifier,
+    task: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(65_536)),
+    title: Schema.optionalKey(
+      Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(256)),
+    ),
+    modelSelection: Schema.optionalKey(ModelSelection),
+    runtimeMode: Schema.optionalKey(RuntimeMode),
+    interactionMode: Schema.optionalKey(ProviderInteractionMode),
   }),
 ]);
 export type FeatureHostIntent = typeof FeatureHostIntent.Type;

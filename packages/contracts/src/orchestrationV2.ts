@@ -67,6 +67,7 @@ import {
   ThreadPolicyRebindRequest,
   ThreadPolicyRebindResult,
   ThreadPolicyRecoveryResult,
+  ThreadPolicyWorkOwner,
 } from "./threadPolicy.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -1173,6 +1174,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   runId: Schema.NullOr(RunId),
   parentNodeId: NodeId,
   origin: Schema.Literals(["provider_native", "app_owned"]),
+  policyOwnership: Schema.optionalKey(ThreadPolicyWorkOwner),
   createdBy: OrchestrationV2Actor,
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,

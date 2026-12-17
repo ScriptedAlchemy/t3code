@@ -80,6 +80,7 @@ import * as DomainStore from "../plugins/DomainStore.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
 import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ContextRegistry from "../plugins/ContextRegistry.ts";
 import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
@@ -144,6 +145,9 @@ export const layerEventSink = EventSink.layerFromStoresWithFeatures.pipe(
 );
 export const layerDomainCommit = DomainCommit.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFeatureDomainRegistries, layerStores, layerEventSink)),
+);
+const layerThreadPolicyRouting = ThreadPolicyRouting.layer.pipe(
+  Layer.provide(Layer.merge(layerFeatureDomainRegistries, layerStores)),
 );
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
@@ -279,6 +283,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerThreadPolicyRegistry,
+      layerThreadPolicyRouting,
       BackgroundCompactionService.layer,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,

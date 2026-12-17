@@ -29,14 +29,31 @@ const BuiltinChatPolicy = Schema.Struct({
   contractVersion: Schema.Literal("1"),
 });
 
+const PluginRoutingPolicy = Schema.Struct({
+  type: Schema.Literal("plugin"),
+  localId: ThreadKindIdentity.fields.localId,
+  contractVersion: Schema.Literal("1"),
+  domainId: Identifier.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/)),
+});
+
 export const ThreadKindDeclaration = Schema.Struct({
   localId: ThreadKindIdentity.fields.localId,
   contractVersion: ThreadKindIdentity.fields.contractVersion,
   configVersion: PositiveInt,
-  routing: BuiltinChatPolicy,
+  routing: Schema.Union([BuiltinChatPolicy, PluginRoutingPolicy]),
   continuation: BuiltinChatPolicy,
 });
 export type ThreadKindDeclaration = typeof ThreadKindDeclaration.Type;
+
+export const ThreadPolicyWorkOwner = Schema.Struct({
+  pluginId: ThreadKindIdentity.fields.pluginId,
+  domainId: PluginRoutingPolicy.fields.domainId,
+  kindLocalId: ThreadKindIdentity.fields.localId,
+  kindContractVersion: ThreadKindIdentity.fields.contractVersion,
+  bindingRevision: PositiveInt,
+  key: Identifier.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/)),
+});
+export type ThreadPolicyWorkOwner = typeof ThreadPolicyWorkOwner.Type;
 
 const ThreadPolicyConfiguration = Schema.Json.check(
   Schema.makeFilter(
@@ -133,7 +150,10 @@ export class ThreadPolicyRefusal extends Schema.TaggedError<ThreadPolicyRefusal>
       "unavailable",
       "incompatible",
       "invalid-config",
+      "invalid-decision",
+      "refused",
       "stale-binding",
+      "stale-decision",
       "busy",
     ]),
     expectedRevision: Schema.optional(PositiveInt),
@@ -148,8 +168,14 @@ export class ThreadPolicyRefusal extends Schema.TaggedError<ThreadPolicyRefusal>
         return "The selected thread policy is incompatible.";
       case "invalid-config":
         return "The selected thread policy configuration is invalid.";
+      case "invalid-decision":
+        return "The selected thread policy returned an invalid decision.";
+      case "refused":
+        return "The selected thread policy refused the message.";
       case "stale-binding":
         return "The selected thread policy changed before the command committed.";
+      case "stale-decision":
+        return "The state used by the thread policy changed. Retry the message.";
       case "busy":
         return "The thread policy cannot change while the thread has unfinished work.";
     }
