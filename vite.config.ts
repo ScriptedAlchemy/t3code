@@ -411,6 +411,8 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       // These re-export nitrogen output, which exists only after a native prepare.
       "apps/mobile-nitro/Modules/**/*.nitro.ts",
+      // Copied over the tree by branding/apply.mjs; imports resolve only there.
+      "branding/overlay/**",
     ],
     plugins: [
       "eslint",
