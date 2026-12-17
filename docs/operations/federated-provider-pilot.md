@@ -504,15 +504,45 @@ vp test run --config test/browser-ui.vite.config.ts
 
 This loads emitted manifests and chunks in Chromium, verifies shared module identities and uses the
 real host toolbar with controlled native and stream transports. It exercises stale target/control,
-disconnect, hidden surface, contribution removal and render failure. Federated 1Password loading
-and approved browser credential filling require separate proofs. The read-only catalog leaves
-writable credential stores and existing credentials in place.
+disconnect, hidden surface, contribution removal and render failure. The read-only catalog
+leaves writable credential stores and existing credentials in place.
 
 Prove browser fill with an independently built vault artifact and the actual desktop and server
 browser paths. Cover preview behavior, target changes during approval, one-use consumption, lost
 replies, reference preservation and redaction. Prove write and refresh flows separately. Chrome
 extension compatibility requires a run with the exact packaged browser and extension. See the
 [extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481).
+
+### 1Password Node artifact
+
+Build with `vp run --filter @t3tools/secret-provider-onepassword build:federation` and serve the
+contents of `packages/secret-provider-onepassword/dist/federation/node` from a trusted artifact
+host. Use the manifest URL to generate the release selection before starting the server.
+
+```sh
+export T3CODE_SECRET_PROVIDER_PLUGINS="$(node --input-type=module - 'https://artifacts.example.com/mf-manifest.json' <<'JS'
+import { onePasswordRelease } from './packages/secret-provider-onepassword/src/release.ts';
+console.log(JSON.stringify({
+  format: 1,
+  plugins: [{ enabled: true, release: onePasswordRelease(process.argv[2]) }],
+}));
+JS
+)"
+```
+
+The `t3/builtin` owner can select a replacement for `one_password` using the same local ID.
+Selections from third-party owners cannot claim that slot. Add the release to the existing `plugins`
+array if the server already selects other secret plugins. The artifact runs code on the server.
+
+The existing [1Password setup](../user/secrets.md#connect-1password) applies. The slot keeps its
+Settings form, saved provider IDs, and references. If the selection omits `one_password`, the
+bundled driver runs. If the selected release is disabled or its artifact is missing or incompatible,
+the slot is unavailable and retains its saved settings. Remove the release and restart to use the
+bundled driver again.
+
+The federation workflow runs `node apps/server/scripts/check-federated-onepassword.ts` against the
+emitted artifact using a synthetic `op` on PATH. Build the secret provider fixture too to exercise
+release mismatch.
 
 ## Remaining limits
 
