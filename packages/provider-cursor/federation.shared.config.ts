@@ -1,4 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Federation's build config matches resolved source files.
 import * as NodeURL from "node:url";
 
 import { providerShareConfig } from "@t3tools/plugin-api/sharing";

@@ -191,7 +191,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             }
           : { snapshot: yield* stateStore.prepare(release, plugin.state) };
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
-      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote failure is unknown until the host wraps it at this boundary.
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote failure is unknown until the host wraps it at this boundary.
       const handlers = yield* plugin.activate.pipe(
         Effect.provideService(FeatureState, state),
         Scope.provide(scope),
@@ -300,7 +300,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           threadTitle: thread.title.slice(0, 2048),
         }),
       );
-      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The admitted remote's error is validated with its declared codec below.
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote's error is validated with its declared codec below.
       const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
         Effect.provideService(FeatureInvocation, {
