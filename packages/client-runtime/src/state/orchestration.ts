@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   applyCommandOutputFrame,
@@ -27,13 +27,14 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentCommand,
+  withEnvironmentRpcPermissions,
   type QueryAnswerHandler,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ManagedRelayDpopSigner from "../relay/managedRelay.ts";
-import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
+import { EnvironmentRpcUnavailableError, request, requestInSession } from "../rpc/client.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 
@@ -111,7 +112,17 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         }
         const config = yield* session.value.initialConfig;
         if (config.threadLinkMetadata === true) {
-          return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, input);
+          const registry = yield* AtomRegistry.AtomRegistry;
+          const method = ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata;
+          return yield* requestInSession(session.value, method, input).pipe(
+            withEnvironmentRpcPermissions(
+              runtime,
+              registry,
+              supervisor.target.environmentId,
+              method,
+              input,
+            ),
+          );
         }
         const titles = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, input);
         return Object.fromEntries(
