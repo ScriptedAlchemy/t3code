@@ -12,7 +12,6 @@ import {
   type ComposerActionButtonProps,
 } from "@t3tools/plugin-api/ui";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
@@ -29,24 +28,9 @@ import {
   answerRpc,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
-
-vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("./fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
-  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 function FixtureActionButton(props: ComposerActionButtonProps) {
   return <ComposerControl {...props} />;

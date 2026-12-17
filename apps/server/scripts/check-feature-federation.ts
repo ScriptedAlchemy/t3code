@@ -99,7 +99,7 @@ const checkFeatureFederation = Effect.gen(function* () {
   };
   const expected = { ...scope, projectTitle: "Federated project", threadTitle: "Federated thread" };
   yield* Effect.gen(function* () {
-    // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
     const active = yield* plugin.activate.pipe(
       Effect.mapError((cause) => new FeatureFederationCheckError({ stage: "activation", cause })),
     );
@@ -113,7 +113,7 @@ const checkFeatureFederation = Effect.gen(function* () {
         finalizations: before.finalizations,
       });
     });
-    // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
     const result = yield* handlers[0]!.handle({}).pipe(
       Effect.provideService(FeatureInvocation, {
         scope,
