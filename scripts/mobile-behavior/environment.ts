@@ -520,6 +520,8 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       ),
     origin,
     environmentId,
+    client,
+    projectId,
     archive: (threadId: ThreadId) =>
       command.pipe(
         Effect.flatMap((commandId) =>

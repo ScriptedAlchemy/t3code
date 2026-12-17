@@ -329,7 +329,7 @@ Object.assign(globalThis, {
     state: () => JSON.stringify(snapshot()),
     /** Read-only receipts for the real-app native federation acceptance run. */
     async nativeFederation() {
-      const { currentNativePluginRegistry } =
+      const { currentNativePluginRegistry, nativePluginRuntimeVersion } =
         require("../../federation/nativePlugins") as typeof import("../../federation/nativePlugins");
       const { composerDraftsAtom } = require("../../state/use-composer-drafts") as {
         composerDraftsAtom: Atom;
@@ -337,7 +337,6 @@ Object.assign(globalThis, {
       const { loadPreferences } =
         require("../../persistence/imperative") as typeof import("../../persistence/imperative");
       const { Linking } = require("react-native") as typeof import("react-native");
-      const { runtimeVersion } = require("expo-updates") as typeof import("expo-updates");
       const drafts =
         readAtom<Record<string, import("../../state/use-composer-drafts").ComposerDraft>>(
           composerDraftsAtom,
@@ -345,7 +344,7 @@ Object.assign(globalThis, {
       return JSON.stringify({
         route: route(),
         initialURL: await Linking.getInitialURL(),
-        runtimeVersion: runtimeVersion ?? (__DEV__ ? "development" : null),
+        runtimeVersion: nativePluginRuntimeVersion,
         pages: currentNativePluginRegistry()
           .getSnapshot()
           .map((entry) => ({

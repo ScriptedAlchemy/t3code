@@ -4,6 +4,7 @@ import type { NativePageController } from "@t3tools/plugin-api/native";
 import type { NativePageEntry, NativePluginRegistry } from "@t3tools/plugin-api/native-registry";
 import {
   decodeNativePageTarget,
+  NATIVE_SERVER_READ_CAPABILITY,
   type NativeComposerToken,
   type NativePageTarget,
 } from "@t3tools/plugin-api/native-release";
@@ -13,6 +14,14 @@ export function createNativePageSession(input: {
   readonly target: NativePageTarget;
   readonly registry: NativePluginRegistry;
   readonly services?: Promise<ClientServiceContainer | undefined>;
+  readonly bindServerRead?: (
+    scope: NativePageController["scope"],
+    release: NativePageEntry["release"],
+    isCurrent: () => boolean,
+  ) => {
+    readonly read: NativePageController["readServer"];
+    readonly dispose: () => void;
+  };
   readonly isCurrent: () => boolean;
   readonly open: (entry: NativePageEntry, target: NativePageTarget) => boolean;
   readonly back: () => void;
@@ -36,8 +45,16 @@ export function createNativePageSession(input: {
     parameters: entry.page?.decodeParameters?.(supplied ?? {}) ?? supplied ?? {},
   }).parameters!;
   let disposed = false;
-  const active = () =>
-    !disposed && input.isCurrent() && registry.isActive(pluginId, entry.release.releaseId);
+  Object.freeze(scope);
+  const active = () => !disposed && input.isCurrent() && registry.getSnapshot().includes(entry);
+  const serverRead = entry.release.requiredCapabilities.includes(NATIVE_SERVER_READ_CAPABILITY)
+    ? input.bindServerRead?.(scope, entry.release, active)
+    : undefined;
+  const unsubscribe = serverRead
+    ? registry.subscribe(() => {
+        if (!active()) serverRead.dispose();
+      })
+    : undefined;
   const services = createNativeServiceSession({
     pluginId,
     scope,
@@ -46,7 +63,14 @@ export function createNativePageSession(input: {
   });
   const controller: NativePageController = {
     service: services.service,
-    scope: Object.freeze(scope),
+    readServer: (operation, args, options) => {
+      if (!active() || options?.signal?.aborted)
+        return Promise.resolve({ ok: false, code: "cancelled", retryable: false });
+      return serverRead
+        ? serverRead.read(operation, args, options)
+        : Promise.resolve({ ok: false, code: "unavailable", retryable: false });
+    },
+    scope,
     get canInsertComposerToken() {
       return active() && input.composer.canInsert;
     },
@@ -77,15 +101,21 @@ export function createNativePageSession(input: {
     insertComposerToken: (token) =>
       active() && input.composer.canInsert && input.composer.insert(token),
     back: () => {
-      if (active()) input.back();
+      if (active()) {
+        serverRead?.dispose();
+        input.back();
+      }
     },
   };
   return {
     controller,
     parameters,
+    closeServerRead: () => serverRead?.dispose(),
     dispose() {
       if (disposed) return;
       disposed = true;
+      unsubscribe?.();
+      serverRead?.dispose();
       services.dispose();
       input.composer.dispose();
     },

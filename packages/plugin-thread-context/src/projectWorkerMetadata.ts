@@ -33,7 +33,7 @@ export const projectIndexCollection = {
 export const projectIndexRead = defineFeatureOperation({
   localId: "project-index",
   version: "1",
-  scope: "thread",
+  scope: "project",
   access: "read",
   input: Schema.Struct({}),
   output: Schema.Struct({
@@ -74,7 +74,7 @@ export const projectWorkerDeclaration = {
   ],
 } as const satisfies FeatureProjectWorkerDeclaration;
 
-export function projectWorkerRelease(nodeEntry: string): FeaturePluginRelease {
+export function projectWorkerRelease(nodeEntry: string, webEntry?: string): FeaturePluginRelease {
   return {
     format: 28,
     ...projectWorkerIdentity,
@@ -82,9 +82,17 @@ export function projectWorkerRelease(nodeEntry: string): FeaturePluginRelease {
     projectWorkers: [projectWorkerDeclaration],
     projectStorage: [projectIndexCollection],
     operations: [
-      { localId: projectIndexRead.localId, version: "1", scope: "thread", access: "read" },
+      { localId: projectIndexRead.localId, version: "1", scope: "project", access: "read" },
     ],
-    contributions: [],
-    artifacts: { node: { entry: nodeEntry, expose: "./project-worker" } },
+    contributions: webEntry
+      ? [
+          { kind: "navigation.page", localId: "details", order: 0, title: "Project index" },
+          { kind: "search.source", localId: "index", order: 0 },
+        ]
+      : [],
+    artifacts: {
+      node: { entry: nodeEntry, expose: "./project-worker" },
+      ...(webEntry && { web: { entry: webEntry, expose: "./project-worker-search" } }),
+    },
   };
 }

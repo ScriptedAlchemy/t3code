@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- CDP identities and deadlines belong to the native Promise boundary.
-import { BrowserCredentialError } from "@t3tools/contracts";
+import { BrowserCredentialError, type BrowserCredentialReceipt } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -20,6 +20,12 @@ interface Input {
   readonly isCurrent: () => boolean;
   readonly enqueue: <A>(operation: () => Promise<A>) => Promise<A>;
   readonly onInvalidation: (listener: () => void) => () => void;
+  readonly deliver?: (
+    objectId: string,
+    value: string,
+    isCurrent: () => boolean,
+    signal: AbortSignal,
+  ) => Promise<BrowserCredentialReceipt["outcome"]>;
 }
 
 const Metadata = Schema.Struct({
@@ -75,6 +81,9 @@ const bindField = `function (notifyName) {
     if (!Array.from(Element.prototype.getClientRects.call(field)).some((rect) => rect.width > 0 && rect.height > 0)) return null;
     const style = getComputedStyle(field);
     if (style.visibility !== 'visible' || style.display === 'none' || style.opacity === '0') return null;
+    // Only fill values the browser paints as dots and the snapshot reader masks.
+    const mask = style.getPropertyValue('-webkit-text-security');
+    if (!['disc', 'circle', 'square'].includes(mask)) return null;
     const url = new URL(location.href);
     if (!['https:', 'http:'].includes(url.protocol)) return null;
     const form = inputGet('form');
@@ -119,8 +128,8 @@ const bindField = `function (notifyName) {
   };
   return Object.freeze({
     inspect,
-    fill(value) {
-      if (used || inspect() === null) return false;
+    fill(value, deadline) {
+      if (used || (deadline !== undefined && Date.now() >= deadline) || inspect() === null) return false;
       used = true;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
       return true;
@@ -368,6 +377,13 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
             if (epoch !== native.generation) throw stale();
             used = true;
             try {
+              if (input.deliver)
+                return await input.deliver(
+                  native.binding,
+                  value,
+                  () => open && !signal.aborted && input.isCurrent() && epoch === native.generation,
+                  signal,
+                );
               const result = await bounded(
                 cdp.send("Runtime.callFunctionOn", {
                   objectId: native.binding,

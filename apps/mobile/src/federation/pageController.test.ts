@@ -1,11 +1,17 @@
 import { defineNativePlugin } from "@t3tools/plugin-api/native";
 import { createNativePluginRegistry } from "@t3tools/plugin-api/native-registry";
-import type { NativePageTarget, NativePluginRelease } from "@t3tools/plugin-api/native-release";
+import {
+  NATIVE_SERVER_READ_CAPABILITY,
+  type NativePageTarget,
+  type NativePluginRelease,
+} from "@t3tools/plugin-api/native-release";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createNativePageSession } from "./pageController";
 
-const release: NativePluginRelease = {
+const nativeRelease: NativePluginRelease = {
   format: 1,
   pluginId: "example/native",
   releaseId: "v1",
@@ -27,7 +33,7 @@ const release: NativePluginRelease = {
   },
 };
 const target: NativePageTarget = {
-  pluginId: release.pluginId,
+  pluginId: nativeRelease.pluginId,
   pageId: "notes",
   environmentId: "env-a",
   projectId: "project-a",
@@ -35,7 +41,7 @@ const target: NativePageTarget = {
   parameters: { note: "restored note" },
 };
 
-function fixture() {
+function fixture(release: NativePluginRelease = nativeRelease) {
   const identity = { react: {}, reactNative: {}, effect: {} };
   const registry = createNativePluginRegistry(
     { format: 1, plugins: [{ enabled: true, release }] },
@@ -103,7 +109,7 @@ describe("native page controllers", () => {
       expect(session.controller.insertComposerToken({ kind: "text", text: "First" })).toBe(true);
       if (kind === "page") session.dispose();
       if (kind === "selection") host.current(false);
-      if (kind === "failure") host.input.registry.markUnavailable(release.pluginId);
+      if (kind === "failure") host.input.registry.markUnavailable(nativeRelease.pluginId);
       expect(session.controller.canInsertComposerToken).toBe(false);
       expect(session.controller.insertComposerToken({ kind: "text", text: "Stale" })).toBe(false);
       expect(session.controller.openPage("note")).toBe(false);
@@ -114,6 +120,44 @@ describe("native page controllers", () => {
       host.input.registry.dispose();
     },
   );
+
+  it("never exposes an undeclared bridge and revokes it immediately when the native release disappears", async () => {
+    const bindServerRead = vi.fn(() => ({
+      read: async () => ({ ok: false, code: "unavailable", retryable: true }) as const,
+      dispose: vi.fn(),
+    }));
+    const operation = defineFeatureOperation({
+      localId: "read",
+      version: "1",
+      scope: "thread",
+      access: "read",
+      input: Schema.Struct({}),
+      output: Schema.String,
+      error: Schema.Never,
+    });
+    const plain = fixture();
+    const plainPage = createNativePageSession({ ...plain.input, bindServerRead });
+    expect(await plainPage.controller.readServer(operation, {})).toMatchObject({
+      code: "unavailable",
+    });
+    expect(bindServerRead).not.toHaveBeenCalled();
+    plainPage.dispose();
+    plain.input.registry.dispose();
+
+    const bridge = fixture({
+      ...nativeRelease,
+      requiredCapabilities: [NATIVE_SERVER_READ_CAPABILITY],
+    });
+    const bridgePage = createNativePageSession({ ...bridge.input, bindServerRead });
+    const { dispose } = bindServerRead.mock.results[0]!.value!;
+    bridge.input.registry.markUnavailable(nativeRelease.pluginId);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(await bridgePage.controller.readServer(operation, {})).toMatchObject({
+      code: "cancelled",
+    });
+    bridgePage.dispose();
+    bridge.input.registry.dispose();
+  });
 
   it("observes the host draft's current insertion capability", () => {
     const host = fixture();

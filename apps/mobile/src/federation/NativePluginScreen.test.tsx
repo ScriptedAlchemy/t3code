@@ -33,6 +33,7 @@ vi.mock("../components/ui/EmptyState", () => ({
 vi.mock("../components/ui/SheetHeader", () => ({ SheetCloseButton: () => null }));
 vi.mock("../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 vi.mock("./navigation", () => ({ openNativePage: () => true }));
+vi.mock("./serverReads", () => ({ bindNativeServerRead: () => undefined }));
 vi.mock("./composerTokens", () => ({
   createNativeComposerTokenInserter: () => ({
     canInsert: false,

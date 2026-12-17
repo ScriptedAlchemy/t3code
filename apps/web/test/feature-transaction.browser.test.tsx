@@ -1,3 +1,4 @@
+import { featureOperationCatalog } from "@t3tools/plugin-api/feature-release";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   WS_METHODS,
@@ -46,7 +47,7 @@ it("confirms an uncertain command with the original ID and preserves the draft",
         hostApiVersion: release.hostApiVersion,
         available: true,
         generation: "transaction-browser-generation",
-        operations: release.operations,
+        ...featureOperationCatalog(release.operations),
         domains: [
           {
             localId: transactionDomain.localId,

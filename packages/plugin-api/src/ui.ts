@@ -1,4 +1,4 @@
-import type { UiCommandContribution } from "./uiCommands.ts";
+import { UiCommandLease, type UiCommandContribution } from "./uiCommands.ts";
 import type { ComposerPrepareContribution } from "./uiIntent.ts";
 import type { SidebarCollectionContribution } from "./uiCollections.ts";
 export {
@@ -46,6 +46,7 @@ import {
   createContext,
   createElement,
   useContext,
+  useMemo,
   useSyncExternalStore,
   useLayoutEffect,
   useState,
@@ -474,6 +475,7 @@ export function useComposerController() {
 
 interface ComposerFrame {
   readonly registry: ComposerUiRegistry;
+  readonly controller: ComposerController | null;
   readonly snapshot: ComposerUiRegistrySnapshot;
   readonly steps: ReadonlyArray<RegisteredUiComponent>;
   readonly index: number;
@@ -516,12 +518,12 @@ function ComposerToolbar() {
       createElement(
         ComposerContributionBoundary,
         {
-          key: entry.id,
+          key: `${entry.id}:${entry.instanceId}`,
           entry,
           frame,
           fallback: null,
         },
-        createElement(entry.Component, { Original: EmptyOriginal, parts: ComposerParts }),
+        createElement(ComposerContribution, { entry, frame, Original: EmptyOriginal }),
       ),
     ),
   );
@@ -640,18 +642,101 @@ class ComposerContributionBoundary extends Component<
   }
 }
 
+function createComposerContributionLease(
+  registry: ComposerUiRegistry,
+  controller: ComposerController | null,
+  id: string,
+  instanceId: number,
+) {
+  let abort = new AbortController();
+  const isCurrent = () => {
+    if (abort.signal.aborted) return false;
+    const { toolbar, decorators, replacement, editor, layout } = registry.getSnapshot();
+    const matches = (entry: RegisteredUiComponent | null) =>
+      entry?.id === id && entry.instanceId === instanceId;
+    return (
+      matches(replacement) ||
+      matches(editor) ||
+      matches(layout) ||
+      toolbar.some(matches) ||
+      decorators.some(matches)
+    );
+  };
+  const guard =
+    <Args extends unknown[]>(action: (...args: Args) => boolean | void) =>
+    (...args: Args) =>
+      isCurrent() && action(...args);
+  const actions = controller?.actions;
+  const scoped: ComposerController | null =
+    controller && actions
+      ? Object.freeze({
+          getSnapshot: controller.getSnapshot,
+          subscribe: controller.subscribe,
+          actions: Object.freeze({
+            appendText: guard(actions.appendText),
+            replaceText: guard(actions.replaceText),
+            requestSubmit: guard(actions.requestSubmit),
+            requestCancel: guard(actions.requestCancel),
+            requestRuntimeMode: guard(actions.requestRuntimeMode),
+            requestInteractionMode: guard(actions.requestInteractionMode),
+            requestModelSelection: guard(actions.requestModelSelection),
+            addContext: guard(actions.addContext),
+            removeContext: guard(actions.removeContext),
+          }),
+        })
+      : null;
+  return {
+    controller: scoped,
+    commandLease: { isCurrent, getSignal: () => abort.signal },
+    resume: () => {
+      if (abort.signal.aborted) abort = new AbortController();
+    },
+    dispose: () => {
+      abort.abort();
+    },
+  };
+}
+
+function ComposerContribution({
+  entry: { id, instanceId, Component },
+  frame: { registry, controller },
+  Original,
+}: {
+  readonly entry: RegisteredUiComponent;
+  readonly frame: ComposerFrame;
+  readonly Original: ComponentType;
+}) {
+  const lease = useMemo(
+    () => createComposerContributionLease(registry, controller, id, instanceId),
+    [registry, controller, id, instanceId],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes this contribution's actions when its mounted surface is removed
+  useLayoutEffect(() => {
+    lease.resume();
+    return lease.dispose;
+  }, [lease]);
+  const content = createElement(Component, { Original, parts: ComposerParts });
+  return createElement(
+    UiCommandLease,
+    { value: lease.commandLease },
+    lease.controller
+      ? createElement(ComposerControllerProvider, { controller: lease.controller }, content)
+      : content,
+  );
+}
+
 function ComposerStep({ frame }: { readonly frame: ComposerFrame }): ReactNode {
   const entry = frame.steps[frame.index];
   const contents = entry
     ? createElement(
         ComposerContributionBoundary,
         {
-          key: entry.id,
+          key: `${entry.id}:${entry.instanceId}`,
           entry,
           frame,
           fallback: createElement(ComposerOriginal),
         },
-        createElement(entry.Component, { Original: ComposerOriginal, parts: ComposerParts }),
+        createElement(ComposerContribution, { entry, frame, Original: ComposerOriginal }),
       )
     : createElement(
         Fragment,
@@ -688,6 +773,7 @@ export function ComposerExtensionSurface(props: {
   if (steps.length === 0 && (editor || snapshot.toolbar.length === 0)) return props.children;
   const frame: ComposerFrame = Object.freeze({
     registry: props.registry,
+    controller: props.controller,
     snapshot,
     steps,
     index: 0,
@@ -739,6 +825,7 @@ export function ComposerLayoutSurface(props: {
   readonly children?: ReactNode;
   readonly onError?: (error: unknown, contributionId: string) => void;
 }) {
+  const controller = useContext(ComposerControllerContext);
   const snapshot = useSyncExternalStore(
     props.registry.subscribe,
     props.registry.getSnapshot,
@@ -750,6 +837,7 @@ export function ComposerLayoutSurface(props: {
   const layoutFrame = { parts: props.parts, tracker };
   const frame: ComposerFrame = {
     registry: props.registry,
+    controller,
     snapshot,
     steps: [],
     index: 0,
@@ -761,14 +849,14 @@ export function ComposerLayoutSurface(props: {
   };
   return createElement(
     ComposerContributionBoundary,
-    { key: entry.id, entry, frame, fallback: props.children },
+    { key: `${entry.id}:${entry.instanceId}`, entry, frame, fallback: props.children },
     createElement(
       ComposerFrameContext,
       { value: frame },
       createElement(
         ComposerLayoutContext,
         { value: layoutFrame },
-        createElement(entry.Component, { Original: ComposerLayoutOriginal, parts: ComposerParts }),
+        createElement(ComposerContribution, { entry, frame, Original: ComposerLayoutOriginal }),
         createElement(ComposerLayoutConformance, {
           frame: layoutFrame,
           entry,

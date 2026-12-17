@@ -1,3 +1,4 @@
+import { featureOperationCatalog } from "@t3tools/plugin-api/feature-release";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   EnvironmentId,
@@ -8,6 +9,7 @@ import {
   ProviderInstanceId,
   sessionGrantsScope,
   type AuthEnvironmentScope,
+  type AttachmentCreateUploadUrlInput,
   type OrchestrationV2ThreadLaunchInput,
   type PreviewAnnotationPayload,
   type ThreadId,
@@ -22,7 +24,9 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   ComposerExtensionSurface,
+  createUiCommandRuntime,
   createComposerController,
+  UiCommandProvider,
   useComposerController,
   useUiCommand,
   type ComposerActionButtonProps,
@@ -33,6 +37,7 @@ import {
 } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { Suspense, lazy, useLayoutEffect, type ComponentType } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -68,6 +73,7 @@ import {
   DraftId,
   queuedRunEditDraftId,
   useComposerDraftStore,
+  type ComposerFileAttachment,
 } from "~/composerDraftStore";
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
 import { installUiComposition } from "~/federation/uiComposition";
@@ -76,6 +82,8 @@ import { isMacPlatform } from "~/lib/utils";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { fileContextReference } from "~/lib/composerContextRecords";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -108,7 +116,7 @@ it("queries the mounted palette's backend scope and opens two distinct result de
         hostApiVersion: release.hostApiVersion,
         available: true,
         generation: "lookup-live",
-        operations: release.operations,
+        ...featureOperationCatalog(release.operations),
       },
     ],
   });
@@ -200,11 +208,17 @@ function installAnnotationPicker(threadId: ThreadId, annotation: PreviewAnnotati
 }
 
 function acceptAttachmentUploads(beforeLoad?: () => Promise<void>): Disposable {
-  const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
-    Effect.succeed({ attachmentId: "composer-ui-image", relativeUrl: "/upload", expiresAt: 0 }),
+  const mint = answerRpc(
+    WS_METHODS.attachmentsCreateUploadUrl,
+    (input: AttachmentCreateUploadUrlInput) =>
+      Effect.succeed({
+        attachmentId: `composer-ui-${input.name}`,
+        relativeUrl: `/api/attachments/upload/${encodeURIComponent(input.name)}`,
+        expiresAt: 0,
+      }),
   );
   const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
-    Effect.succeed({ relativeUrl: "/composer-ui-image", expiresAt: 0 }),
+    Effect.succeed({ relativeUrl: "/api/assets/attachment/verified.txt", expiresAt: 0 }),
   );
   const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
@@ -742,6 +756,170 @@ it("contains a suspended contribution and resumes it against the retained compos
   await expect.element(screen.getByTestId("retained-host-controls")).toBeVisible();
 });
 
+it("revokes removed composer contributions without revoking the host or active siblings", async () => {
+  const contribution = { localId: "action", kind: "toolbar", order: 0 } as const;
+  const command = {
+    localId: "late",
+    kind: "command",
+    title: "Late",
+    scope: "composer",
+    order: 0,
+  } as const;
+  const release: UiPluginRelease = {
+    ...composerLayoutRelease(),
+    contributions: [contribution, command],
+  };
+  const sibling: UiPluginRelease = {
+    ...release,
+    pluginId: "example/composer-sibling",
+    contributions: [contribution],
+  };
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [
+      { enabled: true, release },
+      { enabled: true, release: sibling },
+    ],
+  });
+  const submit = vi.fn(() => true);
+  const edit = vi.fn((_text: string) => true);
+  const owner = createComposerController(
+    {
+      environmentId: "lease-environment",
+      projectId: null,
+      threadId: null,
+      draftKey: "lease-draft",
+      revision: 0,
+      text: "",
+      attachmentCount: 0,
+      canEdit: true,
+      canSubmit: true,
+      disabledReason: null,
+      isRunning: false,
+    },
+    { appendText: edit, replaceText: edit, requestSubmit: submit },
+  );
+  const context = {
+    scope: { environmentId: EnvironmentId.make("lease-environment") },
+    composer: owner.controller,
+  };
+  const runtime = createUiCommandRuntime(registry, {
+    getSnapshot: () => context,
+    subscribe: () => () => {},
+  });
+  using _resources = {
+    [Symbol.dispose]: () => {
+      runtime.dispose();
+      owner.dispose();
+      registry.dispose();
+    },
+  };
+  const captured = new Map<string, ComposerActions>();
+  const capture = (name: string) =>
+    function Probe() {
+      const { actions } = useComposerController();
+      return (
+        <button type="button" onClick={() => captured.set(name, actions)}>
+          {name}
+        </button>
+      );
+    };
+  const started = Promise.withResolvers<UiCommandInvocation>();
+  const finish = Promise.withResolvers<void>();
+  const onCommand = async (invocation: UiCommandInvocation) => {
+    started.resolve(invocation);
+    await finish.promise;
+  };
+  const fromCleanup = vi.fn(() => captured.get("Primary")?.appendText("during unload"));
+  const Primary = capture("Primary");
+  function CommandProbe() {
+    const command = useUiCommand(`${release.pluginId}/late`);
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          void command.execute();
+        }}
+      >
+        Start command
+      </button>
+    );
+  }
+  function Contribution() {
+    return (
+      <>
+        <Primary />
+        <CommandProbe />
+      </>
+    );
+  }
+  const primary = {
+    uiPlugin: {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "web",
+      activate: (onCleanup: (cleanup: () => void) => void) => onCleanup(fromCleanup),
+      contributions: [
+        { kind: "toolbar", localId: "action", Component: Contribution },
+        { kind: "command", localId: "late", execute: onCommand },
+      ],
+    },
+  };
+  const unregister = registry.register(release, primary);
+  registry.register(sibling, {
+    uiPlugin: {
+      pluginId: sibling.pluginId,
+      releaseId: sibling.releaseId,
+      hostApiVersion: sibling.hostApiVersion,
+      target: "web",
+      contributions: [{ kind: "toolbar", localId: "action", Component: capture("Sibling") }],
+    },
+  });
+  const view = (show: boolean) => (
+    <UiCommandProvider runtime={runtime}>
+      {show ? (
+        <ComposerExtensionSurface
+          registry={registry}
+          controller={owner.controller}
+          ActionButton={SuspenseActionButton}
+        >
+          <button type="button" onClick={() => owner.controller.actions.requestSubmit()}>
+            Send
+          </button>
+        </ComposerExtensionSurface>
+      ) : null}
+    </UiCommandProvider>
+  );
+  // The public composition boundary needs no router or application connection.
+  await using screen = await render(view(true), { router: false });
+  await screen.getByRole("button", { name: "Primary" }).click();
+  await screen.getByRole("button", { name: "Sibling" }).click();
+  const first = captured.get("Primary")!;
+  const activeSibling = captured.get("Sibling")!;
+  await act(() => {
+    unregister();
+    registry.register(release, primary);
+  });
+  expect(fromCleanup).toHaveReturnedWith(false);
+  expect(first.requestSubmit()).toBe(false);
+  expect(activeSibling.appendText("still mounted")).toBe(true);
+  await screen.getByRole("button", { name: "Primary" }).click();
+  const next = captured.get("Primary")!;
+  expect(next.appendText("new registration")).toBe(true);
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(submit).toHaveBeenCalledTimes(1);
+  await screen.getByRole("button", { name: "Start command" }).click();
+  const invocation = await started.promise;
+  await screen.rerender(view(false));
+  expect(invocation.signal.aborted).toBe(true);
+  expect(invocation.actions?.requestSubmit()).toBe(false);
+  expect(next.appendText("after unmount")).toBe(false);
+  finish.resolve();
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(edit.mock.calls.map(([text]) => text)).toEqual(["still mounted", "new registration"]);
+});
+
 it("composes the complete host parts with one draft owner and restores them after unload", async () => {
   await using _viewport = await desktopViewport();
   createTestFederationHost();
@@ -786,6 +964,87 @@ it("composes the complete host parts with one draft owner and restores them afte
     .element(page.getByRole("button", { name: "Submit message", exact: true }))
     .toBeVisible();
   await page.screenshot({ path: "__screenshots__/composer-native-fallback.png", fullPage: false });
+});
+
+it("dispatches only the files left attached by the emitted replacement editor", async () => {
+  await using _viewport = await desktopViewport();
+  createTestFederationHost();
+  const installed = await initializeFederatedUiPlugins({
+    format: 1,
+    selectedEditor: "t3/composer-layout/plain-editor",
+    plugins: [{ enabled: true, release: composerLayoutRelease() }],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("composer-editor-file-replacement", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    capabilities: { attachmentUploads: true },
+  });
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const target = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const makeFile = (id: string): ComposerFileAttachment => ({
+    type: "file",
+    id,
+    name: `${id}.txt`,
+    mimeType: "text/plain",
+    sizeBytes: 3,
+    file: new File(["abc"], `${id}.txt`, { type: "text/plain" }),
+  });
+  const removed = makeFile("removed");
+  const retained = makeFile("retained");
+  const standalone = makeFile("standalone");
+  const removedReference = formatInlineContextReference(fileContextReference(removed));
+  const retainedReference = formatInlineContextReference(fileContextReference(retained));
+  const store = useComposerDraftStore.getState();
+  store.addFiles(target, [removed, retained, standalone]);
+  store.setPrompt(target, `Read ${removedReference} ${retainedReference} ${retainedReference}`);
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot owns the real router.
+    router: false,
+  });
+  const editor = page.getByTestId("federated-plain-editor");
+  const editedText = `Read ${retainedReference}`;
+  await editor.fill(editedText);
+  await expect.element(editor).toHaveValue(editedText);
+  expect(store.getComposerDraft(target)?.files.map((file) => file.id)).toEqual([
+    retained.id,
+    standalone.id,
+  ]);
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() => {
+    const dispatch = dispatchedCommands().find((command) => command.type === "message.dispatch");
+    expect(dispatch).toMatchObject({ text: editedText });
+    if (dispatch?.type !== "message.dispatch") throw new Error("Expected message dispatch");
+    expect(dispatch.attachments.map((attachment) => attachment.name)).toEqual([
+      retained.name,
+      standalone.name,
+    ]);
+    expect(dispatch.context?.records).toEqual([
+      expect.objectContaining({
+        kind: "file",
+        contextId: fileContextReference(retained).contextId,
+      }),
+      expect.objectContaining({
+        kind: "file",
+        contextId: fileContextReference(standalone).contextId,
+      }),
+    ]);
+    const projected = projectComposerContextForProvider({
+      text: dispatch.text,
+      records: dispatch.context?.records ?? [],
+    });
+    expect(projected).toContain("retained.txt");
+    expect(projected).not.toMatch(/removed\.txt|standalone\.txt|unavailable="true"/);
+  });
 });
 
 it.each(["omit", "duplicate", "crash"])(

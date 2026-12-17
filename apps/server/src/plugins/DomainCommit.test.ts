@@ -25,6 +25,10 @@ import {
   type FeatureDomainSnapshot,
   type FeatureTaskClaim,
 } from "@t3tools/plugin-api/feature-domain";
+import {
+  FeatureProjectStorageError,
+  FeatureProjectStorageWriter,
+} from "@t3tools/plugin-api/feature-project-storage";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import {
   defineFeatureService,
@@ -1963,8 +1967,12 @@ describe("durable domain tasks", () => {
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
-  it.effect("calls an admitted feature service from a durable task with a task principal", () =>
+  it.effect("commits to an admitted feature service's project collection as the durable task", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "feature-task-collection-" });
+      const filename = path.join(root, "state.sqlite");
       const service = defineFeatureService({
         id: "test/counter-service",
         version: "1",
@@ -1972,7 +1980,7 @@ describe("durable domain tasks", () => {
         target: "node",
         input: Schema.String,
         output: Schema.String,
-        error: Schema.Never,
+        error: FeatureProjectStorageError,
       });
       const { id, version, target, scope: serviceScope } = service;
       const declaration = {
@@ -1992,7 +2000,18 @@ describe("durable domain tasks", () => {
           },
         }) satisfies FeaturePluginRelease;
       const original = domain();
-      const provider = { ...runtimeRelease("example/service"), providedServices: [declaration] };
+      const notes = {
+        localId: "notes",
+        schemaVersion: 1,
+        minimumReaderVersion: 1,
+        migrations: [],
+      };
+      const provider = {
+        ...runtimeRelease("example/service"),
+        format: 23,
+        providedServices: [declaration],
+        projectStorage: [notes],
+      };
       const consumer = {
         ...runtimeRelease(pluginId),
         domains: [original.declaration],
@@ -2018,6 +2037,7 @@ describe("durable domain tasks", () => {
                   ...provider,
                   target: "node",
                   activate: Effect.succeed([]),
+                  projectStorage: [{ declaration: notes, schema: Schema.String, migrations: [] }],
                   providedServices: [
                     implementFeatureService({
                       localId: declaration.localId,
@@ -2025,6 +2045,12 @@ describe("durable domain tasks", () => {
                       acquire: Effect.succeed((text: string) =>
                         Effect.gen(function* () {
                           seen.push(yield* FeatureServiceInvocation);
+                          const writer = yield* FeatureProjectStorageWriter;
+                          yield* writer.commit(notes.localId, {
+                            mutationId: "save-note",
+                            expectedRevision: 0,
+                            changes: [{ type: "put", key: "current", value: text }],
+                          });
                           return text;
                         }),
                       ),
@@ -2062,7 +2088,7 @@ describe("durable domain tasks", () => {
                 },
         }),
       ).pipe(Layer.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, FeatureStateStore.layer)));
-      yield* Effect.gen(function* () {
+      const { taskId, commandId } = yield* Effect.gen(function* () {
         yield* seedThreads;
         const commits = yield* DomainCommit.DomainCommit;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -2081,8 +2107,41 @@ describe("durable domain tasks", () => {
             principal: { taskId: task!.id, commandId: request.commandId },
           },
         ]);
-      }).pipe(Effect.provide(workerLayer.pipe(Layer.provideMerge(runtimeLayer))));
-    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+        return { taskId: task!.id, commandId: request.commandId };
+      }).pipe(
+        Effect.provide(
+          workerLayer.pipe(
+            Layer.provideMerge(runtimeLayer),
+            Layer.provideMerge(testLayer({ filename })),
+          ),
+        ),
+        Effect.scoped,
+      );
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        expect(
+          yield* sql`
+          SELECT plugin_id, collection_id, project_id, record_key, value_json,
+                 owner_key, command_id, actor_session_id, revision
+          FROM plugin_project_records
+          JOIN plugin_project_commits USING (plugin_id, collection_id, project_id)
+        `,
+        ).toEqual([
+          {
+            plugin_id: provider.pluginId,
+            collection_id: notes.localId,
+            project_id: projectId,
+            record_key: "current",
+            value_json: JSON.stringify("Notice invoke-service"),
+            owner_key: `task:${taskId}`,
+            command_id: commandId,
+            actor_session_id: null,
+            revision: 1,
+          },
+        ]);
+      }).pipe(Effect.provide(SqlitePersistence.layerFromPath(filename)), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
   it.effect(
     "reopens receipts and observations without deciders, parks unavailable tasks, and restores the real worker",

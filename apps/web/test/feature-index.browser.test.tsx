@@ -1,3 +1,4 @@
+import { featureOperationCatalog } from "@t3tools/plugin-api/feature-release";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   WS_METHODS,
@@ -80,7 +81,7 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
         ...indexIdentity,
         available: true,
         generation: "index-browser-generation",
-        operations: release.operations,
+        ...featureOperationCatalog(release.operations),
         domains: [
           {
             localId: indexDomain.localId,

@@ -6,7 +6,8 @@ import {
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
 import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
-import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
+import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
+import { webThreadLabelService } from "@t3tools/plugin-thread-context/web-service-metadata";
 import {
   BrowserParts,
   useBrowserController,
@@ -55,10 +56,18 @@ it("supplies the public feature client to real browser and workspace contributio
       { localId: "workspace", kind: "workspace.panel", title: "Test workspace", order: 0 },
     ],
   };
+  const clients = new Map<string, FeatureClient>();
   function ClientProbe({ surface }: { surface: string }) {
     const client = useFeatureClient();
-    return <span data-testid={surface}>{typeof client.invoke}</span>;
+    return (
+      <button type="button" data-testid={surface} onClick={() => clients.set(surface, client)}>
+        {typeof client.invoke}
+      </button>
+    );
   }
+  const call = (client: FeatureClient) =>
+    client.service(release.pluginId, "inert", webThreadLabelService, "fixture");
+  let fromCleanup: ReturnType<typeof call> | undefined;
   const installed = await initializeFederatedUiPlugins(
     { format: 1, plugins: [{ enabled: true, release }] },
     async () => ({
@@ -67,6 +76,11 @@ it("supplies the public feature client to real browser and workspace contributio
         releaseId: release.releaseId,
         hostApiVersion: release.hostApiVersion,
         target: "web",
+        activate: (onCleanup) => {
+          onCleanup(() => {
+            fromCleanup = call(clients.get("browser-feature-client")!);
+          });
+        },
         contributions: [
           {
             localId: "browser",
@@ -112,6 +126,21 @@ it("supplies the public feature client to real browser and workspace contributio
   await expect.element(page.getByTestId("menu-feature-client")).toHaveTextContent("function");
   await userEvent.click(page.getByRole("menuitem", { name: "Show extension panels" }));
   await expect.element(screen.getByTestId("panel-feature-client")).toHaveTextContent("function");
+  await screen.getByTestId("browser-feature-client").click();
+  await screen.getByTestId("panel-feature-client").click();
+  const toolbar = clients.get("browser-feature-client")!;
+  const panel = clients.get("panel-feature-client")!;
+  // There is no connected backend in this fixture. A live client reports unavailable.
+  await expect(call(toolbar)).resolves.toMatchObject({ code: "unavailable" });
+  await expect(call(panel)).resolves.toMatchObject({ code: "unavailable" });
+
+  await userEvent.click(screen.getByRole("button", { name: "Browser extensions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Hide extension panels" }));
+  await expect.element(screen.getByTestId("panel-feature-client")).not.toBeInTheDocument();
+  await expect(call(panel)).resolves.toMatchObject({ code: "cancelled" });
+  await expect(call(toolbar)).resolves.toMatchObject({ code: "unavailable" });
+  await act(() => installed.dispose());
+  await expect(fromCleanup).resolves.toMatchObject({ code: "cancelled" });
 });
 
 function DirectSurface() {

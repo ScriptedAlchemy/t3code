@@ -91,17 +91,22 @@ export interface FeatureOperationHandler {
   >;
 }
 
-export function implementFeatureOperation<Input, Output, Error>(
-  definition: FeatureOperation<Input, Output, Error>,
+export function implementFeatureOperation<
+  Input,
+  Output,
+  Error,
+  OperationScope extends PluginOperationDeclaration["scope"] = PluginOperationDeclaration["scope"],
+>(
+  definition: FeatureOperation<Input, Output, Error, OperationScope>,
   handle: (
     input: Input,
   ) => Effect.Effect<
     Output,
     Error | FeatureDomainReadError | PluginPreviewError | FeatureEvidenceError,
-    | FeatureInvocation
-    | FeatureEvidence
+    | (NoInfer<OperationScope> extends "project"
+        ? never
+        : FeatureInvocation | FeatureEvidence | FeaturePreviews)
     | FeatureServiceInvocation
-    | FeaturePreviews
     | FeatureProjectStorage
     | Scope.Scope
   >,

@@ -36,6 +36,7 @@ import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
+  featureOperationCatalog,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
   type FeatureToolDeclaration,
@@ -219,6 +220,7 @@ const isSubscriptionError = Schema.is(PluginSubscriptionError);
 function compileOperation(handler: FeatureOperationHandler) {
   return {
     version: handler.definition.version,
+    scope: handler.definition.scope,
     input: handler.definition.input,
     output: handler.definition.output,
     handle: handler.handle,
@@ -382,9 +384,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       hostApiVersion: release.hostApiVersion,
-      operations: Object.freeze(
-        release.operations.map((operation) => Object.freeze({ ...operation })),
-      ),
+      ...featureOperationCatalog(release.operations),
       ...(release.threadKinds === undefined
         ? {}
         : {
@@ -919,181 +919,211 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const operation = activation.operations.get(request.operationId);
     if (!operation || operation.version !== request.operationVersion)
       return yield* failure("incompatible");
+    if (operation.scope !== (request.scope.type === "project" ? "project" : "thread"))
+      return yield* failure("invalid-scope");
+    const encodePluginError = (cause: unknown) =>
+      operation.encodeError(cause).pipe(
+        Effect.flatMap(decodeJson),
+        Effect.mapError(() => failure("internal")),
+        Effect.flatMap((pluginError) =>
+          Effect.fail(
+            new PluginOperationError({
+              requestId: request.requestId,
+              code: "plugin-error",
+              retryable: false,
+              pluginError,
+            }),
+          ),
+        ),
+      );
+    const mapHandlerError = (error: FeatureHandlerError) =>
+      isFeatureDomainReadError(error.cause)
+        ? Effect.fail(failure(error.cause.reason))
+        : isFeatureEvidenceError(error.cause)
+          ? Effect.fail(
+              failure(
+                error.cause.reason === "stale"
+                  ? "cancelled"
+                  : error.cause.reason === "undeclared"
+                    ? "unavailable"
+                    : error.cause.reason === "not-found"
+                      ? "invalid-input"
+                      : error.cause.reason,
+              ),
+            )
+          : isPluginPreviewError(error.cause)
+            ? Effect.fail(
+                failure(
+                  error.cause.code === "ended"
+                    ? "cancelled"
+                    : error.cause.code === "capture" ||
+                        error.cause.code === "limit" ||
+                        error.cause.code === "input-uncertain"
+                      ? "unavailable"
+                      : error.cause.code,
+                  error.cause.code === "capture",
+                ),
+              )
+            : encodePluginError(error.cause);
 
     const execute = Effect.gen(function* () {
-      if (request.scope.environmentId !== environmentId) return yield* failure("invalid-scope");
+      const requestScope = request.scope;
+      if (requestScope.environmentId !== environmentId) return yield* failure("invalid-scope");
       const project = yield* projects
-        .get(request.scope.projectId)
+        .get(requestScope.projectId)
         .pipe(Effect.mapError(() => failure("internal")));
       if (Option.isNone(project)) return yield* failure("invalid-scope");
-      const thread = yield* threads
-        .findThread(request.scope.threadId)
-        .pipe(Effect.mapError(() => failure("internal")));
+      const projectId = project.value.projectId;
+      const thread =
+        requestScope.type !== "project"
+          ? yield* threads
+              .findThread(requestScope.threadId)
+              .pipe(Effect.mapError(() => failure("internal")))
+          : null;
       if (
-        thread === null ||
-        thread.deletedAt !== null ||
-        thread.projectId !== project.value.projectId
+        requestScope.type !== "project" &&
+        (thread === null || thread.deletedAt !== null || thread.projectId !== projectId)
       ) {
         return yield* failure("invalid-scope");
       }
       const decoded = yield* operation
         .decode(request.input)
         .pipe(Effect.mapError(() => failure("invalid-input")));
-      const scope = Object.freeze({
-        environmentId,
-        projectId: project.value.projectId,
-        threadId: thread.id,
-      });
-      let invocationLive = true;
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          invocationLive = false;
-        }),
-      );
-      const readThreadContext = Effect.succeed(
-        Object.freeze({
-          ...scope,
-          projectTitle: project.value.title.slice(0, 2048),
-          threadTitle: thread.title.slice(0, 2048),
-        }),
-      );
-      const readDomainSnapshot = Effect.fn("FeatureInvocation.readDomainSnapshot")(function* (
-        domainId: string,
-      ) {
-        const registration = domainServices?.registry.get(request.pluginId, domainId);
-        if (
-          closed ||
-          domainServices === undefined ||
-          registration === undefined ||
-          registration.generation !== activation.generation
-        ) {
-          return yield* new FeatureDomainReadError({ reason: "unavailable" });
-        }
-        yield* domainServices.store
-          .prepare(
-            { pluginId: request.pluginId, domainId, scope },
-            registration.domain,
-            () => !closed && registration.isCurrent(),
-          )
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new FeatureDomainReadError({
-                  reason: error.reason === "incompatible" ? "incompatible" : "internal",
-                }),
-            ),
-          );
-        const snapshot = yield* domainServices.store
-          .snapshot({ pluginId: request.pluginId, domainId, scope }, registration.domain)
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new FeatureDomainReadError({
-                  reason: error.reason === "incompatible" ? "incompatible" : "internal",
-                }),
-            ),
-          );
-        if (closed || !registration.isCurrent()) {
-          return yield* new FeatureDomainReadError({ reason: "unavailable" });
-        }
-        return freezeSnapshot(snapshot);
-      });
+      const invocation = {
+        principal: Object.freeze({ sessionId: principal.sessionId }),
+        pluginId: request.pluginId,
+        consumerPluginId: request.pluginId,
+      };
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote error is validated with its declared codec below.
-      const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
+      const handler = Effect.suspend(() => operation.handle(decoded)).pipe(
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
-        Effect.provideService(
-          PublicFeaturePreviews,
-          (yield* previews === undefined
-            ? Effect.succeed(null)
-            : previews.bind({
-                pluginId: request.pluginId,
-                generation: activation.generation,
-                scope,
-                operationId: request.requestId,
-              })) ??
-            PublicFeaturePreviews.of({
-              open: Effect.fn("PublicFeaturePreviews.open")(() =>
-                Effect.fail(new PluginPreviewError({ code: "unavailable" })),
-              ),
-              observe: Effect.fn("PublicFeaturePreviews.observe")(() =>
-                Effect.fail(new PluginPreviewError({ code: "unavailable" })),
-              ),
-              end: Effect.fn("PublicFeaturePreviews.end")(() =>
-                Effect.fail(new PluginPreviewError({ code: "unavailable" })),
-              ),
+        Effect.provideService(FeatureProjectStorage, activation.projectStorage.reader),
+        Effect.catchTags({ FeatureHandlerError: mapHandlerError }),
+      );
+      const runHandler = Effect.gen(function* () {
+        if (thread === null) {
+          // The erased registry also holds thread handlers. Build the complete project context here
+          // so an undeclared service lookup fails even when the caller has that service in scope.
+          return yield* handler.pipe(
+            Effect.updateContext((ambient: Context.Context<Scope.Scope>) => {
+              const allowed = Context.pick(Scope.Scope)(ambient).pipe(
+                Context.add(FeatureServiceInvocation, {
+                  ...invocation,
+                  scope: Object.freeze({ type: "project", environmentId, projectId }),
+                }),
+              );
+              return Context.makeUnsafe<Effect.Services<typeof handler>>(allowed.mapUnsafe);
             }),
-        ),
-        Effect.provideService(
-          FeatureEvidence,
-          activation.evidence(
-            scope,
-            Effect.sync(
-              () =>
-                invocationLive &&
-                !closed &&
-                activations.get(request.pluginId) === activation &&
-                principal.scopes.includes(AuthOrchestrationReadScope),
+          );
+        }
+        let invocationLive = true;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            invocationLive = false;
+          }),
+        );
+        const scope = Object.freeze({
+          environmentId,
+          projectId,
+          threadId: thread.id,
+        });
+        const readThreadContext = Effect.succeed(
+          Object.freeze({
+            ...scope,
+            projectTitle: project.value.title.slice(0, 2048),
+            threadTitle: thread.title.slice(0, 2048),
+          }),
+        );
+        const readDomainSnapshot = Effect.fn("FeatureInvocation.readDomainSnapshot")(function* (
+          domainId: string,
+        ) {
+          const registration = domainServices?.registry.get(request.pluginId, domainId);
+          if (
+            closed ||
+            domainServices === undefined ||
+            registration === undefined ||
+            registration.generation !== activation.generation
+          ) {
+            return yield* new FeatureDomainReadError({ reason: "unavailable" });
+          }
+          yield* domainServices.store
+            .prepare(
+              { pluginId: request.pluginId, domainId, scope },
+              registration.domain,
+              () => !closed && registration.isCurrent(),
+            )
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new FeatureDomainReadError({
+                    reason: error.reason === "incompatible" ? "incompatible" : "internal",
+                  }),
+              ),
+            );
+          const snapshot = yield* domainServices.store
+            .snapshot({ pluginId: request.pluginId, domainId, scope }, registration.domain)
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new FeatureDomainReadError({
+                    reason: error.reason === "incompatible" ? "incompatible" : "internal",
+                  }),
+              ),
+            );
+          if (closed || !registration.isCurrent()) {
+            return yield* new FeatureDomainReadError({ reason: "unavailable" });
+          }
+          return freezeSnapshot(snapshot);
+        });
+        return yield* handler.pipe(
+          Effect.provideService(
+            PublicFeaturePreviews,
+            (yield* previews === undefined
+              ? Effect.succeed(null)
+              : previews.bind({
+                  pluginId: request.pluginId,
+                  generation: activation.generation,
+                  scope,
+                  operationId: request.requestId,
+                })) ??
+              PublicFeaturePreviews.of({
+                open: Effect.fn("PublicFeaturePreviews.open")(() =>
+                  Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+                ),
+                observe: Effect.fn("PublicFeaturePreviews.observe")(() =>
+                  Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+                ),
+                end: Effect.fn("PublicFeaturePreviews.end")(() =>
+                  Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+                ),
+              }),
+          ),
+          Effect.provideService(
+            FeatureEvidence,
+            activation.evidence(
+              scope,
+              Effect.sync(
+                () =>
+                  invocationLive &&
+                  !closed &&
+                  activations.get(request.pluginId) === activation &&
+                  principal.scopes.includes(AuthOrchestrationReadScope),
+              ),
             ),
           ),
-        ),
-        Effect.provideService(FeatureProjectStorage, activation.projectStorage.reader),
-        Effect.provideService(FeatureInvocation, {
-          scope,
-          principal: Object.freeze({ sessionId: principal.sessionId }),
-          readThreadContext,
-          readDomainSnapshot,
-        }),
-        Effect.provideService(FeatureServiceInvocation, {
-          scope: Object.freeze({ type: "thread", ...scope }),
-          principal: Object.freeze({ sessionId: principal.sessionId }),
-          pluginId: request.pluginId,
-          consumerPluginId: request.pluginId,
-        }),
-        Effect.catchTags({
-          FeatureHandlerError: (error) =>
-            isFeatureDomainReadError(error.cause)
-              ? Effect.fail(failure(error.cause.reason))
-              : isFeatureEvidenceError(error.cause)
-                ? Effect.fail(
-                    failure(
-                      error.cause.reason === "stale"
-                        ? "cancelled"
-                        : error.cause.reason === "undeclared"
-                          ? "unavailable"
-                          : error.cause.reason === "not-found"
-                            ? "invalid-input"
-                            : error.cause.reason,
-                    ),
-                  )
-                : isPluginPreviewError(error.cause)
-                  ? Effect.fail(
-                      failure(
-                        error.cause.code === "ended"
-                          ? "cancelled"
-                          : error.cause.code === "capture" ||
-                              error.cause.code === "limit" ||
-                              error.cause.code === "input-uncertain"
-                            ? "unavailable"
-                            : error.cause.code,
-                        error.cause.code === "capture",
-                      ),
-                    )
-                  : operation.encodeError(error.cause).pipe(
-                      Effect.flatMap(decodeJson),
-                      Effect.mapError(() => failure("internal")),
-                      Effect.flatMap((pluginError) =>
-                        Effect.fail(
-                          new PluginOperationError({
-                            requestId: request.requestId,
-                            code: "plugin-error",
-                            retryable: false,
-                            pluginError,
-                          }),
-                        ),
-                      ),
-                    ),
-        }),
-      );
+          Effect.provideService(FeatureInvocation, {
+            scope,
+            principal: Object.freeze({ sessionId: principal.sessionId }),
+            readThreadContext,
+            readDomainSnapshot,
+          }),
+          Effect.provideService(FeatureServiceInvocation, {
+            ...invocation,
+            scope: Object.freeze({ type: "thread", ...scope }),
+          }),
+        );
+      });
+      const value = yield* runHandler;
       const encoded = yield* operation.encode(value).pipe(
         Effect.flatMap(decodeJson),
         Effect.mapError(() => failure("internal")),

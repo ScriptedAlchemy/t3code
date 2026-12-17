@@ -1,25 +1,29 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { shallow } from "zustand/shallow";
+import { useAtomValue } from "@effect/atom-react";
 import { environmentConnectionAtom } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import type { PluginPageScope, PluginSearchResult } from "@t3tools/plugin-api/ui";
-import type { RegisteredPluginSearch } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { createHostFeatureClient } from "../../federation/featureClient";
 import { createFeatureClientLifetime } from "../../federation/featureClientLifetime";
 import { getUiComposition, getWebServiceContainer } from "../../federation/uiComposition";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readThreadShell } from "../../state/entities";
-import { environmentSession, readEnvironmentScope } from "../../state/session";
+import { useProject, useQuietThreadShell } from "../../state/entities";
+import { environmentSession, useEnvironmentScope } from "../../state/session";
 import { queryPluginSource } from "./queryPluginSource";
 
-interface SearchBatch {
-  readonly query: string;
-  readonly scope: PluginPageScope;
-  readonly sources: readonly RegisteredPluginSearch[];
-  readonly results: ReadonlyMap<string, readonly PluginSearchResult[]>;
-}
+type ConnectionAtom = ReturnType<typeof environmentConnectionAtom>;
+const NO_SESSION_ATOM: ConnectionAtom = Atom.make(AsyncResult.success(null));
+
+const NO_CONFIG_ATOM = Atom.make(null);
+
+const connectedSession = (value: Atom.Type<ConnectionAtom>) => {
+  const connection = AsyncResult.getOrElse(value, () => null);
+  return connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+};
 
 export function usePluginSearch(input: string, scope?: PluginPageScope) {
   const registry = getUiComposition();
@@ -30,9 +34,63 @@ export function usePluginSearch(input: string, scope?: PluginPageScope) {
   );
   const query = input.trim().slice(0, 256);
   const { environmentId, projectId, threadId } = scope ?? {};
-  const [batch, setBatch] = useState<SearchBatch>();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns remote searches for this palette query and aborts them when its scope, sources or mounted lifetime changes.
+  const session = useAtomValue(
+    environmentId
+      ? environmentConnectionAtom(connectionAtomRuntime, environmentId)
+      : NO_SESSION_ATOM,
+    connectedSession,
+  );
+  const canRead = useEnvironmentScope(environmentId ?? null, AuthOrchestrationReadScope);
+  const config = useAtomValue(
+    environmentId ? environmentSession.initialConfigValueAtom(environmentId) : NO_CONFIG_ATOM,
+  );
+  const project = useProject(environmentId && projectId ? { environmentId, projectId } : null);
+  const thread = useQuietThreadShell(
+    environmentId && threadId ? { environmentId, threadId } : null,
+  );
+  const draftProject = useComposerDraftStore((state) =>
+    environmentId && threadId && !thread
+      ? state.getDraftThread({ environmentId, threadId })?.projectId
+      : undefined,
+  );
+  const ownsProject = Boolean(
+    project && (!threadId || (thread?.projectId ?? draftProject) === projectId),
+  );
+  const ownsThread = Boolean(thread && thread.projectId === projectId);
+  const current = {
+    query,
+    searchSources,
+    registry,
+    session,
+    canRead,
+    config,
+    ownsProject,
+    ownsThread,
+    environmentId,
+    projectId,
+    threadId,
+  };
+  const [owner, setOwner] = useState(current);
+  if (!shallow(owner, current)) setOwner(current);
+  const [batch, setBatch] = useState<{
+    owner: typeof owner;
+    results: ReadonlyMap<string, readonly PluginSearchResult[]>;
+  }>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancels remote searches when the query or its authenticated owner changes.
   useEffect(() => {
+    const {
+      query,
+      searchSources,
+      registry,
+      session,
+      canRead,
+      config,
+      ownsProject,
+      ownsThread,
+      environmentId,
+      projectId,
+      threadId,
+    } = owner;
     if (!query || !searchSources.length) return;
     const capturedScope = Object.freeze({
       ...(environmentId && { environmentId }),
@@ -41,29 +99,21 @@ export function usePluginSearch(input: string, scope?: PluginPageScope) {
     });
     const controller = new AbortController();
     const lifetime = createFeatureClientLifetime();
-    const scope =
-      environmentId &&
-      projectId &&
-      threadId &&
-      readThreadShell({ environmentId, threadId })?.projectId === projectId
-        ? { environmentId, projectId, threadId }
+    const projectScope =
+      environmentId && projectId && ownsProject
+        ? { type: "project" as const, environmentId, projectId }
         : null;
-    const connection = scope
-      ? AsyncResult.getOrElse(
-          appAtomRegistry.get(
-            environmentConnectionAtom(connectionAtomRuntime, scope.environmentId),
-          ),
-          () => null,
-        )
-      : null;
-    const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+    const threadScope =
+      projectScope && ownsThread && threadId
+        ? { environmentId: projectScope.environmentId, projectId: projectScope.projectId, threadId }
+        : null;
     const client =
-      scope && session
+      projectScope && session
         ? createHostFeatureClient(
-            scope,
+            { ...projectScope, threadId: threadId ?? null },
             session,
-            appAtomRegistry.get(environmentSession.initialConfigValueAtom(scope.environmentId)),
-            readEnvironmentScope(scope.environmentId, AuthOrchestrationReadScope),
+            config,
+            canRead,
             false,
             lifetime,
             getWebServiceContainer(),
@@ -86,12 +136,16 @@ export function usePluginSearch(input: string, scope?: PluginPageScope) {
         (page) => {
           if (controller.signal.aborted || !isCurrent()) return;
           hits.set(source.id, [...(hits.get(source.id) ?? []), ...page]);
-          setBatch({ query, scope: capturedScope, sources: searchSources, results: new Map(hits) });
+          setBatch({ owner, results: new Map(hits) });
         },
         async (operation, value, signal) => {
-          if (!client || !scope || !isCurrent())
+          const readScope = operation.scope === "project" ? projectScope : threadScope;
+          if (!client || !readScope || !isCurrent())
             return { ok: false, code: "unavailable", retryable: false };
-          const result = await client.invoke(source.identity, operation, value, { scope, signal });
+          const result = await client.invoke(source.identity, operation, value, {
+            scope: readScope,
+            signal,
+          });
           return isCurrent() ? result : { ok: false, code: "cancelled", retryable: false };
         },
       ).catch((error: unknown) => {
@@ -102,16 +156,8 @@ export function usePluginSearch(input: string, scope?: PluginPageScope) {
       controller.abort();
       lifetime.dispose();
     };
-  }, [registry, query, searchSources, environmentId, projectId, threadId]);
-  if (
-    !batch ||
-    batch.query !== query ||
-    batch.sources !== searchSources ||
-    batch.scope.environmentId !== environmentId ||
-    batch.scope.projectId !== projectId ||
-    batch.scope.threadId !== threadId
-  )
-    return [];
+  }, [owner]);
+  if (batch?.owner !== owner) return [];
   return searchSources.flatMap((source) =>
     (batch.results.get(source.id) ?? []).map((item) => ({
       ...item,

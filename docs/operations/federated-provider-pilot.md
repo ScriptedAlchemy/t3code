@@ -366,7 +366,9 @@ After building the thread-context fixtures, run:
 node apps/server/scripts/check-feature-project-worker-runtime.ts
 ```
 
-The emitted fixture starts for a project with no threads, watches a workspace file, commits the resulting index through project storage, and exposes it through an authorized read operation after a user thread is created. The checker closes and reopens SQLite and the runtime, verifies the same cursor and cache without a duplicate mutation, then creates and deletes another project. Captured child PIDs establish cleanup on deletion, unload and server stop. Focused host tests additionally exercise root invalidation, stale storage handles, bounded retries, malformed frames and verified native execution.
+With the feature UI artifacts staged (`node scripts/stage-feature-federation.ts`) and Playwright Chromium installed, run `node scripts/check-project-index-search.ts` to open two indexed entries through the paired web palette. The check verifies both destination keys and confirms the project still has zero threads.
+
+The emitted fixture starts for a project with no threads, watches a workspace file, commits the resulting index through project storage, and exposes it through an authorized project-scoped read before a user thread is created. The checker closes and reopens SQLite and the runtime, verifies the same cursor and cache without a duplicate mutation, then creates and deletes another project. Captured child PIDs establish cleanup on deletion, unload and server stop. Focused host tests additionally exercise root invalidation, stale storage handles, bounded retries, malformed frames and verified native execution.
 
 ### Checkpoint scoring, controlled generation, and MCP reads
 
@@ -807,8 +809,17 @@ environment/project/thread scope. Provider and consumer codecs apply at the bind
 and nested calls can only narrow the caller's scope. Mounted pages in the same scope
 share provider instances; the final page lease releases them. Disposing a page cancels
 its pending calls and acquisition, while cancelling one caller leaves other calls on
-that page usable. Plugin selection disposal releases every provider. These are direct
-calls to native artifacts and do not supply an authenticated server-operation transport.
+that page usable. Plugin selection disposal releases every provider.
+
+The separate `server.read.v1` capability lets a native page call
+`useNativePage().readServer(operation, input, { signal })`. The host uses its existing
+authenticated environment connection and admits only matching read operations from the Node
+release with the same plugin, release and API identity. The mounted route supplies the scope,
+so Settings pages without a project cannot read, and a thread page can only narrow to its
+own project. Closing or disabling the route cancels reads; a connection or server generation
+change discards outstanding replies without retrying. The server checks read permission and
+scope. This bridge does not expose credentials, arbitrary RPCs, writes, subscriptions or
+direct storage access to native services.
 
 Build the independent native contract fixture from the repository root:
 
@@ -827,6 +838,16 @@ trusted HTTPS origin. HTTP loopback is supported for local simulation. Set
 Expo prebuild. Use the installed app's exact runtime version; `development` is accepted
 only when a development runtime has no Expo runtime version. Generate a platform-specific
 selection for Android and serve its Android output.
+
+To exercise the bridge, build the page remote with
+`EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ=1` and append `--server-read` to the selection
+command. Build the unmodified service remote with `T3_NATIVE_FIXTURE_TARGET=services`
+and serve its platform output at `services/` under the page manifest. Run the isolated
+server with the `transactionRelease` selection from the independently emitted
+`transaction-node` artifact. On a seeded thread, save a distinctive note with the transaction
+fixture's `remember` command (a new collection starts at revision `0`). Open **Federated
+notes** from that thread's composer and tap **Read server project note**. The page should
+display the stored note, while **Read scoped note** still uses the separate native service.
 
 The selected build uses the pinned adapter's dedicated host command:
 

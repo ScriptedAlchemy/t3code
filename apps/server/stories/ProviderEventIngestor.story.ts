@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
   ProviderInstanceId,
   RuntimeRequestId,
   MessageId,
@@ -184,6 +185,7 @@ describe("Spec: Provider Event Ingestion", () => {
           assert.equal(p.thread.modelSelection.model, "gpt-6.1-sol");
           assert.isNotNull(p.thread.archivedAt);
           assert.equal(p.thread.lineage.parentThreadId, coordinator);
+          assert.deepEqual(p.thread.policyBinding, BUILTIN_CHAT_POLICY_BINDING);
         }),
         Story.events(member, (events) =>
           assert.deepEqual(

@@ -28,10 +28,23 @@ export const PluginOperationScope = Schema.Struct({
 });
 export type PluginOperationScope = typeof PluginOperationScope.Type;
 
+export const PluginReadScope = Schema.Union([
+  Schema.Struct({
+    ...PluginOperationScope.fields,
+    type: Schema.optionalKey(Schema.Literal("thread")),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("project"),
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    threadId: Schema.optionalKey(Schema.Never),
+  }),
+]);
+
 export const PluginOperationDeclaration = Schema.Struct({
   localId: Identifier.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/)),
   version: Identifier,
-  scope: Schema.Literal("thread"),
+  scope: Schema.Literals(["thread", "project"]),
   access: Schema.Literal("read"),
 });
 export type PluginOperationDeclaration = typeof PluginOperationDeclaration.Type;
@@ -43,7 +56,7 @@ export const PluginOperationInput = Schema.Struct({
   operationId: PluginOperationDeclaration.fields.localId,
   operationVersion: PluginOperationDeclaration.fields.version,
   requestId: Identifier,
-  scope: PluginOperationScope,
+  scope: PluginReadScope,
   input: PluginOperationJson,
   deadlineMs: Schema.optionalKey(
     Schema.Int.check(
@@ -240,7 +253,14 @@ export const ServerFeaturePlugin = Schema.Struct({
   hostApiVersion: Identifier,
   available: Schema.Boolean,
   generation: Schema.optionalKey(Identifier),
-  operations: Schema.Array(PluginOperationDeclaration),
+  operations: Schema.Array(
+    Schema.Struct({ ...PluginOperationDeclaration.fields, scope: Schema.Literal("thread") }),
+  ),
+  projectOperations: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ ...PluginOperationDeclaration.fields, scope: Schema.Literal("project") }),
+    ),
+  ),
   domains: Schema.optionalKey(Schema.Array(ServerFeatureDomain)),
   subscriptions: Schema.optionalKey(Schema.Array(PluginSubscriptionDeclaration)),
   threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),

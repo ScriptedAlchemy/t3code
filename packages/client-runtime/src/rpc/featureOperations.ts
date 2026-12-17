@@ -4,7 +4,7 @@ import {
   PluginOperationError,
   PluginOperationInput,
   PluginOperationJson,
-  PluginOperationScope,
+  PluginReadScope,
   WS_METHODS,
   type PluginOperationDeclaration,
   type ServerConfig,
@@ -13,7 +13,7 @@ import type { FeatureOperation, FeaturePluginIdentity } from "@t3tools/plugin-ap
 import type {
   FeatureAvailability,
   FeatureResult,
-  FeatureScope,
+  FeatureReadScope,
 } from "@t3tools/plugin-api/feature-client";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -35,8 +35,8 @@ class FeatureClientFailure extends Schema.TaggedError<FeatureClientFailure>()(
   },
 ) {}
 
-const isOperationScope = Schema.is(PluginOperationScope);
-const decodeScope = Schema.decodeEffect(PluginOperationScope);
+const isOperationScope = Schema.is(PluginReadScope);
+const decodeScope = Schema.decodeEffect(PluginReadScope);
 const decodeWireInput = Schema.decodeUnknownEffect(PluginOperationInput);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 
@@ -49,9 +49,10 @@ export function resolveFeatureOperation(
   config: FeatureConfig | null,
   identity: FeaturePluginIdentity,
   operation: PluginOperationDeclaration,
-  scope: FeatureScope,
+  scope: FeatureReadScope,
 ): FeatureResolution {
-  if (!isOperationScope(scope)) return { available: false, code: "invalid-scope" };
+  if (!isOperationScope(scope) || operation.scope !== ("threadId" in scope ? "thread" : "project"))
+    return { available: false, code: "invalid-scope" };
   if (config === null) return { available: false, code: "unavailable" };
   if (config.environment.environmentId !== scope.environmentId) {
     return { available: false, code: "invalid-scope" };
@@ -68,7 +69,9 @@ export function resolveFeatureOperation(
   ) {
     return { available: false, code: "incompatible" };
   }
-  const operations = plugin.operations.filter((entry) => entry.localId === operation.localId);
+  const catalog =
+    operation.scope === "project" ? (plugin.projectOperations ?? []) : plugin.operations;
+  const operations = catalog.filter((entry) => entry.localId === operation.localId);
   if (
     operations.length !== 1 ||
     operations[0]!.version !== operation.version ||
@@ -80,7 +83,7 @@ export function resolveFeatureOperation(
 }
 
 interface FeatureOperationRequestOptions {
-  readonly scope: FeatureScope;
+  readonly scope: FeatureReadScope;
   readonly requestId: string;
   readonly deadlineMs?: number;
   readonly expectedSession?: RpcSession;

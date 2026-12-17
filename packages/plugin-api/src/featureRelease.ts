@@ -39,6 +39,21 @@ import {
   type UiPluginRelease,
 } from "./uiMetadata.ts";
 
+/** Older clients decode the entire server config with a thread-only operations schema. */
+export function featureOperationCatalog(declarations: ReadonlyArray<PluginOperationDeclaration>) {
+  const select = <S extends PluginOperationDeclaration["scope"]>(scope: S) =>
+    Object.freeze(
+      declarations
+        .filter((entry) => entry.scope === scope)
+        .map(({ localId, version, access }) => Object.freeze({ localId, version, scope, access })),
+    );
+  const projectOperations = select("project");
+  return {
+    operations: select("thread"),
+    ...(projectOperations.length > 0 && { projectOperations }),
+  };
+}
+
 export const FEATURE_PLUGIN_API_VERSION = "1";
 
 const FeatureToolMetadata = {
@@ -451,7 +466,11 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       if (ids.has(tool.localId)) throw new Error("A feature tool is declared more than once.");
       if (tool.access === "read") {
         const operation = release.operations.find((entry) => entry.localId === tool.operationId);
-        if (operation === undefined || operation.access !== tool.access)
+        if (
+          operation === undefined ||
+          operation.scope !== "thread" ||
+          operation.access !== tool.access
+        )
           throw new Error("A feature tool declares an unavailable operation.");
       } else {
         if (release.format < 24)

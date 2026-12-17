@@ -13,7 +13,7 @@ export default Effect.gen(function* () {
   yield* sql`
     UPDATE orchestration_v2_projection_threads
     SET payload_json = json_set(payload_json, '$.policyBinding', json(${builtin}))
-    WHERE json_type(payload_json, '$.policyBinding') IS NULL
+    WHERE json_valid(payload_json) AND json_type(payload_json, '$.policyBinding') IS NULL
   `;
   yield* sql`
     CREATE TABLE orchestration_v2_thread_policy_history (
@@ -29,6 +29,6 @@ export default Effect.gen(function* () {
     SELECT thread_id, json_extract(payload_json, '$.policyBinding.revision'),
       json_extract(payload_json, '$.policyBinding'), created_at
     FROM orchestration_v2_projection_threads
-    WHERE deleted_at IS NULL
+    WHERE deleted_at IS NULL AND json_valid(payload_json)
   `;
 });

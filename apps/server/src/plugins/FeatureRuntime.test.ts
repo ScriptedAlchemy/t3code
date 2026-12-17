@@ -1,12 +1,12 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   AuthOrchestrationReadScope,
   EnvironmentId,
+  EventId,
   PLUGIN_OPERATION_MAX_BYTES,
   PluginPreviewError,
   ProjectId,
-  EventId,
   ThreadId,
   WS_METHODS,
   WsRpcGroup,
@@ -35,6 +35,11 @@ import {
   type FeatureStateDeclaration,
   type FeatureStateImplementation,
 } from "@t3tools/plugin-api/feature-state";
+import {
+  FeatureProjectStorage,
+  type FeatureProjectCollectionImplementation,
+} from "@t3tools/plugin-api/feature-project-storage";
+import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -65,6 +70,7 @@ import migrateFeatureDomains from "../persistence/FederationMigrations/135_Featu
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
 import * as FeatureSubscriptions from "./FeatureSubscriptions.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
@@ -1845,5 +1851,258 @@ describe("feature activation and operations", () => {
         yield* Deferred.await(stopped);
         expect(finalized).toBe(1);
       }).pipe(Effect.scoped),
+  );
+});
+
+const projectCollection: FeatureProjectCollectionImplementation = {
+  declaration: { localId: "notes", schemaVersion: 1, minimumReaderVersion: 1, migrations: [] },
+  schema: Schema.Struct({ text: Schema.String }),
+  migrations: [],
+};
+const projectRead = defineFeatureOperation({
+  localId: "read-project",
+  version: "1",
+  scope: "project",
+  access: "read",
+  input: Schema.Struct({ key: Schema.String }),
+  output: Schema.Struct({ text: Schema.String, revision: Schema.Int }),
+  error: Schema.Never,
+});
+const projectRelease: FeaturePluginRelease = {
+  ...release,
+  pluginId: "example/project-read",
+  format: 27,
+  operations: [projectRead],
+  projectStorage: [projectCollection.declaration],
+};
+
+describe("project-scoped feature reads", () => {
+  const seed = (projects: ProjectStore.ProjectStoreV2["Service"]) =>
+    Effect.gen(function* () {
+      for (const id of [projectId, otherProjectId]) {
+        yield* projects.apply({
+          sequence: 1,
+          eventId: EventId.make(`created:${id}`),
+          aggregateKind: "project",
+          aggregateId: id,
+          occurredAt: "2026-11-01T00:00:00.000Z",
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId: id,
+            title: `Project ${id}`,
+            workspaceRoot: `/workspace/${id}`,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            updatedAt: "2026-11-01T00:00:00.000Z",
+          },
+        });
+      }
+    });
+  const storesLayer = () =>
+    FeatureProjectStorageStore.layer.pipe(
+      Layer.provideMerge(
+        Layer.merge(
+          ProjectStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+        ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+      ),
+    );
+  const buildProjectRuntime = (
+    handlers: ReadonlyArray<FeatureOperationHandler>,
+    selected: FeaturePluginRelease = projectRelease,
+  ) =>
+    Layer.build(
+      layerFromSelectionWithDomains(
+        { format: 1, plugins: [{ enabled: true, release: selected }] },
+        () =>
+          Promise.resolve({
+            featurePlugin: {
+              pluginId: selected.pluginId,
+              releaseId: selected.releaseId,
+              hostApiVersion: selected.hostApiVersion,
+              target: "node",
+              projectStorage: [projectCollection],
+              activate: Effect.succeed(handlers),
+            },
+          }),
+      ).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            DomainRegistry.layer,
+            TaskRegistry.layer,
+            stateStorageLayer(),
+            DomainStore.layer.pipe(Layer.provide(stateStorageLayer())),
+            SecureRandom.layerWebCrypto,
+            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(environmentId),
+            }),
+            storesLayer(),
+          ),
+        ),
+      ),
+    ).pipe(
+      Effect.map((context) => ({
+        runtime: Context.get(context, FeatureRuntime),
+        storage: Context.get(context, FeatureProjectStorageStore.FeatureProjectStorageStore),
+        projects: Context.get(context, ProjectStore.ProjectStoreV2),
+      })),
+    );
+  const projectRequest = (
+    runtime: FeatureRuntime["Service"],
+    patch: Partial<PluginOperationInput> = {},
+  ): PluginOperationInput => ({
+    pluginId: projectRelease.pluginId,
+    releaseId: projectRelease.releaseId,
+    generation: runtime.catalog[0]?.generation ?? "unavailable",
+    operationId: projectRead.localId,
+    operationVersion: projectRead.version,
+    requestId: "request:project",
+    scope: { type: "project", environmentId, projectId },
+    input: { key: "note" },
+    ...patch,
+  });
+  const readProjectNote = implementFeatureOperation(projectRead, ({ key }) =>
+    Effect.gen(function* () {
+      const storage = yield* FeatureProjectStorage;
+      const { revision, record } = yield* storage.read(projectCollection.declaration.localId, key);
+      return { text: record === null ? "" : (record.value as { text: string }).text, revision };
+    }),
+  );
+
+  it.effect("reads project storage with no thread in scope and isolates other projects", () =>
+    Effect.gen(function* () {
+      const { runtime, storage, projects } = yield* buildProjectRuntime([readProjectNote]);
+      const binding = storage.bind({
+        pluginId: projectRelease.pluginId,
+        environmentId,
+        collections: [projectCollection],
+        isCurrent: () => true,
+      });
+      const write = (target: ProjectId, text: string) =>
+        binding.writer
+          .commit(projectCollection.declaration.localId, {
+            mutationId: `seed:${target}`,
+            expectedRevision: 0,
+            changes: [{ type: "put", key: "note", value: { text } }],
+          })
+          .pipe(
+            Effect.provideService(FeatureServiceInvocation, {
+              scope: { type: "project", environmentId, projectId: target },
+              principal: { taskId: "seed-task", commandId: "seed-command" },
+              pluginId: projectRelease.pluginId,
+              consumerPluginId: projectRelease.pluginId,
+            }),
+            Effect.provideService(FeatureProjectStorageStore.ProjectStorageTask, {
+              taskId: "seed-task",
+              commandId: "seed-command",
+              projectId: target,
+              isCurrent: Effect.succeed(true),
+            }),
+          );
+      yield* seed(projects);
+      yield* write(projectId, "owned by the first project");
+      yield* write(otherProjectId, "owned by the second project");
+      expect(runtime.catalog).toMatchObject([{ available: true }]);
+      expect((yield* runtime.invoke(projectRequest(runtime), principal)).value).toEqual({
+        text: "owned by the first project",
+        revision: 1,
+      });
+      expect(
+        (yield* runtime.invoke(
+          projectRequest(runtime, {
+            scope: { type: "project", environmentId, projectId: otherProjectId },
+          }),
+          principal,
+        )).value,
+      ).toEqual({ text: "owned by the second project", revision: 1 });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "rejects a foreign-environment or unknown-project scope before entering a handler",
+    () =>
+      Effect.gen(function* () {
+        let calls = 0;
+        const { runtime, projects } = yield* buildProjectRuntime([
+          { ...readProjectNote, handle: () => Effect.sync(() => (calls++, "unexpected")) },
+        ]);
+        yield* seed(projects);
+        for (const scope of [
+          {
+            type: "project" as const,
+            environmentId: EnvironmentId.make("environment:other"),
+            projectId,
+          },
+          { type: "project" as const, environmentId, projectId: ProjectId.make("project:missing") },
+        ]) {
+          expect(
+            yield* runtime.invoke(projectRequest(runtime, { scope }), principal).pipe(Effect.flip),
+          ).toMatchObject({ code: "invalid-scope" });
+        }
+        expect(calls).toBe(0);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a scope that does not match the operation's declaration", () =>
+    Effect.gen(function* () {
+      let projectCalls = 0;
+      let threadCalls = 0;
+      const bothRelease: FeaturePluginRelease = {
+        ...projectRelease,
+        operations: [
+          projectRead,
+          { localId: definition.localId, version: "1", scope: "thread", access: "read" },
+        ],
+      };
+      const { runtime, projects } = yield* buildProjectRuntime(
+        [
+          {
+            ...readProjectNote,
+            handle: () =>
+              Effect.sync(() => {
+                projectCalls++;
+                return { text: "", revision: 0 };
+              }),
+          },
+          {
+            ...readContext,
+            handle: () =>
+              Effect.sync(() => {
+                threadCalls++;
+                return { title: "", project: "", echo: "", sessionId: "" };
+              }),
+          },
+        ],
+        bothRelease,
+      );
+      yield* seed(projects);
+      expect(
+        yield* runtime
+          .invoke(
+            projectRequest(runtime, { scope: { environmentId, projectId, threadId } }),
+            principal,
+          )
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid-scope" });
+      expect(
+        yield* runtime
+          .invoke(
+            projectRequest(runtime, {
+              operationId: definition.localId,
+              operationVersion: definition.version,
+              scope: { type: "project", environmentId, projectId },
+            }),
+            principal,
+          )
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid-scope" });
+      expect(projectCalls).toBe(0);
+      expect(threadCalls).toBe(0);
+    }).pipe(Effect.scoped),
   );
 });

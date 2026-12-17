@@ -1,3 +1,4 @@
+import { featureOperationCatalog } from "@t3tools/plugin-api/feature-release";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   WS_METHODS,
@@ -156,7 +157,7 @@ it("keeps a focused mobile composer's pending emitted context read alive and pre
         hostApiVersion: release.hostApiVersion,
         available: true,
         generation: "browser-generation",
-        operations: release.operations,
+        ...featureOperationCatalog(release.operations),
       },
     ],
   });

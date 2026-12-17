@@ -483,6 +483,8 @@ const dependencies = Layer.mergeAll(
         }),
       ),
     pointer: () => Effect.void,
+    attachmentId: () => undefined,
+    fillCredential: () => Effect.succeed("refused"),
     viewerSize: () => Effect.void,
     turn: () => Effect.void,
   }),

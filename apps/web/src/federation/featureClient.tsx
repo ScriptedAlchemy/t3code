@@ -38,6 +38,7 @@ import {
   FeatureClientProvider,
   type FeatureClient,
   type FeatureResult,
+  type FeatureReadScope,
   type FeatureScope,
   type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
@@ -76,6 +77,14 @@ interface HostFeatureOwner {
   readonly projectId: string | null;
   readonly threadId: string | null;
 }
+
+const isThreadScope = (scope: FeatureReadScope): scope is FeatureScope => "threadId" in scope;
+
+/** A read is bound to the owner's project. A thread read must also match its thread. */
+const ownsReadScope = (owner: HostFeatureOwner, scope: FeatureReadScope) =>
+  scope.environmentId === owner.environmentId &&
+  scope.projectId === owner.projectId &&
+  (!isThreadScope(scope) || scope.threadId === owner.threadId);
 
 const unavailableFeatureClient: FeatureClient = {
   availability: () => ({ available: false, code: "unavailable" }),
@@ -184,13 +193,15 @@ export function createHostFeatureClient(
       ),
   });
   const availability: FeatureClient["availability"] = (identity, operation, scope) => {
-    if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
+    if (!lifetime.isActive()) return { available: false, code: "unavailable" };
+    if (!ownsReadScope(owner, scope)) return { available: false, code: "invalid-scope" };
     if (session === null) return { available: false, code: "unavailable" };
     if (!canRead) return { available: false, code: "forbidden" };
     return resolveFeatureOperation(config, identity, operation, scope);
   };
   const invoke: FeatureClient["invoke"] = async (identity, operation, input, options) => {
-    if (options.signal?.aborted) return { ok: false, code: "cancelled", retryable: false };
+    if (!lifetime.isActive() || options.signal?.aborted)
+      return { ok: false, code: "cancelled", retryable: false };
     const available = availability(identity, operation, options.scope);
     if (!available.available || session === null) {
       return {
@@ -234,6 +245,7 @@ export function createHostFeatureClient(
     definition,
     scope,
   ) => {
+    if (!lifetime.isActive()) return { available: false, code: "unavailable" };
     if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
     if (session === null) return { available: false, code: "unavailable" };
     if (!canOperate) return { available: false, code: "forbidden" };
@@ -256,7 +268,7 @@ export function createHostFeatureClient(
       retryable: code === "unavailable" || uncertain,
       uncertain,
     });
-    if (options.signal?.aborted) return failure("cancelled");
+    if (!lifetime.isActive() || options.signal?.aborted) return failure("cancelled");
     if (!ownsScope(options.scope)) return failure("invalid-scope");
     if (!canOperate) return failure("forbidden");
     if (session === null) return failure("unavailable");
@@ -296,13 +308,15 @@ export function createHostFeatureClient(
     subscription,
     scope,
   ) => {
+    if (!lifetime.isActive()) return { available: false, code: "unavailable" };
     if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
     if (!canRead) return { available: false, code: "forbidden" };
     if (session === null) return { available: false, code: "unavailable" };
     return resolveFeatureSubscription(config, identity, subscription, scope);
   };
   const watch: FeatureClient["watch"] = async (identity, subscription, options) => {
-    if (options.signal?.aborted) return { ok: false, code: "cancelled", retryable: false };
+    if (!lifetime.isActive() || options.signal?.aborted)
+      return { ok: false, code: "cancelled", retryable: false };
     if (!ownsScope(options.scope)) return { ok: false, code: "invalid-scope", retryable: false };
     if (!canRead) return { ok: false, code: "forbidden", retryable: false };
     const lifetimeRequest = lifetime.begin(options.signal);
@@ -340,6 +354,7 @@ export function createHostFeatureClient(
     definition: FeatureServiceDefinition<Input, Output, Error>,
     input: Input,
   ): Promise<FeatureResult<Output, Error>> => {
+    if (!lifetime.isActive()) return { ok: false, code: "cancelled", retryable: false };
     if (session === null) return { ok: false, code: "unavailable", retryable: false };
     const scope = {
       environmentId: EnvironmentId.make(owner.environmentId),
@@ -411,10 +426,17 @@ export function createHostFeatureClient(
   };
 }
 
-export function HostFeatureClientProvider(props: {
-  readonly scope: UiViewScope;
-  readonly children?: ReactNode;
-}) {
+interface HostClientContribution {
+  readonly isCurrent?: (() => boolean) | undefined;
+  readonly subscribe?: ((listener: () => void) => () => void) | undefined;
+}
+
+export function HostFeatureClientProvider(
+  props: HostClientContribution & {
+    readonly scope: UiViewScope;
+    readonly children?: ReactNode;
+  },
+) {
   const { environmentId, projectId, threadId } = props.scope;
   if (!environmentId)
     return (
@@ -427,6 +449,8 @@ export function HostFeatureClientProvider(props: {
     <ConnectedHostFeatureClientProvider
       key={JSON.stringify([owner.environmentId, owner.projectId, owner.threadId])}
       owner={owner}
+      isCurrent={props.isCurrent}
+      subscribe={props.subscribe}
     >
       {props.children}
     </ConnectedHostFeatureClientProvider>
@@ -435,6 +459,8 @@ export function HostFeatureClientProvider(props: {
 
 function ConnectedHostFeatureClientProvider(props: {
   readonly owner: HostFeatureOwner;
+  readonly isCurrent: HostClientContribution["isCurrent"];
+  readonly subscribe: HostClientContribution["subscribe"];
   readonly children?: ReactNode;
 }) {
   const { environmentId: ownerEnvironmentId } = props.owner;
@@ -458,30 +484,45 @@ function ConnectedHostFeatureClientProvider(props: {
   );
 }
 
-export function SessionFeatureClientProvider(props: {
-  readonly owner: HostFeatureOwner;
-  readonly children?: ReactNode;
-  readonly session: RpcSession | null;
-  readonly config: ServerConfig | null;
-  readonly canRead: boolean;
-  readonly canOperate: boolean;
-}) {
+export function SessionFeatureClientProvider(
+  props: HostClientContribution & {
+    readonly owner: HostFeatureOwner;
+    readonly children?: ReactNode;
+    readonly session: RpcSession | null;
+    readonly config: ServerConfig | null;
+    readonly canRead: boolean;
+    readonly canOperate: boolean;
+  },
+) {
   const { session, config, canRead, canOperate } = props;
   const container = getWebServiceContainer();
-  const owner = props.owner;
+  const { owner, isCurrent, subscribe } = props;
   const [binding, setBinding] = useState(() => ({
     session,
     container,
-    lifetime: createFeatureClientLifetime(),
+    isCurrent,
+    lifetime: createFeatureClientLifetime(isCurrent),
   }));
-  if (binding.session !== session || binding.container !== container)
-    setBinding({ session, container, lifetime: createFeatureClientLifetime() });
+  if (
+    binding.session !== session ||
+    binding.container !== container ||
+    binding.isCurrent !== isCurrent
+  )
+    setBinding({ session, container, isCurrent, lifetime: createFeatureClientLifetime(isCurrent) });
   const { lifetime } = binding;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes outstanding calls when the session or mounted owner changes
   useLayoutEffect(() => {
     lifetime.resume();
-    return lifetime.dispose;
-  }, [lifetime]);
+    const revoke = () => {
+      if (isCurrent?.() === false) lifetime.dispose();
+    };
+    const unsubscribe = subscribe?.(revoke);
+    revoke();
+    return () => {
+      unsubscribe?.();
+      lifetime.dispose();
+    };
+  }, [lifetime, isCurrent, subscribe]);
   const client = createHostFeatureClient(
     owner,
     session,

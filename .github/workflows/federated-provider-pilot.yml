@@ -34,12 +34,14 @@ on:
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/scripts/check-feature-preview-runtime.ts
       - apps/server/scripts/check-feature-domain-runtime.ts
+      - scripts/check-project-index-search.ts
       - apps/server/scripts/check-feature-project-worker-runtime.ts
       - apps/server/scripts/check-feature-scoring-runtime.ts
       - apps/server/scripts/check-feature-index-runtime.ts
       - apps/server/scripts/check-feature-context-runtime.ts
       - apps/server/scripts/check-feature-services-runtime.ts
       - apps/web/test/feature-web-services.browser.test.tsx
+      - apps/web/test/plugin-search.browser.test.tsx
       - apps/web/test/feature-web-services.vite.config.ts
       - apps/server/scripts/feature-provider-delivery-proof.ts
       - apps/server/scripts/check-thread-policy-runtime.ts
@@ -56,15 +58,8 @@ on:
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
-      - apps/server/src/persistence/FederationMigrations/138_ThreadPolicyBindings*
       - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
-      - apps/server/src/persistence/FederationMigrations/141_ThreadPolicyWorkKeys*
       - apps/server/src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
-      - apps/server/src/persistence/FederationMigrations/142_ThreadPolicyApprovals*
-      - apps/server/src/persistence/FederationMigrations/143_FeatureContextHistory*
-      - apps/server/src/persistence/FederationMigrations/144_FeatureTaskScheduling*
-      - apps/server/src/persistence/FederationMigrations/145_FeatureDomainMigrations*
-      - apps/server/src/persistence/FederationMigrations/146_ThreadRoutingCoordinators*
       - apps/server/testkit/PolicyProviderFixture.ts
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
@@ -516,6 +511,7 @@ jobs:
           src/relay/AgentAwarenessRelay.test.ts
           src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
           src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
+          src/persistence/FederationMigrations/150_ExecutionEvidenceOwners.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ProviderSessionManager.test.ts
           src/orchestration-v2/Adapters/CodexAdapter.test.ts
@@ -761,6 +757,10 @@ jobs:
       - name: Restore an emitted project worker and its durable index cache
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-project-worker-runtime.ts
+
+      - name: Open project index search results in an authenticated browser with zero threads
+        timeout-minutes: 4
+        run: node scripts/check-project-index-search.ts
 
       - name: Score a checkpoint through controlled HTTP generation and read it through UI and MCP
         timeout-minutes: 3

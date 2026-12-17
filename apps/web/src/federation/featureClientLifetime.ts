@@ -1,7 +1,9 @@
-export function createFeatureClientLifetime() {
+export function createFeatureClientLifetime(isCurrent = () => true) {
   let active = true;
   const requests = new Set<AbortController>();
+  const isActive = () => active && isCurrent();
   return {
+    isActive,
     resume: () => {
       active = true;
     },
@@ -11,7 +13,7 @@ export function createFeatureClientLifetime() {
       requests.clear();
     },
     begin: (parent?: AbortSignal) => {
-      if (!active) return null;
+      if (!isActive()) return null;
       const request = new AbortController();
       const abort = () => request.abort();
       requests.add(request);

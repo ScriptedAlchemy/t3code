@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import type { ComposerUiRegistry, RegisteredBrowserComponent } from "./uiRegistry.ts";
+import type { UiViewScope } from "./uiViews.ts";
 
 export type BrowserActionRefusal =
   | "inactive"
@@ -157,20 +158,24 @@ export function createBrowserController(initialSnapshot: BrowserSnapshot, action
   });
 }
 
+function isCurrentBrowserContribution(
+  registry: ComposerUiRegistry,
+  id: string,
+  instanceId: number,
+) {
+  const snapshot = registry.getSnapshot();
+  return [snapshot.browserToolbar, snapshot.browserMenu, snapshot.browserPanels].some((entries) =>
+    entries.some((candidate) => candidate.id === id && candidate.instanceId === instanceId),
+  );
+}
+
 /** A re-registration of the same release cannot revive controllers retained by its old instance. */
 export function scopeBrowserController(
   controller: BrowserController,
   registry: ComposerUiRegistry,
   entry: RegisteredBrowserComponent,
 ): BrowserController {
-  const current = () => {
-    const snapshot = registry.getSnapshot();
-    return [snapshot.browserToolbar, snapshot.browserMenu, snapshot.browserPanels].some((entries) =>
-      entries.some(
-        (candidate) => candidate.id === entry.id && candidate.instanceId === entry.instanceId,
-      ),
-    );
-  };
+  const current = () => isCurrentBrowserContribution(registry, entry.id, entry.instanceId);
   let source = controller.getSnapshot();
   let enabled = current();
   let snapshot = enabled ? source : inactiveSnapshot(source);
@@ -341,13 +346,30 @@ class BrowserContributionBoundary extends Component<BrowserBoundaryProps, { fail
   }
 }
 
+interface BrowserContributionProviderProps {
+  readonly scope: UiViewScope;
+  readonly isCurrent: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly children?: ReactNode;
+}
+
 function BrowserContribution(props: {
   readonly registry: ComposerUiRegistry;
   readonly entry: RegisteredBrowserComponent;
   readonly controller: BrowserController;
   readonly locale: string;
   readonly onResult: ((result: BrowserActionResult, contributionId: string) => void) | undefined;
+  readonly clientScope: UiViewScope | undefined;
+  readonly Provider: ComponentType<BrowserContributionProviderProps> | undefined;
 }) {
+  const {
+    registry,
+    entry: { id, instanceId },
+  } = props;
+  const isCurrent = useMemo(
+    () => () => isCurrentBrowserContribution(registry, id, instanceId),
+    [registry, id, instanceId],
+  );
   const controller = useMemo(
     () => scopeBrowserController(props.controller, props.registry, props.entry),
     [props.controller, props.registry, props.entry],
@@ -362,11 +384,18 @@ function BrowserContribution(props: {
           }),
     [controller, props.onResult, props.entry.id],
   );
-  return createElement(
+  const contents = createElement(
     BrowserControllerContext,
     { value: reported },
     createElement(props.entry.Component, { parts: BrowserParts, locale: props.locale }),
   );
+  return props.Provider && props.clientScope
+    ? createElement(
+        props.Provider,
+        { scope: props.clientScope, isCurrent, subscribe: registry.subscribe },
+        contents,
+      )
+    : contents;
 }
 
 export function BrowserExtensionSurface(props: {
@@ -375,6 +404,8 @@ export function BrowserExtensionSurface(props: {
   readonly controller: BrowserController;
   readonly ActionButton: ComponentType<BrowserActionButtonProps>;
   readonly locale?: string;
+  readonly clientScope?: UiViewScope;
+  readonly Provider?: ComponentType<BrowserContributionProviderProps>;
   readonly onError?: (error: unknown, contributionId: string) => void;
   /** The host shows every action's result itself; plugins need not report one. */
   readonly onResult?: (result: BrowserActionResult, contributionId: string) => void;
@@ -405,6 +436,8 @@ export function BrowserExtensionSurface(props: {
             controller: props.controller,
             locale: props.locale ?? "en",
             onResult: props.onResult,
+            clientScope: props.clientScope,
+            Provider: props.Provider,
           }),
         ),
       ),

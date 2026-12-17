@@ -306,7 +306,7 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
           operationId: projectIndexRead.localId,
           operationVersion: "1",
           requestId: "project-worker-read",
-          scope: { environmentId, projectId, threadId },
+          scope: { type: "project", environmentId, projectId },
           input: {},
         },
         { sessionId: "worker-proof-reader", scopes: [AuthOrchestrationReadScope] },
@@ -329,6 +329,12 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
       NodeAssert.equal(initial.text, "first index");
       NodeAssert.equal(initial.restored, false);
       NodeAssert.equal(initial.worktrees, 0);
+    });
+    const initialCursor = yield* host.read();
+    yield* assert("zero-thread-project-read", () => {
+      NodeAssert.equal(initialCursor.revision, initial.revision);
+      NodeAssert.equal(initialCursor.index.text, "first index");
+      NodeAssert.equal(initialCursor.index.version, 1);
     });
     yield* createUserThread.pipe(Effect.provide(host.stores));
     yield* fs.writeFileString(path.join(workspace, "source.next"), "updated index");
@@ -387,7 +393,7 @@ export const checkFeatureProjectWorkerRuntime = Effect.gen(function* () {
     NodeAssert.throws(() => process.kill(after.pid, 0)),
   );
   yield* Console.log(
-    "Emitted project worker: existing and dynamic projects indexed; CAS cursor and cache survived SQLite reopen; unload, deletion and server stop terminated owned children.",
+    "Emitted project worker: existing and dynamic projects indexed; the index was read with no thread in scope; CAS cursor and cache survived SQLite reopen; unload, deletion and server stop terminated owned children.",
   );
 });
 
