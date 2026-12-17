@@ -15,11 +15,6 @@ export function pluginQueryImports(): RsbuildPlugin {
     name: "t3code:query-imports",
     setup(api) {
       api.modifyBundlerChain((chain, { CHAIN_ID }) => {
-        const workerLoader = chain.module
-          .rule(CHAIN_ID.RULE.JS)
-          .oneOf(CHAIN_ID.ONE_OF.JS_WORKER)
-          .use(CHAIN_ID.USE.WORKER_QUERY)
-          .get("loader");
         chain.module
           .rule(CHAIN_ID.RULE.JS)
           .oneOf("js-url")
@@ -35,15 +30,6 @@ export function pluginQueryImports(): RsbuildPlugin {
           .end()
           .resourceQuery(URL_QUERY)
           .type("asset/resource");
-        chain.module
-          .rule("node-modules-js-worker")
-          .test(/\.[cm]?js$/)
-          .include.add(/[\\/]node_modules[\\/]/)
-          .end()
-          .resourceQuery(/[?&]worker(?:&|=|$)/)
-          .type("javascript/auto")
-          .use("worker-query")
-          .loader(workerLoader);
         chain.module
           .rule("non-asset-url")
           .test(/\.(?:json|wasm|glb|bcmap|pfb)$|[/\\]pdfjs-dist[/\\]standard_fonts[/\\]/)
