@@ -18,7 +18,7 @@ export const stageComposerFederation = Effect.fn("stageComposerFederation")(func
     directory: destinationRoot,
     prefix: ".composer-stage-",
   });
-  const names = ["composer-layout", "draft-action"] as const;
+  const names = ["composer-layout", "draft-action", "browser-action"] as const;
   for (const name of names) {
     const source = path.join(root, `packages/plugin-${name}/dist/federation/web`);
     yield* fs.stat(path.join(source, "mf-manifest.json"));
@@ -29,11 +29,13 @@ export const stageComposerFederation = Effect.fn("stageComposerFederation")(func
     yield* fs.remove(destination, { recursive: true, force: true });
     yield* fs.rename(path.join(temporary, name), destination);
   }
-  yield* Console.log("Staged composer UI artifacts under the application's asset origin.");
+  yield* Console.log("Staged federated UI artifacts under the application's asset origin.");
 }, Effect.scoped);
 
 const command = Command.make("stage-composer-federation", {}, stageComposerFederation).pipe(
-  Command.withDescription("Stage the independently built composer UI integration fixtures."),
+  Command.withDescription(
+    "Stage the independently built composer and browser UI integration fixtures.",
+  ),
 );
 
 if (import.meta.main) {

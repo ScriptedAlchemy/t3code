@@ -1,0 +1,194 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  createBrowserController,
+  reportBrowserActions,
+  scopeBrowserController,
+  type BrowserActionResult,
+  type BrowserSnapshot,
+} from "./browser.ts";
+import type { UiPlugin } from "./ui.ts";
+import type { UiPluginRelease } from "./uiRelease.ts";
+import { createComposerUiRegistry } from "./uiRegistry.ts";
+
+const snapshot: BrowserSnapshot = {
+  target: {
+    environmentId: "environment-a",
+    threadId: "thread-a",
+    tabId: "tab-a",
+    generation: "surface-a",
+  },
+  renderer: "native",
+  displayUrl: "https://example.com/",
+  title: "Example",
+  loading: false,
+  control: "human",
+  canNavigate: true,
+  canReload: true,
+  disabledReason: null,
+};
+const release: UiPluginRelease = {
+  format: 1,
+  pluginId: "example/browser",
+  releaseId: "v1",
+  hostApiVersion: "1",
+  reactVersion: "19.3.0",
+  contributions: [
+    { localId: "later", kind: "browser.toolbar", order: 20, after: ["example/browser/earlier"] },
+    { localId: "earlier", kind: "browser.toolbar", order: 10 },
+    { localId: "composer", kind: "toolbar", order: 0 },
+  ],
+  artifacts: { web: { entry: "/browser/mf-manifest.json", expose: "./ui" } },
+};
+const module = {
+  uiPlugin: {
+    pluginId: release.pluginId,
+    releaseId: release.releaseId,
+    hostApiVersion: release.hostApiVersion,
+    target: "web",
+    contributions: [
+      { localId: "later", kind: "browser.toolbar", Component: () => null },
+      { localId: "earlier", kind: "browser.toolbar", Component: () => null },
+      { localId: "composer", kind: "toolbar", Component: () => null },
+    ],
+  } satisfies UiPlugin,
+};
+
+describe("browser controller ownership", () => {
+  it("publishes immutable observations and stops retained actions on unmount", async () => {
+    const reload = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const owner = createBrowserController(snapshot, { reload, navigate: reload });
+    const observer = vi.fn();
+    const unwatch = owner.controller.subscribe(observer);
+    const initial = owner.controller.getSnapshot();
+    expect(Object.isFrozen(initial)).toBe(true);
+    expect(Object.isFrozen(initial.target)).toBe(true);
+    owner.publish({ ...snapshot });
+    expect(owner.controller.getSnapshot()).toBe(initial);
+    owner.publish({ ...snapshot, title: "Updated", loading: true });
+    expect(observer).toHaveBeenCalledTimes(1);
+    expect(await owner.controller.actions.reload()).toEqual({ status: "dispatched" });
+    expect(() =>
+      owner.publish({ ...snapshot, target: { ...snapshot.target, generation: "surface-b" } }),
+    ).toThrow("target lifetime");
+    owner.dispose();
+    expect(owner.controller.getSnapshot().canReload).toBe(false);
+    expect(await owner.controller.actions.reload()).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
+    owner.resume();
+    expect(owner.controller.getSnapshot().canReload).toBe(true);
+    unwatch();
+    owner.dispose();
+  });
+
+  it("keeps browser ordering separate and revokes unloaded, re-registered and failed instances", async () => {
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    const reload = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const owner = createBrowserController(snapshot, { reload, navigate: reload });
+    const unregister = registry.register(release, module);
+    expect(registry.getSnapshot().browserToolbar.map((entry) => entry.id)).toEqual([
+      "example/browser/earlier",
+      "example/browser/later",
+    ]);
+    expect(registry.getSnapshot().toolbar.map((entry) => entry.id)).toEqual([
+      "example/browser/composer",
+    ]);
+    const entry = registry.getSnapshot().browserToolbar[0]!;
+    const retained = scopeBrowserController(owner.controller, registry, entry);
+    expect(await retained.actions.reload()).toEqual({ status: "dispatched" });
+    unregister();
+    expect(await retained.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+    expect(retained.getSnapshot().canReload).toBe(false);
+    registry.register(release, module);
+    const replacement = registry.getSnapshot().browserToolbar[0]!;
+    expect(await retained.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+    const current = scopeBrowserController(owner.controller, registry, replacement);
+    expect(await current.actions.reload()).toEqual({ status: "dispatched" });
+    registry.reportRenderFailure(replacement.id, new Error("fixture render failure"));
+    expect(await current.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+    expect(registry.getSnapshot().browserToolbar.map((item) => item.id)).toEqual([
+      "example/browser/later",
+    ]);
+    expect(registry.getSnapshot().toolbar).toHaveLength(1);
+    registry.markUnavailable(release.pluginId, new Error("artifact unavailable"));
+    expect(registry.getSnapshot().browserToolbar).toEqual([]);
+    expect(reload).toHaveBeenCalledTimes(2);
+    registry.dispose();
+    owner.dispose();
+  });
+
+  it("does not activate disabled browser plugins and rejects cross-surface ordering", () => {
+    const disabled = createComposerUiRegistry({
+      format: 1,
+      plugins: [{ enabled: false, release }],
+    });
+    expect(disabled.getSnapshot().browserToolbar).toEqual([]);
+    expect(() => disabled.register(release, module)).toThrow(Error);
+    expect(disabled.getSnapshot().browserToolbar).toEqual([]);
+    disabled.dispose();
+    expect(() =>
+      createComposerUiRegistry({
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...release,
+              contributions: [
+                {
+                  localId: "browser",
+                  kind: "browser.toolbar",
+                  order: 0,
+                  after: ["example/browser/composer"],
+                },
+                { localId: "composer", kind: "toolbar", order: 0 },
+              ],
+            },
+          },
+        ],
+      }),
+    ).toThrow(Error);
+  });
+});
+
+describe("host-owned browser action results", () => {
+  it("reports every action result to the host, whatever the plugin does with it", async () => {
+    const results: Array<{ result: BrowserActionResult; contributionId: string }> = [];
+    const navigate = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const reload = vi.fn(async () => ({ status: "refused", reason: "not-controlling" }) as const);
+    const actions = reportBrowserActions(
+      { navigate, reload },
+      (result, contributionId) => results.push({ result, contributionId }),
+      "example/browser/navigate",
+    );
+    expect(await actions.navigate("https://example.com/")).toEqual({ status: "dispatched" });
+    expect(await actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
+    // The plugin keeps the exact result; the host learns the same thing.
+    expect(results).toEqual([
+      { result: { status: "dispatched" }, contributionId: "example/browser/navigate" },
+      {
+        result: { status: "refused", reason: "not-controlling" },
+        contributionId: "example/browser/navigate",
+      },
+    ]);
+  });
+
+  it("reports a plugin action that throws as a failure instead of losing it", async () => {
+    const results: Array<BrowserActionResult> = [];
+    const actions = reportBrowserActions(
+      {
+        navigate: async () => {
+          throw new Error("plugin crashed");
+        },
+        reload: async () => ({ status: "dispatched" }) as const,
+      },
+      (result) => results.push(result),
+      "example/browser/navigate",
+    );
+    await expect(actions.navigate("https://example.com/")).rejects.toThrow("plugin crashed");
+    expect(results).toEqual([{ status: "failed" }]);
+  });
+});

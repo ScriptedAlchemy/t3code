@@ -59,9 +59,19 @@ action queue. Navigation, target replacement, revocation and stale activation in
 use. Treat a lost fill acknowledgement as an uncertain outcome and require an explicit retry.
 Filling and submission are separate actions.
 
+Federation loads implementations into their execution process. Drivers call server services
+directly, and UI contributions call typed renderer host interfaces. Crossing to another process
+or machine uses the existing T3 transport.
+
+The browser toolbar dispatches navigation and reload through the native or streamed preview.
+Its target generation tracks the renderer surface and connection lifetime. Retained controllers
+lose access when their contribution, selected tab, connection or control ownership changes.
+Credential fill requires its own host capability and destination checks.
+
 Keep values out of plugin state, transcripts and ordinary RPC. Preventing agent readback also
 requires mediation of browser observations. The broker relies on trusted native plugins and hands
-control of a filled value to the destination site.
+control of a filled value to the destination site. Chrome extension compatibility requires a
+proof for the exact packaged browser and extension.
 
 ## Durable intent and side effects
 

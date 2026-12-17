@@ -101,6 +101,7 @@
     "@rsbuild/core": "2.3.8",
     "@rsbuild/plugin-react": "2.1.1",
     "@rsbuild/plugin-tailwindcss": "2.0.3",
+    "@t3tools/plugin-browser-action": "workspace:*",
     "@t3tools/plugin-composer-layout": "workspace:*",
     "@t3tools/plugin-draft-action": "workspace:*",
     "@t3tools/plugin-index-progress": "workspace:*",

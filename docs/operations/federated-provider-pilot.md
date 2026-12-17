@@ -108,7 +108,7 @@ Screenshots of the saved account and the available Add flow, plus JSON asset, se
 The two optional UI fixtures use the existing public API package and independently built web artifacts. They do not claim a provider ID or need a Node artifact. Build and select them before starting or rebuilding the web app:
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
+vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action build:federation
 node scripts/stage-composer-federation.ts
 export T3CODE_UI_PLUGINS="$(node scripts/composer-plugin-smoke-selection.ts)"
 vp run dev --home-dir /tmp/t3-composer-plugin-pilot
@@ -467,10 +467,46 @@ credentials and 1Password configuration; and refusal to reuse a closed catalog's
 The fixture has no private host imports. The generic Settings browser test configures the fixture,
 retains a failed save, selects its reference and preserves that reference across unavailability.
 
-The pilot's `web` artifacts contribute to T3's React interface. The embedded browser and the
-statically registered 1Password driver use separate host APIs. Loading 1Password as a federated
-vault, browser action slots and approved browser credential filling remain separate capabilities.
-This read-only catalog leaves writable credential stores and existing credentials in place.
+The pilot's `web` artifacts contribute to T3's interface. The browser toolbar now accepts a
+`browser.toolbar` contribution through the existing UI selection. The public browser controller
+dispatches navigation and reload through the current native or streamed preview route. It checks
+live target selection, connection, visibility, operate permission and control ownership. A successful
+receipt means the action was dispatched; it does not claim that navigation completed.
+
+Build and stage the three UI fixtures using the composer commands above. Select the browser fixture
+before starting or rebuilding the web app:
+
+```sh
+export T3CODE_UI_PLUGINS="$(node --input-type=module <<'JS'
+import { browserActionRelease } from './packages/plugin-browser-action/src/release.ts';
+console.log(JSON.stringify({
+  format: 1,
+  plugins: [{ enabled: true, release: browserActionRelease() }],
+}));
+JS
+)"
+vp run dev --home-dir /tmp/t3-browser-plugin-pilot
+```
+
+This example selects only the browser fixture. To combine fixtures, add its release to the existing
+selection's `plugins` array. **Open fixture** and **Reload** appear in the existing
+preview chrome when the host surface is available. Original navigation, Stop and picture-in-picture
+controls remain available if a contribution fails. The surface does not expose raw page, preload,
+CDP or Electron objects. Standalone desktop guests shown in a remote web client cannot borrow that
+client's local desktop bridge; the native mobile client does not load these renderer contributions.
+
+After staging, run the independent artifact proof:
+
+```sh
+cd apps/web
+vp test run --config test/browser-ui.vite.config.ts
+```
+
+This loads emitted manifests and chunks in Chromium, verifies shared module identities and uses the
+real host toolbar with controlled native and stream transports. It exercises stale target/control,
+disconnect, hidden surface, contribution removal and render failure. Federated 1Password loading
+and approved browser credential filling require separate proofs. The read-only catalog leaves
+writable credential stores and existing credentials in place.
 
 Prove browser fill with an independently built vault artifact and the actual desktop and server
 browser paths. Cover preview behavior, target changes during approval, one-use consumption, lost

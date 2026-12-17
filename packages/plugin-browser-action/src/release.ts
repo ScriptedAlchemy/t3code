@@ -1,0 +1,16 @@
+import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import reactPackageJson from "react/package.json" with { type: "json" };
+
+import { browserActionIdentity } from "./identity.ts";
+
+export function browserActionRelease(
+  entry = "/federation/browser-action/mf-manifest.json",
+): UiPluginRelease {
+  return {
+    format: 1,
+    ...browserActionIdentity,
+    reactVersion: reactPackageJson.version,
+    contributions: [{ localId: "navigate", kind: "browser.toolbar", order: 10 }],
+    artifacts: { web: { entry, expose: "./ui" } },
+  };
+}

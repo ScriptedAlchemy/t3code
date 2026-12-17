@@ -1,0 +1,477 @@
+import {
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
+  ThreadId,
+  type PreviewSessionSnapshot,
+} from "@t3tools/contracts";
+import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
+import {
+  BrowserParts,
+  useBrowserController,
+  createBrowserController,
+  BrowserExtensionSurface as PublicBrowserExtensionSurface,
+  type BrowserActionButtonProps,
+  type BrowserController,
+  type UiPlugin,
+} from "@t3tools/plugin-api/ui";
+import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { Button } from "~/components/ui/button";
+import { setLocale } from "gt-react";
+import { useRef, useState } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { BrowserExtensionSurface } from "~/components/preview/BrowserExtensionSurface";
+import { PreviewChromeRow } from "~/components/preview/PreviewChromeRow";
+import { previewBridge } from "~/components/preview/previewBridge";
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
+import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
+import {
+  applyPreviewDesktopState,
+  reconcilePreviewServerSessions,
+  useThreadPreviewState,
+  type DesktopPreviewOverlay,
+} from "~/previewStateStore";
+import { appAtomRegistry, AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { environmentSession, readEnvironmentScope } from "~/state/session";
+import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
+import { act, render } from "./render";
+import { createTestFederationHost } from "./federationHost";
+import { ENVIRONMENT_ID, installFakeEnvironment } from "./fakeEnvironment";
+
+interface FixtureModule {
+  readonly uiPlugin: UiPlugin;
+  readonly runtimeIdentity: {
+    readonly useState: typeof useState;
+    readonly useBrowserController: typeof useBrowserController;
+    readonly BrowserParts: typeof BrowserParts;
+    readonly getRetainedController: () => BrowserController | null;
+  };
+}
+
+function FixtureActionButton(props: BrowserActionButtonProps) {
+  return <Button type="button" {...props} />;
+}
+
+function ControllerSwapAction() {
+  const { snapshot, actions } = useBrowserController();
+  return (
+    <BrowserParts.ActionButton
+      disabled={!snapshot.canReload}
+      onClick={() => {
+        void actions.reload();
+      }}
+    >
+      {snapshot.title}
+    </BrowserParts.ActionButton>
+  );
+}
+
+async function loadFixture(release: UiPluginRelease) {
+  const name = `browser_fixture_${release.pluginId.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+  const runtime = createTestFederationHost();
+  runtime.registerRemotes([
+    { name, entry: new URL(release.artifacts.web.entry, window.location.href).href },
+  ]);
+  const loaded = await runtime.loadRemote<FixtureModule>(name + "/ui");
+  expect(loaded?.runtimeIdentity.useState).toBe(useState);
+  expect(loaded?.runtimeIdentity.useBrowserController).toBe(useBrowserController);
+  expect(loaded?.runtimeIdentity.BrowserParts).toBe(BrowserParts);
+  return loaded;
+}
+
+const threadRef = {
+  environmentId: ENVIRONMENT_ID,
+  threadId: ThreadId.make("browser-fixture-thread"),
+};
+const initialSession: PreviewSessionSnapshot = {
+  threadId: threadRef.threadId,
+  tabId: "browser-fixture-tab",
+  runtime: "desktop",
+  navStatus: { _tag: "Success", url: "https://example.com/", title: "Example" },
+  canGoBack: true,
+  canGoForward: false,
+  updatedAt: "2026-12-01T00:00:00.000Z",
+};
+const desktop: DesktopPreviewOverlay = {
+  viewerSize: null,
+  hasWebContents: true,
+  navStatus: initialSession.navStatus,
+  canGoBack: true,
+  canGoForward: false,
+  loading: false,
+  zoomFactor: 1,
+  pictureInPicture: false,
+  colorScheme: "system",
+  audioMuted: false,
+  audible: false,
+  controller: "human",
+  favicon: null,
+};
+
+function PreviewFixture(props: {
+  readonly visible: boolean;
+  readonly streamControl: "human" | "other";
+  readonly stream: ServerBrowserHandle;
+}) {
+  const state = useThreadPreviewState(threadRef);
+  const session = state.activeTabId ? state.sessions[state.activeTabId] : undefined;
+  const input = useRef<HTMLInputElement | null>(null);
+  const stream = useRef<ServerBrowserHandle | null>(props.stream);
+  const renderer = session?.runtime === "server" ? "streamed" : "native";
+  return (
+    <div className="mx-auto max-w-4xl rounded-lg border bg-background">
+      <PreviewChromeRow
+        url={session?.navStatus._tag === "Idle" ? "" : (session?.navStatus.url ?? "")}
+        loading={false}
+        canGoBack={true}
+        canGoForward={false}
+        refreshDisabled={false}
+        urlInputRef={input}
+        onBack={() => {}}
+        onForward={() => {}}
+        onRefresh={() => {}}
+        onStopLoading={() => {}}
+        onSubmit={() => {}}
+        onPictureInPicture={() => {}}
+        onCapture={() => {}}
+        onPickElement={() => {}}
+        extensionActions={
+          session ? (
+            <BrowserExtensionSurface
+              threadRef={threadRef}
+              session={session}
+              serverEpoch={state.serverEpoch}
+              desktopOverlay={
+                renderer === "native" ? (state.desktopByTabId[session.tabId] ?? null) : null
+              }
+              renderer={renderer}
+              streamControl={props.streamControl}
+              followActiveTab
+              visible={props.visible}
+              serverSurfaceRef={stream}
+            />
+          ) : null
+        }
+      />
+      <div className="grid min-h-48 place-items-center p-8">Browser contribution fixture</div>
+    </div>
+  );
+}
+
+it("loads an independent browser action into the real preview chrome and revokes stale host handles", async () => {
+  let canOperate = true;
+  using _environment = installFakeEnvironment([], {
+    sessionScopes: () =>
+      canOperate
+        ? AuthStandardClientScopes
+        : AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationOperateScope),
+  });
+  if (!previewBridge) throw new Error("expected the native preview fixture");
+  const navigate = vi.mocked(previewBridge.navigate).mockClear();
+  const refresh = vi.mocked(previewBridge.refresh).mockClear();
+  const stream = {
+    navigate: vi.fn((_url: string) => true),
+    reload: vi.fn(() => true),
+    takeControl: vi.fn(() => true),
+    history: () => {},
+    stopLoading: () => {},
+    viewport: () => {},
+    canvas: () => null,
+  } satisfies ServerBrowserHandle;
+  const view = (visible = true, streamControl: "human" | "other" = "human") => (
+    <AppAtomRegistryProvider>
+      <PreviewFixture visible={visible} streamControl={streamControl} stream={stream} />
+    </AppAtomRegistryProvider>
+  );
+  const changePermission = async (enabled: boolean) => {
+    canOperate = enabled;
+    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+    await expect
+      .poll(() => readEnvironmentScope(ENVIRONMENT_ID, AuthOrchestrationOperateScope))
+      .toBe(enabled);
+  };
+  const remote: { module: FixtureModule | null } = { module: null };
+  const installed = await initializeFederatedUiPlugins(
+    {
+      format: 1,
+      plugins: [{ enabled: true, release: browserActionRelease() }],
+    },
+    async (release) => {
+      const loaded = await loadFixture(release);
+      remote.module = loaded ?? null;
+      return loaded;
+    },
+  );
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
+  reconcilePreviewServerSessions(threadRef, {
+    serverEpoch: "epoch-a",
+    revision: 1,
+    sessions: [initialSession],
+  });
+  applyPreviewDesktopState(threadRef, initialSession.tabId, desktop);
+  const oldViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1100, 700);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(oldViewport.width, oldViewport.height),
+  };
+  await using screen = await render(view());
+  const open = screen.getByRole("button", { name: "Open test page", exact: true });
+  await expect.element(open).toBeEnabled();
+  await userEvent.click(open);
+  // The host owns a visible result for every toolbar action, translated by the app.
+  const hostStatus = screen.getByRole("status", { name: "" }).filter({ hasText: "Done" });
+  await expect.element(hostStatus).toBeVisible();
+  await expect.element(hostStatus).not.toHaveClass("sr-only");
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(
+    previewRuntimeTabId(threadRef, "epoch-a", initialSession.tabId),
+    "https://example.com/federated-browser",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Reload", exact: true }));
+  expect(refresh).toHaveBeenCalledTimes(1);
+  await expect.element(screen.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Float preview over chat" }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Capture screenshot" })).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/browser-plugin-native.png" });
+  const fixture = remote.module;
+  if (!fixture) throw new Error("expected the emitted browser fixture");
+  const retained = fixture.runtimeIdentity.getRetainedController();
+  if (!retained) throw new Error("expected the emitted fixture's host controller");
+
+  await changePermission(false);
+  expect(await retained.actions.reload()).toEqual({
+    status: "refused",
+    reason: "permission-denied",
+  });
+  await changePermission(true);
+  let stale: Awaited<ReturnType<BrowserController["actions"]["reload"]>> | undefined;
+  await act(async () => {
+    reconcilePreviewServerSessions(threadRef, {
+      serverEpoch: "epoch-b",
+      revision: 1,
+      sessions: [{ ...initialSession, runtime: "server", headless: true }],
+    });
+    stale = await retained.actions.reload();
+  });
+  expect(stale).toEqual(expect.objectContaining({ status: "refused" }));
+  await expect.element(screen.getByRole("button", { name: "Reload", exact: true })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Reload", exact: true }));
+  expect(stream.reload).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
+
+  const streamed = fixture.runtimeIdentity.getRetainedController();
+  if (!streamed) throw new Error("expected the new stream controller");
+  stream.reload.mockReturnValue(false);
+  expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
+  // Another viewer holds control: the first click takes control and runs the action,
+  // so the button stays enabled instead of demanding a second click.
+  stream.reload.mockReturnValue(true);
+  stream.takeControl.mockClear();
+  await screen.rerender(view(true, "other"));
+  const reload = screen.getByRole("button", { name: "Reload", exact: true });
+  await expect.element(reload).toBeEnabled();
+  await userEvent.click(reload);
+  expect(stream.takeControl).toHaveBeenCalledTimes(1);
+  expect(stream.reload).toHaveBeenCalledTimes(3);
+  await page.screenshot({ path: "__screenshots__/browser-plugin-observer.png" });
+  await act(() => setLocale("de"));
+  await screen.rerender(view());
+  await expect.element(screen.getByRole("button", { name: "Testseite öffnen" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Neu laden" }));
+  await expect.element(screen.getByRole("status").filter({ hasText: "Fertig" })).toBeVisible();
+  expect(stream.reload).toHaveBeenCalledTimes(4);
+  await screen.rerender(view(false, "human"));
+  expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+  await screen.unmount();
+  expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it("follows a replacement controller on the same public browser surface", async () => {
+  const release = browserActionRelease();
+  const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+  registry.register(release, {
+    uiPlugin: {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "web",
+      contributions: [
+        { localId: "navigate", kind: "browser.toolbar", Component: ControllerSwapAction },
+      ],
+    },
+  });
+  const firstReload = vi.fn(async () => ({ status: "dispatched" }) as const);
+  const secondReload = vi.fn(async () => ({ status: "dispatched" }) as const);
+  const first = createBrowserController(
+    {
+      target: {
+        environmentId: "swap-environment",
+        threadId: "swap-thread",
+        tabId: "swap-tab",
+        generation: "swap-surface",
+      },
+      renderer: "native",
+      displayUrl: "https://example.com/",
+      title: "First target",
+      loading: false,
+      control: "human",
+      canNavigate: true,
+      canReload: true,
+      disabledReason: null,
+    },
+    { navigate: firstReload, reload: firstReload },
+  );
+  // The target and registry stay the same; only the controller prop changes.
+  const second = createBrowserController(
+    { ...first.controller.getSnapshot(), title: "Second target" },
+    { navigate: secondReload, reload: secondReload },
+  );
+  using _resources = {
+    [Symbol.dispose]: () => {
+      first.dispose();
+      second.dispose();
+      registry.dispose();
+    },
+  };
+  await using screen = await render(
+    <PublicBrowserExtensionSurface
+      registry={registry}
+      controller={first.controller}
+      ActionButton={FixtureActionButton}
+    />,
+    { router: false },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "First target", exact: true }));
+  expect(firstReload).toHaveBeenCalledTimes(1);
+  await act(() => first.dispose());
+  await expect
+    .element(screen.getByRole("button", { name: "First target", exact: true }))
+    .toBeDisabled();
+  await screen.rerender(
+    <PublicBrowserExtensionSurface
+      registry={registry}
+      controller={second.controller}
+      ActionButton={FixtureActionButton}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Second target", exact: true }))
+    .toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Second target", exact: true }));
+  expect(secondReload).toHaveBeenCalledTimes(1);
+  expect(firstReload).toHaveBeenCalledTimes(1);
+  await act(() =>
+    second.publish({ ...second.controller.getSnapshot(), title: "Updated second target" }),
+  );
+  await act(() =>
+    first.publish({ ...first.controller.getSnapshot(), title: "Detached first target" }),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Updated second target", exact: true }))
+    .toBeEnabled();
+});
+
+it("isolates a failing browser contribution from the host navigation and stop controls", async () => {
+  const release: UiPluginRelease = {
+    ...browserActionRelease(),
+    contributions: [{ localId: "broken", kind: "browser.toolbar", order: 0 }],
+  };
+  const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+  registry.register(release, {
+    uiPlugin: {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "web",
+      contributions: [
+        {
+          localId: "broken",
+          kind: "browser.toolbar",
+          Component: () => {
+            throw new Error("broken browser fixture");
+          },
+        },
+      ],
+    },
+  });
+  const owner = createBrowserController(
+    {
+      target: {
+        environmentId: "error-environment",
+        threadId: "error-thread",
+        tabId: "error-tab",
+        generation: "error-surface",
+      },
+      renderer: "native",
+      displayUrl: "https://example.com/",
+      title: "Example",
+      loading: true,
+      control: "human",
+      canNavigate: true,
+      canReload: true,
+      disabledReason: null,
+    },
+    {
+      navigate: async () => ({ status: "dispatched" }),
+      reload: async () => ({ status: "dispatched" }),
+    },
+  );
+  using _resources = {
+    [Symbol.dispose]: () => {
+      owner.dispose();
+      registry.dispose();
+    },
+  };
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  using _errors = { [Symbol.dispose]: () => errors.mockRestore() };
+  const stop = vi.fn();
+  function ErrorFixture({ extensions }: { readonly extensions: boolean }) {
+    const input = useRef<HTMLInputElement | null>(null);
+    return (
+      <PreviewChromeRow
+        url="https://example.com/"
+        loading
+        canGoBack
+        canGoForward
+        refreshDisabled={false}
+        urlInputRef={input}
+        onBack={() => {}}
+        onForward={() => {}}
+        onRefresh={() => {}}
+        onStopLoading={stop}
+        onSubmit={() => {}}
+        onPictureInPicture={() => {}}
+        extensionActions={
+          extensions ? (
+            <PublicBrowserExtensionSurface
+              registry={registry}
+              controller={owner.controller}
+              ActionButton={FixtureActionButton}
+            />
+          ) : null
+        }
+      />
+    );
+  }
+  await using screen = await render(<ErrorFixture extensions={false} />);
+  const addressBar = screen.getByRole("textbox").element();
+  const addressBarWidth = addressBar.getBoundingClientRect().width;
+  await screen.rerender(<ErrorFixture extensions />);
+  expect(addressBar.getBoundingClientRect().width).toBe(addressBarWidth);
+  await userEvent.click(screen.getByRole("button", { name: "Stop", exact: true }));
+  expect(stop).toHaveBeenCalledOnce();
+  await expect.element(screen.getByRole("button", { name: "Back", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Float preview over chat" }))
+    .toBeVisible();
+  expect(registry.getSnapshot().browserToolbar).toEqual([]);
+  expect(registry.getSnapshot().diagnostics).toEqual([
+    expect.objectContaining({ stage: "render" }),
+  ]);
+});

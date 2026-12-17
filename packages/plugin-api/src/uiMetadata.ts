@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { ProviderPluginRelease } from "./release.ts";
 
+// Additive declarations keep v1; older hosts reject unknown kinds before loading remote code.
 export const UI_PLUGIN_API_VERSION = "1";
 
 const LocalId = Schema.String.check(
@@ -19,7 +20,10 @@ const orderFields = {
 };
 
 export const UiContributionDeclaration = Schema.Union([
-  Schema.Struct({ ...orderFields, kind: Schema.Literals(["toolbar", "decorator"]) }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literals(["toolbar", "decorator", "browser.toolbar"]),
+  }),
   Schema.Struct({
     ...orderFields,
     kind: Schema.Literal("replacement"),
