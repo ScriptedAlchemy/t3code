@@ -38,6 +38,10 @@ model.
   `settings:write`, whether it arrives in a settings patch or a project update. A scheduled
   task's gate script is the same kind of host command and rides on the task's
   `orchestration:operate` save; agents cannot set one because MCP `schedule_task` omits it.
+- **Thread-policy defaults need `orchestration:operate`.** Changing an environment or project's
+  selected execution policy needs it alongside `settings:write`. The settings write lock protects
+  the comparison with stored defaults, including resets that reveal an inherited policy. A project
+  edit that preserves its policy selection keeps the ordinary settings permission.
 - **Backward-compatible scope evolution.** Token exchange intersects requested scopes with the
   pairing grant, dropping retired/unknown names and failing before consuming a link if none remain.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`
