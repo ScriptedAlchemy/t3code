@@ -1,3 +1,4 @@
+import { pluginPreviewFrameUrl } from "../../lib/pluginPreviewFrameUrl";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId, type PluginPreviewSession } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -17,7 +18,6 @@ import { useBarOverlap } from "../../components/ui/useBarInset";
 import { relativeTime } from "../../lib/time";
 import {
   pluginPreviewEnvironment,
-  pluginPreviewFrameUrl,
   pluginPreviewMediaAccessAtom,
   usePluginPreviewSessions,
 } from "../../state/pluginPreviews";

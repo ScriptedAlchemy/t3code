@@ -152,6 +152,7 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
         const invocation = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
           Effect.mapError(
             () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- Only the capability denial crosses the MCP boundary.
               new OrchestratorMcpFailure({
                 code: "capability_denied",
                 message: "Feature tools require orchestration access.",

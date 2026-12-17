@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - Verifies the real native command transport cannot replay an uncertain Open touch.
+// oxlint-disable effecttsgo/node-builtin-import -- Verifies the real native command transport cannot replay an uncertain Open touch.
+import * as NodeModule from "node:module";
 import * as NodeChildProcess from "node:child_process";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -11,8 +12,6 @@ import { describe, vi } from "vite-plus/test";
 import { APP_ID, SCHEME, DeviceError, makeDevice } from "./device.ts";
 import { acceptIosOpenPrompt } from "./ios-open-prompt.ts";
 import { openNativeClient } from "./session.ts";
-
-vi.mock("node:child_process", { spy: true });
 
 const launch = {
   appId: APP_ID,
@@ -109,9 +108,12 @@ it.effect("does not let the real device transport replay Open after a pool respo
       const executed: ReadonlyArray<string>[] = [];
       const acceptReply = yield* Deferred.make<() => void>();
       const execute = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi
-            .spyOn(NodeChildProcess, "execFile")
+        Effect.sync(() => {
+          const childProcess: typeof NodeChildProcess = NodeModule.createRequire(import.meta.url)(
+            "node:child_process",
+          );
+          const spy = vi
+            .spyOn(childProcess, "execFile")
             .mockImplementation((_file, args, _options, done) => {
               const command = args as ReadonlyArray<string>;
               executed.push(command);
@@ -147,9 +149,15 @@ it.effect("does not let the real device transport replay Open after a pool respo
                 );
               }
               return new NodeChildProcess.ChildProcess();
-            }),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
+            });
+          NodeModule.syncBuiltinESMExports();
+          return spy;
+        }),
+        (spy) =>
+          Effect.sync(() => {
+            spy.mockRestore();
+            NodeModule.syncBuiltinESMExports();
+          }),
       );
       const transport = makeDevice({
         agentDevice: "agent-device-owned",

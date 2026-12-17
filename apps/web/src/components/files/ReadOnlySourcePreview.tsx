@@ -13,17 +13,31 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useDiffThemeName } from "~/lib/diffRendering";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
 import { FILE_LINK_REVEAL_UNSAFE_CSS, isScopedSelectAllEvent } from "./fileSurfaceChrome";
+import {
+  type FileSelectionPlacement,
+  FileSelectionToolbar,
+  type ResolvedFileSelection,
+  resolveMountedLineSelectionPlacement,
+  resolveVisibleSelectionPlacement,
+} from "./FileSelectionToolbar";
 import { SourceSelection } from "./sourceSelection";
 import { HostViewSurface } from "../plugins/HostViewSurface";
 import type { UiViewScope } from "@t3tools/plugin-api/ui";
 
+export interface ReadOnlySourceQuoteSelection {
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly contents: string;
+}
+
 function isEditableElement(node: EventTarget) {
   return (
-    node instanceof Element &&
-    (node.matches("input, textarea") || (node instanceof HTMLElement && node.isContentEditable))
+    isElementOfAnyWindow(node) &&
+    (node.matches("input, textarea") || (node as HTMLElement).isContentEditable)
   );
 }
 
@@ -36,7 +50,8 @@ function isEditableOrSearchTarget(event: Event) {
     .composedPath()
     .some(
       (node) =>
-        isEditableElement(node) || (node instanceof Element && node.matches("[data-search-panel]")),
+        isEditableElement(node) ||
+        (isElementOfAnyWindow(node) && node.matches("[data-search-panel]")),
     );
 }
 
@@ -58,6 +73,7 @@ interface ReadOnlySourcePreviewProps {
   readonly wordWrap?: boolean;
   /** Files with more lines than this render without highlighting; omitted keeps Pierre's limit. */
   readonly tokenizeMaxLength?: number;
+  readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
   readonly viewScope?: UiViewScope;
 }
 
@@ -78,12 +94,14 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
-  const { text, onPostRender, onSelectionChange } = props;
+
+  const revealedLine = useRef<number | null>(null);
+  const { text, onPostRender, onQuoteSelection, onSelectionChange } = props;
   const reportSelection = useStableCallback((selectedText: string | null) =>
     onSelectionChange?.(selectedText),
   );
   const wrapper = useRef<HTMLDivElement>(null);
-  const revealedLine = useRef<number | null>(null);
+  const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const [selection] = useState(() => new SourceSelection());
   // CodeView only re-renders a reused item when its version changes; bump it as streaming or
   // refreshed files update text without remounting and losing scroll position.
@@ -117,20 +135,23 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
         reportSelection(selection.selectedText(shadowRoot, text));
       }
     };
-    document.addEventListener("selectionchange", sync);
-    window.addEventListener("pointerup", release, true);
-    window.addEventListener("pointercancel", release, true);
+    // The preview's own document: a thread pop-out is another one.
+    const doc = wrapper.current?.ownerDocument ?? document;
+    const view = doc.defaultView ?? window;
+    doc.addEventListener("selectionchange", sync);
+    view.addEventListener("pointerup", release, true);
+    view.addEventListener("pointercancel", release, true);
     return () => {
-      document.removeEventListener("selectionchange", sync);
-      window.removeEventListener("pointerup", release, true);
-      window.removeEventListener("pointercancel", release, true);
+      doc.removeEventListener("selectionchange", sync);
+      view.removeEventListener("pointerup", release, true);
+      view.removeEventListener("pointercancel", release, true);
       reportSelection(null);
     };
   }, [selection, text, reportSelection]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const root =
-      (event.target instanceof Element
+      (isElementOfAnyWindow(event.target)
         ? event.target.closest("diffs-container")?.shadowRoot
         : undefined) ?? wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const copied = root ? selection.copy(root, text) : undefined;
@@ -144,7 +165,7 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
     const root = wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const pre = root?.querySelector("pre");
     if (!root || !pre || pre.childNodes.length === 0) return;
-    window.getSelection()?.selectAllChildren(pre);
+    root.ownerDocument.getSelection()?.selectAllChildren(pre);
     selection.sync(root, text);
   };
   const drawSelection = (
@@ -179,6 +200,39 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
       },
     },
   ];
+  const resolveQuoteSelection = (): ResolvedFileSelection | null => {
+    if (!scrollContainer) return null;
+    const shadowRoot = scrollContainer.querySelector("diffs-container")?.shadowRoot;
+    if (!shadowRoot) return null;
+    const range = selection.selectedLineRange(shadowRoot, text);
+    if (!range) return null;
+    const bounds = scrollContainer.getBoundingClientRect();
+    let placement: FileSelectionPlacement | null = null;
+    const browserSelection = scrollContainer.ownerDocument.defaultView?.getSelection();
+    let composedRange: StaticRange | undefined;
+    try {
+      composedRange = browserSelection?.getComposedRanges({ shadowRoots: [shadowRoot] })[0];
+    } catch {
+      composedRange = undefined;
+    }
+    if (
+      composedRange &&
+      shadowRoot.contains(composedRange.startContainer) &&
+      shadowRoot.contains(composedRange.endContainer)
+    ) {
+      const domRange = scrollContainer.ownerDocument.createRange();
+      try {
+        domRange.setStart(composedRange.startContainer, composedRange.startOffset);
+        domRange.setEnd(composedRange.endContainer, composedRange.endOffset);
+        placement = resolveVisibleSelectionPlacement(bounds, Array.from(domRange.getClientRects()));
+      } catch {
+        placement = null;
+      }
+    }
+    const resolvedPlacement =
+      placement ?? resolveMountedLineSelectionPlacement(shadowRoot, bounds, range);
+    return resolvedPlacement ? { range, placement: resolvedPlacement } : null;
+  };
   return (
     <div
       ref={wrapper}
@@ -187,7 +241,9 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
       onCopy={copySelection}
       onKeyDown={selectAllSource}
       onPointerDown={(event) => {
-        if (event.target instanceof Element && event.target.closest("[data-search-panel]")) return;
+        if (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]")) {
+          return;
+        }
         selection.press(event.button !== 0 || event.shiftKey);
       }}
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
@@ -196,24 +252,42 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
         if (root) selection.sync(root, text);
       }}
     >
-      <StyledDiffCodeView<unknown>
+      <div
         // Not keyed on the text: a file that grows or finishes downloading keeps its scroll position.
         key={`${props.name}:${resolvedTheme}`}
-        className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
-        items={items}
-        unsafeCSSExtra={READ_ONLY_SOURCE_UNSAFE_CSS}
-        options={{
-          disableFileHeader: true,
-          overflow: wordWrap ? "wrap" : "scroll",
-          theme: diffThemeName,
-          preferredHighlighter: PREFERRED_HIGHLIGHTER,
-          ...(props.tokenizeMaxLength === undefined
-            ? {}
-            : { tokenizeMaxLength: props.tokenizeMaxLength }),
-          themeType: resolvedTheme,
-          onPostRender: drawSelection,
-        }}
-      />
+        className="contents"
+      >
+        <StyledDiffCodeView<unknown>
+          // Mounts after the diff worker pool is ready, which can be after this component commits.
+          containerRef={setScrollContainer}
+          className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
+          items={items}
+          unsafeCSSExtra={READ_ONLY_SOURCE_UNSAFE_CSS}
+          options={{
+            disableFileHeader: true,
+            overflow: wordWrap ? "wrap" : "scroll",
+            theme: diffThemeName,
+            preferredHighlighter: PREFERRED_HIGHLIGHTER,
+            ...(props.tokenizeMaxLength === undefined
+              ? {}
+              : { tokenizeMaxLength: props.tokenizeMaxLength }),
+            themeType: resolvedTheme,
+            onPostRender: drawSelection,
+          }}
+        />
+      </div>
+      {onQuoteSelection ? (
+        <FileSelectionToolbar
+          container={scrollContainer}
+          resetKey={`${props.name}:${resolvedTheme}:${sourceRevision.version}`}
+          resolveSelection={resolveQuoteSelection}
+          onQuote={(range) => {
+            onQuoteSelection({ ...range, contents: text });
+            selection.clear();
+            scrollContainer?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
