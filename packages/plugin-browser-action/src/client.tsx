@@ -50,10 +50,28 @@ function BrowserAction({ locale }: BrowserSurfaceProps) {
   );
 }
 
+function BrowserMenuAction({ locale, parts }: BrowserSurfaceProps) {
+  const { snapshot, actions } = useBrowserController();
+  return (
+    <parts.ActionButton disabled={!snapshot.canReload} onClick={() => void actions.reload()}>
+      {browserActionLabels(locale).reload}
+    </parts.ActionButton>
+  );
+}
+
+function BrowserPageTitle() {
+  const { snapshot } = useBrowserController();
+  return <p data-testid="browser-panel-title">{snapshot.title}</p>;
+}
+
 export const uiPlugin = {
   ...browserActionIdentity,
   target: "web",
-  contributions: [{ localId: "navigate", kind: "browser.toolbar", Component: BrowserAction }],
+  contributions: [
+    { localId: "navigate", kind: "browser.toolbar", Component: BrowserAction },
+    { localId: "menu-reload", kind: "browser.menu", Component: BrowserMenuAction },
+    { localId: "page-title", kind: "browser.panel", Component: BrowserPageTitle },
+  ],
 } satisfies UiPlugin;
 
 export const runtimeIdentity = {

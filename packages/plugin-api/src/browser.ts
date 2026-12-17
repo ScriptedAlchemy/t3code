@@ -162,12 +162,14 @@ export function scopeBrowserController(
   registry: ComposerUiRegistry,
   entry: RegisteredBrowserComponent,
 ): BrowserController {
-  const current = () =>
-    registry
-      .getSnapshot()
-      .browserToolbar.some(
+  const current = () => {
+    const snapshot = registry.getSnapshot();
+    return [snapshot.browserToolbar, snapshot.browserMenu, snapshot.browserPanels].some((entries) =>
+      entries.some(
         (candidate) => candidate.id === entry.id && candidate.instanceId === entry.instanceId,
-      );
+      ),
+    );
+  };
   let source = controller.getSnapshot();
   let enabled = current();
   let snapshot = enabled ? source : inactiveSnapshot(source);
@@ -367,6 +369,7 @@ function BrowserContribution(props: {
 }
 
 export function BrowserExtensionSurface(props: {
+  readonly surface?: "browserToolbar" | "browserMenu" | "browserPanels";
   readonly registry: ComposerUiRegistry;
   readonly controller: BrowserController;
   readonly ActionButton: ComponentType<BrowserActionButtonProps>;
@@ -386,7 +389,7 @@ export function BrowserExtensionSurface(props: {
     createElement(
       Fragment,
       null,
-      ...snapshot.browserToolbar.map((entry) =>
+      ...snapshot[props.surface ?? "browserToolbar"].map((entry) =>
         createElement(
           BrowserContributionBoundary,
           {
