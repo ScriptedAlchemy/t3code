@@ -160,6 +160,7 @@ function installAnnotationPicker(threadId: ThreadId, annotation: PreviewAnnotati
     preview: bridge,
     onMenuAction: () => () => {},
     getLocalEnvironmentBootstraps: () => [],
+    getLocalEnvironmentEnabled: () => true,
     getWindowZoomFactor: () => 1,
   });
   return {
