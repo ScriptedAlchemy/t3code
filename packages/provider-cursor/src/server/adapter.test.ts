@@ -601,11 +601,10 @@ describe("CursorAdapter", () => {
         lastProviderTurn = harness.providerTurns().find((t) => t.runAttemptId === turn.attemptId);
         notices = harness.turnItems(turn).filter((item) => item.type === "system_notice").length;
         if (options?.summaryCompleted !== undefined) {
-          const observed = harness.eventsOf("turn_item.updated").slice(previousItems).flatMap((event) =>
-            event.turnItem.type === "compaction"
-              ? [event.turnItem]
-              : [],
-          );
+          const observed = harness
+            .eventsOf("turn_item.updated")
+            .slice(previousItems)
+            .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
           assert.deepEqual(
             observed.map((item) => item.status),
             ["running", options.summaryCompleted.failed ? "failed" : "completed"],
