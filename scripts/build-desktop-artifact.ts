@@ -42,6 +42,7 @@ import {
 } from "./lib/cli-external-packages.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
+import { MAX_WINDOWS_CACHE_MODULES } from "./lib/server-compile-cache.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 import { stageSelectedFeatureResources } from "./lib/feature-resource-staging.ts";
@@ -3538,9 +3539,6 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
 });
 
-// The refreshed bundle warms 90 server modules. Bound this separately from ordinary payload
-// files, while requiring each cached module to exist in server.asar.
-const MAX_WINDOWS_CACHE_MODULES = 128;
 const decodeWindowsCacheManifest = Schema.decodeSync(
   Schema.fromJsonString(
     Schema.Struct({
