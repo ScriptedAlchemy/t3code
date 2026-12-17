@@ -3381,7 +3381,7 @@ it.effect("deletes a thread without reading its finished runs' history", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
+it.live(
   "checks steering once per running attempt and tolerates nested subagents without projections",
   () => {
     const warnings: Array<unknown> = [];
