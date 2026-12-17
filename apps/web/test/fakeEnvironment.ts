@@ -69,7 +69,9 @@ const descriptor = {
     repositoryIdentity: true,
     sideChats: true,
     freshContext: true,
+    worktreeLaunchWithoutBaseRef: true,
     fileAttachments: { maxUploadBytes: 10_000_000 },
+    threadStop: true,
   },
 };
 const auth = {
@@ -580,7 +582,7 @@ export const fakeDriver = {
         refusedRouteIds: [],
       }),
     ),
-  preflight: () => Effect.succeed(true),
+  preflight: () => Effect.succeed("ready" as const),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
 export type FakeDriver = typeof fakeDriver;
