@@ -27,18 +27,34 @@ import {
   environmentConnectionAtom,
   provideAtomRuntime,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationReadScope, EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import {
   FeatureClientProvider,
   type FeatureClient,
+  type FeatureResult,
   type FeatureScope,
   type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+  resolveFeatureService,
+  type FeatureServiceDefinition,
+} from "@t3tools/plugin-api/feature-services";
 import type { ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect, useState, type ReactNode } from "react";
@@ -46,9 +62,12 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession, useEnvironmentScope } from "../state/session";
+import { getWebServiceContainer } from "./uiComposition";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
 import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
+import type { WebServiceContainer, WebServiceOwner } from "./webServices";
 
+const isFeatureServiceError = Schema.is(FeatureServiceError);
 const featureCommandTransport = createFeatureCommandTransport(connectionAtomRuntime);
 const threadPolicyTransports = createThreadPolicyTransports(connectionAtomRuntime);
 
@@ -59,6 +78,7 @@ function createHostFeatureClient(
   canRead: boolean,
   canOperate: boolean,
   lifetime: ReturnType<typeof createFeatureClientLifetime>,
+  container: WebServiceContainer,
 ): FeatureClient {
   const ownsScope = (scope: FeatureScope) =>
     scope.environmentId === owner.environmentId &&
@@ -286,8 +306,74 @@ function createHostFeatureClient(
       lifetimeRequest.release();
     }
   };
+  const service: FeatureClient["service"] = async <Input, Output, Error>(
+    pluginId: string,
+    localId: string,
+    definition: FeatureServiceDefinition<Input, Output, Error>,
+    input: Input,
+  ): Promise<FeatureResult<Output, Error>> => {
+    if (session === null) return { ok: false, code: "unavailable", retryable: false };
+    const scope = {
+      environmentId: EnvironmentId.make(owner.environmentId),
+      projectId: owner.projectId === null ? null : ProjectId.make(owner.projectId),
+      threadId: owner.threadId === null ? null : ThreadId.make(owner.threadId),
+    };
+    const services = container.forOwner({ ...scope, session });
+    if (services === undefined) return { ok: false, code: "unavailable", retryable: false };
+    const invocationScope =
+      scope.projectId === null
+        ? { type: "environment" as const, environmentId: scope.environmentId }
+        : scope.threadId === null
+          ? {
+              type: "project" as const,
+              environmentId: scope.environmentId,
+              projectId: scope.projectId,
+            }
+          : {
+              type: "thread" as const,
+              environmentId: scope.environmentId,
+              projectId: scope.projectId,
+              threadId: scope.threadId,
+            };
+    const request = resolveFeatureService(localId, definition).pipe(
+      Effect.provideService(FeatureServices, container.bind(services, pluginId)),
+      Effect.flatMap((binding) =>
+        binding.status === "bound"
+          ? binding.invoke(input).pipe(
+              Effect.provideService(FeatureServiceInvocation, {
+                scope: invocationScope,
+                // The browser holds no session identity; authorization stays at the operation RPC.
+                principal: { sessionId: "web-client" },
+                pluginId,
+                consumerPluginId: pluginId,
+              }),
+            )
+          : Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+      ),
+      Effect.scoped,
+      Effect.result,
+    );
+    const admission = lifetime.begin();
+    if (admission === null) return { ok: false, code: "cancelled", retryable: false };
+    try {
+      const exit = await Effect.runPromiseExit(request, { signal: admission.signal });
+      if (admission.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
+      if (Exit.isFailure(exit)) return { ok: false, code: "unavailable", retryable: false };
+      const result = exit.value;
+      if (Result.isFailure(result)) {
+        const error = result.failure;
+        return isFeatureServiceError(error)
+          ? { ok: false, code: "unavailable", retryable: false }
+          : { ok: false, code: "unavailable", retryable: false, pluginError: error as Error };
+      }
+      return { ok: true, value: result.success as Output };
+    } finally {
+      admission.release();
+    }
+  };
   return {
     threadPolicy,
+    service,
     availability,
     invoke,
     commandAvailability,
@@ -301,12 +387,6 @@ export function HostFeatureClientProvider(props: {
   readonly snapshot: ComposerSnapshot;
   readonly children?: ReactNode;
 }) {
-  const [lifetime] = useState(createFeatureClientLifetime);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns invocation admission and cancellation across surface disposal and Strict Mode reconnects
-  useLayoutEffect(() => {
-    lifetime.resume();
-    return lifetime.dispose;
-  }, [lifetime]);
   const { environmentId: ownerEnvironmentId, projectId, threadId } = props.snapshot;
   const environmentId = EnvironmentId.make(ownerEnvironmentId);
   const connection = useAtomValue(
@@ -317,7 +397,66 @@ export function HostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  const container = getWebServiceContainer();
   const owner = { environmentId: ownerEnvironmentId, projectId, threadId };
-  const client = createHostFeatureClient(owner, session, config, canRead, canOperate, lifetime);
-  return <FeatureClientProvider client={client}>{props.children}</FeatureClientProvider>;
+  const [binding, setBinding] = useState(() => ({
+    session,
+    container,
+    owner,
+    lifetime: createFeatureClientLifetime(),
+  }));
+  if (
+    binding.session !== session ||
+    binding.container !== container ||
+    binding.owner.environmentId !== ownerEnvironmentId ||
+    binding.owner.projectId !== projectId ||
+    binding.owner.threadId !== threadId
+  ) {
+    setBinding({ session, container, owner, lifetime: createFeatureClientLifetime() });
+  }
+  const { lifetime } = binding;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes requests when the surface, owner, or session changes
+  useLayoutEffect(() => {
+    lifetime.resume();
+    return lifetime.dispose;
+  }, [lifetime]);
+  const client = createHostFeatureClient(
+    owner,
+    session,
+    config,
+    canRead,
+    canOperate,
+    lifetime,
+    container,
+  );
+  return (
+    <FeatureClientProvider client={client}>
+      <WebServiceScope container={container} owner={owner} session={session} />
+      {props.children}
+    </FeatureClientProvider>
+  );
+}
+
+function WebServiceScope({
+  container,
+  owner,
+  session,
+}: {
+  container: WebServiceContainer;
+  owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
+  session: RpcSession | null;
+}) {
+  const { environmentId, projectId, threadId } = owner;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acquires and releases scoped web services as the mounted owner changes
+  useLayoutEffect(() => {
+    if (session === null) return;
+    const scopedOwner: WebServiceOwner = {
+      environmentId: EnvironmentId.make(environmentId),
+      projectId: projectId === null ? null : ProjectId.make(projectId),
+      threadId: threadId === null ? null : ThreadId.make(threadId),
+      session,
+    };
+    return container.retain(scopedOwner);
+  }, [container, environmentId, projectId, threadId, session]);
+  return null;
 }

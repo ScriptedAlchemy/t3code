@@ -7,6 +7,11 @@ import {
   type RunId,
 } from "@t3tools/contracts";
 import { FeatureTaskContext, type FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+} from "@t3tools/plugin-api/feature-services";
 import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { FeatureResources, FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
@@ -994,6 +999,18 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                   : yield* generationPort.forTask({ claim, isCurrent: registered.isCurrent });
               // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
               const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
+                Effect.provideService(
+                  FeatureServices,
+                  registered.services ?? {
+                    resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+                  },
+                ),
+                Effect.provideService(FeatureServiceInvocation, {
+                  scope: Object.freeze({ type: "thread", ...claim.scope }),
+                  principal: Object.freeze({ taskId: claim.taskId, commandId: claim.commandId }),
+                  pluginId: claim.pluginId,
+                  consumerPluginId: claim.pluginId,
+                }),
                 Effect.provideService(FeatureGeneration, generation),
                 Effect.provideService(FeatureResources, {
                   run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
