@@ -28,6 +28,7 @@ import {
 import type { ThreadPolicyPin } from "../plugins/ThreadPolicyRegistry.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
+import * as ThreadRoutingCoordinator from "./ThreadRoutingCoordinator.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -670,11 +671,17 @@ const layerBase: Layer.Layer<
       };
     });
 
-    const normalizeEvents = (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    const normalizeEvents = Effect.fnUntraced(function* (
+      input: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
-    ) => {
+    ) {
+      const events = yield* ThreadRoutingCoordinator.addSettlements(
+        input,
+        sql,
+        projectionStore,
+        idAllocator,
+      );
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -682,7 +689,7 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
+      return yield* Effect.forEach(
         events,
         (input) =>
           Effect.gen(function* (): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
@@ -700,7 +707,7 @@ const layerBase: Layer.Layer<
           }),
         { concurrency: 1 },
       );
-    };
+    });
 
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */

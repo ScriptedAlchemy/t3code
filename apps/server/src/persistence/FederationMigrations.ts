@@ -95,10 +95,22 @@ export const federationEntries = [
     () => import("./FederationMigrations/145_FeatureDomainMigrations.ts"),
     ["plugin_domain_migrations"],
   ],
+  [
+    146,
+    "ThreadRoutingCoordinators",
+    () => import("./FederationMigrations/146_ThreadRoutingCoordinators.ts"),
+    ["orchestration_v2_routing_coordinator_child"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);
 export const federationTable = "federation_sql_migrations";
+
+// Both startup and read-only preflight must see the coordinator receipt's index-only schema.
+export const migrationSchemaSql = `SELECT name FROM sqlite_master
+  WHERE type = 'table' AND name <> 'orchestration_v2_routing_coordinator_child'
+  UNION ALL SELECT name FROM pragma_index_list('orchestration_v2_projection_runs')
+  WHERE name = 'orchestration_v2_routing_coordinator_child' AND "unique" = 1 AND partial = 1`;
 
 type Row = { readonly id: number; readonly name: string };
 export interface DatabaseHistory {

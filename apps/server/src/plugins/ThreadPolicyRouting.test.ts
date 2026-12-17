@@ -92,6 +92,7 @@ const declaration: FeatureThreadKindDeclaration = {
 const harness = Effect.fn("ThreadPolicyRouting.test.harness")(function* (
   name: string,
   format: FeaturePluginRelease["format"] = 15,
+  replacement = false,
 ) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
@@ -188,13 +189,19 @@ const harness = Effect.fn("ThreadPolicyRouting.test.harness")(function* (
             return {
               type: "needs-approval",
               summary: "Create a review task.",
+              ...(replacement ? { replacement: true as const } : {}),
               plan: {
                 state: { count: 1 },
                 events: [{ localId: "decided", version: 1, payload: { count: 1 } }],
                 intents: [
                   { type: "notice.publish", text: "Review approved." },
                   { type: "relation.put", localId: "source", targetThreadId: targetId },
-                  { type: "related-work.create", key: "reviewer", task: "Review this change." },
+                  {
+                    type: "related-work.create",
+                    key: "reviewer",
+                    task: "Review this change.",
+                    ...(replacement ? { initialExecutionKey: "initial" } : {}),
+                  },
                 ],
                 jobs: [
                   {
@@ -296,6 +303,32 @@ it.layer(layerTest)("captured routing approval", (it) => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "retains replacement across capture, activation and approved replay and refuses older handlers",
+    () =>
+      Effect.gen(function* () {
+        const { input, decisions, scope, activate } = yield* harness("replacement", 21, true);
+        const compiler = yield* ThreadPolicyRouting.ThreadPolicyRouting;
+        const prepared = yield* compiler.prepare(input);
+        const approved = prepared.approval!.capture;
+        assert.isTrue(prepared.replacement);
+        assert.isTrue(approved.replacement);
+        yield* Scope.close(scope, Exit.void);
+        const older = yield* activate("older", domain, 20);
+        const failure = yield* compiler
+          .prepare({ ...input, pin: older.pin, approved })
+          .pipe(Effect.flip);
+        assert.equal(failure.reason, "incompatible");
+        yield* Scope.close(older.scope, Exit.void);
+        const current = yield* activate("current", domain, 21);
+        const resumed = yield* compiler.prepare({ ...input, pin: current.pin, approved });
+        assert.isTrue(resumed.replacement);
+        assert.isUndefined(resumed.approval);
+        assert.equal(resumed.write.fingerprint, prepared.write.fingerprint);
+        assert.equal(decisions(), 1);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("retains a legacy capture without adding authorship or rerunning its callback", () =>
     Effect.gen(function* () {
       const { input, decisions, scope, activate } = yield* harness("legacy-source", 13);
@@ -304,9 +337,11 @@ it.layer(layerTest)("captured routing approval", (it) => {
       const prepared = yield* compiler.prepare(legacy);
       const approved = prepared.approval!.capture;
       assert.isUndefined(approved.request.source);
+      assert.isFalse(Object.hasOwn(approved, "replacement"));
       yield* Scope.close(scope, Exit.void);
-      const modern = yield* activate("source-aware-generation", domain, 15);
+      const modern = yield* activate("source-aware-generation", domain, 21);
       const resumed = yield* compiler.prepare({ ...input, pin: modern.pin, approved });
+      assert.isFalse(Object.hasOwn(resumed, "replacement"));
       assert.equal(resumed.write.fingerprint, prepared.write.fingerprint);
       assert.deepEqual(resumed.write.plan, approved.plan);
       assert.equal(decisions(), 1);

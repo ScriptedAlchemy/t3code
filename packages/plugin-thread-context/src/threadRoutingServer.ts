@@ -122,6 +122,12 @@ export const featurePlugin = {
           jobs: [],
           result: { count },
         } satisfies FeatureDomainPlan;
+        if (
+          userRequest &&
+          input.command.text === "test-replace" &&
+          relatedWork[0]?.type === "related-work.create"
+        )
+          return { type: "replace", plan };
         return userRequest && input.command.text === "test-approval"
           ? {
               type: "needs-approval",

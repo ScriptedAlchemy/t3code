@@ -55,6 +55,7 @@ on:
       - apps/server/src/persistence/FederationMigrations/143_FeatureContextHistory*
       - apps/server/src/persistence/FederationMigrations/144_FeatureTaskScheduling*
       - apps/server/src/persistence/FederationMigrations/145_FeatureDomainMigrations*
+      - apps/server/src/persistence/FederationMigrations/146_ThreadRoutingCoordinators*
       - apps/server/testkit/PolicyProviderFixture.ts
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
@@ -474,6 +475,7 @@ jobs:
           src/orchestration-v2/ThreadMessageIntake.test.ts
           src/orchestration-v2/ThreadRouting.integration.test.ts
           src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts
+          src/orchestration-v2/ThreadPolicyReplacement.integration.test.ts
           src/orchestration-v2/PolicyAdmissionRecovery.test.ts
           src/orchestration-v2/PolicyWorkStop.integration.test.ts
           src/orchestration-v2/PolicyWorkStopDescendants.integration.test.ts

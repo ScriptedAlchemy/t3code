@@ -1050,7 +1050,11 @@ export const layer: Layer.Layer<
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
-      if (projection.thread.deletedAt != null || run.status !== "starting") {
+      if (
+        projection.thread.deletedAt != null ||
+        run.status !== "starting" ||
+        run.routingCoordinator !== undefined
+      ) {
         return;
       }
       captureStartingRun(run);
@@ -1187,8 +1191,20 @@ export const layer: Layer.Layer<
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
-          (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
-          isPendingForRun(handoff),
+          (handoff.transferId != null && subagentResultTransfers.has(handoff.transferId)
+            ? handoff.strategy === "manual_context" &&
+              handoff.status === "ready" &&
+              (handoff.delivery === undefined || handoff.delivery.status === "pending") &&
+              run.freshContext !== true &&
+              projection.runs.some(
+                (source) =>
+                  source.id === handoff.targetRunId &&
+                  source.routingCoordinator !== undefined &&
+                  source.ordinal < run.ordinal &&
+                  source.ordinal >= contextBoundary &&
+                  source.status !== "rolled_back",
+              )
+            : isPendingForRun(handoff)),
       );
       // Carried forward until a provider turn accepts them, and re-sent when a fresh native
       // session rebuilds full history (provider switch, resume recovery, or rewind). A fresh

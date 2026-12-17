@@ -20,6 +20,7 @@ import {
   type DatabaseHistory,
   federationEntries,
   federationTable,
+  migrationSchemaSql,
   normalizeHistory,
   separateFederationHistory,
 } from "./FederationMigrations.ts";
@@ -502,9 +503,9 @@ export function checkMigrationHistory(database: DatabaseHistory, throughId = BUI
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
-  const tables = (yield* sql<{
-    readonly name: string;
-  }>`SELECT name FROM sqlite_master WHERE type = 'table'`).map((row) => row.name.toLowerCase());
+  const tables = (yield* sql.unsafe<{ readonly name: string }>(migrationSchemaSql)).map((row) =>
+    row.name.toLowerCase(),
+  );
   const read = (table: string) =>
     tables.includes(table)
       ? sql<MigrationRow>`SELECT migration_id AS id, name FROM ${sql(table)} ORDER BY migration_id`

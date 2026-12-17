@@ -6,7 +6,7 @@ import contextDeliveries from "./FederationMigrations/137_FeatureContextDeliveri
 import finalizations from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
 import domainTransactions from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import featureState from "./FederationMigrations/134_FeaturePluginState.ts";
-import { federationManifest } from "./FederationMigrations.ts";
+import { federationEntries, federationManifest } from "./FederationMigrations.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -126,7 +126,7 @@ describe("runMigrations", () => {
       yield* sql`INSERT INTO orchestration_v2_thread_policy_commands
         VALUES ('rebind','thread','{"expectedBindingRevision":1}','{"status":"committed"}')`;
       yield* sql`INSERT INTO plugin_context_deliveries VALUES
-        ('delivery','request','environment','project','thread','{}','{}','digest','accepted','created','updated')`;
+        ('delivery','request','environment','project','thread','{"providerThreadId":"provider-thread"}','[]','digest','accepted','created','updated')`;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES
         (134,'FeaturePluginState'),(135,'FeatureDomainTransactions'),(136,'FeatureFinalizationContributions'),
         (137,'FeatureContextDeliveries'),(138,'ThreadPolicyBindings'),
@@ -134,6 +134,11 @@ describe("runMigrations", () => {
       yield* sql`INSERT INTO plugin_finalization_definitions VALUES ('plugin','score',1,'release','{}',1)`;
       yield* sql`INSERT INTO plugin_finalization_receipts VALUES
         ('plugin','score',1,'thread','run','terminal','task','{}')`;
+      for (const [id, name, load] of federationEntries) {
+        if (id < 142 || id > 146) continue;
+        yield* (yield* Effect.promise(load)).default;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
+      }
       yield* runMigrations();
       assert.deepStrictEqual(yield* history, migrationManifest);
       assert.deepStrictEqual(
@@ -152,6 +157,16 @@ describe("runMigrations", () => {
         yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=141`,
         [{ name: "ThreadPolicyWorkKeys" }],
       );
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=146`,
+        [{ name: "ThreadRoutingCoordinators" }],
+      );
+      const addCoordinator = (runId: string, ordinal: number) => sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES (${runId},'thread',${ordinal},'codex','running','created','{"routingCoordinator":{"childRunId":"child"}}')`;
+      yield* addCoordinator("first", 1);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(addCoordinator("duplicate", 2))));
       assert.deepStrictEqual(
         yield* sql`SELECT child_thread_id,run_id FROM plugin_thread_policy_work_keys WHERE key='key'`,
         [{ child_thread_id: "child", run_id: "run" }],

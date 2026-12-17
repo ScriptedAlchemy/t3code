@@ -5,7 +5,12 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as Migrator from "effect/sql/Migrator";
 
-import { type DatabaseHistory, federationTable, normalizeHistory } from "./FederationMigrations.ts";
+import {
+  type DatabaseHistory,
+  federationTable,
+  migrationSchemaSql,
+  normalizeHistory,
+} from "./FederationMigrations.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
 
 // Creating a new database can discard committed pages in a previous database's WAL.
@@ -48,7 +53,7 @@ export function recordedMigrations(
   }
   try {
     const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .prepare(migrationSchemaSql)
       .all()
       .map((row) => String(row.name).toLowerCase());
     const read = (table: "effect_sql_migrations" | typeof federationTable) =>
