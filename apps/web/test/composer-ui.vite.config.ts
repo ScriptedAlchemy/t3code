@@ -10,6 +10,21 @@ export default defineConfig(() => {
   const host = webConfig;
   return {
     ...host,
+    plugins: [
+      ...(host.plugins ?? []),
+      {
+        name: "t3code:composer-test-environment",
+        enforce: "pre",
+        resolveId(source, importer) {
+          if (
+            source === "./driver.ts" &&
+            importer?.endsWith("/client-runtime/src/connection/layer.ts")
+          ) {
+            return NodeURL.fileURLToPath(new URL("./composer-ui.driver.ts", import.meta.url));
+          }
+        },
+      },
+    ],
     root: NodeURL.fileURLToPath(new URL("..", import.meta.url)),
     optimizeDeps: {
       ...host.optimizeDeps,
