@@ -7,7 +7,7 @@ import {
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 export type ThreadPolicyDefaultChoice =
   | { readonly id: "builtin"; readonly value: null }
@@ -61,7 +61,7 @@ export function matchingThreadPolicyDefaultChoice(
 
 export function threadPolicyDefaultLabel(
   choice: ThreadPolicyDefaultChoice,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return choice.id === "builtin"
     ? resolve(msg("Built-in chat"))
@@ -72,7 +72,7 @@ export function threadPolicyDefaultLabel(
 export function unmatchedThreadPolicyDefaultLabel(
   selection: ThreadPolicyDefaultSelection,
   choices: ReadonlyArray<ThreadPolicyDefaultChoice>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (matchingThreadPolicyDefaultChoice(choices, selection) !== undefined) return null;
   if (selection === null || selection === "distribution")

@@ -42,6 +42,10 @@ const encodeInput = Schema.encodeEffect(Schema.fromJsonString(PluginOperationJso
 const decodeOutput = Schema.decodeUnknownEffect(Schema.fromJsonString(PluginOperationJson));
 const decodeDeclarations = Schema.decodeUnknownEffect(Schema.Array(FeatureResourceDeclaration));
 
+const asResourceFailure = (code: FeatureResourceError["code"]) =>
+  // oxlint-disable-next-line t3code/require-error-cause -- Host paths and helper output must not cross the plugin boundary.
+  Effect.mapError(() => new FeatureResourceError({ code }));
+
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -55,7 +59,7 @@ const make = Effect.gen(function* () {
   const nodeExecutable = resolveNodeExecutable("Plugin helpers", environment).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
-    Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
+    asResourceFailure("unavailable"),
   );
 
   const within = (parent: string, child: string) => {
@@ -68,40 +72,32 @@ const make = Effect.gen(function* () {
     declaration: FeatureResourceDeclaration,
   ) {
     const selectedRoot = Option.isSome(artifacts)
-      ? yield* artifacts.value
-          .resourceRoot(release)
-          .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })))
+      ? yield* artifacts.value.resourceRoot(release).pipe(asResourceFailure("unavailable"))
       : root;
     if (!selectedRoot) return yield* new FeatureResourceError({ code: "unavailable" });
-    const directory = yield* fs
-      .realPath(selectedRoot)
-      .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })));
+    const directory = yield* fs.realPath(selectedRoot).pipe(asResourceFailure("unavailable"));
     const releaseRoot = Option.isSome(artifacts)
       ? directory
       : yield* fs
           .realPath(
             path.join(directory, featureResourceDirectory(release.pluginId, release.releaseId)),
           )
-          .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })));
+          .pipe(asResourceFailure("unavailable"));
     const resource = yield* fs
       .realPath(path.join(releaseRoot, declaration.path))
-      .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })));
+      .pipe(asResourceFailure("unavailable"));
     if (!within(directory, releaseRoot) || !within(releaseRoot, resource)) {
       return yield* new FeatureResourceError({ code: "integrity" });
     }
-    const file = yield* fs
-      .open(resource, { flag: "r" })
-      .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })));
-    const info = yield* file.stat.pipe(
-      Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
-    );
+    const file = yield* fs.open(resource, { flag: "r" }).pipe(asResourceFailure("unavailable"));
+    const info = yield* file.stat.pipe(asResourceFailure("unavailable"));
     if (info.type !== "File") return yield* new FeatureResourceError({ code: "integrity" });
     const chunks: Uint8Array[] = [];
     let length = 0;
     while (true) {
       const chunk = yield* file
         .readAlloc(MAX_SCRIPT_BYTES + 1 - length)
-        .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })));
+        .pipe(asResourceFailure("unavailable"));
       if (Option.isNone(chunk)) break;
       length += chunk.value.byteLength;
       if (length > MAX_SCRIPT_BYTES) return yield* new FeatureResourceError({ code: "integrity" });
@@ -113,9 +109,7 @@ const make = Effect.gen(function* () {
       bytes.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    const checksum = yield* digest
-      .digest(Digest.sha256, bytes)
-      .pipe(Effect.mapError(() => new FeatureResourceError({ code: "internal" })));
+    const checksum = yield* digest.digest(Digest.sha256, bytes).pipe(asResourceFailure("internal"));
     if (Hex.encode(checksum) !== declaration.sha256) {
       return yield* new FeatureResourceError({ code: "integrity" });
     }
@@ -127,7 +121,7 @@ const make = Effect.gen(function* () {
     isCurrent: () => boolean,
   ) {
     const declarations = yield* decodeDeclarations(selection.resources ?? []).pipe(
-      Effect.mapError(() => new FeatureResourceError({ code: "incompatible" })),
+      asResourceFailure("incompatible"),
     );
     yield* Effect.try({
       try: () => assertFeatureResourcePaths(declarations),
@@ -161,12 +155,8 @@ const make = Effect.gen(function* () {
       const declaration = resources.get(localId);
       if (declaration === undefined)
         return yield* new FeatureResourceError({ code: "unavailable" });
-      const value = yield* decodeInput(input).pipe(
-        Effect.mapError(() => new FeatureResourceError({ code: "invalid-input" })),
-      );
-      const stdin = yield* encodeInput(value).pipe(
-        Effect.mapError(() => new FeatureResourceError({ code: "invalid-input" })),
-      );
+      const value = yield* decodeInput(input).pipe(asResourceFailure("invalid-input"));
+      const stdin = yield* encodeInput(value).pipe(asResourceFailure("invalid-input"));
       if (new TextEncoder().encode(stdin).byteLength > declaration.maxInputBytes) {
         return yield* new FeatureResourceError({ code: "invalid-input" });
       }
@@ -174,12 +164,10 @@ const make = Effect.gen(function* () {
       const executable = yield* nodeExecutable;
       const temporary = yield* fs
         .makeTempDirectoryScoped({ prefix: "t3-plugin-helper-" })
-        .pipe(Effect.mapError(() => new FeatureResourceError({ code: "internal" })));
+        .pipe(asResourceFailure("internal"));
       const script = path.join(temporary, "helper.mjs");
       // Execute the verified bytes, so replacing the staged source after validation cannot change this call.
-      yield* fs
-        .writeFile(script, source, { mode: 0o600 })
-        .pipe(Effect.mapError(() => new FeatureResourceError({ code: "internal" })));
+      yield* fs.writeFile(script, source, { mode: 0o600 }).pipe(asResourceFailure("internal"));
       if (!isCurrent()) return yield* new FeatureResourceError({ code: "stale" });
       const output = yield* runner
         .run({
@@ -216,9 +204,7 @@ const make = Effect.gen(function* () {
       if (output.stdoutInvalidUtf8 || output.stderrInvalidUtf8) {
         return yield* new FeatureResourceError({ code: "invalid-output" });
       }
-      return yield* decodeOutput(output.stdout).pipe(
-        Effect.mapError(() => new FeatureResourceError({ code: "invalid-output" })),
-      );
+      return yield* decodeOutput(output.stdout).pipe(asResourceFailure("invalid-output"));
     }, Effect.scoped);
     return PublicFeatureResources.of({ run });
   });

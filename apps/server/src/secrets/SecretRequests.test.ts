@@ -22,7 +22,6 @@ import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server
 import { makeSecretProviderDefinitionRegistry } from "@t3tools/secret-provider-core/shared/definition";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
 import * as Deferred from "effect/Deferred";
-import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
@@ -37,15 +36,14 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SecretRequests from "./SecretRequests.ts";
 import * as ApprovedSecretUse from "./ApprovedSecretUse.ts";
 import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
 import * as Settings from "../serverSettings.ts";
-import * as SessionStore from "../auth/SessionStore.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import { layerGrantor, layerWithThreadState } from "../../testkit/SecretApprovalHarness.ts";
 
 const threadId = ThreadId.make("thread-orchestrator");
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
@@ -130,7 +128,11 @@ const withService = <A, E>(
   options: {
     readonly threadId?: ThreadId;
     readonly delivery?: "file";
-    readonly fields?: ReadonlyArray<{ readonly name: string; readonly label: string }>;
+    readonly fields?: ReadonlyArray<{
+      readonly name: string;
+      readonly label: string;
+      readonly optional?: boolean;
+    }>;
     readonly directory?: string;
     readonly runStatus?: string;
     readonly removeFails?: boolean;
@@ -152,13 +154,20 @@ const withService = <A, E>(
     const requestThreadId = options.threadId ?? threadId;
     const vaultProvider = options.vault ?? fakeVault();
     const layerDependencies = Layer.mergeAll(
-      Layer.mock(BrowserCredentialTargets.BrowserCredentialTargets)({
-        validateRequest: (binding, requestId) =>
-          Effect.sync(() => {
-            assert.deepEqual(binding, options.browserUse);
-            assert.equal(requestId, turnItemId);
+      Layer.effect(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+        Effect.map(
+          BrowserCredentialTargets.make(EnvironmentId.make("browser-environment")),
+          (real) => ({
+            ...real,
+            validateRequest: (binding, requestId) =>
+              Effect.sync(() => {
+                assert.deepEqual(binding, options.browserUse);
+                assert.equal(requestId, turnItemId);
+              }),
           }),
-      }),
+        ),
+      ).pipe(Layer.provide(NodeCrypto.layer)),
       NodeCrypto.layer,
       NodeServices.layer,
       ThreadCommandExecutor.layer,
@@ -171,18 +180,7 @@ const withService = <A, E>(
         descriptors: [],
         isAvailable: (kind) => kind === FAKE_KIND,
       }),
-      Layer.mock(SessionStore.SessionStore)({
-        cookieName: "t3_test_session",
-        legacyCookieName: "t3_test_session_legacy",
-        listActive: () =>
-          Effect.succeed([
-            {
-              ...principal,
-              expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00Z"),
-            },
-          ] as never),
-        awaitInvalidation: () => Effect.never,
-      }),
+      layerGrantor(principal),
       Layer.succeed(
         ServerSecretStore.ServerSecretStore,
         ServerSecretStore.ServerSecretStore.of({
@@ -225,7 +223,7 @@ const withService = <A, E>(
               : Effect.sync(() => void stored.delete(name)),
         }),
       ),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({
+      layerWithThreadState({
         getThreadEventSequence: () => Effect.succeed(0),
         streamStoredEventsFrom: () => Stream.never,
         // Reads yield like a real store, so two answers can both see a pending card.
@@ -848,6 +846,7 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
           assert.deepEqual((dispatched[0] as { fields?: unknown }).fields, [
             { name: "email", label: "Email" },
             { name: "password", label: "Password" },
+            { name: "host", label: "Host", optional: true },
           ]);
           assert.notInclude(JSON.stringify(dispatched), "hunter2");
           const saved = yield* service.saveToFile({
@@ -869,6 +868,7 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
         fields: [
           { name: "email", label: "Email" },
           { name: "password", label: "Password" },
+          { name: "host", label: "Host", optional: true },
         ],
       },
     );
