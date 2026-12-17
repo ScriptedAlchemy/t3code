@@ -1,9 +1,15 @@
+import * as Fiber from "effect/Fiber";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no createHmac.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   type ManagedPolicyDocument,
+  ProviderInstanceId,
   ScheduledTaskUpsertInput,
   SecretRequestError,
   ThreadId,
@@ -88,8 +94,15 @@ const withService = <A, E>(
     readonly launches: Queue.Queue<LaunchInput>;
     readonly sql: SqlClient.SqlClient;
     readonly secretsByRef: Map<string, string>;
+    readonly executor: ThreadCommandExecutor.ThreadCommandExecutor["Service"];
   }) => Effect.Effect<A, E, never>,
   options: {
+    readonly executor?: ThreadCommandExecutor.ThreadCommandExecutor["Service"];
+    readonly withConsumed?: SecretRequests.SecretRequests["Service"]["withConsumed"];
+    readonly workspaceGate?: {
+      readonly started: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+    };
     readonly failLaunches?: { remaining: number };
     readonly gate?: Deferred.Deferred<void>;
     readonly sql?: SqlClient.SqlClient;
@@ -100,8 +113,18 @@ const withService = <A, E>(
   Effect.gen(function* () {
     const launches = yield* Queue.unbounded<LaunchInput>();
     const secretsByRef = new Map<string, string>();
+    const executor = options.executor ?? (yield* ThreadCommandExecutor.make);
+    const consume: SecretRequests.SecretRequests["Service"]["consume"] = ({ ref }) =>
+      Effect.suspend(() => {
+        const value = secretsByRef.get(ref);
+        secretsByRef.delete(ref);
+        return value === undefined
+          ? Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }))
+          : Effect.succeed(value);
+      });
 
     const serviceLayer = makeScheduledTaskServiceLayer({
+      executor,
       ...(options.sql === undefined ? {} : { sql: options.sql }),
       ...(options.policy === undefined ? {} : { policy: options.policy }),
       ...(options.workers === undefined
@@ -120,7 +143,13 @@ const withService = <A, E>(
           }),
       decorateLaunch: (real) => ({
         ...real,
-        isNonGitProject: () => Effect.succeed(false),
+        isNonGitProject: () =>
+          options.workspaceGate === undefined
+            ? Effect.succeed(false)
+            : Deferred.succeed(options.workspaceGate.started, undefined).pipe(
+                Effect.andThen(Deferred.await(options.workspaceGate.release)),
+                Effect.as(false),
+              ),
         launch: (input) =>
           Effect.suspend(() => {
             const threadId = ThreadId.make("thread-1");
@@ -138,20 +167,26 @@ const withService = <A, E>(
       }),
       decorateSecretRequests: (real) => ({
         ...real,
-        consume: ({ ref }) => {
-          const value = secretsByRef.get(ref);
-          secretsByRef.delete(ref);
-          return value === undefined
-            ? Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }))
-            : Effect.succeed(value);
-        },
+        consume,
+        withConsumed:
+          options.withConsumed ??
+          ((inputs, sink) =>
+            Effect.forEach(inputs, consume).pipe(
+              Effect.flatMap((values) =>
+                sink(
+                  values,
+                  Effect.void,
+                  inputs.map((input) => input.destination),
+                ),
+              ),
+            )),
       }),
     });
 
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const sql = yield* SqlClient.SqlClient;
-      return yield* body({ service, launches, sql, secretsByRef });
+      return yield* body({ service, launches, sql, secretsByRef, executor });
     }).pipe(Effect.provide(Layer.fresh(serviceLayer)));
   });
 
@@ -841,4 +876,240 @@ it.effect("checks filters after the signature and max age, and runs only matchin
       ]);
     }),
   ),
+);
+
+const webhookCaller: McpInvocationContext.McpThreadCaller = {
+  threadId: ThreadId.make("thread:webhook-secret"),
+  providerSessionId: "session:webhook-secret",
+  providerInstanceId: ProviderInstanceId.make("codex"),
+};
+const webhookInvocation: McpInvocationContext.McpInvocationScope = {
+  environmentId: EnvironmentId.make("environment:webhook-secret"),
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 0,
+  requestNamespace: "webhook-secret-test",
+  thread: webhookCaller,
+  client: undefined,
+};
+const referenceSchedule = {
+  type: "webhook",
+  signature: {
+    header: "x-hub-signature-256",
+    encoding: "hex",
+    prefix: "sha256=",
+    secretRef: "secret-ref:00000000000000000000000000000009",
+  },
+};
+
+it.effect(
+  "leaves Stop's thread lock free during a vault read and refuses the stopped caller's save",
+  () =>
+    Effect.gen(function* () {
+      const readStarted = yield* Deferred.make<void>();
+      const readReleased = yield* Deferred.make<void>();
+      let live = true;
+      const validate = Effect.suspend(() =>
+        live ? Effect.void : Effect.fail(new SecretRequestError({ reason: "agent_stopped" })),
+      );
+      const withConsumed: SecretRequests.SecretRequests["Service"]["withConsumed"] = (
+        inputs,
+        sink,
+      ) =>
+        Effect.gen(function* () {
+          assert.deepEqual(inputs[0]?.caller, webhookCaller);
+          yield* Deferred.succeed(readStarted, undefined);
+          yield* Deferred.await(readReleased);
+          return yield* sink(["github-secret"], validate, [inputs[0]!.destination]);
+        });
+      yield* withService(
+        ({ service, sql, executor }) =>
+          Effect.gen(function* () {
+            const pending = yield* service
+              .upsert(yield* webhookTaskInput({ schedule: referenceSchedule }))
+              .pipe(
+                Effect.provideService(McpInvocationContext.McpInvocationContext, webhookInvocation),
+                Effect.forkChild,
+              );
+            yield* Deferred.await(readStarted);
+            yield* executor.withLock(
+              webhookCaller.threadId,
+              Effect.sync(() => {
+                live = false;
+              }),
+            );
+            yield* Deferred.succeed(readReleased, undefined);
+            const failure = yield* Fiber.join(pending).pipe(Effect.flip);
+            assert.include(failure.message, "has stopped");
+            assert.lengthOf(yield* sql`SELECT task_id FROM scheduled_tasks`, 0);
+          }),
+        { withConsumed },
+      );
+    }),
+);
+
+it.effect(
+  "revalidates a webhook secret after the final write acquires the caller's thread lock",
+  () =>
+    Effect.gen(function* () {
+      const executor = yield* ThreadCommandExecutor.make;
+      const lockHeld = yield* Deferred.make<void>();
+      const writeQueued = yield* Deferred.make<void>();
+      const stop = yield* Deferred.make<void>();
+      let live = true;
+      const observedExecutor: ThreadCommandExecutor.ThreadCommandExecutor["Service"] = {
+        ...executor,
+        withLock: (threadId, effect) =>
+          Deferred.succeed(writeQueued, undefined).pipe(
+            Effect.andThen(executor.withLock(threadId, effect)),
+          ),
+      };
+      const holder = yield* executor
+        .withLock(
+          webhookCaller.threadId,
+          Deferred.succeed(lockHeld, undefined).pipe(
+            Effect.andThen(Deferred.await(stop)),
+            Effect.andThen(
+              Effect.sync(() => {
+                live = false;
+              }),
+            ),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(lockHeld);
+      const validate = Effect.suspend(() =>
+        live ? Effect.void : Effect.fail(new SecretRequestError({ reason: "agent_stopped" })),
+      );
+      yield* withService(
+        ({ service, sql }) =>
+          Effect.gen(function* () {
+            const pending = yield* service
+              .upsert(yield* webhookTaskInput({ schedule: referenceSchedule }))
+              .pipe(
+                Effect.provideService(McpInvocationContext.McpInvocationContext, webhookInvocation),
+                Effect.forkChild,
+              );
+            yield* Deferred.await(writeQueued);
+            yield* Deferred.succeed(stop, undefined);
+            yield* Fiber.join(holder);
+            const failure = yield* Fiber.join(pending).pipe(Effect.flip);
+            assert.include(failure.message, "has stopped");
+            assert.lengthOf(yield* sql`SELECT task_id FROM scheduled_tasks`, 0);
+          }),
+        {
+          executor: observedExecutor,
+          withConsumed: (inputs, sink) =>
+            sink(["github-secret"], validate, [inputs[0]!.destination]),
+        },
+      );
+    }),
+);
+
+it.effect(
+  "keeps approval monitoring alive while the final webhook write waits for the database",
+  () =>
+    Effect.gen(function* () {
+      const workspaceStarted = yield* Deferred.make<void>();
+      const workspaceReleased = yield* Deferred.make<void>();
+      const transactionHeld = yield* Deferred.make<void>();
+      const transactionReleased = yield* Deferred.make<void>();
+      const validated = yield* Deferred.make<void>();
+      const revoked = yield* Deferred.make<void>();
+      const withConsumed: SecretRequests.SecretRequests["Service"]["withConsumed"] = (
+        _inputs,
+        sink,
+      ) =>
+        Effect.raceFirst(
+          sink(["github-secret"], Deferred.succeed(validated, undefined).pipe(Effect.asVoid), [
+            _inputs[0]!.destination,
+          ]),
+          Deferred.await(revoked).pipe(
+            Effect.andThen(Effect.fail(new SecretRequestError({ reason: "reference_unreadable" }))),
+          ),
+        );
+      yield* withService(
+        ({ service, sql }) =>
+          Effect.gen(function* () {
+            const pending = yield* service
+              .upsert(
+                yield* webhookTaskInput({
+                  schedule: referenceSchedule,
+                  workspaceStrategy: { type: "worktree", baseRef: "main", startFromOrigin: true },
+                }),
+              )
+              .pipe(
+                Effect.provideService(McpInvocationContext.McpInvocationContext, webhookInvocation),
+                Effect.forkChild,
+              );
+            yield* Deferred.await(workspaceStarted);
+            const transaction = yield* sql
+              .withTransaction(
+                Deferred.succeed(transactionHeld, undefined).pipe(
+                  Effect.andThen(Deferred.await(transactionReleased)),
+                ),
+              )
+              .pipe(Effect.forkChild);
+            yield* Deferred.await(transactionHeld);
+            yield* Deferred.succeed(workspaceReleased, undefined);
+            yield* Deferred.await(validated);
+            yield* Deferred.succeed(revoked, undefined);
+            const failure = yield* Fiber.join(pending).pipe(Effect.flip);
+            assert.include(failure.message, "Could not read the secret");
+            yield* Deferred.succeed(transactionReleased, undefined);
+            yield* Fiber.join(transaction);
+            assert.lengthOf(yield* sql`SELECT task_id FROM scheduled_tasks`, 0);
+          }),
+        {
+          withConsumed,
+          workspaceGate: { started: workspaceStarted, release: workspaceReleased },
+        },
+      );
+    }),
+);
+
+it.effect("does not turn a final secret validation failure into a successful command replay", () =>
+  Effect.gen(function* () {
+    let attempt = 0;
+    const withConsumed: SecretRequests.SecretRequests["Service"]["withConsumed"] = (
+      _inputs,
+      sink,
+    ) => {
+      attempt++;
+      return sink(
+        [attempt === 1 ? "github-secret" : "unapproved-replacement"],
+        attempt === 1
+          ? Effect.void
+          : Effect.fail(new SecretRequestError({ reason: "ref_unavailable" })),
+        [_inputs[0]!.destination],
+      );
+    };
+    yield* withService(
+      ({ service, sql }) =>
+        Effect.gen(function* () {
+          const input = yield* webhookTaskInput({
+            id: undefined,
+            commandId: "command:mcp:schedule-task:validated-replay",
+            schedule: referenceSchedule,
+          });
+          const first = yield* service
+            .upsert(input)
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, webhookInvocation),
+            );
+          const failure = yield* service
+            .upsert({ ...input, title: "Unapproved title" })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, webhookInvocation),
+              Effect.flip,
+            );
+          assert.include(failure.message, "already used");
+          const rows = yield* sql<{ title: string; webhook_secret: string }>`
+          SELECT title, webhook_secret FROM scheduled_tasks WHERE task_id = ${first.task.id}
+        `;
+          assert.deepEqual(rows, [{ title: input.title, webhook_secret: "github-secret" }]);
+          assert.equal(attempt, 2);
+        }),
+      { withConsumed },
+    );
+  }),
 );

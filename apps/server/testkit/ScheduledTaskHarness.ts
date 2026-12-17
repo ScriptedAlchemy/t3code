@@ -17,8 +17,10 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 
+import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
+import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as GitWorkflow from "../src/git/GitWorkflowService.ts";
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -31,6 +33,7 @@ import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
@@ -48,6 +51,7 @@ import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
+import * as ApprovedSecretUse from "../src/secrets/ApprovedSecretUse.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
@@ -72,6 +76,7 @@ const defaultCodexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 };
 
 export interface ScheduledTaskDepsOptions {
+  readonly executor?: ThreadCommandExecutor.ThreadCommandExecutor["Service"];
   /** Supply an existing `SqlClient` to share one SQLite database across service restarts. */
   readonly sql?: SqlClient.SqlClient;
   readonly policy?: Parameters<typeof ManagedPolicy.layerTest>[0];
@@ -268,7 +273,22 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
           ),
         ).pipe(Layer.provide(layerBaseThreadManagement));
 
+  const layerExecutor =
+    options.executor === undefined
+      ? ThreadCommandExecutor.layer
+      : Layer.succeed(ThreadCommandExecutor.ThreadCommandExecutor, options.executor);
+  const layerSessionStore = SessionStore.layer.pipe(
+    Layer.provide(ServerEnvironment.layerIdentity.pipe(Layer.provide(layerConfig))),
+    Layer.provide(Layer.mergeAll(layerSecretStore, layerConfig, layerDatabase, layerNode)),
+  );
+  const layerApproval = ApprovedSecretUse.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerSessionStore, layerThreadManagement, layerServerSettings, layerNode),
+    ),
+  );
   const layerBaseSecretRequests = SecretRequests.layer.pipe(
+    Layer.provide(layerApproval),
+    Layer.provide(layerExecutor),
     Layer.provide(
       Layer.mergeAll(layerSecretStore, layerThreadManagement, layerSecretResolver, layerNode),
     ),
@@ -383,6 +403,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
       : Layer.succeed(Scheduler.Scheduler, Scheduler.Scheduler.of(options.scheduler));
 
   const base = Layer.mergeAll(
+    layerExecutor,
     layerDatabase,
     layerScheduler,
     layerThreadLaunch,

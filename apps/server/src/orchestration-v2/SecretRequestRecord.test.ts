@@ -500,3 +500,49 @@ it.effect(
       yield* orchestrator.awaitActiveSteerDelivery(interrupted.threadId);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("closes a saved card once with its reason and keeps that reason", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const {
+      threadId,
+      runId,
+      rootNodeId: originalRoot,
+      readCard,
+    } = yield* seedRunningTurn("secret-request-saved");
+    const record = (
+      commandId: string,
+      secretStatus: "saved" | "cancelled",
+      secretEnd?: "used" | "expired" | "revoked",
+    ) =>
+      orchestrator.dispatch({
+        type: "secret_request.record",
+        commandId: CommandId.make(commandId),
+        threadId,
+        runId,
+        nodeId: originalRoot,
+        turnItemId: cardId,
+        label: "Booking details",
+        reason: "To check the passenger in.",
+        secretStatus,
+        ...(secretEnd === undefined ? {} : { secretEnd }),
+      });
+
+    yield* record("secret-request-record:open-saved", "saved");
+    assert.equal((yield* readCard(cardId))?.secretStatus, "saved");
+
+    // A plain cancel has no reason, so it cannot overwrite the saved card.
+    yield* record("secret-request-record:plain-cancel", "cancelled");
+    assert.equal((yield* readCard(cardId))?.secretStatus, "saved");
+
+    // The server records why the value can no longer be used.
+    yield* record("secret-request-record:ended-used", "cancelled", "used");
+    const ended = yield* readCard(cardId);
+    assert.equal(ended?.secretStatus, "cancelled");
+    assert.equal(ended?.secretEnd, "used");
+
+    // A later close cannot change the reason the user was first shown.
+    yield* record("secret-request-record:ended-again", "cancelled", "revoked");
+    assert.equal((yield* readCard(cardId))?.secretEnd, "used");
+  }).pipe(Effect.provide(layerTest)),
+);

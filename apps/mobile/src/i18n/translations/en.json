@@ -14215,5 +14215,8 @@
   "b807e170981d616a": "Open the original thread to respond.",
   "be748ff005091ead": "The response was not accepted. The request may have changed.",
   "e0d88cd2b1394a36": "No longer available",
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "529c1788b5185f6f": "Expired. Ask again for a fresh one",
+  "00a4005ffdca4a10": "Used by the agent",
+  "a21e711d7c0fed69": "Revoked. Ask again for a fresh one"
 }

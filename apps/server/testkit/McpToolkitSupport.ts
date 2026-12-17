@@ -21,6 +21,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as PendingUploadOwners from "../src/assets/PendingUploadOwners.ts";
+import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
@@ -33,6 +34,7 @@ import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadImportService from "../src/orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
@@ -62,6 +64,7 @@ import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegis
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
+import * as ApprovedSecretUse from "../src/secrets/ApprovedSecretUse.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
 import * as SecretResolver from "../src/secrets/SecretResolver.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
@@ -127,7 +130,6 @@ const layerVcsDerived = Layer.mergeAll(
   ProjectFaviconResolver.layer,
   layerTerminalManager,
   Layer.fresh(HandoffGit.layer),
-  SecretRequests.layer,
   Layer.fresh(PeerForwarding.layer),
   Layer.fresh(PeerLinkRequests.layer),
 ).pipe(Layer.provideMerge(layerSourceControlDrivers));
@@ -158,6 +160,14 @@ const layerProjectOrchestration = Layer.mergeAll(
 
 const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrchestration));
 
+const layerSecretRequests = SecretRequests.layer.pipe(
+  Layer.provide(
+    ApprovedSecretUse.layer.pipe(
+      Layer.provide(SessionStore.layer.pipe(Layer.provide(ServerEnvironment.layerIdentity))),
+    ),
+  ),
+);
+
 /**
  * Real supporting service graph for MCP orchestrator / project / thread toolkits over an
  * environment's own SQLite database, settings, secrets, orchestration, and peer-link layers.
@@ -165,6 +175,8 @@ const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrche
  */
 export const layerMcpToolkitSupport = ScheduledTaskService.layer.pipe(
   Layer.provideMerge(layerLaunch),
+  Layer.provideMerge(layerSecretRequests),
+  Layer.provideMerge(ThreadCommandExecutor.layer),
 );
 
 const defaultEnvironmentDescriptor: ExecutionEnvironmentDescriptor = {
@@ -246,6 +258,7 @@ export const makeMcpTestBaseLayer = (options?: {
     Layer.provideMerge(layerPeerLinks),
     Layer.provideMerge(layerEnv),
     Layer.provideMerge(layerThreads),
+    Layer.provide(layerDatabase),
     Layer.provide(FetchHttpClient.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );

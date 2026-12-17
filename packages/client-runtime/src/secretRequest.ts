@@ -180,6 +180,8 @@ export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "
 export type SecretRequestDisplay =
   | { readonly kind: "pending" }
   | { readonly kind: "pending-elsewhere"; readonly label: string }
+  /** A saved request the agent can no longer use; `end` says why a fresh one is needed. */
+  | { readonly kind: "ended"; readonly end: "used" | "expired" | "revoked"; readonly label: string }
   | {
       readonly kind: "answered";
       readonly outcome: "saved" | "declined" | "ended";
@@ -193,7 +195,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus">,
+  item: Pick<SecretRequestItem, "secretStatus" | "secretEnd">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
 ): SecretRequestDisplay {
@@ -214,7 +216,24 @@ export function secretRequestDisplay(
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };
     case "cancelled":
-      return { kind: "answered", outcome: "ended", label: resolve(msg("Request ended")) };
+      switch (item.secretEnd) {
+        case "used":
+          return { kind: "ended", end: "used", label: resolve(msg("Used by the agent")) };
+        case "expired":
+          return {
+            kind: "ended",
+            end: "expired",
+            label: resolve(msg("Expired. Ask again for a fresh one")),
+          };
+        case "revoked":
+          return {
+            kind: "ended",
+            end: "revoked",
+            label: resolve(msg("Revoked. Ask again for a fresh one")),
+          };
+        default:
+          return { kind: "answered", outcome: "ended", label: resolve(msg("Request ended")) };
+      }
   }
 }
 

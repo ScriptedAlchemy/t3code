@@ -14432,5 +14432,8 @@
   "b807e170981d616a": "Abra a conversa original para responder.",
   "be748ff005091ead": "A resposta não foi aceita. A solicitação pode ter mudado.",
   "e0d88cd2b1394a36": "Não está mais disponível",
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "529c1788b5185f6f": "Expirado. Peça novamente",
+  "00a4005ffdca4a10": "Usado pelo agente",
+  "a21e711d7c0fed69": "Revogado. Peça novamente"
 }

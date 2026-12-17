@@ -43,9 +43,12 @@ intact. Expose recognized configuration through an explicit redacted projection.
 
 Secret selection, vault unlock and permission to consume a value are separate decisions. The host
 owns approval and delivers values only to the approved field, process or transport. Ordinary
-plugin operations return metadata and receipts. Require an interactive use lease even when the
-settings resolver has cached the value. Credential write and refresh flows require an explicitly
-declared vault capability.
+plugin operations return metadata and receipts. An interactive approval belongs to its original
+request, authenticated grantor and execution lifetime. The broker reads the driver afresh and
+keeps the approval active through the final privileged write. The vault read leaves the thread
+command lock free for Stop. Relevant configuration changes invalidate approval even if the account
+is changed back. The settings resolver has its own refresh and cache behavior, and credential
+write and refresh flows require an explicitly declared vault capability.
 
 Browser plugins use a typed host facade and contribution points around the native and streamed
 preview, preserving guest isolation. The host retains direct access to Electron, Playwright, CDP

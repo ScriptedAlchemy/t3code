@@ -14493,5 +14493,8 @@
   "b807e170981d616a": "Ouvrez le fil d’origine pour répondre.",
   "be748ff005091ead": "La réponse n’a pas été acceptée. La demande a peut-être changé.",
   "e0d88cd2b1394a36": "N’est plus disponible",
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "529c1788b5185f6f": "Expiré. Demandez-en un nouveau",
+  "00a4005ffdca4a10": "Utilisé par l'agent",
+  "a21e711d7c0fed69": "Révoqué. Demandez-en un nouveau"
 }

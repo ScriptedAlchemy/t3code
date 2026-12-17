@@ -2090,6 +2090,13 @@ export const OrchestrationV2SecretRequestStatus = Schema.Literals([
 ]);
 export type OrchestrationV2SecretRequestStatus = typeof OrchestrationV2SecretRequestStatus.Type;
 
+/**
+ * Why a saved request can no longer be used. The server records it when the agent's
+ * use succeeds or is refused, so the card can say when a fresh request is needed.
+ */
+export const OrchestrationV2SecretRequestEnd = Schema.Literals(["used", "expired", "revoked"]);
+export type OrchestrationV2SecretRequestEnd = typeof OrchestrationV2SecretRequestEnd.Type;
+
 /** `file`: the value goes to an owner-only file the agent's shell commands can read. */
 export const OrchestrationV2SecretRequestDelivery = Schema.Literal("file");
 
@@ -2115,6 +2122,7 @@ const OrchestrationV2SecretRequestFields = {
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
   secretStatus: OrchestrationV2SecretRequestStatus,
+  secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
 } as const;
 
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
@@ -4404,6 +4412,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
+    secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({

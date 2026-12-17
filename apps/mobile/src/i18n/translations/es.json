@@ -14448,5 +14448,8 @@
   "b807e170981d616a": "Abre el hilo original para responder.",
   "be748ff005091ead": "La respuesta no fue aceptada. Es posible que la solicitud haya cambiado.",
   "e0d88cd2b1394a36": "Ya no está disponible",
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "529c1788b5185f6f": "Caducado. Vuelve a pedirlo",
+  "00a4005ffdca4a10": "Usado por el agente",
+  "a21e711d7c0fed69": "Revocado. Vuelve a pedirlo"
 }
