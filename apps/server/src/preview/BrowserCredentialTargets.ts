@@ -88,9 +88,9 @@ export class BrowserCredentialTargets extends Context.Service<
   }
 >()("t3/preview/BrowserCredentialTargets") {}
 
-const make = Effect.gen(function* () {
-  const environment = yield* ServerEnvironment.ServerEnvironment;
-  const environmentId = yield* environment.getEnvironmentId;
+export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
+  environmentId: EnvironmentId,
+) {
   const random = yield* SecureRandom.SecureRandom;
   const adapters = new Map<string, BrowserCredentialAdapter>();
   let open = true;
@@ -345,4 +345,10 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(BrowserCredentialTargets, make);
+export const layer = Layer.effect(
+  BrowserCredentialTargets,
+  Effect.gen(function* () {
+    const environment = yield* ServerEnvironment.ServerEnvironment;
+    return yield* make(yield* environment.getEnvironmentId);
+  }),
+);

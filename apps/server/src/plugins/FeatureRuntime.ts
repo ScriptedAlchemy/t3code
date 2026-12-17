@@ -174,6 +174,25 @@ export class FeatureRuntime extends Context.Service<
   }
 >()("t3/plugins/FeatureRuntime") {}
 
+const unavailable = ({ requestId }: { readonly requestId: string }) =>
+  Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false }));
+
+export const layerEmpty = Layer.succeed(FeatureRuntime, {
+  distributionThreadPolicyDefault: undefined,
+  catalog: [],
+  tools: [],
+  invoke: unavailable,
+  invokeTool: unavailable,
+  invokeCommandTool: Effect.fn("FeatureRuntime.invokeCommandTool")(
+    ({ requestId, commandId }: FeatureCommandToolInput) =>
+      Effect.fail(
+        new PluginCommandError({ requestId, commandId, code: "unavailable", retryable: false }),
+      ),
+  ),
+  subscribe: ({ requestId }) =>
+    Stream.fail(new PluginSubscriptionError({ requestId, code: "unavailable", retryable: false })),
+});
+
 export type FeatureRemoteLoader = (release: FeaturePluginRelease) => Promise<unknown>;
 
 const loadRemote: FeatureRemoteLoader = async (release) => {
@@ -508,7 +527,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             }
           : { snapshot: yield* stateStore.prepare(release, plugin.state) };
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
-      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote failure is unknown until the host wraps it at this boundary.
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote failure is unknown until the host wraps it at this boundary.
       const handlers = yield* plugin.activate.pipe(
         Effect.provideService(FeatureState, state),
         Effect.provideService(FeatureProjectStorage, projectStorage.reader),
@@ -528,7 +547,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       });
       const services = new Map<string, ActivatedFeatureService>();
       for (const implementation of plugin.providedServices ?? []) {
-        // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote acquisition failure is wrapped at the activation boundary.
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote acquisition failure is wrapped at the activation boundary.
         const handle = yield* implementation.acquire.pipe(
           Effect.provideService(FeatureState, state),
           Effect.provideService(FeatureProjectStorageWriter, projectStorage.writer),
@@ -651,7 +670,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 const session = yield* domainServices.contextDeliveries
                   .readNativeSession(request)
-                  .pipe(Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })));
+                  .pipe(
+                    Effect.tapError((error) =>
+                      Effect.logWarning("Context delivery read failed", { reason: error.reason }),
+                    ),
+                    Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
+                  );
                 if (!admitted || !live || closed)
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 return session;
@@ -661,7 +685,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 const page = yield* domainServices.contextDeliveries
                   .query(request.scope, release.pluginId, { limit: 100 })
-                  .pipe(Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })));
+                  .pipe(
+                    Effect.tapError((error) =>
+                      Effect.logDebug("FeatureRuntime internal", {
+                        errorType: error instanceof Error ? error.name : typeof error,
+                      }),
+                    ),
+                    Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
+                  );
                 if (!admitted || !live || closed)
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 return Object.freeze(page.items.map((item) => Object.freeze(item.receipt)));
@@ -678,6 +709,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                   const page = yield* domainServices.contextDeliveries
                     .query(request.scope, release.pluginId, query)
                     .pipe(
+                      Effect.tapError((error) =>
+                        Effect.logDebug("FeatureRuntime internal", {
+                          errorType: error instanceof Error ? error.name : typeof error,
+                        }),
+                      ),
                       Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
                     );
                   if (!admitted || !live || closed)
@@ -692,7 +728,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 const page = yield* domainServices.contextDeliveries
                   .observations(request.scope, release.pluginId, query)
-                  .pipe(Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })));
+                  .pipe(
+                    Effect.tapError((error) =>
+                      Effect.logDebug("FeatureRuntime internal", {
+                        errorType: error instanceof Error ? error.name : typeof error,
+                      }),
+                    ),
+                    Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
+                  );
                 if (!admitted || !live || closed)
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 return page;
@@ -949,7 +992,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         }
         return freezeSnapshot(snapshot);
       });
-      // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The admitted remote's error is validated with its declared codec below.
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote error is validated with its declared codec below.
       const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
         Effect.provideService(
