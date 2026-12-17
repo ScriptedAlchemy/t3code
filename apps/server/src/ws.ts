@@ -251,6 +251,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
@@ -2279,6 +2280,7 @@ export const layerServerConfigWsRpc = (options: {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
+      const secretProviderCatalog = yield* SecretProviderCatalog.SecretProviderCatalog;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
@@ -2355,6 +2357,7 @@ export const layerServerConfigWsRpc = (options: {
         const settings = ServerSettings.redactServerSettingsForClient(
           currentSettings,
           settingsClient,
+          secretProviderCatalog,
         );
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: loadOptions.deferOpenDiscovery
@@ -2444,6 +2447,7 @@ export const layerServerConfigWsRpc = (options: {
           threadFindProgressive: true,
           threadFindServerSkills: true,
           secretProviderSettings: true,
+          secretProviderCatalog: secretProviderCatalog.descriptors,
           secretReferences: true,
           secretRequestReferences: true,
           featureFlags: {
@@ -2468,7 +2472,11 @@ export const layerServerConfigWsRpc = (options: {
           }),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
-            ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+            ServerSettings.redactServerSettingsForClient(
+              settings,
+              settingsClient,
+              secretProviderCatalog,
+            ),
           ),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -2496,7 +2504,11 @@ export const layerServerConfigWsRpc = (options: {
                   nextPatch,
                   authorization,
                 );
-            const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+            const redacted = ServerSettings.redactServerSettingsForClient(
+              settings,
+              settingsClient,
+              secretProviderCatalog,
+            );
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
               ? { ...redacted, sparseWire: true as const }
@@ -2779,7 +2791,11 @@ export const layerServerConfigWsRpc = (options: {
                   : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
                 Stream.map((settings) =>
-                  ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+                  ServerSettings.redactServerSettingsForClient(
+                    settings,
+                    settingsClient,
+                    secretProviderCatalog,
+                  ),
                 ),
                 Stream.map((settings) => ({
                   version: 1 as const,

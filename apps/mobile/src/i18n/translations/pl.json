@@ -8819,7 +8819,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -15555,5 +15561,6 @@
   "b3b64259d6648e1d": "Odrzuć",
   "b807e170981d616a": "Otwórz oryginalny wątek, aby odpowiedzieć.",
   "be748ff005091ead": "Odpowiedź nie została przyjęta. Prośba mogła się zmienić.",
-  "e0d88cd2b1394a36": "Już niedostępne"
+  "e0d88cd2b1394a36": "Już niedostępne",
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
 }

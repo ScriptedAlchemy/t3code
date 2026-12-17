@@ -1,7 +1,7 @@
 // Reads secrets that settings point at through a configured secret provider. Each read, including
 // a failed one, is held for the server's life so rebuilds never re-prompt an unlock; `invalidate`
 // (the Settings refresh) and a `fresh` read are the only ways to read again.
-import type { SecretReference, ServerSettings } from "@t3tools/contracts";
+import type { SecretProviderKind, SecretReference, ServerSettings } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -50,6 +50,7 @@ interface ReadablePlan {
 export const make = Effect.fn("SecretResolver.make")(function* (options: {
   readonly drivers: ReadonlyArray<SecretProviderDriver>;
   readonly secretProviders: Effect.Effect<ServerSettings["secretProviders"]>;
+  readonly isAvailable?: (kind: SecretProviderKind) => boolean;
 }) {
   const context = yield* Effect.context<SecretProviderDriverServices>();
   const driversByKind = new Map(
@@ -69,16 +70,30 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
   ): ReadablePlan | undefined => {
     const provider = providers[reference.provider];
     const entry = provider === undefined ? undefined : driversByKind.get(provider.kind);
-    if (provider === undefined || entry === undefined) return undefined;
+    if (
+      provider === undefined ||
+      entry === undefined ||
+      options.isAvailable?.(provider.kind) === false
+    )
+      return undefined;
     const { driver, decodeConfig } = entry;
-    if (!driver.definition.isReference(reference.reference)) return undefined;
-    const config = decodeConfig(provider.config);
-    return Option.isNone(config)
-      ? undefined
-      : { driver, config: config.value, configKey: JSON.stringify(config.value) };
+    try {
+      if (!driver.definition.isReference(reference.reference)) return undefined;
+      const config = decodeConfig(provider.config);
+      return Option.isNone(config)
+        ? undefined
+        : {
+            driver,
+            config: config.value,
+            configKey: JSON.stringify([provider.kind, config.value]),
+          };
+    } catch {
+      return undefined;
+    }
   };
 
   const isCached = (reference: SecretReference, plan: ReadablePlan) =>
+    options.isAvailable?.(plan.driver.kind) !== false &&
     cache.get(cacheKey(reference))?.config === plan.configKey;
 
   const answer = (
@@ -127,9 +142,13 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
         });
         const answered = new Map<string, string | undefined>();
         for (const { plan, byReference } of wanted.values()) {
-          const values = yield* plan.driver.read(plan.config, [...byReference.keys()]);
+          const values =
+            options.isAvailable?.(plan.driver.kind) === false
+              ? []
+              : yield* plan.driver.read(plan.config, [...byReference.keys()]);
           [...byReference.values()].forEach((sameReference, index) => {
-            const value = values[index];
+            const value =
+              options.isAvailable?.(plan.driver.kind) === false ? undefined : values[index];
             const readable = value !== undefined && value.trim() !== "";
             for (const reference of sameReference) {
               answered.set(cacheKey(reference), value);

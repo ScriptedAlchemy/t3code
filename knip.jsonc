@@ -220,6 +220,11 @@
       "entry": ["src/{client,server,server-v2}.ts!"],
       "ignoreIssues": { "src/{client,server,server-v2}.ts": ["exports"] },
     },
+    "packages/secret-provider-fixture": {
+      "includeEntryExports": true,
+      "entry": ["src/server.ts!"],
+      "ignoreIssues": { "src/server.ts": ["exports"] },
+    },
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
