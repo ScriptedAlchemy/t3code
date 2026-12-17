@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Observes the native draft file's atomic rename.
+// oxlint-disable effecttsgo/node-builtin-import -- Observes the native draft file's atomic rename.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { OrchestrationMessageContext } from "@t3tools/contracts";

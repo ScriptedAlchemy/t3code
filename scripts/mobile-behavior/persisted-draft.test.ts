@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Observes actual fs.watch lifetime and checks natural child-process exit.
+// oxlint-disable effecttsgo/node-builtin-import -- Observes actual fs.watch lifetime and checks natural child-process exit.
 import * as NodeModule from "node:module";
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
