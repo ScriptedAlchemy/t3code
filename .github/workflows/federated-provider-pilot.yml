@@ -150,6 +150,7 @@ on:
       - apps/web/test/federation.*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/test/secret-provider-dialog.browser.test.tsx
       - apps/web/test/feature-*
       - apps/desktop/**
       - packages/client-runtime/package.json
