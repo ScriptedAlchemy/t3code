@@ -17,7 +17,6 @@
     }
   },
   "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "build:federation": "rslib build --config rslib.node.config.ts"
   },
