@@ -156,7 +156,12 @@ function installAnnotationPicker(threadId: ThreadId, annotation: PreviewAnnotati
   >;
   const previous = Object.getOwnPropertyDescriptors(bridge);
   Object.assign(bridge, picker);
-  vi.stubGlobal("desktopBridge", { preview: bridge, onMenuAction: () => () => {} });
+  vi.stubGlobal("desktopBridge", {
+    preview: bridge,
+    onMenuAction: () => () => {},
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
+  });
   return {
     async send() {
       await act(() => useRightPanelStore.getState().openBrowser(ref, tabId));
