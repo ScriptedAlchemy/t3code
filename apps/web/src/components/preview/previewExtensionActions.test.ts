@@ -30,16 +30,19 @@ function fixture(renderer: PreviewExtensionState["renderer"] = "native") {
     reload: vi.fn(() => true),
     takeControl: vi.fn(() => true),
   };
+  const deniesNavigation = vi.fn(() => false);
   const onNavigate = vi.fn();
   const actions = createPreviewExtensionActions(binding, () => state, {
     native,
     streamed: () => stream,
+    deniesNavigation,
     onNavigate,
   });
   return {
     actions,
     native,
     stream,
+    deniesNavigation,
     onNavigate,
     binding,
     update: (patch: Partial<PreviewExtensionState>) => {
@@ -49,6 +52,28 @@ function fixture(renderer: PreviewExtensionState["renderer"] = "native") {
 }
 
 describe("preview extension host actions", () => {
+  it.each(["native", "streamed"] as const)(
+    "checks deny-only rules before control or dispatch on %s",
+    async (renderer) => {
+      const f = fixture(renderer);
+      f.update({ control: "other" });
+      f.deniesNavigation.mockReturnValue(true);
+      expect(await f.actions.navigate("https://blocked.example/private?q=1")).toEqual({
+        status: "refused",
+        reason: "navigation-policy",
+      });
+      expect(f.stream.takeControl).not.toHaveBeenCalled();
+      expect(f.stream.navigate).not.toHaveBeenCalled();
+      expect(f.native.navigate).not.toHaveBeenCalled();
+      expect(f.onNavigate).not.toHaveBeenCalled();
+      f.update({ canOperate: false });
+      expect(await f.actions.navigate("https://blocked.example/")).toEqual({
+        status: "refused",
+        reason: "permission-denied",
+      });
+      expect(f.deniesNavigation).toHaveBeenCalledTimes(1);
+    },
+  );
   it("routes absolute navigation and reload to the captured native tab", async () => {
     const f = fixture();
     expect(await f.actions.navigate("https://example.com")).toEqual({ status: "dispatched" });

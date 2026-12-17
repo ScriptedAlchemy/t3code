@@ -87,6 +87,8 @@ function browserResultMessage(result: BrowserActionResult) {
           return <T>Another viewer is controlling this page</T>;
         case "permission-denied":
           return <T>You don't have permission to control this preview</T>;
+        case "navigation-policy":
+          return <T>A browser extension blocked this address</T>;
         case "invalid-url":
           return <T>That address can't be opened</T>;
         case "stale-target":
@@ -301,6 +303,7 @@ export function BrowserExtensionSurface(props: {
         }
       : null,
     streamed: () => props.serverSurfaceRef.current,
+    deniesNavigation: (url) => getUiComposition().deniesPreviewNavigation(url),
     onNavigate: (url) => {
       rememberPreviewUrl(threadRef, url);
       if ((session.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== INCOGNITO_BROWSER_PROFILE_ID)

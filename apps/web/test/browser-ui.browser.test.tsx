@@ -345,6 +345,11 @@ it("loads an independent browser action into the real preview chrome and revokes
   const retained = fixture.runtimeIdentity.getRetainedController();
   if (!retained) throw new Error("expected the emitted fixture's host controller");
 
+  expect(await retained.actions.navigate("https://blocked.example/private")).toEqual({
+    status: "refused",
+    reason: "navigation-policy",
+  });
+  expect(navigate).toHaveBeenCalledTimes(1);
   await changePermission(false);
   expect(await retained.actions.reload()).toEqual({
     status: "refused",

@@ -75,7 +75,10 @@ function assertUiPluginContributions(
       if (typeof contribution.validate !== "function") {
         throw new Error("A UI remote has an invalid contribution implementation.");
       }
-    } else if (typeof contribution.Component !== "function") {
+    } else if (
+      declared.kind !== "browser.navigation.deny" &&
+      typeof contribution.Component !== "function"
+    ) {
       throw new Error(
         "A UI remote has an invalid contribution implementation: export a function or class component; wrap memo, lazy, or forwardRef in a function.",
       );
