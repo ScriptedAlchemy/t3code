@@ -1287,9 +1287,9 @@ describe("AcpAdapter", () => {
           },
         });
         yield* acp.thread.turn("Continue the task.");
-        const outcomes = acp.items().flatMap((item) =>
-          item.type === "compaction" ? [item.status] : [],
-        );
+        const outcomes = acp
+          .items()
+          .flatMap((item) => (item.type === "compaction" ? [item.status] : []));
         assert.deepEqual(outcomes, [status === "cancelled" ? "interrupted" : "failed"]);
       }).pipe(Effect.provide(layerTest)),
   );
