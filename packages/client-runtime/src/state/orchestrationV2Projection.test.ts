@@ -24,6 +24,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { mergeOlderHistoryIntoProjection, oldestHistorySeam } from "./threadHistoryMerge.ts";
 
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -627,7 +628,10 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       const snapshot: OrchestrationV2ThreadProjection = {
         ...emptyProjection,
         turnItems: [pendingNotice, laterReply],
-        visibleTurnItems: [row(pendingNotice, 0), row(laterReply, 1)],
+        visibleTurnItems: [
+          { ...row(pendingNotice, 0), outsideHistoryWindow: true },
+          row(laterReply, 1),
+        ],
       };
       const decided: OrchestrationV2TurnItem = {
         ...noticeBase,
@@ -651,6 +655,28 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         laterReply.id,
       ]);
       expect(next?.visibleTurnItems[0]?.item).toBe(decided);
+      expect(oldestHistorySeam(next!.visibleTurnItems)?.seamItemId).toBe(laterReply.id);
+      const middle = commandItem("item-middle", "middle", 200);
+      const paged = mergeOlderHistoryIntoProjection(next!, [row(middle, 0)]);
+      expect(paged.visibleTurnItems.map((item) => item.sourceItemId)).toEqual([
+        pendingNotice.id,
+        middle.id,
+        laterReply.id,
+      ]);
+      const parent = ThreadId.make("parent");
+      const inherited = { ...commandItem("item-parent", "parent", 600), threadId: parent };
+      const filled = mergeOlderHistoryIntoProjection(paged, [
+        { ...row(inherited, 0), visibility: "inherited", sourceThreadId: parent },
+        row(pendingNotice, 1),
+      ]);
+      expect(filled.visibleTurnItems.map((item) => item.sourceItemId)).toEqual([
+        inherited.id,
+        pendingNotice.id,
+        middle.id,
+        laterReply.id,
+      ]);
+      expect(filled.visibleTurnItems[1]?.item).toBe(decided);
+      expect(filled.visibleTurnItems[1]?.outsideHistoryWindow).toBeUndefined();
     });
   });
 

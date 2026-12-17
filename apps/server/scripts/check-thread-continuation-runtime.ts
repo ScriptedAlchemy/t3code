@@ -9,7 +9,6 @@ import {
   type RunId,
   type ThreadPolicyApprovalRespondRequest,
 } from "@t3tools/contracts";
-import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import { FeatureThreadContinuationInput } from "@t3tools/plugin-api/feature-thread-policy";
 import {
@@ -29,7 +28,7 @@ import { acquireThreadContinuationArtifacts } from "../../../packages/plugin-thr
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
-import * as PolicyProviderFixture from "../src/orchestration-v2/testkit/PolicyProviderFixture.ts";
+import * as PolicyProviderFixture from "../testkit/PolicyProviderFixture.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as ThreadPolicyContinuationStore from "../src/plugins/ThreadPolicyContinuationStore.ts";
@@ -41,8 +40,7 @@ import {
   assert,
   environmentId,
   projectId,
-  modelSelection,
-  runtimeLayer as policyRuntimeLayer,
+  runtimeLayer,
   seedProject,
   seedThread,
 } from "./plugin-policy-proof.ts";
@@ -55,19 +53,6 @@ const domainIdentity = {
   domainId: threadContinuationDomain.localId,
   scope: { environmentId, projectId, threadId },
 };
-
-function runtimeLayer(
-  filename: string,
-  releases: ReadonlyArray<FeaturePluginRelease>,
-  loader: FeatureRuntime.FeatureRemoteLoader,
-) {
-  return policyRuntimeLayer(
-    filename,
-    releases,
-    loader,
-    PolicyProviderFixture.layerProvider(modelSelection.instanceId),
-  ).pipe(Layer.provideMerge(PolicyProviderFixture.startedTurnsLayer));
-}
 
 const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function* (
   id: ThreadId,

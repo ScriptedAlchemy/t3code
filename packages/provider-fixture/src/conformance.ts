@@ -121,14 +121,14 @@ const capabilities = {
 const encodeEvidence = Schema.encodeEffect(FixtureProviderEvidence);
 
 interface ActiveTurn {
-  readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
+  readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   readonly turn: OrchestrationV2ProviderTurn;
   itemOrdinal: number;
 }
 
 export const makeConformanceAdapter = (
   instanceId: ProviderInstanceId,
-): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId,
   driver,
   getCapabilities: () => Effect.succeed(capabilities),
@@ -139,7 +139,7 @@ export const makeConformanceAdapter = (
         : { type: "reject" as const, reason: "The fixture cannot switch provider instances." },
     ),
   openSession: Effect.fn("FixtureAdapter.openSession")(function* (
-    opened: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+    opened: ProviderAdapter.ProviderAdapterOpenSessionInput,
   ) {
     if (
       opened.runtimePolicy.cwd === null ||
@@ -152,7 +152,7 @@ export const makeConformanceAdapter = (
         providerSessionId: opened.providerSessionId,
       });
     const now = yield* DateTime.now;
-    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     const lock = yield* Semaphore.make(1);
     const messages = new Map<MessageId, OrchestrationV2ConversationMessage>();
     let thread: OrchestrationV2ProviderThread | undefined;
@@ -179,12 +179,12 @@ export const makeConformanceAdapter = (
       candidate.providerInstanceId === instanceId &&
       candidate.providerSessionId === opened.providerSessionId &&
       candidate.appThreadId === opened.threadId;
-    const matchesTurn = (input: ProviderAdapter.ProviderAdapterV2InterruptInput) =>
+    const matchesTurn = (input: ProviderAdapter.ProviderAdapterInterruptInput) =>
       active !== undefined &&
       ownsThread(input.providerThread) &&
       input.providerTurnId === active.turn.id;
     const matchesExact = (
-      input: Omit<ProviderAdapter.ProviderAdapterV2ExactInterruptInput, "isCurrent">,
+      input: Omit<ProviderAdapter.ProviderAdapterExactInterruptInput, "isCurrent">,
     ) =>
       matchesTurn(input) &&
       active?.input.threadId === input.threadId &&
@@ -192,13 +192,13 @@ export const makeConformanceAdapter = (
       active.input.attemptId === input.attemptId &&
       active.turn.nativeTurnRef?.nativeId === input.nativeTurnId &&
       thread?.nativeThreadRef?.nativeId === input.nativeThreadId;
-    const emit = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+    const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
       Queue.offer(events, event).pipe(Effect.asVoid);
     const reply = Effect.fn("FixtureAdapter.reply")(function* (
       execution: ActiveTurn,
       phase: typeof FixtureProviderEvidence.Type.phase,
-      message: ProviderAdapter.ProviderAdapterV2TurnMessage,
-      appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
+      message: ProviderAdapter.ProviderAdapterTurnMessage,
+      appContext: ProviderAdapter.ProviderAdapterTurnInput["appContext"],
     ) {
       const timestamp = yield* DateTime.now;
       const { input, turn } = execution;
@@ -355,7 +355,7 @@ export const makeConformanceAdapter = (
       hasPendingBackgroundWork: Effect.succeed(false),
       hasPendingBackgroundWorkForThread: () => Effect.succeed(false),
       ensureThread: Effect.fn("FixtureAdapter.ensureThread")(function* (
-        input: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
+        input: ProviderAdapter.ProviderAdapterEnsureThreadInput,
       ) {
         const existing = input.existingProviderThread;
         if (
@@ -396,7 +396,7 @@ export const makeConformanceAdapter = (
       }, useSession),
       resumeThread: Effect.fn("FixtureAdapter.resumeThread")(function* ({
         providerThread,
-      }: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["resumeThread"]>[0]) {
+      }: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]>[0]) {
         if (!ownsThread(providerThread) || thread === undefined)
           return yield* new ProviderAdapter.ProviderAdapterResumeThreadError({
             driver,
@@ -406,7 +406,7 @@ export const makeConformanceAdapter = (
         return thread;
       }, useSession),
       startTurn: Effect.fn("FixtureAdapter.startTurn")(function* (
-        input: ProviderAdapter.ProviderAdapterV2TurnInput,
+        input: ProviderAdapter.ProviderAdapterTurnInput,
       ) {
         if (
           active !== undefined ||
@@ -457,7 +457,7 @@ export const makeConformanceAdapter = (
           yield* finish(execution, "completed");
       }, useSession),
       steerTurn: Effect.fn("FixtureAdapter.steerTurn")(function* (
-        input: ProviderAdapter.ProviderAdapterV2SteerInput,
+        input: ProviderAdapter.ProviderAdapterSteerInput,
       ) {
         if (
           !matchesTurn(input) ||
@@ -486,7 +486,7 @@ export const makeConformanceAdapter = (
           yield* finish(execution, "completed");
       }, useSession),
       interruptTurn: Effect.fn("FixtureAdapter.interruptTurn")(function* (
-        input: ProviderAdapter.ProviderAdapterV2InterruptInput,
+        input: ProviderAdapter.ProviderAdapterInterruptInput,
       ) {
         if (!matchesTurn(input) || active === undefined)
           return yield* new ProviderAdapter.ProviderAdapterInterruptError({
@@ -499,7 +499,7 @@ export const makeConformanceAdapter = (
       exactInterrupt: {
         canInterrupt: (input) => useSession(Effect.sync(() => matchesExact(input))),
         interrupt: Effect.fn("FixtureAdapter.interruptTurnExact")(function* (
-          input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput,
+          input: ProviderAdapter.ProviderAdapterExactInterruptInput,
         ) {
           if (!(yield* input.isCurrent) || !matchesExact(input) || active === undefined)
             return "stale" as const;
@@ -509,7 +509,7 @@ export const makeConformanceAdapter = (
       },
       readThreadSnapshot: Effect.fn("FixtureAdapter.readThreadSnapshot")(function* ({
         providerThread,
-      }: ProviderAdapter.ProviderAdapterV2ReadThreadSnapshotInput) {
+      }: ProviderAdapter.ProviderAdapterReadThreadSnapshotInput) {
         if (!ownsThread(providerThread) || thread === undefined)
           return yield* new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
             driver,
@@ -536,6 +536,6 @@ export const makeConformanceAdapter = (
             providerThreadId: sourceProviderThread.id,
           }),
         ),
-    } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
   }),
 });
