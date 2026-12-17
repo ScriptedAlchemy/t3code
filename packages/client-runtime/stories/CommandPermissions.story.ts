@@ -1,4 +1,6 @@
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  ORCHESTRATION_V2_WS_METHODS,
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
@@ -50,6 +52,45 @@ const PEER_SUMMARY: PeerLinkSummary = {
 };
 
 describe("Spec: Command Permissions and Scope Enforcement", () => {
+  it.effect("enforces policy reads and mutations separately for each host", () => {
+    const origin = Commands.host("origin");
+    const destination = Commands.host("destination");
+    const { getThreadPolicy, dispatchCommand, launchThread } = ORCHESTRATION_V2_WS_METHODS;
+    const selection = { policySelection: BUILTIN_CHAT_POLICY_BINDING };
+    const mutations = [
+      { method: dispatchCommand, input: { type: "thread.policy.rebind" } },
+      { method: dispatchCommand, input: { type: "thread.create", ...selection } },
+      { method: launchThread, input: selection },
+    ];
+    return Story.make({ name: "permissions-thread-policy", hosts: [origin, destination] })(
+      Commands.connect(origin),
+      Commands.connect(destination),
+      Commands.grant(origin, [AuthOrchestrationOperateScope]),
+      Commands.grant(destination, [AuthOrchestrationReadScope]),
+      Commands.expectAllowed(destination, getThreadPolicy),
+      Commands.expectAllowed(destination, dispatchCommand, { input: { type: "thread.create" } }),
+      Commands.expectAllowed(destination, launchThread, { input: {} }),
+      ...mutations.flatMap(({ method, input }) => [
+        Commands.expectAllowed(origin, method, { input }),
+        Commands.expectDenied(destination, method, {
+          input,
+          requiredPermission: AuthOrchestrationOperateScope,
+        }),
+      ]),
+      Commands.grant(destination, [AuthOrchestrationOperateScope]),
+      ...mutations.map(({ method, input }) =>
+        Commands.expectAllowed(destination, method, { input }),
+      ),
+      Commands.grant(destination, []),
+      Commands.expectDenied(destination, getThreadPolicy, {
+        requiredPermission: AuthOrchestrationReadScope,
+      }),
+      ...mutations.map(({ method, input }) =>
+        Commands.expectDenied(destination, method, { input }),
+      ),
+    );
+  });
+
   it.effect(
     "enforces per-environment isolation, memoization, and static single- and multi-scope grants",
     () => {

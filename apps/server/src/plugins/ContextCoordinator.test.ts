@@ -46,6 +46,7 @@ import migrateContextDeliveries from "../persistence/FederationMigrations/137_Fe
 import migrateDomain from "../persistence/FederationMigrations/135_FeatureDomainTransactions.ts";
 import * as ContextCoordinator from "./ContextCoordinator.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 
@@ -1113,9 +1114,9 @@ describe("coordinated plugin context", () => {
   );
 });
 
-it.effect(
-  "delivers a registered context contribution alongside the user prompt at provider start",
-  () =>
+it.effect.each(["ready", "missing", "unloaded"] as const)(
+  "checks the selected policy when delivering context at provider start: %s",
+  (change) =>
     Effect.gen(function* () {
       const captured = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -1125,10 +1126,39 @@ it.effect(
           makeCapturingCodexAdapter(captured, { response: "ok", modelSelection }),
         ),
         { runEffectWorker: false },
-      ).pipe(Layer.provideMerge(ContextRegistry.layer));
+      ).pipe(Layer.provideMerge(Layer.merge(ContextRegistry.layer, ThreadPolicyRegistry.layer)));
       yield* Effect.gen(function* () {
         const registry = yield* ContextRegistry.ContextRegistry;
-        const contribution = source({ pluginId: "example/context" });
+        const policies = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
+        let live = true;
+        const contribution = source({
+          pluginId: "example/context",
+          collect: () =>
+            Effect.sync(() => {
+              if (change === "unloaded") live = false;
+              return [item("policy", "Use approved policy.")];
+            }),
+        });
+        const declaration = {
+          localId: "review",
+          contractVersion: "1",
+          configVersion: 1,
+          routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+          continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+        } as const;
+        const release = selectionFor([contribution]).plugins[0]!.release;
+        yield* policies.configure({
+          format: 1,
+          plugins: [{ enabled: true, release: { ...release, threadKinds: [declaration] } }],
+        });
+        yield* policies.register({
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          generation: "policy-1",
+          implementation: { declaration, config: Schema.Struct({}) },
+          isCurrent: () => live,
+        });
+        yield* policies.finish;
         yield* registry.configure(selectionFor([contribution]));
         yield* registry.register(contribution);
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1139,6 +1169,15 @@ it.effect(
           projectId: scope.projectId,
           threadId: scope.threadId,
           title: "Check context",
+          policySelection: {
+            kind: {
+              pluginId: release.pluginId,
+              localId: declaration.localId,
+              contractVersion: "1",
+            },
+            configVersion: 1,
+            config: {},
+          },
           modelSelection,
           createdBy: "user",
           creationSource: "web",
@@ -1158,8 +1197,15 @@ it.effect(
           attachments: [],
           dispatchMode: { type: "start_immediately" },
         });
+        if (change === "missing") live = false;
         yield* worker.drain();
         const turns = yield* Ref.get(captured);
+        if (change !== "ready") {
+          expect(turns).toHaveLength(0);
+          const projection = yield* orchestrator.getThreadProjection(scope.threadId);
+          expect(projection.thread.policyBinding?.kind.localId).toBe("review");
+          return;
+        }
         expect(turns).toHaveLength(1);
         expect(turns[0]?.text).toContain("Use approved policy.");
         expect(turns[0]?.text).toContain("Review the source.");

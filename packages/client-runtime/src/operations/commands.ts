@@ -30,6 +30,8 @@ import {
   type ThreadGroup,
   type ThreadId,
   type ThreadToolOverrides,
+  type ThreadPolicySelection,
+  type ThreadPolicyHistoryInput,
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
@@ -51,6 +53,7 @@ import {
   getInitialServerConfig,
   isLostTransportCause,
   request,
+  requestGuarded,
   requestInSession,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -99,6 +102,7 @@ export interface DeleteProjectInput extends CommandMetadata {
 }
 
 export interface CreateThreadInput extends CommandMetadata {
+  readonly policySelection?: ThreadPolicySelection;
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -187,6 +191,7 @@ export interface SetThreadGroupInput extends ThreadCommandInput {
 
 interface StartThreadBootstrap {
   readonly createThread?: {
+    readonly policySelection?: ThreadPolicySelection;
     readonly projectId: ProjectId;
     readonly title: string;
     readonly modelSelection: ModelSelection;
@@ -366,7 +371,7 @@ export function withCommandDispatch<A, E, R, D>(
 const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
   const observe = yield* CommandDispatchObserver;
   if (observe === undefined)
-    return yield* request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
+    return yield* requestGuarded(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
   const session = yield* currentSession();
   observe(session);
   return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
@@ -578,6 +583,7 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
 ) {
   return yield* dispatch({
     type: "thread.create",
+    ...(input.policySelection === undefined ? {} : { policySelection: input.policySelection }),
     commandId: yield* allocateCommandId(input),
     createdBy: "user",
     creationSource: input.creationSource ?? "web",
@@ -591,6 +597,16 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     worktreePath: input.worktreePath,
   });
 });
+
+export const rebindThreadPolicy = Effect.fn("EnvironmentCommands.rebindThreadPolicy")(
+  (input: Extract<OrchestrationV2Command, { readonly type: "thread.policy.rebind" }>) =>
+    dispatch(input),
+);
+
+export const readThreadPolicy = Effect.fn("EnvironmentCommands.readThreadPolicy")(
+  (input: ThreadPolicyHistoryInput) =>
+    requestGuarded(ORCHESTRATION_V2_WS_METHODS.getThreadPolicy, input),
+);
 
 function simpleThreadCommand(
   type:
@@ -932,7 +948,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
                 ? {}
                 : { branch: bootstrap.branch }),
             };
-    const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+    const launch = requestGuarded(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+      ...(bootstrap?.policySelection === undefined
+        ? {}
+        : { policySelection: bootstrap.policySelection }),
       commandId,
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,

@@ -1,3 +1,4 @@
+import policyBindings from "./FederationMigrations/138_ThreadPolicyBindings.ts";
 import contextDeliveries from "./FederationMigrations/137_FeatureContextDeliveries.ts";
 import finalizations from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
 import domainTransactions from "./FederationMigrations/135_FeatureDomainTransactions.ts";
@@ -106,11 +107,12 @@ describe("runMigrations", () => {
       yield* domainTransactions;
       yield* finalizations;
       yield* contextDeliveries;
+      yield* policyBindings;
       yield* sql`INSERT INTO plugin_context_deliveries VALUES
         ('delivery','request','environment','project','thread','{}','{}','digest','accepted','created','updated')`;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES
         (134,'FeaturePluginState'),(135,'FeatureDomainTransactions'),(136,'FeatureFinalizationContributions'),
-        (137,'FeatureContextDeliveries')`;
+        (137,'FeatureContextDeliveries'),(138,'ThreadPolicyBindings')`;
       yield* sql`INSERT INTO plugin_finalization_definitions VALUES ('plugin','score',1,'release','{}',1)`;
       yield* sql`INSERT INTO plugin_finalization_receipts VALUES
         ('plugin','score',1,'thread','run','terminal','task','{}')`;

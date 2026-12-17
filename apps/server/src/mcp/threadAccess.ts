@@ -14,6 +14,7 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
   ThreadId,
+  ThreadPolicyRefusal,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import {
@@ -30,11 +31,14 @@ import * as Option from "effect/Option";
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as Schema from "effect/Schema";
+import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
 const launchHash = /^[0-9a-f]{64}$/;
 
@@ -156,10 +160,16 @@ export const unavailable = () =>
 
 export const dispatchFailure = (
   error: OrchestratorV2Error | ThreadManagement.ThreadManagementProviderInstanceDisabledError,
-) =>
-  error._tag === "ThreadManagementProviderInstanceDisabledError" ||
-  error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-  error._tag === "OrchestratorProviderSelectionBusyError"
+) => {
+  if (isThreadPolicyRefusal(error)) {
+    return new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: userFacingDispatchErrorMessage(error) ?? unavailable().message,
+    });
+  }
+  return error._tag === "ThreadManagementProviderInstanceDisabledError" ||
+    error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+    error._tag === "OrchestratorProviderSelectionBusyError"
     ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
     : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
         error._tag === "OrchestratorSubagentThreadReadOnlyError"
@@ -173,6 +183,7 @@ export const dispatchFailure = (
             message: Array.from(error.cause).slice(0, 1000).join(""),
           })
         : unavailable();
+};
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;

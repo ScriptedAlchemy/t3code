@@ -1,8 +1,14 @@
+import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  MessageId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderSessionId,
+  ProviderTurnId,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
@@ -41,6 +47,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const providerThreadId = ProviderThreadId.make("provider-thread:effect-worker-restart");
@@ -48,6 +55,7 @@ const runId = RunId.make("run:effect-worker-restart");
 const { layerAll: layerPersistence } = makePersistenceLayers();
 
 function makeExecutorLayer(input: {
+  readonly start?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["start"];
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly decorateThreads: (
@@ -85,7 +93,7 @@ function makeExecutorLayer(input: {
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
         failStartingRun: () => Effect.void,
-        start: () => Effect.void,
+        start: input.start ?? (() => Effect.void),
       }),
     ),
     Layer.succeed(
@@ -254,6 +262,77 @@ it.effect("reports a rollback blocked by a held Git index lock only after the la
     }).pipe(Effect.provide(layer));
     assert.deepEqual(yield* Ref.get(failures), [lockedIndexMessage]);
   }),
+);
+
+it.effect.each(["unavailable", "stale"] as const)(
+  "parks a provider start without exhausting its last attempt when the policy is %s",
+  (reason) =>
+    Effect.gen(function* () {
+      const effect: EffectOutbox.PendingOrchestrationEffectV2 = {
+        id: "effect:policy-blocked",
+        commandId: CommandId.make("command:policy-blocked"),
+        threadId,
+        request: { type: "provider-turn.start", runId },
+      };
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const startFailure = yield* Ref.make<
+        ProviderTurnStartService.ProviderTurnStartError | undefined
+      >(
+        new ProviderTurnStartService.ProviderTurnStartError({
+          runId,
+          attemptId: RunAttemptId.make("attempt:policy-blocked"),
+          rootNodeId: NodeId.make("node:policy-blocked"),
+          cause:
+            reason === "stale"
+              ? new ProviderAdapterTurnStartError({
+                  driver: ProviderDriverKind.make("codex"),
+                  threadId,
+                  providerThreadId,
+                  runId,
+                  refusedBeforePrompt: true,
+                  cause: new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason }),
+                })
+              : new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason }),
+        }),
+      );
+      const layer = EffectWorker.layerWithOptions({
+        workerId: "worker:policy-blocked",
+        maxAttempts: 1,
+      }).pipe(
+        Layer.provideMerge(
+          Layer.merge(
+            EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+            makeExecutorLayer({
+              decorateThreads: (threads) => threads,
+              start: () =>
+                Effect.gen(function* () {
+                  yield* Ref.update(events, (entries) => [...entries, "start"]);
+                  const failure = yield* Ref.get(startFailure);
+                  if (failure) return yield* failure;
+                }),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* outbox.enqueue([effect]);
+        yield* worker.drain();
+        const parked = Option.getOrThrow(yield* outbox.get(effect.id));
+        assert.strictEqual(parked.status, "pending");
+        assert.strictEqual(parked.attemptCount, 0);
+        assert.deepEqual(yield* Ref.get(events), ["start"]);
+
+        yield* Ref.set(startFailure, undefined);
+        yield* TestClock.adjust("30 seconds");
+        yield* worker.drain();
+        const completed = Option.getOrThrow(yield* outbox.get(effect.id));
+        assert.strictEqual(completed.status, "succeeded");
+        assert.strictEqual(completed.attemptCount, 1);
+        assert.deepEqual(yield* Ref.get(events), ["start", "start"]);
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
 it.effect("settles a delegated child once its restart continuation fails for good", () =>
@@ -499,4 +578,88 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       assert.include(stored.value.lastError ?? "", "simulated success settlement failure");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect.each(["policy", "backoff", "elapsed backoff"] as const)(
+  "deferred cancellation for %s spares fresh and running steers",
+  (delay) =>
+    Effect.gen(function* () {
+      const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+      const steerRequest: EffectOutbox.OrchestrationEffectRequestV2 = {
+        type: "provider-turn.steer",
+        providerSessionId: ProviderSessionId.make("session:steer"),
+        providerThreadId,
+        providerTurnId: ProviderTurnId.make("turn:steer"),
+        messageId: MessageId.make("message:steer"),
+      };
+      const effectId = (name: string) => `effect:${name}`;
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        // A running effect blocks every later claim on its thread, so the held steer gets its own.
+        const heldThreadId = ThreadId.make("thread:effect-worker-held-steer");
+        yield* outbox.enqueue([
+          {
+            id: effectId("deferred"),
+            commandId: CommandId.make("deferred"),
+            threadId,
+            request: steerRequest,
+          },
+          {
+            id: effectId("claimable"),
+            commandId: CommandId.make("claimable"),
+            threadId,
+            request: steerRequest,
+          },
+          {
+            id: effectId("running"),
+            commandId: CommandId.make("running"),
+            threadId: heldThreadId,
+            request: steerRequest,
+          },
+        ]);
+        // Both paths delay the first steer, but only the ordinary retry stores an error.
+        const first = yield* outbox.claimNext({ workerId: "worker:deferred" });
+        assert.isTrue(Option.isSome(first));
+        assert.strictEqual(Option.getOrThrow(first).id, effectId("deferred"));
+        const lease = {
+          effectId: effectId("deferred"),
+          workerId: "worker:deferred",
+          attemptCount: Option.getOrThrow(first).attemptCount,
+          delayMs: 30_000,
+        };
+        assert.isTrue(
+          yield* delay === "policy"
+            ? outbox.deferFenced(lease)
+            : outbox.retry({ ...lease, error: "retry" }),
+        );
+        // The parked steer blocks later steers on this thread, so the other thread runs first.
+        const held = yield* outbox.claimNext({ workerId: "worker:running" });
+        assert.isTrue(Option.isSome(held));
+        assert.strictEqual(Option.getOrThrow(held).id, effectId("running"));
+
+        if (delay !== "backoff") yield* TestClock.adjust("31 seconds");
+        const cancel = delay !== "elapsed backoff";
+        for (const target of [threadId, heldThreadId]) {
+          const cancelled = yield* outbox.cancelUnsettled({
+            threadId: target,
+            effectTypes: ["provider-turn.steer"],
+            deferredOnly: true,
+            reason: "Run was stopped.",
+          });
+          assert.deepEqual(cancelled, target === threadId && cancel ? [effectId("deferred")] : []);
+        }
+        assert.strictEqual(
+          Option.getOrThrow(yield* outbox.get(effectId("deferred"))).status,
+          cancel ? "cancelled" : "pending",
+        );
+        assert.strictEqual(
+          Option.getOrThrow(yield* outbox.get(effectId("claimable"))).status,
+          "pending",
+        );
+        assert.strictEqual(
+          Option.getOrThrow(yield* outbox.get(effectId("running"))).status,
+          "running",
+        );
+      }).pipe(Effect.provide(Layer.fresh(outboxLayer)));
+    }),
 );

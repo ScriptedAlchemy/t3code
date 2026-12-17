@@ -12,6 +12,10 @@ import {
 } from "./featureContext.ts";
 import { FeaturePluginRelease } from "./featureRelease.ts";
 import {
+  validateFeatureThreadKindImplementation,
+  type FeatureThreadKindImplementation,
+} from "./featureThreadPolicy.ts";
+import {
   validateFeatureDomainImplementation,
   type FeatureDomainImplementation,
   type FeatureDomainSnapshot,
@@ -71,6 +75,7 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly state?: FeatureStateImplementation;
   readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
   readonly contexts?: ReadonlyArray<FeatureContextImplementation>;
+  readonly threadKinds?: ReadonlyArray<FeatureThreadKindImplementation>;
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
@@ -87,6 +92,7 @@ const ServerFeatureModule = Schema.Struct({
     state: Schema.optionalKey(Schema.Unknown),
     domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     contexts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    threadKinds: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
       Effect.isEffect(value),
     ),
@@ -106,7 +112,17 @@ export function validateServerFeaturePluginIdentity(
   ) {
     throw new Error(`Feature plugin '${release.pluginId}' exported a different release.`);
   }
-  const { domains: exportedDomains, contexts: exportedContexts, ...base } = featurePlugin;
+  const {
+    domains: exportedDomains,
+    contexts: exportedContexts,
+    threadKinds: exportedThreadKinds,
+    ...base
+  } = featurePlugin;
+  if ((release.threadKinds?.length ?? 0) !== (exportedThreadKinds?.length ?? 0))
+    throw new Error("A feature exported a different thread kind catalog.");
+  const threadKinds = release.threadKinds?.map((declaration, index) =>
+    validateFeatureThreadKindImplementation(exportedThreadKinds![index], declaration),
+  );
   if ((release.contexts?.length ?? 0) !== (exportedContexts?.length ?? 0))
     throw new Error("A feature exported a different context catalog.");
   const contexts = release.contexts?.map((declaration, index) =>
@@ -125,6 +141,7 @@ export function validateServerFeaturePluginIdentity(
     ...base,
     ...(domains === undefined ? {} : { domains }),
     ...(contexts === undefined ? {} : { contexts }),
+    ...(threadKinds === undefined ? {} : { threadKinds }),
   };
   if (release.state === undefined) {
     if (featurePlugin.state !== undefined) {

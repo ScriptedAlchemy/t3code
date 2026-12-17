@@ -21,6 +21,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import type { ThreadPolicyBinding } from "@t3tools/contracts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -140,6 +142,9 @@ it.layer(replay)("context steering", (it) => {
     "attempt-replaced",
     "provider-rebound",
     "scope-read-failed",
+    "policy-unloaded",
+    "policy-rebound",
+    "policy-missing",
   ] as const)("checks federated context at the real steering boundary: %s", (change) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -162,7 +167,28 @@ it.layer(replay)("context steering", (it) => {
         providerTurnId,
         attemptId,
       });
-      let thread = projection.thread;
+      const binding: ThreadPolicyBinding = {
+        kind: { pluginId: "example/thread-kind", localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { label: "review" },
+        revision: 3,
+      };
+      let thread = { ...projection.thread, policyBinding: binding };
+      let policyLive = true;
+      const registry = ThreadPolicyRegistry.ThreadPolicyRegistry.of({
+        configure: () => Effect.void,
+        ready: Effect.void,
+        finish: Effect.void,
+        register: () => Effect.void,
+        resolve: (selected) =>
+          Effect.succeed({
+            binding: selected,
+            releaseId: "review-1",
+            generation: "review-generation-1",
+            isCurrent: () => policyLive,
+          }),
+      });
+
       let current: ProjectionStore.ProjectionProviderControlContext = {
         providerThread,
         providerTurn: projection.providerTurns[0],
@@ -242,8 +268,18 @@ it.layer(replay)("context steering", (it) => {
               case "scope-read-failed":
                 failScopeRead = true;
                 break;
+              case "policy-unloaded":
+                policyLive = false;
+                break;
+              case "policy-rebound":
+                thread = { ...thread, policyBinding: { ...binding, revision: 4 } };
+                break;
             }
-            if (!(yield* input.isCurrent))
+            if (
+              change !== "policy-unloaded" &&
+              change !== "policy-rebound" &&
+              !(yield* input.isCurrent)
+            )
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
             if (change === "required-source")
               return yield* new ContextCoordinator.ContextPreparationError({
@@ -271,6 +307,9 @@ it.layer(replay)("context steering", (it) => {
             }),
             McpAppModelContext.layerEmpty,
             Layer.succeed(ContextCoordinator.ContextCoordinator, coordinator),
+            change === "policy-missing"
+              ? Layer.empty
+              : Layer.succeed(ThreadPolicyRegistry.ThreadPolicyRegistry, registry),
           ),
         ),
       );
@@ -283,6 +322,20 @@ it.layer(replay)("context steering", (it) => {
           messageId,
         });
       }).pipe(Effect.provide(layerControl), Effect.result);
+      if (
+        change === "policy-missing" ||
+        change === "policy-unloaded" ||
+        change === "policy-rebound"
+      ) {
+        if (result._tag !== "Failure") throw new Error("Steer succeeded");
+        assert.strictEqual(result.failure._tag, "ProviderTurnControlError");
+        assert.strictEqual(result.failure.operation, "steer");
+        const cause = result.failure.cause;
+        assert.instanceOf(cause, ThreadPolicyRegistry.ThreadPolicyResolutionError);
+        assert.strictEqual(cause.reason, change === "policy-missing" ? "unavailable" : "stale");
+        assert.deepEqual(steered, []);
+        return;
+      }
       if (change === "ready") {
         assert.equal(result._tag, "Success");
         assert.equal(steered.length, 1);

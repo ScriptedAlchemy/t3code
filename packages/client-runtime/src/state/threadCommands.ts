@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
   WS_METHODS,
+  ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
 } from "@t3tools/contracts";
@@ -16,11 +17,14 @@ import {
   createAtomCommandScheduler,
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
+  withEnvironmentRpcPermissions,
   environmentConnectionAtom,
   provideAtomRuntime,
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
+  type CreateThreadInput,
+  type StartThreadTurnInput,
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
@@ -28,6 +32,8 @@ import {
   resolveGuestMessage,
   cancelQueuedRun,
   createThread,
+  rebindThreadPolicy,
+  readThreadPolicy,
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
@@ -246,7 +252,37 @@ export function createThreadEnvironmentAtoms<R, E>(
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
-    create: threadCommand("create", createThread),
+    create: inThreadOrder(
+      createEnvironmentCommand(runtime, {
+        label: "environment-data:commands:thread:create",
+        execute: (input: CreateThreadInput, registry, environmentId) =>
+          input.policySelection === undefined
+            ? createThread(input)
+            : createThread(input).pipe(
+                withEnvironmentRpcPermissions(
+                  runtime,
+                  registry,
+                  environmentId,
+                  ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+                  { type: "thread.create", policySelection: input.policySelection },
+                ),
+              ),
+      }),
+      (input) => input.threadId,
+    ),
+    rebindPolicy: inThreadOrder(
+      createEnvironmentRpcCommand(runtime, {
+        tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+        label: "environment-data:commands:thread:rebind-policy",
+        execute: rebindThreadPolicy,
+      }),
+      (input) => input.threadId,
+    ),
+    readPolicy: createEnvironmentRpcCommand(runtime, {
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadPolicy,
+      label: "environment-data:commands:thread:read-policy",
+      execute: readThreadPolicy,
+    }),
     delete: threadCommand("delete", deleteThread),
     closeGuestShare: threadCommand("close-guest-share", closeGuestShare),
     resolveGuestMessage: threadCommand("resolve-guest-message", resolveGuestMessage),
@@ -278,7 +314,24 @@ export function createThreadEnvironmentAtoms<R, E>(
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
-    startTurn: threadCommand("start-turn", startThreadTurn),
+    startTurn: inThreadOrder(
+      createEnvironmentCommand(runtime, {
+        label: "environment-data:commands:thread:start-turn",
+        execute: (input: StartThreadTurnInput, registry, environmentId) =>
+          input.bootstrap?.createThread?.policySelection === undefined
+            ? startThreadTurn(input)
+            : startThreadTurn(input).pipe(
+                withEnvironmentRpcPermissions(
+                  runtime,
+                  registry,
+                  environmentId,
+                  ORCHESTRATION_V2_WS_METHODS.launchThread,
+                  { policySelection: input.bootstrap.createThread.policySelection },
+                ),
+              ),
+      }),
+      (input) => input.threadId,
+    ),
     interruptTurn: threadCommand("interrupt-turn", interruptTurn),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),

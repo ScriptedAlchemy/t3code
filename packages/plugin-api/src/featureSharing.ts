@@ -20,6 +20,7 @@ export const featureNodeShareKeys = [
   "@t3tools/plugin-api/feature-finalization",
   "@t3tools/plugin-api/feature-resources",
   "@t3tools/plugin-api/feature-context",
+  "@t3tools/plugin-api/feature-thread-policy",
   "effect/Context",
   "effect/Effect",
   "effect/Schema",

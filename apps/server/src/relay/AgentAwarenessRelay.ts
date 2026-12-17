@@ -130,6 +130,7 @@ function shouldPublishAgentAwarenessEvent(
         turnItemCanChangeUserWait(event.payload) ||
         (!foreground && turnItemUpdateCanEndBackgroundWork(event.payload))
       );
+    case "thread.policy-bound":
     case "message.updated":
     case "plan.updated":
     case "checkpoint-scope.created":
