@@ -566,14 +566,22 @@ const session: EnvironmentConnectionLease["session"] = {
   closed: Effect.never,
 };
 
-/** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
+type OpenSession = (
+  session: EnvironmentConnectionLease["session"],
+) => Effect.Effect<EnvironmentConnectionLease["session"]>;
+
+const openDefaultSession: OpenSession = Effect.succeed;
+let openSession = openDefaultSession;
+
+/** ConnectionDriver for browser tests using the environment fixtures. */
 export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
-    // Like the real driver, a connection is not up until its session is ready.
-    session.ready.pipe(
-      Effect.as({
+    Effect.gen(function* () {
+      const connectedSession = yield* openSession(session);
+      yield* connectedSession.ready;
+      return {
         prepared: {
           environmentId: ENVIRONMENT_ID,
           label: descriptor.label,
@@ -582,10 +590,10 @@ export const fakeDriver = {
           httpAuthorization: null,
           target: entry.target,
         },
-        session,
+        session: connectedSession,
         refusedRouteIds: [],
-      }),
-    ),
+      };
+    }),
   preflight: () => Effect.succeed("ready" as const),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
@@ -614,6 +622,7 @@ export function installFakeEnvironment(
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
+    readonly openSession?: OpenSession;
     readonly providers?: ReadonlyArray<unknown>;
     readonly sessionScopes?: () => ReadonlyArray<AuthEnvironmentScope>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
@@ -623,6 +632,7 @@ export function installFakeEnvironment(
   },
 ): Disposable {
   threads = fixtures;
+  openSession = options?.openSession ?? openDefaultSession;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
@@ -673,6 +683,7 @@ export function installFakeEnvironment(
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      openSession = openDefaultSession;
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
       dispatched = [];
       acceptCommands = false;
