@@ -2,12 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { T, msg, useGT } from "gt-react";
+import { T, msg, useGT, useMessages } from "gt-react";
 import { ShieldAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { m } from "~/i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -30,6 +29,7 @@ export function useThreadPolicyRecoveryBanner(
 ): ComposerBannerStackItem | null {
   const { environmentId, projectId, threadId, canOperate } = input;
   const gt = useGT();
+  const m = useMessages();
   const scoped = environmentId !== null && threadId !== null ? { environmentId, threadId } : null;
   const policyState = useAtomValue(
     scoped === null

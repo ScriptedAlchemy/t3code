@@ -10,6 +10,7 @@ for (const name of ["dispose", "asyncDispose"] as const) {
   }
 }
 
+const loadMain = () => import(/* webpackChunkName: "app-main" */ "./main");
 const providerPlugins = import.meta.env.VITE_T3CODE_PROVIDER_PLUGINS?.trim();
 const uiPlugins = import.meta.env.VITE_T3CODE_UI_PLUGINS?.trim();
 const featurePlugins = import.meta.env.VITE_T3CODE_FEATURE_PLUGINS?.trim();
@@ -27,7 +28,7 @@ const main = providers.then(async () => {
     const { initializeFederatedUiPlugins } = await import("./federation/uiPlugins");
     await initializeFederatedUiPlugins(uiPlugins);
   }
-  return import("./main");
+  return loadMain();
 });
 
 // Shared dev chunks need the React refresh preamble first. Catch failures before React mounts.
