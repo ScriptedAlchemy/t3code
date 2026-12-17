@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Runtime archives must run without host Node, npm, or compilers. */
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -15,6 +16,10 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import {
+  readArtifactSelection,
+  resolvePluginEnvironment,
+} from "@t3tools/plugin-api/artifact-selection";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -31,6 +36,10 @@ import {
 } from "./build-desktop-artifact.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
+import {
+  stageInstalledPluginStore,
+  stageInstalledPluginWebArtifacts,
+} from "./lib/plugin-artifact-staging.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -39,6 +48,7 @@ const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64"]);
 type BuildPlatform = typeof BuildPlatform.Type;
 type BuildArch = typeof BuildArch.Type;
+const nodePlatform = { mac: "darwin", linux: "linux", win: "win32" } as const;
 
 const WorkspaceConfig = Schema.Struct({
   catalog: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -93,9 +103,17 @@ export class CliArchiveInputMissingError extends Schema.TaggedError<CliArchiveIn
   }
 }
 
+class CliArchivePluginStagingError extends Schema.TaggedError<
+  CliArchivePluginStagingError,
+  { readonly brand: unique symbol }
+>()("CliArchivePluginStagingError", { cause: Schema.Defect() }) {
+  override get message(): string {
+    return "Failed to stage the verified plugin artifact set.";
+  }
+}
+
 export function cliArchivePlatformKey(platform: BuildPlatform, arch: BuildArch): string {
-  const nodePlatform = platform === "mac" ? "darwin" : platform === "win" ? "win32" : "linux";
-  return `${nodePlatform}-${arch}`;
+  return `${nodePlatform[platform]}-${arch}`;
 }
 
 export function cliArchiveStem(version: string, platform: BuildPlatform, arch: BuildArch): string {
@@ -265,13 +283,60 @@ const removeNestedBinDirectories = Effect.fn("build-cli-archive.removeNestedBinD
 const stageWebClient = Effect.fn("stageWebClient")(function* (source: string, target: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  yield* fs.copy(source, target);
+  yield* fs.makeDirectory(target);
+  // Outputs from an earlier build can include federation assets outside this archive's lock.
+  for (const entry of yield* fs.readDirectory(source)) {
+    if (entry !== "federation") yield* fs.copy(path.join(source, entry), path.join(target, entry));
+  }
   const maps = (yield* fs.readDirectory(target, { recursive: true })).filter((entry) =>
     entry.endsWith(".map"),
   );
   for (const entry of maps) {
     yield* fs.remove(path.join(target, entry), { force: true });
   }
+});
+
+export const stageCliClientAndPlugins = Effect.fn("stageCliClientAndPlugins")(function* (input: {
+  readonly webClient: string;
+  readonly contentDir: string;
+  readonly platform: BuildPlatform;
+  readonly arch: BuildArch;
+}) {
+  const path = yield* Path.Path;
+  const environment = yield* HostProcess.Environment;
+  const client = path.join(input.contentDir, "client");
+  yield* stageWebClient(input.webClient, client);
+  const source = environment.T3CODE_PLUGIN_ARTIFACT_STORE?.trim();
+  const configuredLock = environment.T3CODE_PLUGIN_ARTIFACT_LOCK?.trim();
+  if (!source && !configuredLock) return;
+
+  const selection =
+    source && !configuredLock
+      ? yield* readArtifactSelection(source).pipe(
+          Effect.provide(NodeCrypto.layer),
+          Effect.mapError((cause) => new CliArchivePluginStagingError({ cause })),
+          Effect.map((defaults) => resolvePluginEnvironment(defaults, environment)),
+        )
+      : environment;
+
+  const store = path.join(input.contentDir, "plugin-artifacts");
+  const platform = nodePlatform[input.platform];
+  yield* Effect.tryPromise({
+    try: async () => {
+      await stageInstalledPluginStore(store, selection, platform, input.arch);
+      await stageInstalledPluginWebArtifacts(
+        client,
+        {
+          ...selection,
+          T3CODE_PLUGIN_ARTIFACT_STORE: store,
+          T3CODE_PLUGIN_ARTIFACT_LOCK: undefined,
+        },
+        platform,
+        input.arch,
+      );
+    },
+    catch: (cause) => new CliArchivePluginStagingError({ cause }),
+  }).pipe(Effect.uninterruptible);
 });
 
 /** Node links libatomic.so.1, which Ubuntu server and container images lack, so t3 carries its own. */
@@ -443,10 +508,13 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
   const libraries = (yield* fs.readDirectory(input.contentDir, { recursive: true }))
     .filter(
       (entry) =>
-        entry.endsWith(".node") ||
-        entry.endsWith(".dylib") ||
-        entry.endsWith("spawn-helper") ||
-        entry.endsWith("t3-resource-monitor"),
+        // The inventory pins plugin bytes in the store and browser copy.
+        !entry.startsWith(`plugin-artifacts${path.sep}`) &&
+        !entry.startsWith(`${path.join("client", "federation", "installed")}${path.sep}`) &&
+        (entry.endsWith(".node") ||
+          entry.endsWith(".dylib") ||
+          entry.endsWith("spawn-helper") ||
+          entry.endsWith("t3-resource-monitor")),
     )
     .map((entry) => path.join(input.contentDir, entry));
 
@@ -648,7 +716,12 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
 
   yield* Effect.log(`[cli-archive] Staging ${stem}...`);
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
-  yield* stageWebClient(webClient, path.join(contentDir, "client"));
+  yield* stageCliClientAndPlugins({
+    webClient,
+    contentDir,
+    platform: input.platform,
+    arch: input.arch,
+  });
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   yield* stageRuntimeExternals({
     repoRoot,
@@ -707,14 +780,22 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   } else {
     // npm rejects Linux hardlink entries; macOS pnpm clones and bsdtar lacks this flag.
     yield* runCommand(
-      ChildProcess.make("tar", [
-        ...(input.platform === "linux" ? ["--hard-dereference"] : []),
-        "-czf",
-        archivePath,
-        "-C",
-        stageRoot,
-        stem,
-      ]),
+      ChildProcess.make(
+        "tar",
+        [
+          ...(input.platform === "linux" ? ["--hard-dereference"] : []),
+          "-czf",
+          archivePath,
+          "-C",
+          stageRoot,
+          stem,
+        ],
+        {
+          // macOS tar otherwise adds AppleDouble files outside the pinned inventory.
+          env: { COPYFILE_DISABLE: "1" },
+          extendEnv: true,
+        },
+      ),
       "tar (gzip)",
     );
   }

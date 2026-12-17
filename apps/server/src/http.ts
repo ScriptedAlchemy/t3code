@@ -1043,8 +1043,11 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       return HttpServerResponse.text("Invalid static file path", { status: 400 });
     }
 
-    const ext = path.extname(filePath);
-    if (!ext) {
+    // Installed files have exact inventory paths, including extensionless license notices.
+    const installedAsset = /^federation\/installed\/[a-f0-9]{64}\/web\//.test(
+      path.relative(staticRoot, filePath).replaceAll("\\", "/"),
+    );
+    if (!installedAsset && !path.extname(filePath)) {
       filePath = path.resolve(filePath, "index.html");
       if (!isWithinStaticRoot(filePath)) {
         return HttpServerResponse.text("Invalid static file path", { status: 400 });
@@ -1053,6 +1056,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 
     let opened = yield* openStaticFile(filePath);
     if (!opened) {
+      if (installedAsset) return HttpServerResponse.text("Not Found", { status: 404 });
       filePath = path.resolve(staticRoot, "index.html");
       opened = yield* openStaticFile(filePath);
       if (!opened) {

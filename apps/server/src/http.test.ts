@@ -491,6 +491,26 @@ it.layer(
     Layer.provideMerge(NodeServices.layer),
   ),
 )("static HTTP responses", (it) => {
+  it.effect(
+    "serves extensionless files from installed plugin inventories without app-shell fallback",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-installed-static-" });
+        const web = `federation/installed/${"a".repeat(64)}/web`;
+        yield* fs.makeDirectory(path.join(root, web), { recursive: true });
+        yield* fs.writeFileString(path.join(root, "index.html"), "App shell");
+        yield* fs.writeFileString(path.join(root, web, "NOTICE"), "Plugin notice");
+        const request = yield* makeStaticRequest(root);
+        const notice = yield* request(`/${web}/NOTICE`);
+        expect(notice.status).toBe(200);
+        expect(yield* notice.text).toBe("Plugin notice");
+        expect((yield* request(`/${web}/missing`)).status).toBe(404);
+        expect(yield* (yield* request("/conversation")).text).toBe("App shell");
+      }),
+  );
+
   it.effect("revalidates non-HTML files and returns changed contents", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

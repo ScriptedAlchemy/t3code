@@ -23,8 +23,25 @@ import {
   type ArtifactRelease,
 } from "../../apps/server/src/plugins/artifactFiles.ts";
 
-const checksum = (value: string | Uint8Array) =>
+export const artifactSha256 = (value: string | Uint8Array) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
+
+export function pluginArtifactLock(
+  release: ArtifactRelease,
+  inventorySha256: string,
+): PluginArtifactLock {
+  return {
+    format: 1,
+    plugins: [
+      {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        descriptorSha256: artifactSha256(canonicalArtifactJson(release)),
+        inventorySha256,
+      },
+    ],
+  };
+}
 
 export async function preparePluginArtifacts<Release extends ArtifactRelease>(input: {
   readonly release: Release;
@@ -52,7 +69,7 @@ export async function preparePluginArtifacts<Release extends ArtifactRelease>(in
         files.push({
           path: name,
           size: bytes.length,
-          sha256: checksum(bytes),
+          sha256: artifactSha256(bytes),
           mode: stat.mode & 0o111 ? 0o555 : 0o444,
         });
       } else throw new Error("Artifact sources cannot contain links or special files.");
@@ -71,7 +88,7 @@ export async function preparePluginArtifacts<Release extends ArtifactRelease>(in
     files: files as [PluginArtifactInventory["files"][number], ...PluginArtifactInventory["files"]],
   };
   validatePluginArtifactInventory(inventory);
-  const inventorySha256 = checksum(canonicalArtifactJson(inventory));
+  const inventorySha256 = artifactSha256(canonicalArtifactJson(inventory));
   const release =
     input.release.artifacts.web === undefined
       ? input.release
@@ -87,17 +104,7 @@ export async function preparePluginArtifacts<Release extends ArtifactRelease>(in
         };
   if (input.release.artifacts.web !== undefined && input.targets.web === undefined)
     throw new Error("A selected browser contribution requires a browser target.");
-  const lock: PluginArtifactLock = {
-    format: 1,
-    plugins: [
-      {
-        pluginId: release.pluginId,
-        releaseId: release.releaseId,
-        descriptorSha256: checksum(canonicalArtifactJson(release)),
-        inventorySha256,
-      },
-    ],
-  };
+  const lock = pluginArtifactLock(release, inventorySha256);
   const parent = NodePath.join(input.store, "staged");
   await NodeFSP.mkdir(parent, { recursive: true });
   const temporary = await NodeFSP.mkdtemp(NodePath.join(parent, ".prepare-"));
