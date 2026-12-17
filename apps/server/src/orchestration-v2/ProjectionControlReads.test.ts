@@ -358,6 +358,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
         checkCompatible: () => Effect.void,
         open: () => Effect.die("Unexpected open in ProjectionControlReads"),
         get: () => Effect.succeedSome(controlSession),
+        getExactInterruptRuntime: () => Effect.succeedNone,
         isLive: () => Effect.succeed(true),
         close: () => Effect.void,
         closeInstance: () => Effect.void,

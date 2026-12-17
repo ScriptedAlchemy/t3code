@@ -315,6 +315,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       layerProviderSessionManagerProvided,
       ProviderSwitchService.layer,
       layerRunExecutionServiceProvided,
+      layerProviderTurnControlServiceProvided,
       ThreadForkService.layer,
     ),
   ),

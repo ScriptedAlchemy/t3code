@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
 
 import {
   ThreadKindDeclaration,
@@ -8,10 +9,15 @@ import {
   ThreadPolicyWorkOwner,
   ThreadPolicyRunWork,
   ThreadPolicyWorkTarget,
+  ThreadPolicyInterruptMarker,
   threadPolicyBindingOf,
   threadPolicySummaryOf,
 } from "./threadPolicy.ts";
-import { OrchestrationV2DomainEventJson } from "./orchestrationV2.ts";
+import {
+  OrchestrationV2DomainEventJson,
+  OrchestrationV2TurnItem,
+  OrchestrationV2TurnItemJson,
+} from "./orchestrationV2.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
 const decodeBinding = Schema.decodeUnknownSync(ThreadPolicyBinding);
@@ -27,6 +33,61 @@ const decodeDeclaration = Schema.decodeUnknownSync(ThreadKindDeclaration, {
 });
 
 describe("thread policy wire compatibility", () => {
+  it("round-trips a distinct attempt-scoped control marker in runtime and JSON notices", () => {
+    const marker = {
+      sourceCommandId: "source",
+      runId: "run",
+      attemptId: "attempt",
+      providerThreadId: "provider-thread",
+      providerTurnId: "turn",
+    };
+    const decodeMarker = Schema.decodeUnknownSync(ThreadPolicyInterruptMarker, {
+      onExcessProperty: "error",
+    });
+    expect(decodeMarker(marker)).toEqual(marker);
+    expect(() => decodeMarker({ ...marker, attemptId: undefined })).toThrow();
+    expect(() => decodeMarker({ ...marker, providerSessionId: "private-session" })).toThrow();
+    const now = "2026-12-01T06:00:00.000Z";
+    const decodeNotice = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson, {
+      onExcessProperty: "error",
+    });
+    const notice = decodeNotice({
+      id: "interrupt-operation",
+      type: "system_notice",
+      threadId: "child",
+      runId: marker.runId,
+      nodeId: null,
+      providerThreadId: marker.providerThreadId,
+      providerTurnId: marker.providerTurnId,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: "Policy interrupt requested",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      message: "Interrupt the captured execution.",
+      policyInterrupt: marker,
+    });
+    expect(notice).toMatchObject({ type: "system_notice", policyInterrupt: marker });
+    const decodeRuntimeNotice = Schema.decodeUnknownSync(OrchestrationV2TurnItem, {
+      onExcessProperty: "error",
+    });
+    const runtimeNotice = {
+      ...notice,
+      startedAt: DateTime.makeUnsafe(now),
+      completedAt: DateTime.makeUnsafe(now),
+      updatedAt: DateTime.makeUnsafe(now),
+    };
+    expect(decodeRuntimeNotice(runtimeNotice)).toMatchObject({
+      type: "system_notice",
+      policyInterrupt: marker,
+    });
+    expect(() =>
+      decodeRuntimeNotice({ ...runtimeNotice, policyInterrupt: { ...marker, attemptId: null } }),
+    ).toThrow();
+  });
   it("round-trips exact owned-work targets and host run provenance without admitting guessed ownership", () => {
     const target = {
       parentRunId: "parent-run",

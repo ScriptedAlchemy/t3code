@@ -676,6 +676,17 @@ export interface ProviderAdapterInterruptInput {
   readonly requestRuntimeRestart?: boolean;
 }
 
+export interface ProviderAdapterExactInterruptInput {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly attemptId: RunAttemptId;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerTurnId: ProviderTurnId;
+  readonly nativeThreadId: string;
+  readonly nativeTurnId: string;
+  readonly isCurrent: Effect.Effect<boolean>;
+}
+
 export interface ProviderAdapterRuntimeRequestResponseInput {
   readonly requestId: RuntimeRequestId;
   readonly decision?: ProviderApprovalDecision;
@@ -989,6 +1000,15 @@ export interface ProviderAdapterSessionRuntime {
   readonly interruptTurn: (
     input: ProviderAdapterInterruptInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
+  readonly exactInterrupt?: {
+    readonly canInterrupt: (
+      input: Omit<ProviderAdapterExactInterruptInput, "isCurrent">,
+    ) => Effect.Effect<boolean, ProviderAdapterError>;
+    /** Never retargets a later turn, restarts the runtime, or stops another turn's background work. */
+    readonly interrupt: (
+      input: ProviderAdapterExactInterruptInput,
+    ) => Effect.Effect<"interrupted" | "stale", ProviderAdapterError>;
+  };
   readonly stopSubagent?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTaskId: string;

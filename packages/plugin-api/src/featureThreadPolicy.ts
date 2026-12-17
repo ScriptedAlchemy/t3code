@@ -12,6 +12,7 @@ import {
   RunId,
   ThreadId,
   ThreadKindDeclaration,
+  ThreadPolicyActiveExecution,
   ThreadPolicyBinding,
   ThreadPolicyContinuationLineage,
   ThreadPolicyWorkTarget,
@@ -40,6 +41,7 @@ export const FeatureThreadRelatedWork = Schema.Struct({
       runId: RunId,
       messageId: MessageId,
       status: OrchestrationV2RunStatus,
+      active: Schema.optionalKey(ThreadPolicyActiveExecution),
     }),
   ).check(Schema.isMaxLength(FEATURE_THREAD_RELATED_EXECUTION_LIMIT)),
 });
