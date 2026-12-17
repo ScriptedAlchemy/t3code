@@ -16,7 +16,6 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type { WorkspacePanelProps, WorkspaceResource } from "@t3tools/plugin-api/ui";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -46,22 +45,9 @@ import {
   PROJECT_ID,
   threadWithHistory,
   updateFakeThread,
-  type FakeDriver,
   type FakeThread,
-} from "../../../test/fakeEnvironment";
-import { act, render } from "../../../test/render";
-
-vi.mock(
-  "../../../../../packages/client-runtime/src/connection/driver.ts",
-  async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
-      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-      import("../../../test/fakeEnvironment"),
-      import("effect/Layer"),
-    ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-  },
-);
+} from "./fakeEnvironment";
+import { act, render } from "./render";
 
 const pluginId = "example/request-workspace";
 const contributionId = `${pluginId}/requests`;
@@ -312,7 +298,7 @@ it("loads unlisted sibling and deep project requests into the host chat", async 
 
   // The desktop host draws a popped-out thread in a separate document, never in the side pane.
   const ref = scopeThreadRef(ENVIRONMENT_ID, sibling.id);
-  await openThreadPopout(ref);
+  expect(await openThreadPopout(ref, () => import("~/components/threadPopoutChat"))).toBe(true);
   const popout = threadPopoutWindow(ref)?.document;
   expect(popout).toBeDefined();
   if (!popout) throw new Error("The thread pop-out did not open.");
