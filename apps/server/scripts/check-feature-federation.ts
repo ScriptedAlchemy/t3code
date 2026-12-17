@@ -6,6 +6,8 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, PluginPreviewError, ProjectId, ThreadId } from "@t3tools/contracts";
 import { FeaturePreviews } from "@t3tools/plugin-api/feature-preview";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
+import { unavailableEvidence } from "../src/plugins/FeatureEvidenceHost.ts";
 import {
   FeatureDomainReadError,
   FeatureInvocation,
@@ -172,6 +174,7 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
           Effect.fail(new PluginPreviewError({ code: "unavailable" })),
         ),
       }),
+      Effect.provideService(FeatureEvidence, unavailableEvidence("undeclared")),
       Effect.provideService(FeatureInvocation, {
         scope,
         principal: { sessionId: "feature-proof-session" },

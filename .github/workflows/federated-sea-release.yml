@@ -1,7 +1,7 @@
 name: Verify Linux arm64 SEA federation
 on:
   pull_request:
-    branches: [main, original-base, "codex/federated-*"]
+    branches: [main, original-base, "codex/federated-*", "codex/federation-*"]
     paths:
       - .github/workflows/federated-sea-release.yml
       - scripts/build-cli-archive.ts

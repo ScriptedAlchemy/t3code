@@ -11,6 +11,7 @@ import type * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type { FeatureEvidence } from "./featureEvidence.ts";
 
 import type { FeatureDomainSnapshot } from "./featureDomain.ts";
 import type { FeatureDomainReadError } from "./featureServer.ts";
@@ -179,13 +180,13 @@ export interface FeatureContextImplementation {
   ) => Effect.Effect<
     ReadonlyArray<FeatureContextItem>,
     unknown,
-    FeatureContextInvocation | Scope.Scope
+    FeatureContextInvocation | FeatureEvidence | Scope.Scope
   >;
   /** A false result invalidates this contributor's entire selected snapshot. */
   readonly revalidate: (
     request: FeatureContextRequest,
     items: ReadonlyArray<FeatureContextItem>,
-  ) => Effect.Effect<boolean, unknown, FeatureContextInvocation | Scope.Scope>;
+  ) => Effect.Effect<boolean, unknown, FeatureContextInvocation | FeatureEvidence | Scope.Scope>;
 }
 
 const Implementation = Schema.Struct({

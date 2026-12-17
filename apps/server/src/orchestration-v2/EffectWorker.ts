@@ -12,6 +12,8 @@ import {
   FeatureServiceInvocation,
   FeatureServices,
 } from "@t3tools/plugin-api/feature-services";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
+import { unavailableEvidence } from "../plugins/FeatureEvidenceHost.ts";
 import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { FeatureResources, FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
@@ -1026,6 +1028,17 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                   consumerPluginId: claim.pluginId,
                 }),
                 Effect.provideService(FeatureGeneration, generation),
+                Effect.provideService(
+                  FeatureEvidence,
+                  registered.evidence?.(
+                    claim.scope,
+                    Effect.suspend(() =>
+                      registered.isCurrent()
+                        ? outbox.isClaimCurrent(fence).pipe(Effect.orElseSucceed(() => false))
+                        : Effect.succeed(false),
+                    ),
+                  ) ?? unavailableEvidence("undeclared"),
+                ),
                 Effect.provideService(FeatureResources, {
                   run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
                     const resources = registered.domain.resources;

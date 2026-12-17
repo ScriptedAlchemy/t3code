@@ -2,7 +2,7 @@ name: Federated desktop targets
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main, original-base, "codex/federated-*"]
+    branches: [main, original-base, "codex/federated-*", "codex/federation-*"]
     paths:
       - .github/workflows/federated-desktop-targets.yml
       - scripts/build-desktop-artifact.ts

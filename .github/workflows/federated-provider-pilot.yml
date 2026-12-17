@@ -3,7 +3,13 @@ name: Federated Plugin Stack
 on:
   pull_request:
     branches:
-      [main, original-base, codex/provider-contributions-release-selection, "codex/federated-*"]
+      [
+        main,
+        original-base,
+        codex/provider-contributions-release-selection,
+        "codex/federated-*",
+        "codex/federation-*",
+      ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
       - .github/actions/drop-checkout-credentials/**

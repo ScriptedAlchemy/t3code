@@ -111,7 +111,8 @@ export function scoringRelease(
   webEntry = "/federation/result-scoring-fixture/mf-manifest.json",
 ): FeaturePluginRelease {
   return {
-    format: 20,
+    format: 22,
+    evidence: { version: "1" },
     ...scoringIdentity,
     ...featureHostCompatibility,
     domains: [scoringDomain],

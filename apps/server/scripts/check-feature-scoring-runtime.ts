@@ -29,6 +29,7 @@ import {
 } from "@t3tools/contracts";
 import { FeatureDomainSnapshot, FeatureTaskContext } from "@t3tools/plugin-api/feature-domain";
 import { FeatureGeneration } from "@t3tools/plugin-api/feature-generation";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import type {
   FeaturePluginRelease,
   FeaturePluginSelection,
@@ -85,6 +86,8 @@ import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExe
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
+import * as FeatureEvidenceHost from "../src/plugins/FeatureEvidenceHost.ts";
 import * as DomainCommit from "../src/plugins/DomainCommit.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
@@ -355,6 +358,7 @@ function runtimeLayer(
     EffectOutbox.layer,
     CommandReceiptStore.layer,
     EventStore.layer,
+    OrchestrationEventStore.layer,
     ProjectStore.layer,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     ThreadViewers.layer,
@@ -386,7 +390,7 @@ function runtimeLayer(
       ? featureRuntime
       : Layer.effectContext(Layer.buildWithScope(featureRuntime, featureScope));
   const features = ownedRuntime.pipe(
-    Layer.provideMerge(infrastructure),
+    Layer.provideMerge(FeatureEvidenceHost.layer.pipe(Layer.provideMerge(infrastructure))),
     Layer.provide(SecureRandom.layerWebCrypto),
   );
   const commands = DomainCommit.layer.pipe(Layer.provideMerge(features));
@@ -579,6 +583,7 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
       NodeAssert.equal(module.runtimeIdentity.FeatureInvocation, FeatureInvocation);
       NodeAssert.equal(module.runtimeIdentity.FeatureTaskContext, FeatureTaskContext);
       NodeAssert.equal(module.runtimeIdentity.FeatureGeneration, FeatureGeneration);
+      NodeAssert.equal(module.runtimeIdentity.FeatureEvidence, FeatureEvidence);
       NodeAssert.equal(module.runtimeIdentity.effectGen, Effect.gen);
       NodeAssert.equal(module.runtimeIdentity.contextService, Context.Service);
     });
@@ -706,8 +711,10 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
     const snapshot = yield* domain.snapshot(first.identity);
     const otherSnapshot = yield* domain.snapshot(absent.identity);
     const observations = yield* domain.readCommitted(first.identity);
+    const module = yield* getRemote();
     yield* assert("generation-and-typed-commit", () => {
       NodeAssert.equal(count, 2);
+      NodeAssert.ok(module.runtimeIdentity.counts().evidenceReads >= 2);
       NodeAssert.equal(Option.isSome(firstTask) && firstTask.value.status, "succeeded");
       NodeAssert.equal(Option.isSome(firstTask) && firstTask.value.attemptCount, 2);
       NodeAssert.deepStrictEqual(snapshot.state, {
