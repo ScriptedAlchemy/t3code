@@ -310,7 +310,7 @@ export const makeConformanceAdapter = (
     });
     const followWork = Effect.fn("FixtureAdapter.followWork")(function* (
       execution: ActiveTurn,
-      message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+      message: ProviderAdapter.ProviderAdapterTurnMessage,
     ) {
       const stage = /\[fixture:follow:(file|diff|command)\]$/.exec(message.text.trimEnd())?.[1];
       if (stage === undefined) return;
