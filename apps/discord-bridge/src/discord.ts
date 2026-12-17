@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off globalFetch:off cryptoRandomUUID:off anyUnknownInErrorContext:off - Standalone bot process written as plain async Node; Effect is used only where the RPC client requires it.
+// oxlint-disable effecttsgo/global-console -- Standalone bot process written as plain async Node; Effect is used only where the RPC client requires it.
 // Discord transport: one discord.js client per bot. The control bot owns slash commands and reads messages;
 // every bot handles button presses, because Discord delivers a button click to the app that posted it.
 import {
@@ -6,6 +6,7 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  ThreadAutoArchiveDuration,
   Client,
   Events,
   GatewayIntentBits,
@@ -257,7 +258,7 @@ export class DiscordChat implements Chat {
       throw new Error("Run /new in a normal text channel.");
     const thread = await parent.threads.create({
       name: title.slice(0, 90),
-      autoArchiveDuration: 1440,
+      autoArchiveDuration: ThreadAutoArchiveDuration.OneDay,
       type: ChannelType.PublicThread,
     });
     return thread.id;

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off globalFetch:off cryptoRandomUUID:off anyUnknownInErrorContext:off - Standalone bot process written as plain async Node; Effect is used only where the RPC client requires it.
+// oxlint-disable effecttsgo/global-console, effecttsgo/global-timers -- Standalone bot process written as plain async Node; Effect is used only where the RPC client requires it.
 // The bridge talks to chat through this interface, so it can be tested without Discord (DryRunChat).
 
 export interface Button {
