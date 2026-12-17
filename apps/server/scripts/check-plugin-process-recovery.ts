@@ -24,7 +24,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -39,7 +38,7 @@ import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
-import * as PolicyProviderFixture from "../src/orchestration-v2/testkit/PolicyProviderFixture.ts";
+import * as PolicyProviderFixture from "../testkit/PolicyProviderFixture.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as ThreadPolicyContinuation from "../src/plugins/ThreadPolicyContinuation.ts";
@@ -52,7 +51,6 @@ import {
   assert,
   environmentId,
   projectId,
-  modelSelection,
   runtimeLayer,
   seedProject,
   seedThread,
@@ -359,9 +357,8 @@ const runChild = Effect.fn("PluginProcessRecovery.runChild")(function* (input: {
         input.filename,
         [threadContinuationRelease(input.artifactEntry)],
         loader,
-        PolicyProviderFixture.layerProvider(modelSelection.instanceId),
         input.phase === "decisions-in-flight" ? wrapContinuation : undefined,
-      ).pipe(Layer.provideMerge(PolicyProviderFixture.startedTurnsLayer)),
+      ),
     ),
     Effect.provideService(Clock.Clock, clock),
     Effect.scoped,

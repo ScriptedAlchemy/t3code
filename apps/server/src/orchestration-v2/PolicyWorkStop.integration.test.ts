@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   CommandId,
   EventId,
@@ -24,7 +24,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   activate,
   awaitRunStatus,
@@ -38,7 +38,7 @@ import {
   seed,
   seedActivePolicyExecution,
   send,
-} from "./testkit/ThreadPolicyChildWorkFixture.ts";
+} from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 
 it.effect(
   "Stop cancels only captured unstarted and queued policy runs after policy unloading",
@@ -367,20 +367,20 @@ it.effect(
         ]),
       });
       let failingRunId: string | null = null;
-      const wrapEventSink = (sink: EventSink.EventSinkV2Shape): EventSink.EventSinkV2Shape => ({
-        ...sink,
-        writeIfRunCurrent: Effect.fn("PolicyWorkStop.test.failFirstTarget")(function* (
-          input: Parameters<EventSink.EventSinkV2Shape["writeIfRunCurrent"]>[0],
-        ) {
-          if (input.runId === failingRunId)
-            return yield* new EventSink.EventSinkWriteError({
-              eventCount: input.events.length,
-              ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-            });
-          return yield* sink.writeIfRunCurrent(input);
-        }),
-      });
       yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const write = sink.writeIfRunCurrent;
+        const spy = vi.spyOn(sink, "writeIfRunCurrent").mockImplementation((input) =>
+          input.runId === failingRunId
+            ? Effect.fail(
+                new EventSink.EventSinkWriteError({
+                  eventCount: input.events.length,
+                  ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                }),
+              )
+            : write(input),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -440,8 +440,6 @@ it.effect(
             .length,
           1,
         );
-      }).pipe(
-        Effect.provide(layerRuntime("policy-stop-mixed", undefined, provider.layer, wrapEventSink)),
-      );
+      }).pipe(Effect.provide(layerRuntime("policy-stop-mixed", undefined, provider.layer)));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

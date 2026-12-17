@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The packaged proof takes a synchronous, read-only SQLite snapshot.
+// The packaged proof takes a synchronous, read-only SQLite snapshot.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeSqlite from "node:sqlite";
 

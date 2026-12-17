@@ -9,7 +9,6 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
   TurnItemId,
   type OrchestrationV2Command,
@@ -23,7 +22,6 @@ import {
   threadContinuationDeclaration,
   threadContinuationIdentity,
 } from "@t3tools/plugin-thread-context/thread-continuation-metadata";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -32,14 +30,13 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
-import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import { planProjectCommand } from "../src/orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as PolicyProviderFixture from "../testkit/PolicyProviderFixture.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
@@ -74,23 +71,10 @@ const binding: ThreadPolicyBinding = {
   config: { followups: 1 },
   revision: 1,
 };
-const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
-  Effect.map(ProviderAdapter.ProviderAdapterV2, (adapter) => [adapter]),
-).pipe(
-  Layer.provide(
-    Layer.mock(ProviderAdapter.ProviderAdapterV2)({
-      instanceId: providerInstanceId,
-      driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-    }),
-  ),
-);
-
 export function runtimeLayer(
   filename: string,
   releases: ReadonlyArray<FeaturePluginRelease>,
   loader: FeatureRuntime.FeatureRemoteLoader,
-  adapters = providerLayer,
   wrapContinuation?: (
     service: ThreadPolicyContinuation.ThreadPolicyContinuation["Service"],
   ) => ThreadPolicyContinuation.ThreadPolicyContinuation["Service"],
@@ -133,9 +117,13 @@ export function runtimeLayer(
         ).pipe(Layer.provide(baseContinuation));
   return ProviderReplayHarness.layerWithRegistry(
     { name: "emitted-thread-continuation" },
-    adapters,
-    { databaseLayer: database, runEffectWorker: false, runContinuationWorker: false },
-  ).pipe(Layer.provideMerge(Layer.mergeAll(feature, routing, continuation)));
+    PolicyProviderFixture.layerProvider(providerInstanceId),
+    { environmentId, databaseLayer: database, runEffectWorker: false },
+  ).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(feature, routing, continuation, PolicyProviderFixture.startedTurnsLayer),
+    ),
+  );
 }
 
 export const seedProject = Effect.gen(function* () {
