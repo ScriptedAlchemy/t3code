@@ -155,6 +155,7 @@ export function withProviderPreparations<R, UsageR>(
               ),
             ),
           );
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Independently loaded failures are normalized to ProviderDriverError at this boundary.
           const patch = yield* implementation
             .prepare({
               driverKind: driver.driverKind,
