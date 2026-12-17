@@ -12,13 +12,17 @@ import {
   FeatureDomainPlan,
   FeatureDomainSnapshot,
   FeatureTaskDeclaration,
+  validateFeatureDomainImplementation,
+  type FeatureTaskSourceReference,
   type FeatureDomainImplementation,
 } from "@t3tools/plugin-api/feature-domain";
+import { FeatureStateJson } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -101,6 +105,7 @@ export interface DomainWrite extends DomainIdentity {
   readonly stateVersion: number;
   readonly expectedRevision: number;
   readonly coreRevisions: ReadonlyArray<CoreRevision>;
+  readonly sources?: ReadonlyArray<FeatureTaskSourceReference>;
   readonly logicalTime: string;
   readonly eventIds: ReadonlyArray<string>;
   readonly plan: FeatureDomainPlan;
@@ -116,6 +121,12 @@ export class DomainStore extends Context.Service<
     readonly inspect: (
       identity: DomainIdentity,
     ) => Effect.Effect<FeatureDomainSnapshot | null, DomainError>;
+    /** Pure migrations run before the caller enters its read or command transaction. */
+    readonly prepare: (
+      identity: DomainIdentity,
+      domain: FeatureDomainImplementation,
+      isCurrent?: () => boolean,
+    ) => Effect.Effect<void, DomainError>;
     readonly snapshot: (
       identity: DomainIdentity,
       domain: FeatureDomainImplementation,
@@ -143,6 +154,10 @@ export class DomainStore extends Context.Service<
       threadIds: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<void, DomainError>;
     readonly check: (write: DomainWrite) => Effect.Effect<DomainReceipt | null, DomainError>;
+    readonly assertTaskSources: (
+      identity: DomainIdentity,
+      sources: ReadonlyArray<FeatureTaskSourceReference>,
+    ) => Effect.Effect<void, DomainError>;
     readonly persist: (
       write: DomainWrite,
       coreSequence: number,
@@ -168,6 +183,24 @@ const decodeReceipt = Schema.decodeUnknownEffect(Schema.fromJsonString(DomainRec
 const encodeObservation = Schema.encodeSync(Schema.fromJsonString(DomainObservation));
 const decodeObservation = Schema.decodeUnknownEffect(Schema.fromJsonString(DomainObservation));
 const encodeTask = Schema.encodeSync(Schema.fromJsonString(FeatureTaskDeclaration));
+const decodeMigrationJson = Schema.decodeUnknownSync(FeatureStateJson);
+const encodeMigrationJson = Schema.encodeSync(Schema.fromJsonString(FeatureStateJson));
+const copyMigrationJson = Schema.decodeSync(Schema.fromJsonString(FeatureStateJson));
+const compileMigrationState = (domain: FeatureDomainImplementation) => {
+  validateFeatureDomainImplementation(domain, domain.declaration);
+  return Schema.decodeUnknownSync(domain.state);
+};
+const migrationStateCodecs = new WeakMap<
+  FeatureDomainImplementation,
+  ReturnType<typeof compileMigrationState>
+>();
+function freezeMigrationJson(value: FeatureStateJson): FeatureStateJson {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) freezeMigrationJson(child);
+    Object.freeze(value);
+  }
+  return value;
+}
 const sameScope = (left: DomainIdentity["scope"], right: DomainIdentity["scope"]) =>
   left.environmentId === right.environmentId &&
   left.projectId === right.projectId &&
@@ -255,6 +288,174 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       receipt,
       inspect,
       coreRevisions,
+      prepare: Effect.fn("DomainStore.prepare")(
+        function* (identity, domain, isCurrent = () => true) {
+          if (domain.declaration.migrations === undefined) return;
+          if (identity.domainId !== domain.declaration.localId)
+            return yield* new DomainError({ operation: "migrate", reason: "invalid-scope" });
+          const decodeState = yield* Effect.try({
+            try: () => {
+              const existing = migrationStateCodecs.get(domain);
+              if (existing !== undefined) return existing;
+              const compiled = compileMigrationState(domain);
+              migrationStateCodecs.set(domain, compiled);
+              return compiled;
+            },
+            catch: (cause) =>
+              new DomainError({ operation: "migrate", reason: "incompatible", cause }),
+          });
+          yield* service.install(identity.pluginId, domain.declaration);
+          const history = sql.withTransaction(
+            Effect.gen(function* () {
+              const anchors = yield* sql<{
+                state_version: number;
+                migration_base_version: number | null;
+              }>`
+              SELECT state_version, migration_base_version FROM plugin_domain_aggregates
+              WHERE plugin_id = ${identity.pluginId} AND domain_id = ${identity.domainId} AND thread_id = ${identity.scope.threadId}`;
+              const rows = yield* sql<{
+                migration_id: string;
+                checksum: string;
+                from_version: number;
+                to_version: number;
+              }>`
+              SELECT migration_id, checksum, from_version, to_version FROM plugin_domain_migrations
+              WHERE plugin_id = ${identity.pluginId} AND domain_id = ${identity.domainId}
+                AND thread_id = ${identity.scope.threadId} ORDER BY to_version`;
+              const anchor = anchors[0];
+              if (
+                anchor?.migration_base_version == null
+                  ? rows.length !== 0
+                  : rows.length !== anchor.state_version - anchor.migration_base_version
+              )
+                return yield* new DomainError({
+                  operation: "migrate-history",
+                  reason: "incompatible",
+                });
+              for (const [index, row] of rows.entries()) {
+                const expected = domain.declaration.migrations?.find(
+                  (step) => step.toVersion === row.to_version,
+                );
+                if (
+                  expected === undefined ||
+                  expected.id !== row.migration_id ||
+                  expected.checksum !== row.checksum ||
+                  expected.fromVersion !== row.from_version ||
+                  row.from_version !== anchor!.migration_base_version! + index ||
+                  row.to_version !== row.from_version + 1
+                )
+                  return yield* new DomainError({
+                    operation: "migrate-history",
+                    reason: "incompatible",
+                  });
+              }
+              return rows;
+            }),
+          );
+          for (let attempt = 0; attempt < 3; attempt++) {
+            if (!isCurrent())
+              return yield* new DomainError({ operation: "migrate", reason: "stale" });
+            const receipts = yield* history;
+            const original = yield* inspect(identity);
+            if (original === null) {
+              if (receipts.length !== 0)
+                return yield* new DomainError({
+                  operation: "migrate-history",
+                  reason: "incompatible",
+                });
+              return;
+            }
+            if (
+              original.stateVersion > domain.declaration.stateVersion ||
+              receipts.some((receipt) => receipt.to_version > original.stateVersion)
+            )
+              return yield* new DomainError({ operation: "migrate", reason: "incompatible" });
+            if (original.stateVersion === domain.declaration.stateVersion) return;
+            const steps = (domain.migrations ?? []).filter(
+              (step) => step.fromVersion >= original.stateVersion,
+            );
+            // Remote callbacks are synchronous, receive frozen copies, and run before the write transaction.
+            const state = yield* Effect.try({
+              try: () => {
+                let value = copyMigrationJson(encodeMigrationJson(original.state));
+                let version = original.stateVersion;
+                for (const step of steps) {
+                  if (step.fromVersion !== version)
+                    throw new Error("Missing mutable domain migration.");
+                  const converted = step.migrate(freezeMigrationJson(value));
+                  if (!Result.isResult(converted) || Result.isFailure(converted))
+                    throw new Error("Mutable domain migration refused.");
+                  value = decodeMigrationJson(converted.success);
+                  version = step.toVersion;
+                }
+                if (version !== domain.declaration.stateVersion)
+                  throw new Error("Incomplete mutable domain migration.");
+                decodeState(value);
+                return freezeMigrationJson(copyMigrationJson(encodeMigrationJson(value)));
+              },
+              catch: (cause) =>
+                new DomainError({ operation: "migrate", reason: "incompatible", cause }),
+            });
+            const committed = yield* sql.withTransaction(
+              Effect.gen(function* () {
+                if (!isCurrent())
+                  return yield* new DomainError({ operation: "migrate", reason: "stale" });
+                yield* history;
+                const current = yield* inspect(identity);
+                if (
+                  current === null ||
+                  current.stateVersion !== original.stateVersion ||
+                  current.revision !== original.revision
+                )
+                  return false;
+                const owner = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${identity.scope.threadId} AND project_id = ${identity.scope.projectId} AND deleted_at IS NULL`;
+                if (owner.length === 0)
+                  return yield* new DomainError({ operation: "migrate", reason: "invalid-scope" });
+                if (!isCurrent())
+                  return yield* new DomainError({ operation: "migrate", reason: "stale" });
+                const next = {
+                  ...original,
+                  state,
+                  stateVersion: domain.declaration.stateVersion,
+                  revision: original.revision + 1,
+                  relations: [],
+                };
+                yield* sql`UPDATE plugin_domain_aggregates SET state_version = ${next.stateVersion},
+                migration_base_version = COALESCE(migration_base_version, ${original.stateVersion}),
+                revision = ${next.revision}, snapshot_json = ${encodeSnapshot(next)}
+                WHERE plugin_id = ${identity.pluginId} AND domain_id = ${identity.domainId} AND thread_id = ${identity.scope.threadId}`;
+                for (const step of steps)
+                  yield* sql`INSERT INTO plugin_domain_migrations
+                (plugin_id, domain_id, thread_id, migration_id, checksum, from_version, to_version, source_revision, target_revision)
+                VALUES (${identity.pluginId}, ${identity.domainId}, ${identity.scope.threadId}, ${step.id}, ${step.checksum},
+                  ${step.fromVersion}, ${step.toVersion}, ${original.revision}, ${next.revision})`;
+                if (!isCurrent())
+                  return yield* new DomainError({ operation: "migrate", reason: "stale" });
+                yield* sql.afterCommit(notify(identity));
+                return true;
+              }),
+            );
+            if (committed) return;
+          }
+          return yield* new DomainError({ operation: "migrate", reason: "conflict" });
+        },
+        Effect.mapError(storageError("migrate")),
+      ),
+      assertTaskSources: Effect.fn("DomainStore.assertTaskSources")(
+        function* (identity, sources) {
+          for (const source of sources) {
+            const current = yield* inspect({ ...identity, domainId: source.domainId });
+            if (
+              current === null ||
+              current.stateVersion !== source.stateVersion ||
+              current.revision !== source.revision
+            )
+              return yield* new DomainError({ operation: "task-sources", reason: "stale" });
+          }
+        },
+        Effect.mapError(storageError("task-sources")),
+      ),
       watchChanges: Effect.fn("DomainStore.watchChanges")(function* (identity) {
         const key = watchKey(identity);
         const queue = yield* Queue.sliding<void>(1);
@@ -439,6 +640,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             }
             return previous;
           }
+          yield* service.assertTaskSources(write, write.sources ?? []);
           const current = yield* inspect(write);
           if (current !== null && current.stateVersion !== write.stateVersion) {
             return yield* new DomainError({ operation: "commit", reason: "incompatible" });
@@ -559,6 +761,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
                 AND json_extract(payload_json, '$.domainId') = ${write.domainId}
                 AND ${completingTaskId === undefined ? sql`1 = 1` : sql`effect_id != ${completingTaskId}`}
                 AND ${intent.key === undefined ? sql`1 = 1` : sql`json_extract(payload_json, '$.task.key') = ${intent.key}`}
+                AND ${intent.root === undefined ? sql`1 = 1` : sql`json_extract(payload_json, '$.task.cancellationRoot') = ${intent.root}`}
               RETURNING effect_id
             `;
             ids.push(...rows.map((row) => row.effect_id));

@@ -182,6 +182,7 @@ it.layer(replay)("context steering", (it) => {
       let policyLive = true;
       const registry = ThreadPolicyRegistry.ThreadPolicyRegistry.of({
         configure: () => Effect.void,
+        resolveDistributionDefault: Effect.die("Unexpected distribution default resolution."),
         ready: Effect.void,
         finish: Effect.void,
         register: () => Effect.void,

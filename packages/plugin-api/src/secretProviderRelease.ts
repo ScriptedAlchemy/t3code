@@ -49,6 +49,9 @@ export function decodeSecretProviderPluginSelection(input: unknown): SecretProvi
     if (plugins.has(release.pluginId)) throw new Error("A secret plugin is selected twice.");
     plugins.add(release.pluginId);
     for (const provider of release.providers) {
+      const capabilities = provider.capabilities ?? [];
+      if (new Set(capabilities).size !== capabilities.length)
+        throw new Error("A secret provider declares a capability twice.");
       const fields = new Set<string>();
       for (const { key } of provider.configFields) {
         if (fields.has(key))
@@ -82,7 +85,8 @@ export function planSecretProviderOwnership(
     owners.set(key, saved);
     kinds.set(owner.kind, saved);
   };
-  for (const kind of builtInKinds)
+  const builtInIds = new Set(builtInKinds);
+  for (const kind of builtInIds)
     register({ pluginId: BUILT_IN_PROVIDER_PLUGIN_ID, localId: kind, kind });
   const retainedKeys = new Set<string>();
   for (const owner of retained) {
@@ -92,8 +96,6 @@ export function planSecretProviderOwnership(
     register(owner);
   }
   for (const { release } of selection.plugins) {
-    if (release.pluginId === BUILT_IN_PROVIDER_PLUGIN_ID)
-      throw new Error("Built-in secret providers cannot be selected from remote artifacts.");
     const localIds = new Set<string>();
     const selectedKinds = new Set<string>();
     for (const { localId, kind } of release.providers) {
@@ -101,6 +103,13 @@ export function planSecretProviderOwnership(
         throw new Error("A release declares a secret provider twice.");
       localIds.add(localId);
       selectedKinds.add(kind);
+      if (
+        release.pluginId === BUILT_IN_PROVIDER_PLUGIN_ID &&
+        (!builtInIds.has(kind) || localId !== kind)
+      )
+        throw new Error(
+          "The built-in secret provider namespace is reserved for existing host drivers.",
+        );
       register({ pluginId: release.pluginId, localId, kind });
     }
   }

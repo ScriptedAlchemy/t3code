@@ -113,6 +113,44 @@ const awaitTaskCompletion = Effect.fn("ThreadPolicyChildWork.integration.awaitTa
   },
 );
 
+it.effect("preserves admitted message authorship at the source-aware routing boundary", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const observed: Array<FeatureThreadRoutingInput["source"]> = [];
+    yield* activate(
+      (input) => {
+        observed.push(input.source);
+        return { type: "augment", plan: plan(decodeState(input.snapshot.state).count + 1, []) };
+      },
+      undefined,
+      15,
+    );
+    yield* createProject();
+    const first = create("source-aware-routing");
+    yield* orchestrator.dispatch(first);
+    const sources = [
+      { createdBy: "user", creationSource: "mobile" },
+      { createdBy: "agent", creationSource: "mcp" },
+      { createdBy: "system", creationSource: "server" },
+    ] as const;
+    for (const [index, source] of sources.entries())
+      yield* orchestrator.dispatch({
+        ...send(
+          first.threadId,
+          `source-aware-routing:${index}`,
+          "Identical text has a different author.",
+        ),
+        ...source,
+      });
+    assert.deepEqual(observed, [{ createdBy: "user", creationSource: "web" }, ...sources]);
+    const projection = yield* orchestrator.getThreadProjection(first.threadId);
+    assert.deepEqual(
+      projection.messages.map(({ createdBy, creationSource }) => ({ createdBy, creationSource })),
+      observed,
+    );
+  }).pipe(Effect.provide(layerRuntime("source-aware-routing")), Effect.scoped),
+);
+
 it.effect(
   "commits original execution ownership atomically and keeps its key reserved after downgrade",
   () =>
@@ -466,6 +504,33 @@ it.effect("ordinary child follow-ups do not inherit ownership or revive an old t
       assert.deepEqual(yield* orchestrator.getThreadProjection(parentId), parent);
       assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 1 });
       assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
+    }),
+  ),
+);
+
+it.effect("reserves a wake when policy-owned work finishes before its parent turn", () =>
+  withControlledProvider("child-work-early-result", (provider, workspaceRoot) =>
+    Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* activate(routeInitial, undefined, 12);
+      const { parentId, childId, task } = yield* seed("child-work-early-result", workspaceRoot);
+      const parentRun = (yield* orchestrator.getThreadProjection(parentId)).runs[0]!;
+      const childRun = (yield* orchestrator.getThreadProjection(childId)).runs[0]!;
+      yield* worker.drain();
+      yield* awaitProviderTurn(parentId, parentRun.id);
+      yield* awaitProviderTurn(childId, childRun.id);
+      yield* provider.finish(childRun.id, "completed");
+      yield* awaitTaskCompletion(parentId, task.id);
+
+      const parent = yield* orchestrator.getThreadProjection(parentId);
+      const source = parent.runs.find((run) => run.id === parentRun.id);
+      assert.strictEqual(source?.status, "running", "The child settles before the parent.");
+      assert.deepEqual(
+        source?.delegatedCompletion?.delivery?.taskIds,
+        [task.id],
+        "The early child result must reserve one wake for the original parent run.",
+      );
     }),
   ),
 );

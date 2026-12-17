@@ -188,6 +188,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
   };
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
+  const addPluginPreviewsSurfaceStable = useStableCallback(() => {
+    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "plugin-preview");
+  });
   const addSubagentsSurface = () => {
     if (!activeThreadRef || !subagentsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "subagents");
@@ -214,7 +217,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const keepFileSurfaceStable = useStableCallback(keepFileSurface);
   const closePreviewPanel = () => {
     if (activeThreadRef) {
-      const source = panelSurfaceMiniPlayerSource(activeRightPanelSurface);
+      const source = panelSurfaceMiniPlayerSource(
+        activeRightPanelSurface,
+        activeThreadRef.threadId,
+      );
       if (source) {
         floatPanelSurfaceOnClose(activeThreadRef, source, {
           autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
@@ -380,6 +386,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     shortcuts,
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
+    addPluginPreviewsSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,

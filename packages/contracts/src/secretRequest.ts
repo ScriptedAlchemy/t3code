@@ -9,12 +9,17 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
+import { BrowserCredentialBinding } from "./browserCredential.ts";
 
 /**
  * Where a consumed secret is written. The approval is bound to exactly one of these at
  * consumption, and the sink is handed it, so an approved read cannot be redirected.
  */
 export const SecretDestination = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("browser-field"),
+    binding: BrowserCredentialBinding,
+  }),
   Schema.Struct({
     kind: Schema.Literal("mcp-server"),
     /** Null for the environment's own server; otherwise the project's override. */
@@ -61,7 +66,11 @@ export const SecretRequestAnswerInput = Schema.Struct({
     }),
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Approve one live use through a configured provider; the host reads at consumption. */
-    Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
+    Schema.Struct({
+      type: Schema.Literal("reference"),
+      reference: SecretReference,
+      allowInteraction: Schema.optionalKey(Schema.Boolean),
+    }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;

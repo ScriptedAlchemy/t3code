@@ -68,6 +68,69 @@ export const FeatureContextReceipt = Schema.Struct({
   ),
 });
 export type FeatureContextReceipt = typeof FeatureContextReceipt.Type;
+
+export const FeatureContextNativeSession = Schema.Struct({
+  id: Schema.String,
+  continuityEpoch: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  nativeThreadId: Schema.optionalKey(Schema.String),
+  retention: Schema.Literal("unknown"),
+});
+export type FeatureContextNativeSession = typeof FeatureContextNativeSession.Type;
+
+export const FeatureContextDeliveryQuery = Schema.Struct({
+  source: Schema.optionalKey(
+    Schema.Struct({
+      sourceId: SourceIdentifier,
+      sourceRevision: Schema.optionalKey(SourceIdentifier),
+    }),
+  ),
+  nativeSession: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
+      continuityEpoch: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    }),
+  ),
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+export type FeatureContextDeliveryQuery = typeof FeatureContextDeliveryQuery.Type;
+
+export const FeatureContextDeliveryObservation = Schema.Struct({
+  sequence: Schema.Int.check(Schema.isGreaterThan(0)),
+  kind: Schema.Literals(["delivery", "native-boundary", "erasure"]),
+  receipt: FeatureContextReceipt,
+  nativeSession: FeatureContextNativeSession,
+  contentErased: Schema.Boolean,
+  nativeBoundary: Schema.optionalKey(
+    Schema.Struct({
+      session: FeatureContextNativeSession,
+      reason: Schema.Literals(["identified", "replaced", "compacted", "closed"]),
+    }),
+  ),
+});
+export type FeatureContextDeliveryObservation = typeof FeatureContextDeliveryObservation.Type;
+
+export const FeatureContextDeliveryPage = Schema.Struct({
+  items: Schema.Array(FeatureContextDeliveryObservation),
+  watermark: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  nextCursor: Schema.NullOr(Schema.String),
+  coverage: Schema.Literals(["complete", "unknown", "expired"]),
+});
+export type FeatureContextDeliveryPage = typeof FeatureContextDeliveryPage.Type;
+
+export const FeatureContextObservationQuery = Schema.Struct({
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+export type FeatureContextObservationQuery = typeof FeatureContextObservationQuery.Type;
+export const FeatureContextObservationPage = Schema.Struct({
+  items: Schema.Array(FeatureContextDeliveryObservation),
+  cursor: Schema.String,
+  watermark: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  hasMore: Schema.Boolean,
+  resync: Schema.optionalKey(Schema.Literals(["expired", "invalid-cursor"])),
+});
+export type FeatureContextObservationPage = typeof FeatureContextObservationPage.Type;
 export const FeatureContextItems = Schema.Array(FeatureContextItem).check(
   Schema.isMaxLength(64),
   Schema.makeFilter(
@@ -81,15 +144,28 @@ export class FeatureContextInvocation extends Context.Service<
   FeatureContextInvocation,
   {
     readonly scope: PluginOperationScope;
+    /** Host identity for this persisted provider thread; retention is never inferred from delivery. */
+    readonly readNativeSession: Effect.Effect<FeatureContextNativeSession, FeatureDomainReadError>;
     /**
-     * This plugin's entries in the most recent 100 scoped delivery attempts.
-     * The window is bounded before plugin filtering; absence does not prove non-delivery.
+     * This plugin's most recent 100 delivery receipts. Use queryDeliveries for complete history.
      * Acceptance records transport delivery, not current native-session context retention.
      */
     readonly readDeliveries: Effect.Effect<
       ReadonlyArray<FeatureContextReceipt>,
       FeatureDomainReadError
     >;
+    /**
+     * Filters apply before pagination. Follow nextCursor to exhaust the fixed watermark.
+     * Complete covers the journal, not provider retention; uncertain sends yield unknown.
+     * Expired requires a fresh query after source erasure or journal replacement.
+     */
+    readonly queryDeliveries: (
+      query: FeatureContextDeliveryQuery,
+    ) => Effect.Effect<FeatureContextDeliveryPage, FeatureDomainReadError>;
+    /** Durable metadata catch-up. On resync, rebuild from queryDeliveries before using the cursor. */
+    readonly readDeliveryObservations: (
+      query: FeatureContextObservationQuery,
+    ) => Effect.Effect<FeatureContextObservationPage, FeatureDomainReadError>;
     readonly readDomainSnapshot: (
       domainId: string,
     ) => Effect.Effect<FeatureDomainSnapshot, FeatureDomainReadError>;

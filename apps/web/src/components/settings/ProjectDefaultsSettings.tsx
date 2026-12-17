@@ -1,6 +1,13 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
+  matchingThreadPolicyDefaultChoice,
+  threadPolicyDefaultChoices,
+  threadPolicyDefaultLabel,
+  unmatchedThreadPolicyDefaultLabel,
+} from "@t3tools/client-runtime/thread-policy-default";
+import {
   DEFAULT_SERVER_SETTINGS,
+  type ThreadPolicyDefaultSelection,
   type ModelSelection,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
@@ -107,6 +114,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
+  const mixedThreadType = useScopedSettingsMixed(["defaultThreadPolicySelection"]);
+  const threadTypeChoices = threadPolicyDefaultChoices(
+    targets.map(
+      (candidate) =>
+        environments.find((environment) => environment.environmentId === candidate.environmentId)
+          ?.serverConfig,
+    ),
+  );
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
   const mixedAgentCredits = useScopedSettingsMixed(["removeAgentCreditsOnMerge"]);
@@ -117,6 +132,12 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const effective = target
     ? resolveProjectSettings(target.settings, null, null, null).settings
     : null;
+  const threadTypeSelection = effective?.defaultThreadPolicySelection ?? null;
+  const threadTypeUnmatched = unmatchedThreadPolicyDefaultLabel(
+    threadTypeSelection,
+    threadTypeChoices,
+    m,
+  );
 
   const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
   const effortDisabledReason = selection
@@ -268,6 +289,37 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
+  const threadTypeRow = (
+    <SettingsRow
+      serverScoped
+      settingKeys={["defaultThreadPolicySelection"]}
+      mixed={mixedThreadType}
+      id="default-thread-type"
+      title={gt`Default thread type`}
+      description={
+        isProjectScope
+          ? gt`The kind of agent thread new threads in this project start as.`
+          : gt`The kind of agent thread new threads start as. Projects can override it.`
+      }
+      status={threadTypeUnmatched ?? undefined}
+      resetAction={
+        !isProjectScope && threadTypeSelection !== null ? (
+          <ThreadTypeReset
+            onChange={(value) => updateSettings({ defaultThreadPolicySelection: value })}
+          />
+        ) : null
+      }
+      control={
+        <ThreadTypeSelect
+          choices={threadTypeChoices}
+          selection={threadTypeSelection}
+          mixed={mixedThreadType}
+          onChange={(value) => updateSettings({ defaultThreadPolicySelection: value })}
+        />
+      }
+    />
+  );
+
   const fallbackRow = !isProjectScope ? (
     <SettingsRow
       serverScoped
@@ -359,11 +411,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           {modelRow}
           {fallbackRow}
           {workspaceRow}
+          {threadTypeRow}
         </>
       ) : category === "general" ? (
         <>
           {modelRow}
           {fallbackRow}
+          {threadTypeRow}
           <SettingsRow
             serverScoped
             settingKeys={["defaultRuntimeMode"]}
@@ -616,5 +670,62 @@ export function WorktreeSubmodulesRow() {
         </Select>
       }
     />
+  );
+}
+
+export function ThreadTypeReset({ onChange }: { readonly onChange: (value: null) => void }) {
+  const gt = useGT();
+  return (
+    <SettingResetButton
+      ariaLabel={gt`Reset default thread type to default`}
+      onClick={() => onChange(null)}
+    />
+  );
+}
+
+export function ThreadTypeSelect({
+  choices: threadTypeChoices,
+  selection: threadTypeSelection,
+  mixed: mixedThreadType,
+  onChange,
+}: {
+  readonly choices: ReturnType<typeof threadPolicyDefaultChoices>;
+  readonly selection: ThreadPolicyDefaultSelection;
+  readonly mixed: boolean;
+  readonly onChange: (value: ThreadPolicyDefaultSelection) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const threadTypeMatch = matchingThreadPolicyDefaultChoice(threadTypeChoices, threadTypeSelection);
+  const threadTypeUnmatched = unmatchedThreadPolicyDefaultLabel(
+    threadTypeSelection,
+    threadTypeChoices,
+    m,
+  );
+  return (
+    <Select
+      value={threadTypeMatch?.id ?? null}
+      onValueChange={(value) => {
+        const choice = threadTypeChoices.find((candidate) => candidate.id === value);
+        if (choice) onChange(choice.value);
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={gt`Default thread type`}>
+        <SelectValue>
+          {() =>
+            mixedThreadType
+              ? gt({ context: "values differ across targets" })`Mixed`
+              : (threadTypeUnmatched ?? threadPolicyDefaultLabel(threadTypeMatch!, m))
+          }
+        </SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        {threadTypeChoices.map((choice) => (
+          <SelectItem key={choice.id} value={choice.id}>
+            {threadPolicyDefaultLabel(choice, m)}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }

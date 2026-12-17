@@ -69,6 +69,32 @@ export const federationEntries = [
     () => import("./FederationMigrations/142_ThreadPolicyApprovals.ts"),
     ["plugin_thread_policy_approvals", "plugin_thread_policy_approval_receipts"],
   ],
+  [
+    143,
+    "FeatureContextHistory",
+    () => import("./FederationMigrations/143_FeatureContextHistory.ts"),
+    [
+      "plugin_context_native_sessions",
+      "plugin_context_native_boundaries",
+      "plugin_context_history",
+      "plugin_context_sources",
+      "plugin_context_source_tombstones",
+      "plugin_context_erased_threads",
+      "plugin_context_history_epoch",
+    ],
+  ],
+  [
+    144,
+    "FeatureTaskScheduling",
+    () => import("./FederationMigrations/144_FeatureTaskScheduling.ts"),
+    [],
+  ],
+  [
+    145,
+    "FeatureDomainMigrations",
+    () => import("./FederationMigrations/145_FeatureDomainMigrations.ts"),
+    ["plugin_domain_migrations"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

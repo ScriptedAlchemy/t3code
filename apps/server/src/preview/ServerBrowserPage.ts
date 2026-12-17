@@ -987,7 +987,8 @@ type FocusCandidate = EventTarget & {
 };
 
 // Serialized into the page's main world, so it must not reference module scope.
-const textTarget = (target: FocusCandidate | null, fill = false) => {
+const textTarget = (elementHandle: unknown, fill = false) => {
+  const target = elementHandle as FocusCandidate | null;
   // Resolve labels before fill, whose input event can move focus to another field.
   if (target && fill) {
     if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
@@ -1229,13 +1230,9 @@ export const select = async (
   const locator = targetLocator(page, input)!;
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const options = await locator.evaluate(
-    (element) =>
-      element.tagName === "SELECT"
-        ? Array.from(
-            (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
-              .options,
-            ({ value, label }) => ({ value, label }),
-          )
+    (candidate: { tagName: string; options: ArrayLike<{ value: string; label: string }> }) =>
+      candidate.tagName === "SELECT"
+        ? Array.from(candidate.options, ({ value, label }) => ({ value, label }))
         : null,
     undefined,
     { timeout },
@@ -1307,7 +1304,10 @@ export const scroll = async (page: Page, input: PreviewAutomationScrollInput) =>
     await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
     return;
   }
-  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta);
+  await locator.evaluate(
+    (element: { scrollBy: (x: number, y: number) => void }, [x, y]) => element.scrollBy(x, y),
+    delta,
+  );
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;

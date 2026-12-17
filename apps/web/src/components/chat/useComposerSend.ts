@@ -1,6 +1,11 @@
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  prepareComposerExtensionContext,
+  inspectComposerExtensionContext,
+  composerContextFailureMessage,
+} from "~/federation/composerContext";
 
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
@@ -507,9 +512,32 @@ export function useComposerSend(input: ComposerSendInput) {
     // An answer responds to the open request rather than starting a turn, so the new-message
     // guards below (loading, busy, provider) must not swallow it.
     if (answeringQuestion && !startsSideChat && !directAnnotation) {
+      if ((sendCtx?.extensionContexts?.length ?? 0) > 0) {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Remove extension context before answering this question.")),
+        });
+        return;
+      }
       if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && activeThread) {
         onAdvanceActivePendingUserInput();
       }
+      return;
+    }
+
+    const extensionFailure = inspectComposerExtensionContext({
+      prompt: promptAtSend,
+      records: sendCtx?.extensionContexts ?? [],
+      scope: {
+        environmentId,
+        projectId: activeProject?.id ?? null,
+        threadId: activeThread?.id ?? null,
+      },
+    });
+    if (extensionFailure) {
+      const message = composerContextFailureMessage(extensionFailure, m);
+      if (activeThread) setThreadError(activeThread.id, message);
+      else toastManager.add({ type: "error", title: message });
       return;
     }
 
@@ -620,6 +648,7 @@ export function useComposerSend(input: ComposerSendInput) {
           reviewComments: draftAfterHold.reviewComments,
           threadContexts: draftAfterHold.threadContexts,
           environmentContexts: draftAfterHold.environmentContexts,
+          extensionContexts: draftAfterHold.extensionContexts ?? [],
         };
       }
     }
@@ -676,7 +705,8 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length +
           sendCtx.reviewComments.length +
           sendCtx.threadContexts.length +
-          sendCtx.environmentContexts.length,
+          sendCtx.environmentContexts.length +
+          (sendCtx.extensionContexts?.length ?? 0),
       });
       // An answer's text and attachments live in the question's draft, apart from this one.
       if (
@@ -688,7 +718,8 @@ export function useComposerSend(input: ComposerSendInput) {
           sendCtx.previewAnnotations.length > 0 ||
           sendCtx.reviewComments.length > 0 ||
           sendCtx.threadContexts.length > 0 ||
-          sendCtx.environmentContexts.length > 0)
+          sendCtx.environmentContexts.length > 0 ||
+          (sendCtx.extensionContexts?.length ?? 0) > 0)
       ) {
         toastManager.add(
           stackedThreadToast({
@@ -706,6 +737,20 @@ export function useComposerSend(input: ComposerSendInput) {
         sendableTerminalContexts,
         replyTo,
       });
+      sendInFlightRef.current = true;
+      const preparedContext = await prepareComposerExtensionContext({
+        resolve: m,
+        target: composerDraftTarget,
+        prompt,
+        records: snapshot.extensionContexts,
+        scope: { environmentId, projectId: activeProject?.id ?? null, threadId: null },
+      }).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (!preparedContext.ok) {
+        setThreadError(activeThread.id, preparedContext.message);
+        return;
+      }
       const capabilities = liveAttachmentCapabilities(environmentId, snapshot.files, m);
       if (capabilities.fileBlockReason !== null) {
         setThreadError(activeThread.id, capabilities.fileBlockReason);
@@ -730,6 +775,10 @@ export function useComposerSend(input: ComposerSendInput) {
           usesAttachmentUploads: capabilities.supportsAttachmentUploads,
           draftTarget: composerDraftTarget,
         });
+        if (!preparedContext.isCodeCurrent())
+          throw new Error(
+            composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }, m),
+          );
         // `onSideChat` forks the thread on screen, which may have changed during the upload.
         if (currentRouteThreadKeyRef.current !== routeThreadKey) return false;
         const attachmentIds = boundAttachmentIds(attachments, snapshot.attachments);
@@ -739,6 +788,7 @@ export function useComposerSend(input: ComposerSendInput) {
             text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
             context: buildMessageContext({
               ...snapshot,
+              extensionContexts: preparedContext.records,
               attachments: snapshot.attachments.map((attachment, index) => ({
                 attachment,
                 attachmentId: attachmentIds[index]!,
@@ -843,6 +893,7 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
+      extensionContexts: composerExtensionContexts = [],
       selectedProvider: ctxSelectedProvider,
       selectedModel: ctxSelectedModel,
       selectedProviderModels: ctxSelectedProviderModels,
@@ -894,6 +945,7 @@ export function useComposerSend(input: ComposerSendInput) {
           previewAnnotations: composerPreviewAnnotations,
           threadContexts: composerThreadContexts,
           environmentContexts: composerEnvironmentContexts,
+          extensionContexts: composerExtensionContexts,
           replyTo,
         },
         setThreadError,
@@ -914,7 +966,8 @@ export function useComposerSend(input: ComposerSendInput) {
         composerPreviewAnnotations.length +
         composerReviewComments.length +
         composerThreadContexts.length +
-        composerEnvironmentContexts.length,
+        composerEnvironmentContexts.length +
+        composerExtensionContexts.length,
     });
     const feedbackCommand =
       ctxSelectedProvider === "codex" &&
@@ -924,7 +977,8 @@ export function useComposerSend(input: ComposerSendInput) {
       composerPreviewAnnotations.length === 0 &&
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
-      composerEnvironmentContexts.length === 0
+      composerEnvironmentContexts.length === 0 &&
+      composerExtensionContexts.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
     if (feedbackCommand && multipleModelSelections === null) {
@@ -988,6 +1042,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
+      composerExtensionContexts.length === 0 &&
       replyTo === null;
     if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
       armFreshSession(routeThreadKey);
@@ -1038,6 +1093,7 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewComments,
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
+      extensionContexts: composerExtensionContexts,
       replyTo,
     });
     const {
@@ -1165,6 +1221,24 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
+    sendInFlightRef.current = true;
+    const preparedContext = await prepareComposerExtensionContext({
+      resolve: m,
+      target: composerDraftTarget,
+      prompt: promptForSend,
+      records: sendSnapshot.extensionContexts,
+      scope: {
+        environmentId,
+        projectId: activeProject.id,
+        threadId: multipleModelSelections === null ? threadIdForSend : null,
+      },
+    }).finally(() => {
+      sendInFlightRef.current = false;
+    });
+    if (!preparedContext.ok) {
+      setThreadError(threadIdForSend, preparedContext.message);
+      return;
+    }
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
@@ -1175,6 +1249,7 @@ export function useComposerSend(input: ComposerSendInput) {
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
+        extensionContexts: preparedContext.records,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,
@@ -1228,6 +1303,7 @@ export function useComposerSend(input: ComposerSendInput) {
       .getState()
       .getComposerDraft(composerDraftTarget);
     const draftChangedDuringPreparation = () => {
+      if (!preparedContext.isCodeCurrent()) return true;
       if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
         return true;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -1504,6 +1580,7 @@ export function useComposerSend(input: ComposerSendInput) {
         readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
         buildOutgoingMessageContext,
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
+        preparedContextIsCurrent: preparedContext.isCodeCurrent,
         draftChangedDuringPreparation,
       });
       return;
@@ -1592,6 +1669,10 @@ export function useComposerSend(input: ComposerSendInput) {
 
     const turnAttachmentsResult = await settlePromise(async () => {
       const turnAttachments = await turnAttachmentsPromise;
+      if (!preparedContext.isCodeCurrent())
+        throw new Error(
+          composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }, m),
+        );
       const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
       if (liveFileBlockReason !== null) {
         throw new Error(liveFileBlockReason);
@@ -1630,6 +1711,16 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
+    if (failure === null && !preparedContext.isCodeCurrent()) {
+      const contextFailure = await settlePromise(() =>
+        Promise.reject(
+          new Error(
+            composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }, m),
+          ),
+        ),
+      );
+      if (contextFailure._tag === "Failure") failure = contextFailure;
+    }
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {

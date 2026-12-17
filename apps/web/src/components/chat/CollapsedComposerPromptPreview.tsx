@@ -6,6 +6,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg, useMessages } from "gt-react";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
+  PuzzleIcon,
   CircleDashedIcon,
   ImageIcon,
   MessageCircleIcon,
@@ -35,6 +36,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   ComposerDraftContextRecord["kind"],
   (label: string, theme: Theme) => ReactElement
 > = {
+  extension: () => <PuzzleIcon />,
   image: () => <ImageIcon />,
   file: (label, theme) => <PierreEntryIcon pathValue={label} kind="file" theme={theme} />,
   terminal: () => <TerminalIcon />,
@@ -51,7 +53,11 @@ function resolvedContextRecord(
   contextId: string,
 ): ComposerDraftContextRecord | null {
   const entry = records.get(contextId);
-  if (entry === undefined || entry.kind !== kind) return null;
+  if (
+    entry === undefined ||
+    (entry.kind === "extension" ? entry.record.kind !== kind : entry.kind !== kind)
+  )
+    return null;
   if (entry.kind === "file" && composerFileNeedsReattach(entry.record)) return null;
   return entry;
 }
@@ -106,7 +112,7 @@ function renderSegments(
         return entry ? (
           <ContextChipShell
             key={key}
-            kind={entry.kind}
+            kind={entry.kind === "extension" ? "thread" : entry.kind}
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
             label={
               entry.kind === "file" && voiceMessageDuration(entry.record) !== null

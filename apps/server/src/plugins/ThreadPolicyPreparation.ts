@@ -87,6 +87,9 @@ export const make = Effect.gen(function* () {
     yield* store
       .install(registration.pluginId, registration.domain.declaration)
       .pipe(Effect.mapError(domainFailure));
+    yield* store
+      .prepare({ pluginId: registration.pluginId, domainId, scope }, registration.domain, isCurrent)
+      .pipe(Effect.mapError(domainFailure));
     const snapshot = yield* store
       .snapshot({ pluginId: registration.pluginId, domainId, scope }, registration.domain)
       .pipe(Effect.mapError(domainFailure));

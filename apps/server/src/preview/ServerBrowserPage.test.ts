@@ -239,7 +239,7 @@ describe("server browser element refs", () => {
     await page
       .frameLocator("iframe")
       .getByRole("textbox")
-      .evaluate((field) =>
+      .evaluate((field: { setAttribute(name: string, value: string): void }) =>
         field.setAttribute("oninput", "parent.document.querySelector('input').focus()"),
       );
     await expect(ServerBrowserPage.type(page, { locator, text: "📖draft" })).rejects.toMatchObject({

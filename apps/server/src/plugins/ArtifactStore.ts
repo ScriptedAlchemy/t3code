@@ -1,0 +1,127 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import { ArtifactFiles, type ArtifactRelease } from "./artifactFiles.ts";
+import * as ServerConfig from "../config.ts";
+
+export class PluginArtifactError extends Schema.TaggedError<
+  PluginArtifactError,
+  { readonly brand: unique symbol }
+>()("PluginArtifactError", {
+  operation: Schema.Literals(["configure", "load", "resources", "collect"]),
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `The installed plugin artifact could not ${this.operation}.`;
+  }
+}
+
+export class ArtifactStore extends Context.Service<
+  ArtifactStore,
+  {
+    readonly nodeEntry: (release: ArtifactRelease) => Effect.Effect<string, PluginArtifactError>;
+    readonly resourceRoot: (release: {
+      readonly pluginId: string;
+      readonly releaseId: string;
+    }) => Effect.Effect<string, PluginArtifactError>;
+    readonly collect: () => Effect.Effect<ReadonlyArray<string>, PluginArtifactError>;
+  }
+>()("t3/plugins/ArtifactStore") {}
+
+const make = Effect.fn("ArtifactStore.make")(function* (
+  root: string,
+  lock: unknown,
+  seedRoot?: string,
+) {
+  const platform = yield* HostProcess.Platform;
+  const architecture = yield* HostProcess.Architecture;
+  const files = yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => new ArtifactFiles(root, lock, platform, architecture, seedRoot),
+      catch: (cause) => new PluginArtifactError({ operation: "configure", cause }),
+    }),
+    (files) => Effect.promise(() => files.close()).pipe(Effect.ignore({ log: true })),
+  );
+  return ArtifactStore.of({
+    nodeEntry: Effect.fn("ArtifactStore.nodeEntry")((release: ArtifactRelease) =>
+      Effect.tryPromise({
+        try: () => files.nodeEntry(release),
+        catch: (cause) => new PluginArtifactError({ operation: "load", cause }),
+      }),
+    ),
+    resourceRoot: Effect.fn("ArtifactStore.resourceRoot")((release) =>
+      Effect.try({
+        try: () => {
+          const root = files.resourceRoot(release);
+          if (root === undefined) throw new Error("The release has no installed resources.");
+          return root;
+        },
+        catch: (cause) => new PluginArtifactError({ operation: "resources", cause }),
+      }),
+    ),
+    collect: Effect.fn("ArtifactStore.collect")(() =>
+      Effect.tryPromise({
+        try: () => files.collect(),
+        catch: (cause) => new PluginArtifactError({ operation: "collect", cause }),
+      }),
+    ),
+  });
+});
+
+export const resolveNodeEntry = Effect.fn("ArtifactStore.resolveNodeEntry")(function* <
+  Release extends ArtifactRelease & {
+    readonly artifacts: { readonly node: { readonly entry: string } };
+  },
+>(release: Release) {
+  const store = yield* Effect.serviceOption(ArtifactStore);
+  if (Option.isNone(store)) return release;
+  const entry = yield* store.value.nodeEntry(release);
+  return {
+    ...release,
+    artifacts: { ...release.artifacts, node: { ...release.artifacts.node, entry } },
+  };
+});
+
+export const layerFromLock = (root: string, lock: unknown, seedRoot?: string) =>
+  Layer.effect(ArtifactStore, make(root, lock, seedRoot));
+
+const decodeLock = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+export const layer = Layer.unwrap(
+  Effect.gen(function* () {
+    const environment = yield* HostProcess.Environment;
+    const root = environment.T3CODE_PLUGIN_ARTIFACT_STORE?.trim();
+    const packaged = environment.T3CODE_PACKAGED_PLUGIN_ARTIFACT_STORE?.trim();
+    let configured = environment.T3CODE_PLUGIN_ARTIFACT_LOCK?.trim();
+    if (!root && !packaged && !configured) return Layer.empty;
+    if (!root && !packaged)
+      return yield* new PluginArtifactError({
+        operation: "configure",
+        cause: new Error("An artifact lock requires a store."),
+      });
+    const path = yield* Path.Path;
+    if (!configured) {
+      const fs = yield* FileSystem.FileSystem;
+      configured = yield* fs.readFileString(path.join(root ?? packaged!, "lock.json")).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound" && root === undefined,
+          () => Effect.undefined,
+        ),
+        Effect.mapError((cause) => new PluginArtifactError({ operation: "configure", cause })),
+      );
+    }
+    if (!configured) return Layer.empty;
+    const lock = yield* decodeLock(configured).pipe(
+      Effect.mapError((cause) => new PluginArtifactError({ operation: "configure", cause })),
+    );
+    if (root) return layerFromLock(root, lock);
+    const config = yield* ServerConfig.ServerConfig;
+    return layerFromLock(path.join(config.stateDir, "plugin-artifacts"), lock, packaged);
+  }),
+);

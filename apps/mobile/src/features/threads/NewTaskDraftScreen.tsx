@@ -675,7 +675,7 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
-    const contextBlockReason = composerContextSendBlockReason(draft.context, m);
+    const contextBlockReason = composerContextSendBlockReason(draft.context, draft.text, m);
     if (contextBlockReason) {
       Dialog.alert(gt`Too much context`, contextBlockReason);
       return null;

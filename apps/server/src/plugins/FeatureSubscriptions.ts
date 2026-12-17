@@ -104,19 +104,18 @@ const make = Effect.gen(function* () {
       first = false;
       if (!initial) yield* changed;
       if (!registration.isCurrent()) return yield* failure("unavailable");
-      const read = yield* store
-        .readFeed(identity, registration.domain, previous)
-        .pipe(
-          Effect.mapError((error) =>
-            failure(
-              error.reason === "incompatible"
-                ? "incompatible"
-                : error.reason === "invalid-scope"
-                  ? "invalid-scope"
-                  : "internal",
-            ),
+      const read = yield* store.prepare(identity, registration.domain, registration.isCurrent).pipe(
+        Effect.andThen(store.readFeed(identity, registration.domain, previous)),
+        Effect.mapError((error) =>
+          failure(
+            error.reason === "incompatible"
+              ? "incompatible"
+              : error.reason === "invalid-scope"
+                ? "invalid-scope"
+                : "internal",
           ),
-        );
+        ),
+      );
       if (!registration.isCurrent()) return yield* failure("unavailable");
       if (read.resync !== undefined) return resync(read.resync);
       if (

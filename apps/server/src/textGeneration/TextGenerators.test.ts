@@ -59,6 +59,7 @@ it.effect.each([
   },
 ] as const)("$kind generates structured text with its API's request shape", (api) =>
   Effect.gen(function* () {
+    let maxOutputTokens: number | undefined;
     const upstream = vi.fn<typeof fetch>(async (url, init) => {
       expect(new URL(String(url)).pathname).toBe(api.path);
       expect(init?.redirect).toBe("error");
@@ -66,6 +67,9 @@ it.effect.each([
       const body = JSON.parse(String(init?.body));
       expect(body.model).toBe("some/model");
       expect(body.messages).toEqual([{ role: "user", content: "Name this thread." }]);
+      expect(api.kind === "anthropic" ? body.max_tokens : body.max_completion_tokens).toBe(
+        api.kind === "anthropic" ? (maxOutputTokens ?? 8192) : maxOutputTokens,
+      );
       return Response.json(api.reply);
     });
     const generators = yield* TextGenerators.TextGenerators.pipe(
@@ -77,6 +81,12 @@ it.effect.each([
       Effect.provideService(FetchHttpClient.Fetch, upstream),
     );
     expect(result).toEqual({ title: "Fix login" });
+    maxOutputTokens = 256;
+    expect(
+      yield* run!({ ...request, maxOutputTokens }).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, upstream),
+      ),
+    ).toEqual({ title: "Fix login" });
     expect(yield* generators.runner(ProviderInstanceId.make("codex"))).toBeUndefined();
 
     upstream.mockResolvedValueOnce(

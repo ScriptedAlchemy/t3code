@@ -11,6 +11,9 @@ import {
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
+  ExtensionContextRecord,
+  PluginContextRecord,
+  type PluginContextScope,
   ResponseContextRecord,
   ElementContextDetails,
   DEFAULT_MODEL,
@@ -123,6 +126,16 @@ const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
 const isSnapShotSource = Schema.is(SnapShotSource);
 const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
 const isResponseContextRecord = Schema.is(ResponseContextRecord);
+const isExtensionContextRecord = Schema.is(ExtensionContextRecord);
+const isPluginContextRecord = Schema.is(PluginContextRecord);
+const decodeExtensionContexts = Schema.decodeUnknownSync(
+  Schema.Array(ExtensionContextRecord).check(
+    Schema.isMaxLength(200),
+    Schema.makeFilter(
+      (records) => new Set(records.map((record) => record.contextId)).size === records.length,
+    ),
+  ),
+);
 
 export const COMPOSER_DRAFT_STORAGE_KEY = "t3code:composer-drafts:v1";
 const COMPOSER_DRAFT_STORAGE_VERSION = 9;
@@ -405,6 +418,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   reviewComments: Schema.optionalKey(Schema.Array(ReviewCommentContextSchema)),
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
+  extensionContexts: Schema.optionalKey(Schema.Array(ExtensionContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
@@ -537,6 +551,7 @@ export interface ComposerThreadDraftState {
   reviewComments: ReviewCommentContext[];
   threadContexts: ThreadContextRecord[];
   environmentContexts: EnvironmentContextRecord[];
+  extensionContexts?: ReadonlyArray<ExtensionContextRecord>;
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
@@ -561,6 +576,7 @@ export function composerDraftHasNonPromptContent(
     draft.reviewComments.length > 0 ||
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
+    (draft.extensionContexts?.length ?? 0) > 0 ||
     draft.replyTo !== null
   );
 }
@@ -852,6 +868,11 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     records: ReadonlyArray<EnvironmentContextRecord>,
   ) => void;
+  setExtensionContexts: (
+    threadRef: ComposerThreadTarget,
+    records: ReadonlyArray<ExtensionContextRecord>,
+    options?: { readonly prompt?: string; readonly appendReference?: boolean },
+  ) => void;
   clearPersistedAttachments: (threadRef: ComposerThreadTarget) => void;
   /** Resolves false when the write was deferred, so storage could not confirm the records yet. */
   syncPersistedAttachments: (
@@ -999,6 +1020,7 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   reviewComments: EMPTY_REVIEW_COMMENTS,
   threadContexts: EMPTY_THREAD_CONTEXTS,
   environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
+  extensionContexts: [],
   replyTo: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
   activeProvider: null,
@@ -1018,6 +1040,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     reviewComments: EMPTY_REVIEW_COMMENTS,
     threadContexts: EMPTY_THREAD_CONTEXTS,
     environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
+    extensionContexts: [],
     replyTo: null,
     modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
@@ -1036,6 +1059,45 @@ function composerDraftContent({
   ...content
 }: ComposerThreadDraftState) {
   return content;
+}
+
+function withExtensionContexts(
+  draft: ComposerThreadDraftState,
+  records: ReadonlyArray<ExtensionContextRecord>,
+  options?: { readonly prompt?: string; readonly appendReference?: boolean },
+): ComposerThreadDraftState {
+  const nextIds = new Set(records.map((record) => record.contextId));
+  let prompt = options?.prompt ?? draft.prompt;
+  for (const previous of draft.extensionContexts ?? []) {
+    if (!nextIds.has(previous.contextId))
+      prompt = removeInlineContextReference(prompt, previous.contextId).prompt;
+  }
+  if (options?.appendReference !== false) prompt = ensureInlineContextReferences(prompt, records);
+  return { ...draft, prompt, extensionContexts: structuredClone(records) };
+}
+
+export function transitionComposerExtensionScope(
+  draft: ComposerThreadDraftState,
+  scope: PluginContextScope,
+  options: { readonly projectIdUnresolved?: boolean } = {},
+): ComposerThreadDraftState | null {
+  const records: ExtensionContextRecord[] = [];
+  for (const record of draft.extensionContexts ?? []) {
+    if (
+      !isPluginContextRecord(record) ||
+      record.scopePolicy === "retain" ||
+      (record.scope.environmentId === scope.environmentId &&
+        (options.projectIdUnresolved ||
+          record.scope.projectId === null ||
+          record.scope.projectId === scope.projectId) &&
+        (record.scope.threadId === null || record.scope.threadId === scope.threadId))
+    )
+      records.push(record);
+    else if (record.scopePolicy === "block") return null;
+  }
+  return records.length === (draft.extensionContexts?.length ?? 0)
+    ? draft
+    : withExtensionContexts(draft, records);
 }
 
 export function composerFileDedupKey(
@@ -1132,6 +1194,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.reviewComments.length === 0 &&
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
+    (draft.extensionContexts?.length ?? 0) === 0 &&
     draft.replyTo === null &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
@@ -2298,6 +2361,9 @@ function normalizePersistedDraftsByThreadId(
     const environmentContexts = Array.isArray(draftCandidate.environmentContexts)
       ? draftCandidate.environmentContexts.filter(isEnvironmentContextRecord)
       : [];
+    const extensionContexts = Array.isArray(draftCandidate.extensionContexts)
+      ? draftCandidate.extensionContexts.filter(isExtensionContextRecord).slice(0, 200)
+      : [];
     const previewAnnotations = Array.isArray(draftCandidate.previewAnnotations)
       ? draftCandidate.previewAnnotations.filter(isPreviewAnnotationPayload)
       : [];
@@ -2416,6 +2482,7 @@ function normalizePersistedDraftsByThreadId(
       reviewComments.length === 0 &&
       threadContexts.length === 0 &&
       environmentContexts.length === 0 &&
+      extensionContexts.length === 0 &&
       replyTo === null &&
       !hasModelData &&
       !runtimeMode &&
@@ -2444,6 +2511,13 @@ function normalizePersistedDraftsByThreadId(
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
+      ...(extensionContexts.length > 0
+        ? {
+            extensionContexts: structuredClone(extensionContexts) as DeepMutable<
+              ExtensionContextRecord[]
+            >,
+          }
+        : {}),
       ...(replyTo ? { replyTo: replyTo as DeepMutable<ResponseContextRecord> } : {}),
       ...(hasModelData
         ? {
@@ -2470,6 +2544,7 @@ function persistedComposerDraftHasUserContent(draft: PersistedComposerThreadDraf
     (draft.reviewComments?.length ?? 0) > 0 ||
     (draft.threadContexts?.length ?? 0) > 0 ||
     (draft.environmentContexts?.length ?? 0) > 0 ||
+    (draft.extensionContexts?.length ?? 0) > 0 ||
     draft.replyTo !== undefined
   );
 }
@@ -2584,6 +2659,7 @@ export function partializeComposerDraftStoreState(
       draft.reviewComments.length === 0 &&
       draft.threadContexts.length === 0 &&
       draft.environmentContexts.length === 0 &&
+      (draft.extensionContexts?.length ?? 0) === 0 &&
       draft.replyTo === null &&
       !hasModelData &&
       draft.runtimeMode === null &&
@@ -2642,6 +2718,13 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.environmentContexts.length > 0
         ? { environmentContexts: draft.environmentContexts.map((record) => ({ ...record })) }
+        : {}),
+      ...((draft.extensionContexts?.length ?? 0) > 0
+        ? {
+            extensionContexts: structuredClone(draft.extensionContexts!) as DeepMutable<
+              ExtensionContextRecord[]
+            >,
+          }
         : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as DeepMutable<ResponseContextRecord> }
@@ -2944,6 +3027,7 @@ function toHydratedThreadDraft(
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
       ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
+      ...(persistedDraft.extensionContexts ?? []),
       ...files.map(fileContextReference),
     ]),
     images,
@@ -2962,6 +3046,9 @@ function toHydratedThreadDraft(
     reviewComments: persistedDraft.reviewComments?.map((comment) => ({ ...comment })) ?? [],
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
+    ...(persistedDraft.extensionContexts?.length
+      ? { extensionContexts: structuredClone(persistedDraft.extensionContexts) }
+      : {}),
     replyTo: persistedDraft.replyTo ?? null,
     modelSelectionByProvider,
     activeProvider,
@@ -3137,6 +3224,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               existingThread,
               options,
             );
+            const existingDraft = state.draftsByThreadKey[draftId];
+            const transitionedDraft = existingDraft
+              ? transitionComposerExtensionScope(existingDraft, nextDraftThread)
+              : undefined;
+            if (transitionedDraft === null) return state;
             const mappingKey = draftMappingKey(
               normalizedLogicalProjectKey,
               nextDraftThread.group?.id,
@@ -3169,20 +3261,21 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...state.draftThreadsByThreadKey,
               [draftId]: nextDraftThread,
             };
-            const existingDraft = state.draftsByThreadKey[draftId];
             let nextDraftsByThreadKey = state.draftsByThreadKey;
+            if (transitionedDraft && transitionedDraft !== existingDraft)
+              nextDraftsByThreadKey = { ...nextDraftsByThreadKey, [draftId]: transitionedDraft };
             if (
               existingThread &&
               existingThread.environmentId !== projectRef.environmentId &&
               existingDraft !== undefined
             ) {
               const nextDraft = clearStaleFileUploadMetadata(
-                existingDraft,
+                transitionedDraft ?? existingDraft,
                 projectRef.environmentId,
               );
               if (nextDraft !== existingDraft) {
                 nextDraftsByThreadKey = {
-                  ...state.draftsByThreadKey,
+                  ...nextDraftsByThreadKey,
                   [draftId]: nextDraft,
                 };
               }
@@ -3339,17 +3432,21 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (isUnchanged) {
               return state;
             }
-            const existingDraft = state.draftsByThreadKey[threadKey];
+            const draft = state.draftsByThreadKey[threadKey];
+            const transitioned = draft
+              ? transitionComposerExtensionScope(draft, nextDraftThread)
+              : undefined;
+            if (transitioned === null) return state;
             const nextDraft =
-              existing.environmentId !== nextProjectRef.environmentId && existingDraft !== undefined
-                ? clearStaleFileUploadMetadata(existingDraft, nextProjectRef.environmentId)
-                : undefined;
+              existing.environmentId !== nextProjectRef.environmentId && transitioned !== undefined
+                ? clearStaleFileUploadMetadata(transitioned, nextProjectRef.environmentId)
+                : transitioned;
             return {
               draftThreadsByThreadKey: {
                 ...state.draftThreadsByThreadKey,
                 [threadKey]: nextDraftThread,
               },
-              ...(nextDraft !== undefined && nextDraft !== existingDraft
+              ...(nextDraft !== undefined && nextDraft !== draft
                 ? {
                     draftsByThreadKey: {
                       ...state.draftsByThreadKey,
@@ -4609,6 +4706,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             };
           });
         },
+        setExtensionContexts: (threadRef, records, options) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          const incoming = decodeExtensionContexts(records);
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
+            const next = withExtensionContexts(existing, incoming, options);
+            return { draftsByThreadKey: { ...state.draftsByThreadKey, [threadKey]: next } };
+          });
+        },
         setEnvironmentContexts: (threadRef, records) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
           if (!threadKey) return;
@@ -4790,6 +4897,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 ...current.reviewComments.map(reviewCommentContextReference),
                 ...current.threadContexts.map(threadContextReference),
                 ...current.environmentContexts.map(environmentContextReference),
+                ...(current.extensionContexts ?? []),
                 ...current.previewAnnotations.map(previewAnnotationContextReference),
               ]),
               images: [],
@@ -4825,8 +4933,30 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   parseScopedThreadKey(toKey)?.environmentId ??
                   null)
                 : to.environmentId;
+            const destinationSession = state.draftThreadsByThreadKey[toKey];
+            const scopedDestination =
+              destinationEnvironmentId === null
+                ? source
+                : transitionComposerExtensionScope(
+                    source,
+                    {
+                      environmentId: destinationEnvironmentId,
+                      projectId: destinationSession?.projectId ?? null,
+                      threadId:
+                        destinationSession?.threadId ??
+                        (typeof to === "string"
+                          ? (parseScopedThreadKey(toKey)?.threadId ?? null)
+                          : to.threadId),
+                    },
+                    { projectIdUnresolved: destinationSession === undefined },
+                  );
+            if (scopedDestination === null) return state;
             const nextDestination = clearStaleFileUploadMetadata(
-              { ...destination, ...composerDraftContent(source), movedFromDraftKey: fromKey },
+              {
+                ...destination,
+                ...composerDraftContent(scopedDestination),
+                movedFromDraftKey: fromKey,
+              },
               destinationEnvironmentId,
             );
             // Moved images still use these blob URLs at the destination; do not revoke them.

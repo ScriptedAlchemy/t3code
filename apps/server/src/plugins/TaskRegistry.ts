@@ -2,6 +2,7 @@ import {
   FeatureTaskDeclaration,
   type FeatureTaskHandler,
 } from "@t3tools/plugin-api/feature-domain";
+import type { FeatureServices } from "@t3tools/plugin-api/feature-services";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +19,7 @@ import type { PinnedDomainRegistration } from "./DomainRegistry.ts";
 
 interface PinnedTaskRegistration extends PluginTaskEligibility {
   readonly domain: PinnedDomainRegistration;
+  readonly services?: FeatureServices["Service"];
   readonly handler: FeatureTaskHandler;
   readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   readonly isCurrent: () => boolean;
@@ -38,7 +40,10 @@ export class TaskRegistry extends Context.Service<
       request: PluginTaskRequest,
       generation: string,
     ) => PinnedTaskRegistration | undefined;
-    readonly register: (domain: PinnedDomainRegistration) => Effect.Effect<void, TaskRegistryError>;
+    readonly register: (
+      domain: PinnedDomainRegistration,
+      services?: FeatureServices["Service"],
+    ) => Effect.Effect<void, TaskRegistryError>;
     readonly awaitAvailable: Effect.Effect<void>;
     readonly notifyAvailable: Effect.Effect<void>;
   }
@@ -73,7 +78,7 @@ const make = Effect.gen(function* () {
           (task) =>
             task.generation === generation && task.isCurrent() && matchesPluginTask(request, task),
         ),
-    register: Effect.fn("TaskRegistry.register")(function* (domain) {
+    register: Effect.fn("TaskRegistry.register")(function* (domain, services) {
       const key = keyOf(domain.pluginId, domain.domain.declaration.localId);
       let live = true;
       const tasks: ReadonlyArray<PinnedTaskRegistration> = Object.freeze(
@@ -85,6 +90,7 @@ const make = Effect.gen(function* () {
             generation: domain.generation,
             policy: Object.freeze(decodePolicy(handler)),
             domain,
+            ...(services === undefined ? {} : { services }),
             handler: Object.freeze({ ...handler }),
             decodePayload: compilePayload(handler),
             isCurrent: () => live && domain.isCurrent() && registrations.get(key) === tasks,

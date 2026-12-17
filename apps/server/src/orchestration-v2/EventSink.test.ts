@@ -8,6 +8,7 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -39,6 +40,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -53,6 +55,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -87,18 +90,21 @@ import {
 
 const layer = EventSink.layer.pipe(
   Layer.provideMerge(
-    Layer.merge(
+    Layer.mergeAll(
       EventStore.layer,
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+      ContextDeliveryStore.layer,
     ),
   ),
   Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(SecureRandom.layerWebCrypto),
 );
 
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const contextDeliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
     const now = yield* DateTime.now;
     const sourceId = ThreadId.make("fork-source");
     const targetId = ThreadId.make("fork-target");
@@ -139,6 +145,38 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
         },
       ],
     });
+    const request = {
+      scope: {
+        environmentId: EnvironmentId.make("context-erasure-environment"),
+        projectId: source.projectId,
+        threadId: sourceId,
+      },
+      runId: RunId.make("context-erasure-run"),
+      attemptId: RunAttemptId.make("context-erasure-attempt"),
+      messageId: MessageId.make("context-erasure-message"),
+      providerThreadId: ProviderThreadId.make("context-erasure-provider"),
+      phase: "start" as const,
+      text: "A retained user prompt.",
+    };
+    const contextPlan = [
+      {
+        pluginId: "example/absent",
+        releaseId: "absent-v1",
+        generation: "absent-generation",
+        contributorId: "context",
+        contributorVersion: 1,
+        items: [
+          {
+            localId: "item",
+            sourceId: "source",
+            sourceRevision: "1",
+            text: "A retained source copy.",
+          },
+        ],
+      },
+    ];
+    const deliveryId = yield* contextDeliveries.begin(request, contextPlan);
+    yield* contextDeliveries.settle(deliveryId, "accepted");
     const plannedFork = {
       commandId: CommandId.make("fork"),
       commandType: "thread.fork",
@@ -170,6 +208,23 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
         },
       ],
     });
+    const erased = yield* contextDeliveries.read(request.scope);
+    assert.equal(erased[0]?.request.text, "");
+    assert.equal(erased[0]?.plan[0]?.items[0]?.text, "");
+    assert.equal(
+      (yield* contextDeliveries.query(request.scope, "example/absent", {})).items[0]?.contentErased,
+      true,
+    );
+    assert.equal(
+      (yield* contextDeliveries.begin(request, contextPlan).pipe(Effect.flip)).reason,
+      "already-delivered",
+    );
+    assert.equal(
+      (yield* contextDeliveries
+        .begin({ ...request, messageId: MessageId.make("late-message") }, contextPlan)
+        .pipe(Effect.flip)).reason,
+      "stale",
+    );
     const rejected = yield* sink.commitCommand(plannedFork);
     assert.equal(rejected.receipt.status, "rejected");
     assert.isFalse(rejected.committed);

@@ -27,7 +27,7 @@ export type OnePasswordSecretProviderConfig = typeof OnePasswordSecretProviderCo
 // It also keeps `{{`, `}}`, and line breaks out of the `op inject` template the server builds.
 const NAME = String.raw`[A-Za-z0-9._-](?:[A-Za-z0-9 ._-]*[A-Za-z0-9._-])?`;
 const REFERENCE = new RegExp(
-  String.raw`^op://${NAME}(?:/${NAME}){2,3}(?:\?[a-z-]+=[A-Za-z0-9_-]+)?$`,
+  String.raw`^op://${NAME}(?:/${NAME}){2,3}(?:\?[a-z-]+=[A-Za-z0-9_-]+)?(?![\s\S])`,
 );
 const MAX_REFERENCE_LENGTH = 1024;
 

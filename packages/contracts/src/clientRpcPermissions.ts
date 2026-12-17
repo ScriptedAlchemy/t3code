@@ -29,6 +29,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval]: AuthOrchestrationOperateScope,
   [WS_METHODS.pluginsCommand]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginsPreviewStop]: AuthPreviewOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,

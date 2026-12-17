@@ -24,7 +24,7 @@ import {
   isSecretReference,
   type SecretReference,
   type SecretProviderId,
-  type ThreadPolicySelection,
+  type ThreadPolicyDefaultSelection,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
@@ -300,7 +300,7 @@ function ensureProviderInstanceMutationAllowed(
 }
 
 interface SecretUseSelection {
-  readonly secretProviderId: SecretProviderId;
+  readonly secretProviderId?: SecretProviderId;
   readonly providerInstanceId: ProviderInstanceId;
   readonly projectId: ProjectId;
 }
@@ -371,7 +371,9 @@ const makeSecretUseRevisions = () => {
     },
     revision(selection: SecretUseSelection) {
       return [
-        providers.get(selection.secretProviderId)?.revision ?? 0,
+        selection.secretProviderId === undefined
+          ? 0
+          : (providers.get(selection.secretProviderId)?.revision ?? 0),
         requesters.get(selection.providerInstanceId)?.revision ?? 0,
         projects.get(selection.projectId)?.revision ?? 0,
       ].join(":");
@@ -401,7 +403,7 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getDefaultThreadPolicySelection: (
       projectId: ProjectId | null,
-    ) => Effect.Effect<ThreadPolicySelection | null, ServerSettingsError>;
+    ) => Effect.Effect<ThreadPolicyDefaultSelection, ServerSettingsError>;
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,

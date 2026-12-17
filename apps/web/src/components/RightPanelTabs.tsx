@@ -49,6 +49,7 @@ import {
   Bot,
   CircleDotIcon,
   Smartphone,
+  Monitor,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -192,6 +193,7 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  onAddPluginPreviews?: (() => void) | undefined;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -391,6 +393,7 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  onAddPluginPreviews?: (() => void) | undefined;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -470,6 +473,18 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddPluginPreviews
+      ? [
+          {
+            label: msg("Preview sessions"),
+            icon: Monitor,
+            shortcut: "V",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddPluginPreviews,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -706,6 +721,8 @@ function surfaceTitle(
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
+    case "plugin-preview":
+      return surface.target === null ? resolve(msg("Preview sessions")) : surface.title;
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":
@@ -780,6 +797,8 @@ function SurfaceIcon({
   switch (surface.kind) {
     case "plugin-panel":
       return <Puzzle className="size-3 shrink-0" />;
+    case "plugin-preview":
+      return <Monitor className="size-3 shrink-0" />;
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
@@ -1455,6 +1474,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddPluginPreviews
+      ? [
+          {
+            label: msg("Preview sessions"),
+            icon: Monitor,
+            shortcut: "V",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddPluginPreviews,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -2032,6 +2063,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
+            onAddPluginPreviews={props.onAddPluginPreviews}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}

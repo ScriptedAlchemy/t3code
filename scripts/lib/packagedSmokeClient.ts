@@ -1,5 +1,5 @@
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import { ORCHESTRATION_PROTOCOL_VERSION, WsRpcGroup } from "@t3tools/contracts";
+import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION, WsRpcGroup } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,8 +26,29 @@ const decodeRuntimeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ origin: Schema.String })),
 );
 
+export const readFeatureSmokeEnvironmentId = Effect.fn("FeatureSmokeClient.environmentId")(
+  function* (t3Home: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { origin } = yield* decodeRuntimeState(
+      yield* fs.readFileString(path.join(t3Home, "userdata/server-runtime.json")),
+    );
+    const descriptor = yield* HttpClient.execute(
+      HttpClientRequest.get(`${origin}/.well-known/t3/environment`),
+    ).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(
+        HttpClientResponse.schemaBodyJson(Schema.Struct({ environmentId: EnvironmentId })),
+      ),
+      Effect.provide(FetchHttpClient.layer),
+    );
+    return descriptor.environmentId;
+  },
+);
+
 export const acquireSmokeClient = Effect.fn("PackagedSmoke.acquireClient")(function* (
   t3Home: string,
+  label = "packaged-federation-smoke",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -49,7 +70,7 @@ export const acquireSmokeClient = Effect.fn("PackagedSmoke.acquireClient")(funct
           "issue",
           "--token-only",
           "--label",
-          "packaged-federation-smoke",
+          label,
           "--ttl",
           "15 minutes",
           "--base-dir",
