@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off globalTimersInEffect:off - Owns native subprocesses; timers bound child termination, never delay an assertion.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect -- Owns native subprocesses and serializes their startup events.
 /**
  * Runs actual T3 mobile acceptance on an explicitly supplied disposable device with a preinstalled
  * unsigned dev client. Measured actions use native touches or public OS links; additional probe
@@ -249,6 +249,7 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
         const exited = () => resume(Effect.void);
         owned.once("exit", exited);
         owned.kill("SIGTERM");
+        // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- Bound termination of the owned child until its exit callback cancels the deadline.
         const deadline = setTimeout(() => owned.kill("SIGKILL"), 5_000);
         return Effect.sync(() => {
           clearTimeout(deadline);

@@ -84,6 +84,10 @@ const decodeProjectQuery = Schema.decodeUnknownEffect(FeatureProjectEvidenceChan
 const decodeProjectChanges = Schema.decodeUnknownEffect(FeatureProjectEvidenceChanges);
 const decodeThreadId = Schema.decodeUnknownEffect(ThreadId);
 
+const asInvalidEvidence = (reason: "invalid-scope" | "invalid-input") =>
+  // oxlint-disable-next-line t3code/require-error-cause -- Parser failures can contain evidence queries or other private data.
+  Effect.mapError(() => new FeatureEvidenceError({ reason }));
+
 export const unavailableEvidence = (reason: "undeclared" | "unavailable") => {
   const fail = () => Effect.fail(new FeatureEvidenceError({ reason }));
   return FeatureEvidence.of({
@@ -136,9 +140,7 @@ const make = Effect.gen(function* () {
       if (!(yield* isCurrent)) return yield* new FeatureEvidenceError({ reason: "stale" });
     });
     const workspace = Effect.gen(function* () {
-      yield* decodeScope(scope).pipe(
-        Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-scope" })),
-      );
+      yield* decodeScope(scope).pipe(asInvalidEvidence("invalid-scope"));
       if (scope.environmentId !== environmentId)
         return yield* new FeatureEvidenceError({ reason: "invalid-scope" });
       const project = yield* projects.get(scope.projectId, { includeDeleted: true });
@@ -193,7 +195,7 @@ const make = Effect.gen(function* () {
       readLinkedPullRequest: Effect.fn("FeatureEvidence.readLinkedPullRequest")(function* (input) {
         if (version !== "2") return yield* new FeatureEvidenceError({ reason: "undeclared" });
         const query = yield* decodeLinkedPullRequestQuery(input).pipe(
-          Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
+          asInvalidEvidence("invalid-input"),
         );
         const source = yield* read(false, (snapshot) =>
           Effect.gen(function* () {
@@ -240,7 +242,14 @@ const make = Effect.gen(function* () {
                   value: yield* pullRequests.value.checks(reference),
                 };
             }
-          }).pipe(Effect.mapError(() => new FeatureEvidenceError({ reason: "unavailable" }))),
+          }).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("Linked pull request evidence unavailable", {
+                errorType: error._tag,
+              }),
+            ),
+            Effect.mapError(() => new FeatureEvidenceError({ reason: "unavailable" })),
+          ),
         );
         return yield* read(false, (snapshot) =>
           Effect.gen(function* () {
@@ -299,9 +308,7 @@ const make = Effect.gen(function* () {
         );
       }),
       query: Effect.fn("FeatureEvidence.query")(function* (input) {
-        const query = yield* decodeQuery(input).pipe(
-          Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
-        );
+        const query = yield* decodeQuery(input).pipe(asInvalidEvidence("invalid-input"));
         if (query.kind === "thread" && version !== "2")
           return yield* new FeatureEvidenceError({ reason: "undeclared" });
         if (query.kind === "thread" && query.runId !== undefined)
@@ -309,9 +316,7 @@ const make = Effect.gen(function* () {
         const cursor =
           query.cursor === undefined
             ? undefined
-            : yield* decodeCursor(query.cursor).pipe(
-                Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
-              );
+            : yield* decodeCursor(query.cursor).pipe(asInvalidEvidence("invalid-input"));
         if (
           cursor !== undefined &&
           (cursor.scope.environmentId !== scope.environmentId ||
@@ -357,9 +362,7 @@ const make = Effect.gen(function* () {
         );
       }),
       readRecord: Effect.fn("FeatureEvidence.readRecord")(function* (input) {
-        const query = yield* decodeRecordQuery(input).pipe(
-          Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
-        );
+        const query = yield* decodeRecordQuery(input).pipe(asInvalidEvidence("invalid-input"));
         if (query.kind === "thread" && version !== "2")
           return yield* new FeatureEvidenceError({ reason: "undeclared" });
         return yield* read(false, (snapshot) =>
@@ -387,9 +390,7 @@ const make = Effect.gen(function* () {
         );
       }),
       readChanges: Effect.fn("FeatureEvidence.readChanges")(function* (input) {
-        const query = yield* decodeChangesQuery(input).pipe(
-          Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
-        );
+        const query = yield* decodeChangesQuery(input).pipe(asInvalidEvidence("invalid-input"));
         return yield* read(true, (snapshot) =>
           Effect.gen(function* () {
             const throughSequence = query.throughSequence ?? snapshot.watermark;
@@ -442,7 +443,7 @@ const make = Effect.gen(function* () {
           function* (input) {
             const cursor = yield* decodeProjectCursorText(input).pipe(
               Effect.flatMap(decodeProjectCursor),
-              Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
+              asInvalidEvidence("invalid-input"),
             );
             if (
               cursor.environmentId !== environmentId ||
@@ -474,9 +475,7 @@ const make = Effect.gen(function* () {
           ),
         ),
         thread: Effect.fn("FeatureProjectEvidence.thread")(function* (input) {
-          const threadId = yield* decodeThreadId(input).pipe(
-            Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
-          );
+          const threadId = yield* decodeThreadId(input).pipe(asInvalidEvidence("invalid-input"));
           yield* current;
           const evidence = bind({
             scope: { environmentId, projectId, threadId },
@@ -487,15 +486,11 @@ const make = Effect.gen(function* () {
           return evidence;
         }),
         readChanges: Effect.fn("FeatureProjectEvidence.readChanges")(function* (input) {
-          const query = yield* decodeProjectQuery(input).pipe(
-            Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
-          );
+          const query = yield* decodeProjectQuery(input).pipe(asInvalidEvidence("invalid-input"));
           const cursor =
             query.cursor === undefined
               ? undefined
-              : yield* decodeProjectCursor(query.cursor).pipe(
-                  Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
-                );
+              : yield* decodeProjectCursor(query.cursor).pipe(asInvalidEvidence("invalid-input"));
           if (
             cursor !== undefined &&
             (cursor.environmentId !== environmentId ||
