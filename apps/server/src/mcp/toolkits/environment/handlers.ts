@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
+
 import {
   type McpServerConfig,
   type McpServerProjectOverride,
@@ -23,14 +25,13 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MARK = /^\p{M}/u;
 
 // Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
 function cutInstructions(text: string, limit: number) {
   const starts: number[] = [];
   let count = 0;
-  for (const { index, segment } of graphemes.segment(text)) {
+  for (const { index, segment } of graphemeSegmenter().segment(text)) {
     count += Array.from(segment).length;
     if (count > limit) {
       // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
@@ -206,19 +207,20 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
           });
     },
   );
-  const clientSecret =
-    oauthSecret === undefined
-      ? undefined
-      : typeof oauthSecret === "string"
-        ? { value: oauthSecret, sensitive: false }
-        : "stored" in oauthSecret
-          ? { value: "", sensitive: true, valueRedacted: true }
-          : yield* Effect.gen(function* () {
-              const secret = resolved.get(oauthSecret.secretRef);
-              if (secret === undefined)
-                return yield* invalid("The approved secret is no longer available.");
-              return { value: (oauthSecret.prefix ?? "") + secret, sensitive: true };
-            });
+  let clientSecret;
+  if (typeof oauthSecret === "string") {
+    clientSecret = { value: oauthSecret, sensitive: false };
+  } else if (oauthSecret !== undefined) {
+    if ("stored" in oauthSecret) {
+      clientSecret = { value: "", sensitive: true, valueRedacted: true };
+    } else {
+      const secret = resolved.get(oauthSecret.secretRef);
+      if (secret === undefined) {
+        return yield* invalid("The approved secret is no longer available.");
+      }
+      clientSecret = { value: (oauthSecret.prefix ?? "") + secret, sensitive: true };
+    }
+  }
   const oauth =
     server.oauth === undefined
       ? {}

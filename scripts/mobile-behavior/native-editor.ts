@@ -95,7 +95,8 @@ export const waitForNativeEditor = Effect.fn("nativeDevice.waitForNativeEditor")
         });
       const snapshot = yield* decodeSnapshot(stdout).pipe(
         Effect.mapError(
-          () => new DeviceError({ message: "The native editor snapshot was malformed." }),
+          (cause) =>
+            new DeviceError({ message: "The native editor snapshot was malformed.", cause }),
         ),
       );
       const editors = nativeEditors(snapshot.data.nodes);
