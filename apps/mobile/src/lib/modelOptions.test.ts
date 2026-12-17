@@ -77,6 +77,18 @@ describe("mobile model options", () => {
     expect(isModelSelectionUnavailable(config, oldSelection, null)).toBe(true);
     const currentSelection = { instanceId, model: "Vendor/Next" };
     expect(isModelSelectionUnavailable(config, currentSelection, null)).toBe(false);
+    for (const change of [
+      { installed: false },
+      { auth: { status: "unauthenticated" as const } },
+      { availability: "unavailable" as const },
+    ]) {
+      const offline = {
+        ...config,
+        providers: config.providers.map((provider) => ({ ...provider, ...change })),
+      };
+      expect(buildModelOptions(offline, currentSelection, undefined, null)).toEqual([]);
+      expect(isModelSelectionUnavailable(offline, currentSelection, null)).toBe(true);
+    }
     const staleConfig = {
       ...config,
       settings: {
@@ -569,6 +581,18 @@ describe("synchronized mobile model visibility", () => {
         )?.isUnavailable,
       ).toBe(true);
       expect(isModelSelectionUnavailable(config, disallowed, null)).toBe(true);
+      const prepared = {
+        ...config,
+        providers: config.providers.map((provider) => ({
+          ...provider,
+          preparationCatalog: {
+            selection: "example/preparation#office",
+            endpoint: 1,
+            modelCount: 1,
+          },
+        })),
+      };
+      expect(isModelSelectionUnavailable(prepared, disallowed, null)).toBe(true);
       expect(describeUnavailableModelSelection(config, disallowed, null)).toEqual({
         title: "Provider not allowed",
         detail: "Example Corp's policy does not allow the Claude provider. Choose another model.",

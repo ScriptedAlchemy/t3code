@@ -122,23 +122,22 @@ export function isPreparationCatalogStale(
   );
 }
 
-/** Returns undefined when the caller should apply its usual provider availability checks. */
-export function isPreparedModelSelectionUnavailable(
+export function isPreparationUnavailable(
   provider: ServerProvider | undefined,
   instance: ProviderInstanceConfig | undefined,
-  model: string,
-): boolean | undefined {
+  model?: string,
+): boolean {
   if (provider?.preparationCatalog !== undefined) {
     return (
+      !provider.installed ||
+      provider.auth.status === "unauthenticated" ||
+      provider.availability === "unavailable" ||
       isPreparationCatalogStale(provider, instance) ||
-      !provider.models.some(({ slug }) => slug === model)
+      (model !== undefined && !provider.models.some(({ slug }) => slug === model))
     );
   }
-  if (
+  return (
     (!provider || provider.availability === "unavailable") &&
     readProviderPreparationSelection(instance?.environment) !== undefined
-  ) {
-    return true;
-  }
-  return undefined;
+  );
 }

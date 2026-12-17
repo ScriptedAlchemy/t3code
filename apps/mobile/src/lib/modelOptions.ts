@@ -1,4 +1,3 @@
-import { readProviderPreparationSelection } from "@t3tools/contracts";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -18,12 +17,12 @@ import type {
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
+  readProviderPreparationSelection,
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import {
-  isPreparationCatalogStale,
-  isPreparedModelSelectionUnavailable,
+  isPreparationUnavailable,
   resolveModelShortName,
 } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -202,12 +201,7 @@ export function isModelSelectionUnavailable(
     return true;
   }
   const instance = config.settings?.providerInstances[selection.instanceId];
-  const preparedUnavailable = isPreparedModelSelectionUnavailable(
-    provider,
-    instance,
-    selection.model,
-  );
-  if (preparedUnavailable !== undefined) return preparedUnavailable;
+  if (isPreparationUnavailable(provider, instance, selection.model)) return true;
   const driver = provider?.driver ?? instance?.driver;
   if (isDriverDisallowed(config, driver)) {
     return true;
@@ -509,7 +503,7 @@ function computeModelOptions(
       : undefined;
     const prepared = provider.preparationCatalog;
     const instance = config?.settings?.providerInstances[provider.instanceId];
-    if (isPreparationCatalogStale(provider, instance)) continue;
+    if (isPreparationUnavailable(provider, instance)) continue;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hiddenModels = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));

@@ -1,6 +1,5 @@
 import {
-  isPreparationCatalogStale,
-  isPreparedModelSelectionUnavailable,
+  isPreparationUnavailable,
   resolveModelShortName,
 } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -126,7 +125,7 @@ function computeModelOptions(
     });
     const prepared = provider.preparationCatalog;
     const instance = config?.settings?.providerInstances[provider.instanceId];
-    if (isPreparationCatalogStale(provider, instance)) continue;
+    if (isPreparationUnavailable(provider, instance)) continue;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
@@ -230,12 +229,7 @@ export function isModelSelectionUnavailable(
     return true;
   }
   const instance = config.settings?.providerInstances[selection.instanceId];
-  const preparedUnavailable = isPreparedModelSelectionUnavailable(
-    provider,
-    instance,
-    selection.model,
-  );
-  if (preparedUnavailable !== undefined) return preparedUnavailable;
+  if (isPreparationUnavailable(provider, instance, selection.model)) return true;
   const driver = provider?.driver ?? instance?.driver;
   if (
     driver !== undefined &&
