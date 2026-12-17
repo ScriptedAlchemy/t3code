@@ -22,6 +22,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import * as Schema from "effect/Schema";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
@@ -40,7 +41,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -334,8 +335,21 @@ async function installProjectTravel(releaseId = "v1", followActiveThread = false
       </>
     );
   }
+  let currentPage: { client: ReturnType<typeof useFeatureClient>; instance: object | undefined };
   function ProjectPage(props: PluginPageProps) {
-    return <Travel navigation={props.projectNavigation} projectId={props.scope.projectId} />;
+    const client = useFeatureClient();
+    useLayoutEffect(() => {
+      currentPage = { client, instance: props.pageInstance };
+    }, [client, props.pageInstance]);
+    const [selected, setSelected] = useState(false);
+    return (
+      <>
+        <Travel navigation={props.projectNavigation} projectId={props.scope.projectId} />
+        <button type="button" aria-pressed={selected} onClick={() => setSelected(true)}>
+          Select result
+        </button>
+      </>
+    );
   }
   const page = { localId: "project", kind: "navigation.page", title: "Project", order: 0 } as const;
   const installation = await initializeFederatedFeaturePlugins(
@@ -368,6 +382,9 @@ async function installProjectTravel(releaseId = "v1", followActiveThread = false
   return {
     ...installation,
     latest,
+    get currentPage() {
+      return currentPage;
+    },
     panels,
     results,
     pageId,
@@ -482,6 +499,47 @@ it("carries an opted-in panel to the visible thread and revokes its previous act
   await visit(root);
   await expect.element(screen.getByText("follow-origin: question 0")).toBeVisible();
   await expect.element(directory(PROJECT_ID)).not.toBeInTheDocument();
+});
+
+it("clears the project page's selection when the active checkout changes", async () => {
+  const root = threadWithHistory("project-page-checkout", 1);
+  using workspace = await installProjectTravel();
+  const lookup = { localId: "lookup", version: "1", scope: "project", access: "read" } as const;
+  using _environment = installFakeEnvironment([root], {
+    featurePlugins: [{ ...advertisedPlugin, projectOperations: [lookup] }],
+  });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID };
+  await act(() =>
+    router.navigate(pluginPageLink({ id: workspace.pageId, kind: "navigation.page" }, scope)),
+  );
+  const selection = screen.getByRole("button", { name: "Select result" });
+  await userEvent.click(selection);
+  await expect.element(selection).toHaveAttribute("aria-pressed", "true");
+  const href = router.state.location.href;
+  const before = workspace.currentPage;
+  const readScope = { ...scope, type: "project" } as const;
+  expect(before.instance).toBeDefined();
+  expect(before.client.availability(feature, lookup, readScope).available).toBe(true);
+
+  await act(() => updateFakeProject(PROJECT_ID, { title: "Renamed project" }));
+  await vi.waitFor(() => expect(readProject(scope)?.title).toBe("Renamed project"));
+  await expect.element(selection).toHaveAttribute("aria-pressed", "true");
+
+  expect(workspace.currentPage.client).toBe(before.client);
+  await act(() => updateFakeProject(PROJECT_ID, { workspaceRoot: "/workspace/replacement" }));
+  await expect.element(selection).toHaveAttribute("aria-pressed", "false");
+  expect(router.state.location.href).toBe(href);
+  expect(workspace.currentPage.instance).toBe(before.instance);
+  expect(before.client.availability(feature, lookup, readScope)).toEqual({
+    available: false,
+    code: "unavailable",
+  });
+  expect(workspace.currentPage.client.availability(feature, lookup, readScope).available).toBe(
+    true,
+  );
 });
 
 it.each(["page", "panel"] as const)(
