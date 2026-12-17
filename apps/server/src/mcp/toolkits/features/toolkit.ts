@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   CommandId,
+  OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   PluginCommandError,
   PluginCommandInput,
@@ -24,10 +25,56 @@ import * as FeatureRuntime from "../../../plugins/FeatureRuntime.ts";
 import * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { assertNotLinked } from "../../linkOrigin.ts";
+import { assertNotLinked, callerLinkOrigin } from "../../linkOrigin.ts";
 import { assertFullAccess, assertLiveCaller, readCaller } from "../../threadAccess.ts";
+import { bindPeerReads, peerOperation } from "./peerReads.ts";
+
+const requireFeatureCaller = Effect.fn("FeatureMcpTool.requireCaller")(function* () {
+  const invocation = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
+    Effect.mapError(
+      () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- Only the capability denial crosses the MCP boundary.
+        new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Feature tools require orchestration access.",
+        }),
+    ),
+  );
+  const sessionId = invocation.client?.sessionId ?? invocation.thread?.providerSessionId;
+  if (sessionId === undefined)
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Feature tools require an authenticated MCP caller.",
+    });
+  return { invocation, sessionId };
+});
+
+const linkedThreadRequired = new OrchestratorMcpFailure({
+  code: "invalid_request",
+  message: "Specify the threadId in the linked environment when calling a feature tool there.",
+});
+
+const checkRemote = Effect.fn("FeatureMcpTool.checkRemote")(function* (input: {
+  readonly threadId?: ThreadId;
+}) {
+  yield* requireFeatureCaller();
+  if (input.threadId === undefined) return yield* linkedThreadRequired;
+  const caller = yield* readCaller();
+  if (callerLinkOrigin(caller) !== undefined)
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "A linked caller cannot forward a feature tool to a further environment.",
+    });
+  yield* assertLiveCaller(caller);
+});
+
+const featureUnavailableToLink = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message: "This feature tool is unavailable to linked environments.",
+});
 
 export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>) => {
   const previewBindings = bindings.filter(
@@ -59,7 +106,12 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
     .annotate(Tool.Destructive, true)
     .annotate(Tool.Idempotent, false)
     .annotate(Tool.OpenWorld, true)
-    .annotate(McpSchema.EnabledWhen, () => previewBindings.some((binding) => binding.isCurrent()));
+    .annotate(
+      McpSchema.EnabledWhen,
+      () =>
+        !McpInvocationContext.linkedCallersOnly() &&
+        previewBindings.some((binding) => binding.isCurrent()),
+    );
   const imageResult = Schema.Struct({
     requestId: PluginOperationResult.fields.requestId,
     value: Schema.Unknown,
@@ -88,8 +140,11 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
       },
     ]),
   );
-  const tools = bindings.map((binding) =>
-    Tool.make(binding.name, {
+  const operations = bindings.map(peerOperation);
+  const tools = bindings.map((binding, index) => {
+    const operation = operations[index];
+    const linkedEnvironments = operation !== undefined;
+    return Tool.make(binding.name, {
       description: binding.declaration.description,
       parameters:
         binding.declaration.access === "command"
@@ -103,7 +158,18 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
               expectedRevision: PluginCommandInput.fields.expectedRevision,
             })
           : Schema.Struct({
-              threadId: Schema.optionalKey(ThreadId),
+              ...(linkedEnvironments
+                ? {
+                    environmentId: OrchestratorMcpEnvironmentTarget,
+                    peerOperation: Schema.optionalKey(Schema.Literal(operation)),
+                    threadId: Schema.optionalKey(
+                      ThreadId.annotate({
+                        description:
+                          "Required with a linked environment. Use that environment's thread ID.",
+                      }),
+                    ),
+                  }
+                : { threadId: Schema.optionalKey(ThreadId) }),
               input: Schema.toEncoded(binding.input),
             }),
       success:
@@ -126,7 +192,9 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
         SecureRandom.SecureRandom,
         ...(binding.declaration.access === "command"
           ? [DomainCommit.DomainCommit, ThreadManagement.ThreadManagementService]
-          : []),
+          : linkedEnvironments
+            ? [ThreadManagement.ThreadManagementService]
+            : []),
       ],
     })
       .annotate(Tool.Title, binding.declaration.title)
@@ -137,34 +205,39 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
         Tool.OpenWorld,
         binding.declaration.access === "command" && binding.declaration.effects === "host",
       )
-      .annotate(McpSchema.EnabledWhen, binding.isCurrent),
-  );
+      .annotate(PeerForwarding.RetainEnvironmentTarget, linkedEnvironments)
+      .annotate(
+        McpSchema.EnabledWhen,
+        () =>
+          binding.isCurrent() &&
+          (!McpInvocationContext.linkedCallersOnly() ||
+            (linkedEnvironments && McpInvocationContext.hiddenWhileLinksOff())),
+      );
+  });
+  const peerTargets = bindings.flatMap((binding, index) => {
+    const operation = operations[index];
+    return operation === undefined ? [] : [{ binding, tool: tools[index]!, operation }];
+  });
   const toolkit = Toolkit.make(...tools, ...(previewBindings.length === 0 ? [] : [previewClick]));
   const handlers: McpToolAccess.Handlers<typeof toolkit.tools> = Object.fromEntries([
     ...tools.map((tool, index) => {
       const binding = bindings[index]!;
       const invoke = Effect.fn("FeatureMcpTool.invoke")(function* (input: {
         readonly threadId?: ThreadId;
+        readonly peerOperation?: string;
         readonly input: unknown;
         readonly commandId?: CommandId;
         readonly expectedRevision?: number;
       }) {
-        const invocation = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
-          Effect.mapError(
-            () =>
-              // oxlint-disable-next-line t3code/require-error-cause -- Only the capability denial crosses the MCP boundary.
-              new OrchestratorMcpFailure({
-                code: "capability_denied",
-                message: "Feature tools require orchestration access.",
-              }),
-          ),
-        );
-        const principal = invocation.client?.sessionId ?? invocation.thread?.providerSessionId;
-        if (principal === undefined) {
-          return yield* new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message: "Feature tools require an authenticated MCP caller.",
-          });
+        const { invocation, sessionId } = yield* requireFeatureCaller();
+        if (input.peerOperation !== undefined && invocation.client?.linked !== true)
+          return yield* featureUnavailableToLink;
+        if (invocation.client?.linked === true) {
+          if (binding.declaration.linkedEnvironments !== true)
+            return yield* featureUnavailableToLink;
+          if (invocation.linkedEnvironments === false)
+            return yield* PeerForwarding.linkedEnvironmentsOff;
+          if (input.threadId === undefined) return yield* linkedThreadRequired;
         }
         const threadId = input.threadId ?? invocation.thread?.threadId;
         if (threadId === undefined) {
@@ -193,24 +266,46 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
                 ? {}
                 : { expectedRevision: input.expectedRevision }),
             },
-            { sessionId: principal, scopes: [AuthOrchestrationOperateScope] },
+            { sessionId, scopes: [AuthOrchestrationOperateScope] },
           );
         }
-        return yield* runtime.invokeTool(
+        const peer =
+          input.peerOperation === undefined
+            ? yield* bindPeerReads(binding, threadId, peerTargets)
+            : { mode: "incoming" as const };
+        if (peer && (!binding.isCurrent() || !runtime.tools.includes(binding)))
+          return yield* featureUnavailableToLink;
+        const read = runtime.invokeTool(
           {
+            ...(peer && { peer }),
             name: tool.name,
             environmentId: invocation.environmentId,
             threadId,
             requestId: yield* random.uuidV4(),
             input: input.input,
           },
-          { sessionId: principal, scopes: [AuthOrchestrationReadScope] },
+          { sessionId, scopes: [AuthOrchestrationReadScope] },
         );
+        const prepareCheckoutRead = invocation.featureRead?.prepare;
+        const checkoutRead =
+          invocation.client === undefined &&
+          invocation.thread?.threadId === threadId &&
+          prepareCheckoutRead !== undefined
+            ? yield* prepareCheckoutRead
+            : undefined;
+        return yield* checkoutRead === undefined
+          ? read
+          : read.pipe(
+              Effect.provideService(McpInvocationContext.FeatureCheckoutRead, checkoutRead),
+            );
       });
       return [
         tool.name,
         binding.declaration.access === "read"
-          ? McpToolAccess.reads(invoke)
+          ? McpToolAccess.reads(
+              invoke,
+              binding.declaration.linkedEnvironments === true ? { checkRemote } : undefined,
+            )
           : binding.declaration.effects === "data"
             ? McpToolAccess.writesThreads((input) => [input.threadId], invoke)
             : McpToolAccess.writesOwnerWork(
@@ -230,6 +325,7 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
                 input: typeof previewClickInput.Type,
               ) {
                 const invocation = yield* McpInvocationContext.McpInvocationContext;
+                if (invocation.client?.linked === true) return yield* featureUnavailableToLink;
                 const threadId = input.threadId ?? invocation.thread?.threadId;
                 if (threadId === undefined)
                   return yield* new OrchestratorMcpFailure({

@@ -70,6 +70,16 @@ export class FeatureInvocation extends Context.Service<
   {
     readonly scope: PluginOperationScope;
     readonly principal: { readonly sessionId: string };
+    readonly listPeers?: () => Effect.Effect<
+      ReadonlyArray<{ readonly environmentId: string; readonly label: string }>,
+      FeatureDomainReadError
+    >;
+    readonly readPeer?: (request: {
+      readonly environmentId: string;
+      readonly threadId: string;
+      readonly toolId: string;
+      readonly input: typeof PluginOperationJson.Type;
+    }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
     /** Project-enabled generation choices for a feature with generation tasks. No provider call. */
     readonly generationModels?: Effect.Effect<
       ReadonlyArray<ModelSelection>,

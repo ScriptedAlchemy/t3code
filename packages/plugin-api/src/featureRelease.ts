@@ -65,16 +65,26 @@ const FeatureToolMetadata = {
     Schema.isMaxLength(1024),
   ),
 };
+const FeatureReadToolMetadata = {
+  ...FeatureToolMetadata,
+  access: Schema.Literal("read"),
+  operationId: PluginOperationDeclaration.fields.localId,
+};
 export const FeatureToolDeclaration = Schema.Union([
   Schema.Struct({
-    ...FeatureToolMetadata,
-    access: Schema.Literal("read"),
-    operationId: PluginOperationDeclaration.fields.localId,
+    ...FeatureReadToolMetadata,
     resultMedia: Schema.optionalKey(Schema.Literal("preview-observation")),
+    linkedEnvironments: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    ...FeatureReadToolMetadata,
+    resultMedia: Schema.optionalKey(Schema.Never),
+    linkedEnvironments: Schema.Literal(true),
   }),
   Schema.Struct({
     ...FeatureToolMetadata,
     access: Schema.Literal("command"),
+    linkedEnvironments: Schema.optionalKey(Schema.Never),
     domainId: FeatureDomainIdentifier,
     commandId: FeatureDomainIdentifier,
     commandVersion: FeatureDomainIdentifier,
