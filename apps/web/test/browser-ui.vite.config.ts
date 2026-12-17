@@ -10,6 +10,21 @@ export default defineConfig(() => {
   const host = webConfig;
   return {
     ...host,
+    plugins: [
+      ...(host.plugins ?? []),
+      {
+        name: "t3code:browser-test-environment",
+        enforce: "pre",
+        resolveId(source, importer) {
+          if (
+            source === "./driver.ts" &&
+            importer?.endsWith("/client-runtime/src/connection/layer.ts")
+          ) {
+            return NodeURL.fileURLToPath(new URL("./composer-ui.driver.ts", import.meta.url));
+          }
+        },
+      },
+    ],
     root: NodeURL.fileURLToPath(new URL("..", import.meta.url)),
     optimizeDeps: {
       ...host.optimizeDeps,
@@ -32,7 +47,7 @@ export default defineConfig(() => {
     test: {
       name: "browser-federation",
       include: ["test/browser-ui.browser.test.tsx"],
-      setupFiles: ["./test/browserSetup.ts"],
+      setupFiles: ["./test/browserSetup.ts", "./test/browser-ui.setup.ts"],
       hookTimeout: 15_000,
       testTimeout: 15_000,
       browser: {

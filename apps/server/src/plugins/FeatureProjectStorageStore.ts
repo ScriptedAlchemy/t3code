@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Replay receipts fingerprint bounded JSON without exposing host database handles.
+// oxlint-disable effecttsgo/node-builtin-import -- Replay receipts fingerprint bounded JSON without exposing host database handles.
 import * as NodeCrypto from "node:crypto";
 
 import type { EnvironmentId, ProjectId, PluginOperationScope } from "@t3tools/contracts";

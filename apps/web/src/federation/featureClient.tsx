@@ -447,6 +447,26 @@ function ConnectedHostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  return (
+    <SessionFeatureClientProvider
+      {...props}
+      session={session}
+      config={config}
+      canRead={canRead}
+      canOperate={canOperate}
+    />
+  );
+}
+
+export function SessionFeatureClientProvider(props: {
+  readonly owner: HostFeatureOwner;
+  readonly children?: ReactNode;
+  readonly session: RpcSession | null;
+  readonly config: ServerConfig | null;
+  readonly canRead: boolean;
+  readonly canOperate: boolean;
+}) {
+  const { session, config, canRead, canOperate } = props;
   const container = getWebServiceContainer();
   const owner = props.owner;
   const [binding, setBinding] = useState(() => ({
