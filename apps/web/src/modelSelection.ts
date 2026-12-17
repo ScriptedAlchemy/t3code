@@ -23,6 +23,7 @@ import { type ClientSettings, UnifiedSettings } from "@t3tools/contracts/setting
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
 import {
+  getDefaultProviderSnapshot,
   getDefaultServerModel,
   hasRuntimeModelCatalog,
   isRuntimeModelDefaultAlias,
@@ -224,13 +225,16 @@ export function resolveAppModelSelection(
   selectedModel: string | null | undefined,
 ): string {
   const resolvedProvider = resolveSelectableProvider(providers, provider);
-  const instanceId = defaultInstanceIdForDriver(resolvedProvider);
-  const snapshot = providers.find((candidate) => candidate.instanceId === instanceId);
+  const snapshot = getDefaultProviderSnapshot(providers, resolvedProvider);
   const options = snapshot
     ? getAppModelOptionsForInstance(settings, deriveProviderInstanceEntry(snapshot), selectedModel)
     : directModelOptions(
         settings,
-        { instanceId, driverKind: resolvedProvider, models: [] },
+        {
+          instanceId: defaultInstanceIdForDriver(resolvedProvider),
+          driverKind: resolvedProvider,
+          models: [],
+        },
         selectedModel,
       );
   if (snapshot?.preparationCatalog !== undefined) {
