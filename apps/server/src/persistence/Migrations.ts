@@ -470,7 +470,10 @@ export function checkMigrationHistory(database: DatabaseHistory, throughId = BUI
   if (normalized.reason !== undefined) {
     const mismatch = database.upstream.find(
       ({ id, name }) =>
-        id >= FIRST_V2_MIGRATION_ID && id < 134 && manifestNames.has(id) && manifestNames.get(id) !== name,
+        id >= FIRST_V2_MIGRATION_ID &&
+        id < 134 &&
+        manifestNames.has(id) &&
+        manifestNames.get(id) !== name,
     );
     return {
       reason: mismatch

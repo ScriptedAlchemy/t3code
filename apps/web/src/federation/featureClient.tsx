@@ -62,7 +62,8 @@ import { useInsertionEffect, useLayoutEffect, useState, type ReactNode } from "r
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentSession, useEnvironmentScope } from "../state/session";
+import { serverEnvironment } from "../state/server";
+import { useEnvironmentScope } from "../state/session";
 import { getWebServiceContainer } from "./uiComposition";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
 import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
@@ -437,7 +438,7 @@ function useHostFeatureConnection(ownerEnvironmentId: string) {
     environmentConnectionAtom(connectionAtomRuntime, environmentId),
     (value) => AsyncResult.getOrElse(value, () => null),
   );
-  const config = useAtomValue(environmentSession.initialConfigValueAtom(environmentId));
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;

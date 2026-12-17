@@ -1196,10 +1196,9 @@ function RightPanelTab(
           ? "needs input"
           : "running";
   const tabActivityState = sideChatState ?? subagentsTabState;
+  const isSubagentTab = useAtomValue(sideChatShellAtom, selectIsSubagentTab);
   const subagentThreadId =
-    surface.kind === "thread" && sideChatShell && sideChatShell.lineage.sideChat !== true
-      ? surface.threadId
-      : undefined;
+    surface.kind === "thread" && isSubagentTab ? surface.threadId : undefined;
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
