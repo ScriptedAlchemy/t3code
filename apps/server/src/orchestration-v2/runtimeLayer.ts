@@ -3,6 +3,9 @@ import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
+import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
+import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -128,6 +131,9 @@ const layerFeatureContext = ContextCoordinator.layer.pipe(
 export const layerFeatureFinalizations = FinalizationContributions.layer.pipe(
   Layer.provide(Layer.merge(layerStores, ProjectionStore.layer)),
 );
+export const layerThreadPolicyContinuations = ThreadPolicyContinuationStore.layer.pipe(
+  Layer.provide(Layer.merge(layerStores, ProjectionStore.layer)),
+);
 const layerFeatureGeneration = GenerationPort.layer.pipe(
   Layer.provide(Layer.merge(layerStores, TextGenerators.layer)),
 );
@@ -137,6 +143,7 @@ export const layerEventSink = EventSink.layerFromStoresWithFeatures.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerStores,
+      layerThreadPolicyContinuations,
       ProjectionStore.layer,
       ThreadViewers.layer,
       layerFeatureFinalizations,
@@ -148,6 +155,16 @@ export const layerDomainCommit = DomainCommit.layer.pipe(
 );
 const layerThreadPolicyRouting = ThreadPolicyRouting.layer.pipe(
   Layer.provide(Layer.merge(layerFeatureDomainRegistries, layerStores)),
+);
+const layerThreadPolicyContinuation = ThreadPolicyContinuation.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerFeatureDomainRegistries,
+      layerThreadPolicyRegistry,
+      layerStores,
+      ProjectionStore.layer,
+    ),
+  ),
 );
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
@@ -284,6 +301,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
     Layer.mergeAll(
       layerThreadPolicyRegistry,
       layerThreadPolicyRouting,
+      layerThreadPolicyContinuations,
       BackgroundCompactionService.layer,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
@@ -396,6 +414,15 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
 );
+const layerThreadPolicyContinuationWorkerProvided = ThreadPolicyContinuationWorker.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadPolicyRegistry,
+      layerThreadPolicyContinuations,
+      layerOrchestratorProvided,
+    ),
+  ),
+);
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
 );
@@ -484,6 +511,7 @@ export const layerCore = Layer.mergeAll(
 );
 
 const layerLeaves = Layer.mergeAll(
+  layerThreadPolicyContinuation,
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
   // The adapters' drivers take this same layer, so memoization shares one queue.
   ProviderContinuationRequests.layer,
@@ -514,6 +542,7 @@ export const layerProduction = Layer.mergeAll(
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),
+  layerThreadPolicyContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

@@ -6,6 +6,7 @@ import { decodeFeaturePluginSelection, type FeaturePluginRelease } from "./featu
 import { validateServerFeaturePluginIdentity } from "./featureServer.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
 import {
+  FeatureThreadContinuationDecision,
   validateFeatureThreadKindImplementation,
   type FeatureThreadKindDeclaration,
 } from "./featureThreadPolicy.ts";
@@ -164,5 +165,89 @@ describe("feature thread kind admission", () => {
         routing: { ...routing, domainId: "different" },
       }),
     ).toThrow();
+  });
+
+  it("admits a bounded format-9 continuation with its exact domain and callback", () => {
+    const continuation = {
+      type: "plugin",
+      localId: "review-result",
+      contractVersion: "1",
+      domainId: "reviews",
+      maxContinuations: 3,
+    } as const;
+    const customDeclaration = { ...declaration, continuation };
+    const customRelease = {
+      ...release,
+      format: 9,
+      threadKinds: [customDeclaration],
+      domains: [{ localId: "reviews", stateVersion: 1, commands: [], events: [], tasks: [] }],
+    };
+    expect(decodeFeaturePluginSelection(selection(customRelease)).plugins[0]?.release).toEqual(
+      customRelease,
+    );
+    for (const invalid of [
+      { ...customRelease, format: 8 },
+      { ...customRelease, domains: undefined },
+      { ...customRelease, threadKinds: [declaration] },
+      ...[
+        { domainId: "different" },
+        { maxContinuations: 0 },
+        { maxContinuations: 33 },
+        { maxContinuations: 1.5 },
+        { contractVersion: "2" },
+      ].map((change) => ({
+        ...customRelease,
+        threadKinds: [{ ...customDeclaration, continuation: { ...continuation, ...change } }],
+      })),
+    ])
+      expect(() => decodeFeaturePluginSelection(selection(invalid))).toThrow();
+
+    const customImplementation = {
+      ...implementation,
+      declaration: customDeclaration,
+      continuation: () => ({ type: "refused", reason: "unsupported" }) as const,
+    };
+    expect(
+      validateFeatureThreadKindImplementation(customImplementation, customDeclaration),
+    ).toEqual(customImplementation);
+    expect(() =>
+      validateFeatureThreadKindImplementation(
+        { ...implementation, declaration: customDeclaration },
+        customDeclaration,
+      ),
+    ).toThrow();
+    expect(() =>
+      validateFeatureThreadKindImplementation(
+        { ...customImplementation, declaration },
+        declaration,
+      ),
+    ).toThrow();
+    expect(() =>
+      validateFeatureThreadKindImplementation(customImplementation, {
+        ...customDeclaration,
+        continuation: { ...continuation, maxContinuations: 2 },
+      }),
+    ).toThrow();
+  });
+
+  it("lets continuation decisions request only a bounded same-thread message", () => {
+    const decode = Schema.decodeUnknownSync(FeatureThreadContinuationDecision, {
+      onExcessProperty: "error",
+    });
+    const plan = { state: {}, events: [], intents: [], jobs: [], result: null };
+    expect(decode({ type: "complete", plan })).toEqual({ type: "complete", plan });
+    const decision = { type: "continue", plan, message: { text: "Review the next result." } };
+    expect(decode(decision)).toEqual(decision);
+    for (const invalid of [
+      { ...decision, message: { text: "" } },
+      { ...decision, message: { text: " follow up " } },
+      { ...decision, message: { text: "x".repeat(65_537) } },
+      { ...decision, message: { ...decision.message, threadId: "another-thread" } },
+      { ...decision, message: { ...decision.message, commandId: "plugin-chosen-command" } },
+      { ...decision, message: { ...decision.message, runtimeMode: "full-access" } },
+      { ...decision, maxContinuations: 32 },
+      { type: "dispatch", command: { type: "thread.delete" } },
+    ])
+      expect(() => decode(invalid)).toThrow();
   });
 });

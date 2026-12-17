@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./thread-continuation-metadata": {
+      "types": "./src/threadContinuationMetadata.ts",
+      "import": "./src/threadContinuationMetadata.ts"
+    },
+    "./thread-continuation-server": {
+      "types": "./src/threadContinuationServer.ts",
+      "import": "./src/threadContinuationServer.ts"
+    },
     "./thread-routing-metadata": {
       "types": "./src/threadRoutingMetadata.ts",
       "import": "./src/threadRoutingMetadata.ts"
@@ -70,7 +78,7 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts && rslib build --config rslib.scoring-node.config.ts && rslib build --config rslib.scoring-web.config.ts && rslib build --config rslib.context-notes-node.config.ts && rslib build --config rslib.context-policy-node.config.ts && rslib build --config rslib.thread-policy-node.config.ts && rslib build --config rslib.thread-policy-web.config.ts && rslib build --config rslib.thread-routing-node.config.ts",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts && rslib build --config rslib.scoring-node.config.ts && rslib build --config rslib.scoring-web.config.ts && rslib build --config rslib.context-notes-node.config.ts && rslib build --config rslib.context-policy-node.config.ts && rslib build --config rslib.thread-policy-node.config.ts && rslib build --config rslib.thread-policy-web.config.ts && rslib build --config rslib.thread-routing-node.config.ts && rslib build --config rslib.thread-continuation-node.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

@@ -60,6 +60,7 @@ import * as FeatureResources from "./FeatureResources.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
+import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
 import { toolName } from "./featureToolNames.ts";
 import { freezeSnapshot } from "./DomainPlanner.ts";
 
@@ -184,6 +185,7 @@ interface DomainServices {
   readonly contexts?: ContextRegistry.ContextRegistry["Service"];
   readonly contextDeliveries?: ContextDeliveryStore.ContextDeliveryStore["Service"];
   readonly threadPolicies?: ThreadPolicyRegistry.ThreadPolicyRegistry["Service"];
+  readonly continuations?: ThreadPolicyContinuationStore.ThreadPolicyContinuationStore["Service"];
 }
 
 const make = Effect.fn("FeatureRuntime.make")(function* (
@@ -337,6 +339,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       if (release.threadKinds !== undefined && domainServices?.threadPolicies === undefined)
         return yield* new FeatureActivationError({
           cause: "Feature thread policies are unavailable.",
+        });
+      if (
+        release.threadKinds?.some((kind) => kind.continuation.type === "plugin") &&
+        domainServices?.continuations === undefined
+      )
+        return yield* new FeatureActivationError({
+          cause: "Feature thread continuation is unavailable.",
         });
       const resources =
         release.resources === undefined
@@ -505,6 +514,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .pipe(Scope.provide(scope));
       }
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
+      if (domainServices?.continuations !== undefined) {
+        yield* domainServices.continuations
+          .install(release, () => !closed)
+          .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
+      }
       return {
         releaseId: release.releaseId,
         generation,
@@ -546,6 +560,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         );
       }
       if (domainServices !== undefined) yield* domainServices.tasks.notifyAvailable;
+      if (domainServices?.continuations !== undefined)
+        yield* domainServices.continuations.notifyAvailable;
     } else {
       // Finalizers run uninterruptibly, so a wedged plugin cleanup is detached rather than awaited.
       const cleanup = yield* Scope.close(scope, result).pipe(
@@ -842,6 +858,9 @@ export const layerFromSelectionWithDomains = (
         ContextDeliveryStore.ContextDeliveryStore,
       );
       const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry.ThreadPolicyRegistry);
+      const continuations = yield* Effect.serviceOption(
+        ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+      );
       return yield* make(selection, remoteLoader, providerPlugins, {
         registry,
         tasks,
@@ -852,6 +871,7 @@ export const layerFromSelectionWithDomains = (
         ...(Option.isSome(contexts) ? { contexts: contexts.value } : {}),
         ...(Option.isSome(contextDeliveries) ? { contextDeliveries: contextDeliveries.value } : {}),
         ...(Option.isSome(threadPolicies) ? { threadPolicies: threadPolicies.value } : {}),
+        ...(Option.isSome(continuations) ? { continuations: continuations.value } : {}),
       });
     }),
   );

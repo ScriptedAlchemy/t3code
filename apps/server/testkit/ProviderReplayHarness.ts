@@ -196,6 +196,7 @@ export const enabledInstanceSettings = (variant: {
 });
 
 export interface ProviderReplayLayerOptions {
+  readonly environmentId?: EnvironmentId;
   readonly databaseLayer?: Layer.Layer<
     SqlClient.SqlClient,
     MigrationError | PlatformError.PlatformError | SqlError
@@ -429,7 +430,9 @@ export function layerWithRegistry<Error>(
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(
       Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:provider-replay")),
+        getEnvironmentId: Effect.succeed(
+          options.environmentId ?? EnvironmentId.make("environment:provider-replay"),
+        ),
       }),
     ),
     Layer.provide(
