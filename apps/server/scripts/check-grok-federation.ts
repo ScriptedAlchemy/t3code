@@ -37,7 +37,6 @@ export class GrokFederationCheckError extends Schema.TaggedError<GrokFederationC
 }
 
 const testHostLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(
     Layer.succeed(CursorAgentSdk.CursorAgentSdkRunner, {
       open: Effect.fn("checkGrokFederation.openSdkSession")(() =>
@@ -60,6 +59,7 @@ const testHostLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
     ),
   ),
   Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(ProviderLatestVersions.layer),
   Layer.provideMerge(

@@ -1,8 +1,10 @@
 import { BUILT_IN_USAGE_PROVIDER_ORDER } from "@t3tools/shared/usageProviders";
-import type {
-  UsageProviderKind,
-  BuiltInUsageProviderKind,
-  UsageProviderDescriptor,
+import {
+  PROVIDER_DISPLAY_NAMES,
+  ProviderDriverKind,
+  type UsageProviderKind,
+  type BuiltInUsageProviderKind,
+  type UsageProviderDescriptor,
 } from "@t3tools/contracts";
 
 export const PROVIDER_ORDER = BUILT_IN_USAGE_PROVIDER_ORDER;
@@ -15,8 +17,8 @@ export function usageProviderKind(driver: string): BuiltInUsageProviderKind | nu
 const PROVIDER_LABEL: Record<BuiltInUsageProviderKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  grok: "Grok Build",
-  cursor: "Cursor",
+  grok: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("grok")] ?? "Grok",
+  cursor: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("cursor")] ?? "Grok Build",
   opencode: "OpenCode",
   antigravity: "Antigravity",
   pi: "Pi",

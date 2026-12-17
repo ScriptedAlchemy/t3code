@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- NodeHttpServer requires Node's HTTP server constructor.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer requires Node's HTTP server constructor.
 import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -109,7 +109,7 @@ const serveFederation = Effect.fn("serveGrokFederation")(function* ({
     ),
   );
   yield* Console.log(`Grok Node artifact: http://127.0.0.1:${port}/mf-manifest.json`);
-  yield* Effect.never;
+  return yield* Effect.never;
 }, Effect.scoped);
 
 const command = Command.make(
