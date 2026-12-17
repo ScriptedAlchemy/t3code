@@ -1,3 +1,4 @@
+/// <reference types="node" />
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers, effecttsgo/global-fetch -- Standalone acceptance CLI for a separately connected viewer.
 import * as NodeCrypto from "node:crypto";
 import { AuthWebSocketTicketResult, PluginPreviewSessionInput } from "@t3tools/contracts";
@@ -67,7 +68,12 @@ async function check() {
     throw new Error("Supply the HTTPS preview media base for the paired execution host.");
   const ticket = suppliedTicket || (await pair(url, credential!));
   const input = decodeSession({ environmentId, threadId, sessionId, incarnation });
-  const received = Promise.withResolvers<PluginPreviewImageFrame>();
+  let resolveFrame!: (frame: PluginPreviewImageFrame) => void;
+  let rejectFrame!: (error: Error) => void;
+  const received = new Promise<PluginPreviewImageFrame>((resolve, reject) => {
+    resolveFrame = resolve;
+    rejectFrame = reject;
+  });
   const client = createPluginPreviewImageClient({
     access: {
       httpBase: url.href,
@@ -76,20 +82,19 @@ async function check() {
       credentials: false,
     },
     input,
-    onFrame: received.resolve,
+    onFrame: resolveFrame,
     onStatus: (status) => {
       if (status === "forbidden" || status === "ended")
-        received.reject(new Error("Preview access " + status + "."));
+        rejectFrame(new Error("Preview access " + status + "."));
     },
-    onUnauthorized: () => received.reject(new Error("The media ticket is no longer accepted.")),
+    onUnauthorized: () => rejectFrame(new Error("The media ticket is no longer accepted.")),
   });
   const deadline = setTimeout(
-    () =>
-      received.reject(new Error("The remote preview did not return a frame within 20 seconds.")),
+    () => rejectFrame(new Error("The remote preview did not return a frame within 20 seconds.")),
     20_000,
   );
   try {
-    const { blob, observation } = await received.promise;
+    const { blob, observation } = await received;
     const digest = NodeCrypto.createHash("sha256")
       .update(new Uint8Array(await blob.arrayBuffer()))
       .digest("hex");

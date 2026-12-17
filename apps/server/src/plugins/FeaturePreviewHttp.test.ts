@@ -79,6 +79,7 @@ function fixture(
             bind: unexpected,
             register: unexpected,
             watch: unexpected,
+            click: unexpected,
             agentFrame: unexpected,
             stop: unexpected,
             stopThread: unexpected,
