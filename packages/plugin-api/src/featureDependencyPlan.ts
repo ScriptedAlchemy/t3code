@@ -136,9 +136,11 @@ export function planFeatureDependencies(
     low.set(pluginId, index);
     stack.push(pluginId);
     active.add(pluginId);
-    const dependencies = bindings.get(pluginId)!.flatMap(({ provider }) =>
-      provider === undefined || unavailable.has(provider.pluginId) ? [] : [provider.pluginId],
-    );
+    const dependencies = bindings
+      .get(pluginId)!
+      .flatMap(({ provider }) =>
+        provider === undefined || unavailable.has(provider.pluginId) ? [] : [provider.pluginId],
+      );
     for (const dependency of dependencies) {
       if (!indices.has(dependency)) {
         visit(dependency);
@@ -168,9 +170,9 @@ export function planFeatureDependencies(
   );
   while (remaining.size > 0) {
     const ready = [...remaining].filter((pluginId) =>
-      bindings.get(pluginId)!.every(
-        ({ provider }) => provider === undefined || !remaining.has(provider.pluginId),
-      ),
+      bindings
+        .get(pluginId)!
+        .every(({ provider }) => provider === undefined || !remaining.has(provider.pluginId)),
     );
     if (ready.length === 0)
       throw new Error("The validated feature dependency plan contains a cycle.");

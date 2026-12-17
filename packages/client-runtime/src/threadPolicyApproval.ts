@@ -1,5 +1,5 @@
 import type { ThreadPolicyApproval } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { ThreadPolicyApprovalClientState } from "./rpc/threadPolicyApprovals.ts";
@@ -21,7 +21,7 @@ export function threadPolicyApprovalDisplay(
     readonly permitted: boolean;
     readonly failed?: boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const { state } = input;
   const approval =

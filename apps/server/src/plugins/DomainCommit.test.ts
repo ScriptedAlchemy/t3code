@@ -888,9 +888,9 @@ describe("domain command transactions", () => {
                 ...delegate,
                 enqueue: (effects) =>
                   delegate.enqueue(effects).pipe(Effect.andThen(publication ? Effect.void : pause)),
-                notifyAvailable: (count) =>
+                notifyAvailable: (lanes, count) =>
                   (publication ? pause.pipe(Effect.orDie) : Effect.void).pipe(
-                    Effect.andThen(delegate.notifyAvailable(count)),
+                    Effect.andThen(delegate.notifyAvailable(lanes, count)),
                   ),
               }),
             }),
@@ -1260,14 +1260,7 @@ describe("durable domain tasks", () => {
                   ],
                 },
         }),
-      ).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            SecureRandom.layerWebCrypto,
-            Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
-          ),
-        ),
-      );
+      ).pipe(Layer.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, FeatureStateStore.layer)));
       yield* Effect.gen(function* () {
         yield* seedThreads;
         const commits = yield* DomainCommit.DomainCommit;

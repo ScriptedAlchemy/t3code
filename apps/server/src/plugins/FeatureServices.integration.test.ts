@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { defineFeatureDomainCommand, defineFeatureTask } from "@t3tools/plugin-api/feature-domain";
@@ -25,6 +26,7 @@ import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
@@ -144,23 +146,28 @@ function fixture(
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(environmentId),
         }),
-        Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
-        Layer.mock(ProjectStore.ProjectStoreV2)({}),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mergeAll(
+          FeatureStateStore.layer,
+          ProjectStore.layer,
+          ProjectionStore.layer,
+          DomainStore.layer,
+        ).pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(SqlitePersistence.layerMemory)),
         options.domains === undefined
           ? DomainRegistry.layer
           : Layer.succeed(DomainRegistry.DomainRegistry, options.domains),
-        Layer.mock(DomainStore.DomainStore)({}),
         options.tasks === undefined
           ? TaskRegistry.layer
           : Layer.succeed(TaskRegistry.TaskRegistry, options.tasks),
         options.contexts === undefined
           ? ContextRegistry.layer
           : Layer.succeed(ContextRegistry.ContextRegistry, options.contexts),
-        Layer.mock(ThreadPolicyRegistry.ThreadPolicyRegistry)({
-          configure: () => Effect.void,
-          finish: options.policyFinish ?? Effect.void,
-        }),
+        Layer.effect(
+          ThreadPolicyRegistry.ThreadPolicyRegistry,
+          Effect.map(ThreadPolicyRegistry.ThreadPolicyRegistry, (registry) => ({
+            ...registry,
+            finish: (options.policyFinish ?? Effect.void).pipe(Effect.andThen(registry.finish)),
+          })),
+        ).pipe(Layer.provide(ThreadPolicyRegistry.layer)),
       ),
     ),
   );

@@ -1,9 +1,10 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
+import { environmentConnectionAtom } from "@t3tools/client-runtime/state/runtime";
+import { connectionAtomRuntime } from "~/connection/runtime";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import {
@@ -12,7 +13,7 @@ import {
   webThreadLabelService,
   type WebServiceEvent,
 } from "@t3tools/plugin-thread-context/web-service-metadata";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
@@ -22,44 +23,9 @@ import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import {
-  ENVIRONMENT_ID,
-  installFakeEnvironment,
-  threadWithHistory,
-  type FakeDriver,
-} from "./fakeEnvironment";
+import { ENVIRONMENT_ID, installFakeEnvironment, threadWithHistory } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
-
-vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("./fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
-  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
-const lifecycle = vi.hoisted(() => ({ environment: "service-lifecycle" }));
-type ConnectionValue = AsyncResult.AsyncResult<
-  readonly [{ readonly phase: "connected" }, Option.Option<RpcSession>] | null
->;
-const lifecycleConnection = Atom.make<ConnectionValue>(AsyncResult.success(null));
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
-  const runtime = await original();
-  return {
-    ...runtime,
-    environmentConnectionAtom: (...args) =>
-      args[1] === lifecycle.environment
-        ? (lifecycleConnection as ReturnType<typeof runtime.environmentConnectionAtom>)
-        : runtime.environmentConnectionAtom(...args),
-  };
-});
 
 const PROVIDER_ENTRY = "/federation/web-service-provider-fixture/mf-manifest.json";
 const CONSUMER_ENTRY = "/federation/web-service-consumer-fixture/mf-manifest.json";
@@ -103,11 +69,14 @@ function mount(threads: ReturnType<typeof threadWithHistory>[]) {
 it("releases a mounted web service on disconnect and revokes the old client on replacement", async () => {
   const plugins = await boot();
   using _plugins = { [Symbol.dispose]: plugins.dispose };
+  const environmentId = EnvironmentId.make("service-lifecycle");
+  const lifecycleConnection = environmentConnectionAtom(connectionAtomRuntime, environmentId);
+  const node = appAtomRegistry.ensureNode(lifecycleConnection);
   using _reset = {
-    [Symbol.dispose]: () => appAtomRegistry.set(lifecycleConnection, AsyncResult.success(null)),
+    [Symbol.dispose]: () => node.setInitialValue(AsyncResult.success(null)),
   };
   const owner = {
-    environmentId: EnvironmentId.make(lifecycle.environment),
+    environmentId,
     projectId: "owned-project",
     threadId: "owned-thread",
     draftKey: "owned-thread",
@@ -121,10 +90,24 @@ it("releases a mounted web service on disconnect and revokes the old client on r
   };
   const setSession = (session: RpcSession | null) =>
     act(() =>
-      appAtomRegistry.set(
-        lifecycleConnection,
+      node.setInitialValue(
         AsyncResult.success(
-          session === null ? null : [{ phase: "connected" }, Option.some(session)],
+          session === null
+            ? null
+            : [
+                {
+                  phase: "connected",
+                  desired: true,
+                  network: "online",
+                  stage: null,
+                  attempt: 1,
+                  generation: 1,
+                  lastFailure: null,
+                  retryAt: null,
+                  refusedRouteIds: [],
+                },
+                Option.some(session),
+              ],
         ),
       ),
     );

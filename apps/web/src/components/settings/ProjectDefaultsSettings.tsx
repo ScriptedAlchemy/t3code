@@ -6,6 +6,7 @@ import {
   unmatchedThreadPolicyDefaultLabel,
 } from "@t3tools/client-runtime/thread-policy-default";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   type ModelSelection,
   type WorktreeSubmodules,
@@ -22,6 +23,7 @@ import {
 } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
@@ -113,6 +115,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
+  const operable = useEnvironmentsWithScope(connectedEnvironments, AuthOrchestrationOperateScope);
   const mixedThreadType = useScopedSettingsMixed(["defaultThreadPolicySelection"]);
   const threadTypeChoices = threadPolicyDefaultChoices(
     targets.map(
@@ -222,6 +225,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 models={activeEntry.models}
                 model={selection.model}
                 modelOptions={selection.options ?? []}
+                closeOnClick={false}
                 allowPromptInjectedEffort={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onModelOptionsChange={(options) =>
@@ -292,6 +296,11 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     <SettingsRow
       serverScoped
       settingKeys={["defaultThreadPolicySelection"]}
+      managed={
+        targets.some((candidate) => !operable.has(candidate.environmentId))
+          ? gt`This connection lacks permission to change settings on the selected environment.`
+          : undefined
+      }
       mixed={mixedThreadType}
       id="default-thread-type"
       title={gt`Default thread type`}

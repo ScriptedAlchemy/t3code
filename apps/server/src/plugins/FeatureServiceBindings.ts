@@ -108,9 +108,9 @@ export function bindFeatureServices(input: {
             if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
             const decoded = yield* codecs
               .decodeInput(value)
-              .pipe(Effect.mapError(() => new FeatureServiceError({ reason: "invalid-input" })));
+              .pipe(FeatureServiceError.sanitize("invalid-input"));
             if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
-            // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The declared service error is encoded before returning to its consumer.
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The declared service error is encoded before returning to its consumer.
             const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
               Effect.mapError((cause) => new ServiceHandlerError({ cause })),
               Effect.provideService(FeatureServiceInvocation, {
@@ -124,7 +124,7 @@ export function bindFeatureServices(input: {
                   isServiceError(error.cause)
                     ? Effect.fail(error.cause)
                     : codecs.encodeError(error.cause).pipe(
-                        Effect.mapError(() => new FeatureServiceError({ reason: "internal" })),
+                        FeatureServiceError.sanitize("internal"),
                         Effect.flatMap((encodedError) =>
                           Effect.fail(
                             new FeatureServiceError({ reason: "provider-error", encodedError }),
@@ -135,7 +135,7 @@ export function bindFeatureServices(input: {
             );
             const encoded = yield* codecs
               .encodeOutput(result)
-              .pipe(Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" })));
+              .pipe(FeatureServiceError.sanitize("invalid-output"));
             if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
             return encoded;
           }).pipe(

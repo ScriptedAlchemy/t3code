@@ -163,10 +163,10 @@ export function createWebServiceContainer(input: {
           const narrowed = scopeFor(binding.token, current.owner);
           if (narrowed === null) return yield* new FeatureServiceError({ reason: "incompatible" });
           const decoded = yield* decodeInput(value).pipe(
-            Effect.mapError(() => new FeatureServiceError({ reason: "invalid-input" })),
+            FeatureServiceError.sanitize("invalid-input"),
           );
           if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
-          // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The provider's declared error is encoded at this boundary.
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The provider's declared error is encoded at this boundary.
           const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
             Effect.mapError((cause) => new WebServiceHandlerError({ cause })),
             Effect.provideService(FeatureServiceInvocation, {
@@ -180,7 +180,7 @@ export function createWebServiceContainer(input: {
                 isFeatureServiceError(cause)
                   ? Effect.fail(cause)
                   : encodeError(cause).pipe(
-                      Effect.mapError(() => new FeatureServiceError({ reason: "internal" })),
+                      FeatureServiceError.sanitize("internal"),
                       Effect.flatMap((encodedError) =>
                         Effect.fail(
                           new FeatureServiceError({ reason: "provider-error", encodedError }),
@@ -191,7 +191,7 @@ export function createWebServiceContainer(input: {
             Effect.scoped,
           );
           const encoded = yield* encodeOutput(result).pipe(
-            Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" })),
+            FeatureServiceError.sanitize("invalid-output"),
           );
           if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
           return encoded;
@@ -215,11 +215,11 @@ export function createWebServiceContainer(input: {
           for (const pluginId of plan.order) {
             const services = new Map<string, ActivatedWebServiceHandle>();
             for (const implementation of input.implementations.get(pluginId) ?? []) {
-              // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote acquisition failure is wrapped at this boundary.
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote acquisition failure is wrapped at this boundary.
               const handle = yield* implementation.acquire.pipe(
                 Effect.provideService(FeatureServices, bind(scoped, pluginId)),
                 Effect.provideService(FeatureState, statelessFeatureState),
-                Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
+                FeatureServiceError.sanitize("unavailable"),
               );
               if (typeof handle !== "function")
                 return yield* new FeatureServiceError({ reason: "unavailable" });
@@ -235,10 +235,7 @@ export function createWebServiceContainer(input: {
           }
         });
         // Providers register their finalizers on the owner's scope, so they outlive this acquisition.
-        const acquired = yield* restore(activate).pipe(
-          Scope.provide(closeable),
-          Effect.exit,
-        );
+        const acquired = yield* restore(activate).pipe(Scope.provide(closeable), Effect.exit);
         if (Exit.isFailure(acquired) || disposed || live.has(key)) {
           yield* Scope.close(closeable, acquired);
           if (Exit.isFailure(acquired)) return yield* Effect.failCause(acquired.cause);

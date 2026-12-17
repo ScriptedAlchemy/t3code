@@ -23,7 +23,6 @@ export interface TurnItemPositionStoreV2Shape {
     readonly runId: RunId | null;
     readonly runOrdinal?: number;
     // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
-    // `thread_end` appends after all allocated history and keeps its position.
     readonly placement?: "append" | "run_start" | "thread_end";
     // Keep an existing position even when it lies outside the run's range.
     readonly keepExisting?: boolean;
@@ -41,97 +40,76 @@ export class TurnItemPositionStoreV2 extends Context.Service<
   TurnItemPositionStoreV2Shape
 >()("t3/orchestration-v2/TurnItemPositionStore/TurnItemPositionStoreV2") {}
 
+// Standalone allocations and complete provider mutations use the same SQL.
+// Keep the range lookup inside SQLite so no writer waits on Node to choose an ordinal.
+export function preparePosition(
+  sql: SqlClient.SqlClient,
+  {
+    threadId,
+    turnItemId,
+    runId,
+    runOrdinal,
+    placement,
+    keepExisting,
+    moveToEnd,
+  }: Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0],
+) {
+  if (placement === "thread_end") {
+    runOrdinal = 0;
+    keepExisting = true;
+    moveToEnd = false;
+  }
+  const run =
+    runOrdinal !== undefined
+      ? sql`${runOrdinal}`
+      : sql`(SELECT ordinal FROM orchestration_v2_projection_runs
+    WHERE thread_id = ${threadId} AND run_id = ${runId})`;
+  const bounds = sql`WITH bounds AS (SELECT ${run} * 1000000 AS base)`;
+  const position = sql<{
+    readonly ordinal: number;
+  }>`SELECT ordinal FROM orchestration_v2_turn_item_positions
+    WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}`;
+  const lo = sql`(SELECT COALESCE(base,0) FROM bounds)`;
+  const range =
+    placement === "thread_end"
+      ? sql`thread_id = ${threadId}`
+      : sql`thread_id = ${threadId} AND ordinal BETWEEN ${lo} AND ${lo}+999999`;
+  const last = sql`(SELECT MAX(ordinal) FROM orchestration_v2_turn_item_positions WHERE ${range})`;
+  const next = sql`COALESCE(${last},${lo})+1`;
+  const allocate =
+    placement === "run_start"
+      ? sql`CASE WHEN EXISTS(SELECT 1 FROM orchestration_v2_turn_item_positions WHERE thread_id = ${threadId} AND ordinal = ${lo}) THEN ${next} ELSE ${lo} END`
+      : next;
+  const writes = [];
+  if (moveToEnd || (!keepExisting && (runId !== null || runOrdinal !== undefined))) {
+    // A steer that missed its turn moves into the next run's range.
+    writes.push(sql`${bounds} UPDATE orchestration_v2_turn_item_positions
+      SET ordinal = (${allocate})
+      WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId} AND ${
+        moveToEnd
+          ? sql`ordinal IS NOT ${last}`
+          : sql`ordinal NOT BETWEEN (SELECT base FROM bounds) AND (SELECT base+999999 FROM bounds)`
+      }`);
+  }
+  writes.push(sql`${bounds} INSERT INTO orchestration_v2_turn_item_positions(thread_id,turn_item_id,ordinal)
+    SELECT ${threadId},${turnItemId},(${allocate}) WHERE NOT EXISTS (${position})`);
+  return { writes, position, ordinal: sql`(${position})` };
+}
+
 export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlClient> = Layer.effect(
   TurnItemPositionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
 
-    const allocate: TurnItemPositionStoreV2["Service"]["allocate"] =
+    const allocate: TurnItemPositionStoreV2Shape["allocate"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
-        function* ({
-          threadId,
-          turnItemId,
-          runId,
-          runOrdinal: suppliedRunOrdinal,
-          placement,
-          keepExisting = false,
-          moveToEnd = false,
-        }) {
-          const existing = yield* sql<{ readonly ordinal: number }>`
-          SELECT ordinal
-          FROM orchestration_v2_turn_item_positions
-          WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
-          LIMIT 1
-        `;
-          let runOrdinal: number | null = null;
-          if (placement !== "thread_end") {
-            runOrdinal = suppliedRunOrdinal ?? null;
-            if (suppliedRunOrdinal === undefined && runId !== null) {
-              const runRows = yield* sql<{ readonly ordinal: number }>`
-                SELECT ordinal
-                FROM orchestration_v2_projection_runs
-                WHERE thread_id = ${threadId} AND run_id = ${runId}
-                LIMIT 1
-              `;
-              runOrdinal = runRows[0]?.ordinal ?? null;
-            }
-          }
-          const lowerBound = runOrdinal === null ? 0 : runOrdinal * 1_000_000;
-          const upperBound = runOrdinal === null ? 999_999 : lowerBound + 999_999;
-          const nextPosition =
-            placement === "run_start"
-              ? sql`CASE WHEN COALESCE(MIN(ordinal), ${upperBound}) > ${lowerBound} THEN ${lowerBound} ELSE MAX(ordinal) + 1 END`
-              : sql`COALESCE(MAX(ordinal), ${lowerBound}) + 1`;
-          const current = existing[0]?.ordinal;
-          if (current !== undefined) {
-            // A steer that missed its turn starts the next run; it moves into that run's range.
-            if (
-              !moveToEnd &&
-              (keepExisting ||
-                runOrdinal === null ||
-                (current >= lowerBound && current <= upperBound))
-            ) {
-              return current;
-            }
-            yield* sql`
-            UPDATE orchestration_v2_turn_item_positions
-            SET ordinal = (
-              SELECT CASE
-                WHEN MAX(ordinal) = ${current} THEN ${current}
-                ELSE ${nextPosition}
-              END
-              FROM orchestration_v2_turn_item_positions
-              WHERE thread_id = ${threadId}
-                AND ordinal >= ${lowerBound}
-                AND ordinal <= ${upperBound}
-            )
-            WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
-          `;
-          } else {
-            yield* sql`
-            INSERT INTO orchestration_v2_turn_item_positions (thread_id, turn_item_id, ordinal)
-            SELECT
-              ${threadId},
-              ${turnItemId},
-              ${nextPosition}
-            FROM orchestration_v2_turn_item_positions
-            WHERE thread_id = ${threadId}
-              ${
-                placement === "thread_end"
-                  ? sql``
-                  : sql`AND ordinal >= ${lowerBound} AND ordinal <= ${upperBound}`
-              }
-            ON CONFLICT(thread_id, turn_item_id) DO NOTHING
-          `;
-          }
-          const rows = yield* sql<{ readonly ordinal: number }>`
-          SELECT ordinal
-          FROM orchestration_v2_turn_item_positions
-          WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
-          LIMIT 1
-        `;
-          const ordinal = rows[0]?.ordinal;
+        function* (input) {
+          const { threadId, turnItemId } = input;
+          const { writes, position } = preparePosition(sql, input);
+          const results = yield* sql.batch([...writes, position] as const);
+          const ordinal = (results.at(-1)?.[0] as { readonly ordinal: number } | undefined)
+            ?.ordinal;
           if (ordinal === undefined) {
             return yield* new TurnItemPositionStoreError({
               threadId,
@@ -161,8 +139,6 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
-          // Policy approvals have no owning run, but a new request must follow existing history
-          // so live clients do not mistake it for an unloaded historical item.
           ...(item.type === "system_notice" && item.policyApproval !== undefined
             ? { placement: "thread_end" as const }
             : {}),
