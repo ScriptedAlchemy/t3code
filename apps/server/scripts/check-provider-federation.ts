@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off -- Assertions compare saved account values in this executable artifact check.
 import * as NodeAssert from "node:assert/strict";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -108,7 +107,7 @@ const turnInput = (
   providerThread: OrchestrationV2ProviderThread,
   ordinal: number,
   text: string,
-): ProviderAdapter.ProviderAdapterV2TurnInput => {
+): ProviderAdapter.ProviderAdapterTurnInput => {
   const modelSelection = { instanceId: providerThread.providerInstanceId, model: "saved-model" };
   const now = providerThread.createdAt;
   const key = `${providerThread.providerInstanceId}:${providerThread.providerSessionId}:${ordinal}`;
@@ -162,11 +161,11 @@ const turnInput = (
   };
 };
 const readUntil = (
-  session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
-  predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+  session: ProviderAdapter.ProviderAdapterSessionRuntime,
+  predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
 ) => Stream.runCollect(session.events.pipe(Stream.takeUntil(predicate)));
 const evidenceFrom = Effect.fn("checkProviderFederation.evidence")(function* (
-  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+  events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
 ) {
   const message = events.find((event) => event.type === "message.updated")?.message;
   if (message === undefined || !message.text.startsWith(FIXTURE_PROVIDER_EVIDENCE_PREFIX))
@@ -193,7 +192,7 @@ const evidenceFrom = Effect.fn("checkProviderFederation.evidence")(function* (
   );
 });
 const assertTerminal = (
-  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+  events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
   turnId: ProviderTurnId,
   status: "completed" | "interrupted",
 ) =>
@@ -262,7 +261,7 @@ const checkConformance = Effect.fn("checkProviderFederation.conformance")(functi
     NodeAssert.equal(advertised.tools.supportsMcpTools, false);
   }, "The remote advertised capabilities outside its deterministic lifecycle.");
   const open = Effect.fn("checkProviderFederation.open")(function* (
-    target: ProviderAdapter.ProviderAdapterV2["Service"],
+    target: ProviderAdapter.ProviderAdapter["Service"],
     id: string,
   ) {
     const input = sessionInput(target.instanceId, id);
@@ -335,7 +334,7 @@ const checkConformance = Effect.fn("checkProviderFederation.conformance")(functi
   const [heldReply, siblingReply, separateReply] = heldEvidence;
   if (heldReply === undefined || siblingReply === undefined || separateReply === undefined)
     return yield* new ProviderFederationCheckError({ detail: "A held turn produced no evidence." });
-  const steer = (text: string, suffix: string): ProviderAdapter.ProviderAdapterV2SteerInput => ({
+  const steer = (text: string, suffix: string): ProviderAdapter.ProviderAdapterSteerInput => ({
     threadId: held.threadId,
     runId: held.runId,
     providerThread: first.providerThread,
