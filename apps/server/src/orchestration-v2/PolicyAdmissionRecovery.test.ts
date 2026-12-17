@@ -45,7 +45,7 @@ const layerWithDatabase = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R
   return Layer.mergeAll(
     stores,
     EventSink.layer.pipe(Layer.provide(stores)),
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
     ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
   );
 };

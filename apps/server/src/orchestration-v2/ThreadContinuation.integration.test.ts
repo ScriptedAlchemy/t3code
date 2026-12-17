@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -57,8 +57,8 @@ import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
-import * as PolicyProviderFixture from "./testkit/PolicyProviderFixture.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as PolicyProviderFixture from "../../testkit/PolicyProviderFixture.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const environmentId = EnvironmentId.make("continuation-environment");
 const projectId = ProjectId.make("continuation-project");
@@ -121,11 +121,7 @@ const selection = {
   config: {},
 };
 
-function layerRuntime(
-  name: string,
-  afterDecision?: () => Effect.Effect<void>,
-  afterApprovalRead?: () => Effect.Effect<void>,
-) {
+function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
   // Every store and the harness must share one connection for transactional joins.
   // Each test's Effect.provide already creates an independent layer memo map.
   const database = SqlitePersistence.layerMemory;
@@ -139,23 +135,9 @@ function layerRuntime(
     CommandReceiptStore.layer,
   ).pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer)));
   const features = Layer.merge(DomainRegistry.layer, ThreadPolicyRegistry.layer);
-  const baseContinuationStore = ThreadPolicyContinuationStore.layer.pipe(
+  const continuationStore = ThreadPolicyContinuationStore.layer.pipe(
     Layer.provide(Layer.mergeAll(stores, environment, database, NodeCrypto.layer)),
   );
-  const continuationStore =
-    afterApprovalRead === undefined
-      ? baseContinuationStore
-      : Layer.effect(
-          ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
-          Effect.gen(function* () {
-            const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
-            return {
-              ...store,
-              checkApproval: (input: Parameters<typeof store.checkApproval>[0]) =>
-                store.checkApproval(input).pipe(Effect.tap(afterApprovalRead)),
-            };
-          }),
-        ).pipe(Layer.provide(baseContinuationStore));
   const routing = ThreadPolicyRouting.layer.pipe(
     Layer.provide(Layer.mergeAll(features, stores, environment)),
   );
@@ -180,9 +162,9 @@ function layerRuntime(
     { name },
     PolicyProviderFixture.layerProvider(providerInstanceId),
     {
+      environmentId,
       databaseLayer: database,
       runEffectWorker: false,
-      runContinuationWorker: false,
     },
   ).pipe(
     Layer.provideMerge(
@@ -671,7 +653,6 @@ it.effect("keeps approval pending when archival races between readiness and witn
   Effect.gen(function* () {
     const checked = yield* Deferred.make<void>();
     const resume = yield* Deferred.make<void>();
-    let pause = true;
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
@@ -683,6 +664,17 @@ it.effect("keeps approval pending when archival races between readiness and witn
         () => decisions++,
       );
       yield* orchestrator.processThreadContinuation(claim);
+      const check = store.checkApproval;
+      const spy = vi
+        .spyOn(store, "checkApproval")
+        .mockImplementationOnce((input) =>
+          check(input).pipe(
+            Effect.tap(() =>
+              Deferred.succeed(checked, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+            ),
+          ),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
       const request = approvalResponse(yield* pendingApproval(command.threadId));
       const deciding = yield* orchestrator
         .respondThreadPolicyApproval(request, approvalScopes, approvalPrincipal)
@@ -746,19 +738,7 @@ it.effect("keeps approval pending when archival races between readiness and witn
         (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
         2,
       );
-    }).pipe(
-      Effect.provide(
-        layerRuntime("continuation-approval-archive-read-race", undefined, () =>
-          Effect.suspend(() => {
-            if (!pause) return Effect.void;
-            pause = false;
-            return Deferred.succeed(checked, undefined).pipe(
-              Effect.andThen(Deferred.await(resume)),
-            );
-          }),
-        ),
-      ),
-    );
+    }).pipe(Effect.provide(layerRuntime("continuation-approval-archive-read-race")));
   }).pipe(Effect.scoped),
 );
 
