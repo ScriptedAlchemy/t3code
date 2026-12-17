@@ -300,9 +300,13 @@ const fixture = (
       caller: hereThread,
     };
     const remoteLifetime = yield* Effect.scope.pipe(Effect.flatMap((scope) => Scope.fork(scope)));
-    const remoteHost = yield* buildRuntime(there, thereThread, remoteTools, reads, beforeRemoteRead).pipe(
-      Scope.provide(remoteLifetime),
-    );
+    const remoteHost = yield* buildRuntime(
+      there,
+      thereThread,
+      remoteTools,
+      reads,
+      beforeRemoteRead,
+    ).pipe(Scope.provide(remoteLifetime));
     const template = remoteHost.runtime.tools[0];
     const remote = yield* Effect.acquireRelease(
       Effect.sync(() =>

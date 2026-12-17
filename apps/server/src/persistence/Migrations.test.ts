@@ -324,10 +324,10 @@ describe("runMigrations", () => {
         );
         const sql = yield* SqlClient.SqlClient;
         yield* sql`DROP TABLE orchestration_v2_projection_turn_item_counts`;
-        assert.deepStrictEqual(
-          yield* runMigrations(),
-          [...migrationManifest.filter(([id]) => id > 84), ...federationManifest],
-        );
+        assert.deepStrictEqual(yield* runMigrations(), [
+          ...migrationManifest.filter(([id]) => id > 84),
+          ...federationManifest,
+        ]);
       }).pipe(Effect.provide(database));
 
       yield* Effect.gen(function* () {
