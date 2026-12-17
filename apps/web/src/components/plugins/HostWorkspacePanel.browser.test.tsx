@@ -288,6 +288,7 @@ function openWorkspace(root: FakeThread) {
 async function installProjectTravel(releaseId = "v1", followActiveThread = false) {
   const pageId = `${pluginId}/project`;
   const latest = new Map<string, PluginProjectNavigation>();
+  const panels = new Map<string, WorkspacePanelProps>();
   const results: WorkspaceActionResult[] = [];
   const noProjects: ReturnType<PluginProjectNavigation["getSnapshot"]> = [];
   const unavailable = () => noProjects;
@@ -323,6 +324,9 @@ async function installProjectTravel(releaseId = "v1", followActiveThread = false
     );
   }
   function Panel(props: WorkspacePanelProps) {
+    useLayoutEffect(() => {
+      panels.set(props.scope.projectId, props);
+    }, [props]);
     return (
       <>
         {props.followFile && <span>{props.followFile}</span>}
@@ -361,7 +365,14 @@ async function installProjectTravel(releaseId = "v1", followActiveThread = false
       },
     }),
   );
-  return { ...installation, latest, results, pageId, [Symbol.dispose]: installation.dispose };
+  return {
+    ...installation,
+    latest,
+    panels,
+    results,
+    pageId,
+    [Symbol.dispose]: installation.dispose,
+  };
 }
 
 async function workspaceRouter(root: FakeThread) {
@@ -437,6 +448,23 @@ it("carries an opted-in panel to the visible thread and revokes its previous act
   await visit(next);
   await expect.element(directory(otherProject)).toBeVisible();
   await expect.element(screen.getByText("src/active.ts", { exact: true })).toBeVisible();
+  const beforeMove = workspace.panels.get(otherProject)!;
+  const beforeMovePanel = directory(otherProject).element();
+  expect(beforeMove.followSession).toBeDefined();
+  await act(() =>
+    updateFakeThread({ ...next, worktreePath: "/workspace/follow-linked" }, { shell: true }),
+  );
+  await vi.waitFor(() => expect(directory(otherProject).element()).not.toBe(beforeMovePanel));
+  expect(
+    screen.getByRole("region", { name: `Project travel ${otherProject}` }).elements(),
+  ).toHaveLength(1);
+  expect(workspace.panels.get(otherProject)?.followSession).toBe(beforeMove.followSession);
+  expect(beforeMove.projectNavigation?.getSnapshot()).toEqual([]);
+  expect(await beforeMove.projectNavigation?.openProject(PROJECT_ID, workspace.pageId)).toEqual({
+    status: "refused",
+    reason: "inactive",
+  });
+  expect(workspace.panels.get(otherProject)?.followFile).toBeUndefined();
   expect(departed.getSnapshot()).toEqual([]);
   expect(await departed.openProject(otherProject, workspace.pageId)).toEqual({
     status: "refused",
@@ -500,8 +528,8 @@ it.each(["page", "panel"] as const)(
     const retained = workspace.latest.get(PROJECT_ID)!;
     const originHref = router.state.location.href;
     expect(retained.getSnapshot()).toEqual([
-      { projectId: otherProject, label: "render" },
-      { projectId: PROJECT_ID, label: "render" },
+      { projectId: otherProject, label: "render", generation: expect.any(String) },
+      { projectId: PROJECT_ID, label: "render", generation: expect.any(String) },
     ]);
     expect(retained.getSnapshot()).toBe(retained.getSnapshot());
     const lookup = defineFeatureOperation({
@@ -593,7 +621,9 @@ it.each(["page", "panel"] as const)(
     const current = workspace.latest.get(PROJECT_ID)!;
     await act(() => updateFakeProject(otherProject, null));
     await vi.waitFor(() =>
-      expect(current.getSnapshot()).toEqual([{ projectId: PROJECT_ID, label: "render" }]),
+      expect(current.getSnapshot()).toEqual([
+        { projectId: PROJECT_ID, label: "render", generation: expect.any(String) },
+      ]),
     );
     expect(await current.openProject(otherProject, workspace.pageId)).toEqual({
       status: "refused",

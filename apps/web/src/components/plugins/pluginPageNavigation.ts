@@ -2,23 +2,47 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { randomUUID } from "~/lib/utils";
 
+type Incarnation = Pick<EnvironmentProject, "workspaceRoot" | "createdAt"> & {
+  readonly generation: string;
+};
+
+/** Names each admitted project incarnation without disclosing its root. Retired IDs are dropped. */
 export function projectNavigationDestinations(
   environmentId: EnvironmentId,
   projects: ReadonlyArray<
-    Pick<EnvironmentProject, "environmentId" | "id" | "title" | "archivedAt" | "isScratch">
+    Pick<
+      EnvironmentProject,
+      "environmentId" | "id" | "title" | "archivedAt" | "isScratch" | "workspaceRoot" | "createdAt"
+    >
   >,
   includeArchived: boolean,
+  known: ReadonlyMap<string, Incarnation> = new Map(),
 ) {
-  return projects
+  const incarnations = new Map<string, Incarnation>();
+  const destinations = projects
     .filter(
       (project) =>
         project.environmentId === environmentId &&
         !project.isScratch &&
         (project.archivedAt == null || includeArchived),
     )
-    .map((project) => ({ projectId: project.id, label: project.title }))
+    .map((project) => {
+      const prior = known.get(project.id);
+      const incarnation =
+        prior?.workspaceRoot === project.workspaceRoot && prior.createdAt === project.createdAt
+          ? prior
+          : {
+              workspaceRoot: project.workspaceRoot,
+              createdAt: project.createdAt,
+              generation: randomUUID(),
+            };
+      incarnations.set(project.id, incarnation);
+      return { projectId: project.id, label: project.title, generation: incarnation.generation };
+    })
     .sort((a, b) => a.label.localeCompare(b.label) || a.projectId.localeCompare(b.projectId));
+  return { destinations, incarnations };
 }
 
 export const readPluginPageResultKey = (value: unknown) =>

@@ -74,6 +74,7 @@ function bindProjectNavigation(
   owner: NavigationOwner,
   router: ReturnType<typeof useRouter>,
   originIsCurrent: () => boolean,
+  subscribeOrigin?: (listener: () => void) => () => void,
 ) {
   const { entry, environmentId, projectId, registry, connection, session, generation } = owner;
   const evidence = entry && readProjectWorkerExecutionEvidence(entry.instanceId);
@@ -94,6 +95,7 @@ function bindProjectNavigation(
   let active = false;
   let snapshot = empty;
   let sourceProjects: ReturnType<typeof readProjects> | undefined;
+  let incarnations: ReturnType<typeof projectNavigationDestinations>["incarnations"] = new Map();
   const listeners = new Set<() => void>();
   const subscriptions = new Set<() => void>();
   const notify = () => {
@@ -138,13 +140,20 @@ function bindProjectNavigation(
       const projects = readProjects();
       if (projects === sourceProjects) return snapshot;
       sourceProjects = projects;
-      const next = projectNavigationDestinations(environmentId, projects, evidence.includeArchived);
+      const { destinations: next, incarnations: admitted } = projectNavigationDestinations(
+        environmentId,
+        projects,
+        evidence.includeArchived,
+        incarnations,
+      );
+      incarnations = admitted;
       if (
         next.length !== snapshot.length ||
         next.some(
           (project, index) =>
             project.projectId !== snapshot[index]?.projectId ||
-            project.label !== snapshot[index]?.label,
+            project.label !== snapshot[index]?.label ||
+            project.generation !== snapshot[index]?.generation,
         )
       )
         snapshot = Object.freeze(next.map((project) => Object.freeze(project)));
@@ -154,6 +163,7 @@ function bindProjectNavigation(
       if (!active) return () => {};
       listeners.add(listener);
       const stops = [
+        ...(subscribeOrigin ? [subscribeOrigin(listener)] : []),
         subscribeProjects(listener),
         registry.subscribe(listener),
         appAtomRegistry.subscribe(environmentSession.sessionStateAtom(environmentId), listener),
@@ -297,6 +307,7 @@ function bindProjectNavigation(
       return () => {
         active = false;
         sourceProjects = undefined;
+        incarnations = new Map();
         snapshot = empty;
         notify();
         for (const unsubscribe of subscriptions) unsubscribe();
@@ -310,6 +321,7 @@ export function useProjectNavigation(input: {
   readonly entry: RegisteredPluginPage | RegisteredWorkspacePanel | undefined;
   readonly scope: PluginPageScope;
   readonly originIsCurrent: () => boolean;
+  readonly subscribeOrigin?: (listener: () => void) => () => void;
 }): PluginProjectNavigation | undefined {
   const router = useRouter();
   const location = useLocation();
@@ -347,10 +359,13 @@ export function useProjectNavigation(input: {
   };
   const [binding, setBinding] = useState(() => ({
     key,
-    navigation: bindProjectNavigation(key, router, input.originIsCurrent),
+    navigation: bindProjectNavigation(key, router, input.originIsCurrent, input.subscribeOrigin),
   }));
   if (!shallow(binding.key, key))
-    setBinding({ key, navigation: bindProjectNavigation(key, router, input.originIsCurrent) });
+    setBinding({
+      key,
+      navigation: bindProjectNavigation(key, router, input.originIsCurrent, input.subscribeOrigin),
+    });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke retained navigation when its mounted scope, session or release changes
   useLayoutEffect(() => binding.navigation?.mount(), [binding]);
   return binding.navigation?.controller;

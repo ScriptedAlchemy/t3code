@@ -13,13 +13,25 @@ import { BackgroundThreadContext } from "../chat/backgroundThread";
 
 // A file which was frontmost in the *destination* thread is a useful
 // starting point. Keep it tied to the two actual tabs, never persisted.
-const previousFiles = new WeakMap<RightPanelSurface, RightPanelSurface>();
+const previousFiles = new WeakMap<
+  RightPanelSurface,
+  { readonly surface: RightPanelSurface; readonly workspaceRoot: string }
+>();
 
-export function followedFile(thread: ScopedThreadRef, contributionId: string) {
+export function followedFile(
+  thread: ScopedThreadRef,
+  contributionId: string,
+  workspaceRoot: string | undefined,
+) {
   const { byThreadKey } = useRightPanelStore.getState();
   const panel = selectActiveRightPanelSurface(byThreadKey, thread);
   if (panel?.kind !== "plugin-panel" || panel.contributionId !== contributionId) return;
-  const file = previousFiles.get(panel);
+  const previous = previousFiles.get(panel);
+  if (previous && previous.workspaceRoot !== workspaceRoot) {
+    previousFiles.delete(panel);
+    return;
+  }
+  const file = previous?.surface;
   if (file?.kind !== "file" || file.attachment) return;
   const path = file.relativePath;
   if (
@@ -31,7 +43,10 @@ export function followedFile(thread: ScopedThreadRef, contributionId: string) {
   if (selectThreadRightPanelState(byThreadKey, thread).surfaces.includes(file)) return path;
 }
 
-export function useFollowWorkspacePanel(thread: ScopedThreadRef | null) {
+export function useFollowWorkspacePanel(
+  thread: ScopedThreadRef | null,
+  workspaceRoot: string | undefined,
+) {
   const background = use(BackgroundThreadContext);
   const previous = useRef<ScopedThreadRef | null>(null);
   const [session] = useState(() => Object.freeze({}));
@@ -62,10 +77,10 @@ export function useFollowWorkspacePanel(thread: ScopedThreadRef | null) {
     const opened = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, thread);
     if (opened?.kind === "plugin-panel" && opened.contributionId === panel.id) {
       previousFiles.delete(opened);
-      if (destination?.kind === "file" && !destination.attachment)
-        previousFiles.set(opened, destination);
+      if (workspaceRoot !== undefined && destination?.kind === "file" && !destination.attachment)
+        previousFiles.set(opened, { surface: destination, workspaceRoot });
     }
     store.setMaximized(thread, maximized === true);
-  }, [thread, background]);
+  }, [thread, background, workspaceRoot]);
   return !background && thread ? session : undefined;
 }
