@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { defineFeatureDomainCommand, defineFeatureTask } from "@t3tools/plugin-api/feature-domain";
@@ -144,23 +146,28 @@ function fixture(
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(environmentId),
         }),
-        Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
-        Layer.mock(ProjectStore.ProjectStoreV2)({}),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mergeAll(
+          FeatureStateStore.layer,
+          ProjectStore.layer,
+          ProjectionStore.layer,
+          DomainStore.layer,
+        ).pipe(Layer.provide(NodeCrypto.layer), Layer.provide(SqlitePersistence.layerMemory)),
         options.domains === undefined
           ? DomainRegistry.layer
           : Layer.succeed(DomainRegistry.DomainRegistry, options.domains),
-        Layer.mock(DomainStore.DomainStore)({}),
         options.tasks === undefined
           ? TaskRegistry.layer
           : Layer.succeed(TaskRegistry.TaskRegistry, options.tasks),
         options.contexts === undefined
           ? ContextRegistry.layer
           : Layer.succeed(ContextRegistry.ContextRegistry, options.contexts),
-        Layer.mock(ThreadPolicyRegistry.ThreadPolicyRegistry)({
-          configure: () => Effect.void,
-          finish: options.policyFinish ?? Effect.void,
-        }),
+        Layer.effect(
+          ThreadPolicyRegistry.ThreadPolicyRegistry,
+          Effect.map(ThreadPolicyRegistry.ThreadPolicyRegistry, (real) => ({
+            ...real,
+            finish: options.policyFinish ?? real.finish,
+          })),
+        ).pipe(Layer.provide(ThreadPolicyRegistry.layer)),
       ),
     ),
   );
