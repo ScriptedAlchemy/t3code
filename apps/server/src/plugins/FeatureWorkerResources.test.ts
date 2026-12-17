@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture needs a child PID and exit event independent of the worker supervisor.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
