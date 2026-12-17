@@ -1,5 +1,4 @@
 // The packaged Playwright smoke reads one synchronous, read-only SQLite snapshot.
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeAssert from "node:assert/strict";
 import * as NodeSqlite from "node:sqlite";
 
