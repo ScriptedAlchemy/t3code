@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Shared by Vite lifecycle hooks and the standalone distribution artifact CLI.
+// oxlint-disable effecttsgo/node-builtin-import -- Shared by Vite lifecycle hooks and the standalone distribution artifact CLI.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

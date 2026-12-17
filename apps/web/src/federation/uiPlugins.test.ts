@@ -9,16 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { resolveHostRemoteEntry } from "./host";
 import { getUiComposition } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
-
-const mocks = vi.hoisted(() => ({ loadHostRemote: vi.fn() }));
-
-vi.mock("./host", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./host")>()),
-  loadHostRemote: mocks.loadHostRemote,
-}));
 
 const release: UiPluginRelease = {
   format: 1,
@@ -142,19 +134,12 @@ describe("UI release startup", () => {
     "http://plugins.example.test/draft/mf-manifest.json",
     "http://192.168.1.20:3111/draft/mf-manifest.json",
   ])("refuses a UI plugin served over plain HTTP from a non-loopback host at %s", async (entry) => {
-    // The mocked host loader runs the real entry validator before federation lookup, so a refusal
-    // cannot be mistaken for a network or runtime failure.
     vi.stubGlobal("window", { location: { href: "https://app.example.test/settings" } });
-    mocks.loadHostRemote.mockReset();
-    mocks.loadHostRemote.mockImplementation(async ({ entry }: { entry: string }) => {
-      resolveHostRemoteEntry(entry, window.location.href);
-    });
     try {
       const loaded = await initializeFederatedUiPlugins(
         selection({ ...release, artifacts: { web: { entry, expose: "./ui" } } }),
       );
       try {
-        expect(mocks.loadHostRemote).toHaveBeenCalledOnce();
         expect(loaded.registry.getSnapshot().toolbar).toEqual([]);
         expect(loaded.registry.getSnapshot().diagnostics).toContainEqual({
           pluginId: "example/draft",

@@ -35,6 +35,7 @@ import type { RpcSession } from "./session.ts";
 class ThreadPolicyClientFailure extends Schema.TaggedError<ThreadPolicyClientFailure>()(
   "ThreadPolicyClientFailure",
   {
+    cause: Schema.optionalKey(Schema.Defect()),
     code: Schema.Literals([
       "invalid-scope",
       "invalid-input",
@@ -133,7 +134,7 @@ export const executePolicyRequest = Effect.fn("FeatureClient.threadPolicyRequest
       dispatched = true;
       const response = yield* options.send?.(session, payload) ?? send(session, payload);
       const decoded = yield* Schema.decodeEffect(outputSchema)(response).pipe(
-        Effect.mapError(() => new ThreadPolicyClientFailure({ code: "internal" })),
+        Effect.mapError((cause) => new ThreadPolicyClientFailure({ code: "internal", cause })),
       );
       if (!validResponse(decoded, payload))
         return yield* new ThreadPolicyClientFailure({ code: "internal" });

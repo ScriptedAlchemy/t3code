@@ -1,4 +1,3 @@
-// @effect-diagnostics globalJsonInEffect:off - Encodes the native driver's JSON snapshot protocol.
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
