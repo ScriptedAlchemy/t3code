@@ -1,5 +1,7 @@
 import {
+  AuthNativeInputScope,
   AuthOrchestrationReadScope,
+  PluginPreviewClickInput,
   AuthPreviewOperateScope,
   PluginPreviewError,
   PluginPreviewHandle,
@@ -57,6 +59,10 @@ interface Session {
   readonly cancelled: Deferred.Deferred<void>;
   frame: Frame | undefined;
   capturedAt: number;
+  input:
+    | { readonly mediaId: string; readonly receipt: string; readonly capturedAt: number }
+    | undefined;
+  clicking: boolean;
   pending: Deferred.Deferred<Frame, PluginPreviewError> | undefined;
 }
 
@@ -80,6 +86,10 @@ export class FeaturePreviews extends Context.Service<
       input: PluginPreviewSessionInput,
       principal: Principal,
     ) => Effect.Effect<Frame, PluginPreviewError>;
+    readonly click: (
+      input: PluginPreviewClickInput,
+      principal: Principal,
+    ) => Effect.Effect<void, PluginPreviewError>;
     readonly agentFrame: (
       input: {
         readonly session: PluginPreviewSessionInput;
@@ -100,6 +110,7 @@ export class FeaturePreviews extends Context.Service<
   }
 >()("t3/plugins/FeaturePreviews") {}
 
+const decodeClick = Schema.decodeEffect(PluginPreviewClickInput);
 const decodeCapture = Schema.decodeUnknownEffect(FeaturePreviewCapture);
 const decodeTarget = Schema.decodeUnknownEffect(PluginPreviewTarget);
 const decodeHandle = Schema.decodeUnknownEffect(PluginPreviewHandle);
@@ -208,6 +219,7 @@ const make = Effect.gen(function* () {
     status: "ended" | "unavailable",
   ) {
     clearFrame(session);
+    session.input = undefined;
     session.snapshot = Object.freeze({ ...session.snapshot, status, observation: null });
     const pending = session.pending;
     yield* Deferred.succeed(session.cancelled, undefined);
@@ -239,6 +251,7 @@ const make = Effect.gen(function* () {
             ? frame
             : yield* restore(capture(session, purpose, operationId));
         }
+        if (session.clicking) return yield* new PluginPreviewError({ code: "unavailable" });
         if (activeCaptures >= MAX_CAPTURES) return yield* new PluginPreviewError({ code: "limit" });
         const pending = Deferred.makeUnsafe<Frame, PluginPreviewError>();
         session.pending = pending;
@@ -316,6 +329,12 @@ const make = Effect.gen(function* () {
             session.frame = frame;
             mediaBytes += frame.bytes.byteLength;
             session.capturedAt = clock.currentTimeMillisUnsafe();
+            if (purpose === "agent") {
+              session.input =
+                image.receipt === undefined
+                  ? undefined
+                  : { mediaId, receipt: image.receipt, capturedAt: session.capturedAt };
+            }
             session.snapshot = Object.freeze({ ...session.snapshot, observation });
             yield* publish();
             if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
@@ -482,6 +501,8 @@ const make = Effect.gen(function* () {
             cancelled: Deferred.makeUnsafe<void>(),
             frame: undefined,
             capturedAt: 0,
+            input: undefined,
+            clicking: false,
             pending: undefined,
           });
           yield* publish();
@@ -514,6 +535,7 @@ const make = Effect.gen(function* () {
     );
     for (const session of affected) {
       clearFrame(session);
+      session.input = undefined;
       session.snapshot = Object.freeze({ ...session.snapshot, status: "ended", observation: null });
       if (deleted) sessions.delete(session.snapshot.sessionId);
     }
@@ -556,6 +578,60 @@ const make = Effect.gen(function* () {
       yield* lookup(input, principal, AuthOrchestrationReadScope);
       if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
       return result;
+    }),
+    click: Effect.fn("FeaturePreviews.click")(function* (input, principal) {
+      const session = yield* lookup(input, principal, AuthNativeInputScope);
+      const request = yield* decodeClick(input).pipe(
+        Effect.tapError((error) =>
+          Effect.logDebug("FeaturePreviews invalid click", {
+            errorType: error instanceof Error ? error.name : typeof error,
+          }),
+        ),
+        Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
+      );
+      const observation = session.input;
+      const click = session.registration.implementation.click;
+      if (
+        !current(session) ||
+        session.clicking ||
+        session.pending !== undefined ||
+        observation?.mediaId !== request.mediaId ||
+        clock.currentTimeMillisUnsafe() - observation.capturedAt > 10_000 ||
+        click === undefined
+      )
+        return yield* new PluginPreviewError({ code: "unavailable" });
+      const receipt = observation.receipt;
+      // Claim synchronously before yielding to adapter code. Reconnects and retries cannot reuse the frame.
+      clearFrame(session);
+      session.input = undefined;
+      session.clicking = true;
+      return yield* Effect.raceFirst(
+        Effect.suspend(() => {
+          if (!current(session)) return Effect.fail(new PluginPreviewError({ code: "ended" }));
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Normalize external adapter failures before crossing the RPC boundary.
+          return click({
+            target: session.snapshot.target,
+            receipt,
+            x: request.x,
+            y: request.y,
+          });
+        }).pipe(Effect.scoped),
+        Deferred.await(session.cancelled).pipe(
+          Effect.andThen(Effect.fail(new PluginPreviewError({ code: "input-uncertain" }))),
+        ),
+      ).pipe(
+        Effect.timeout("15 seconds"),
+        Effect.catchCause((cause) =>
+          Effect.logDebug("Preview click uncertain", { failures: cause.reasons.length }).pipe(
+            Effect.andThen(Effect.fail(new PluginPreviewError({ code: "input-uncertain" }))),
+          ),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            session.clicking = false;
+          }),
+        ),
+      );
     }),
     agentFrame: Effect.fn("FeaturePreviews.agentFrame")(function* (input, principal) {
       const session = yield* lookup(input.session, principal, AuthOrchestrationReadScope);

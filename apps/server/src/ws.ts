@@ -3700,6 +3700,9 @@ const layerWsRpc = (
           [WS_METHODS.pluginsPreviewWatch]: (input) =>
             featurePreviews?.watch(input.environmentId, currentSession) ??
             Stream.fail(new PluginPreviewError({ code: "unavailable" })),
+          [WS_METHODS.pluginsPreviewClick]: (input) =>
+            featurePreviews?.click(input, currentSession) ??
+            Effect.fail(new PluginPreviewError({ code: "unavailable" })),
           [WS_METHODS.pluginsPreviewStop]: (input) =>
             featurePreviews?.stop(input, currentSession) ??
             Effect.fail(new PluginPreviewError({ code: "unavailable" })),

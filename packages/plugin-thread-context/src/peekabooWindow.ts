@@ -133,6 +133,23 @@ export async function provePeekabooClick(window: PeekabooWindow, point: string) 
 
   const { capture: before, snapshotId } = await capturePeekabooWindow(window, undefined, true);
   if (snapshotId === undefined) throw new Error("No exact-window snapshot was captured.");
+  await clickPeekabooSnapshot(window, snapshotId, point);
+  try {
+    const { capture: after } = await capturePeekabooWindow(window);
+    return { before, after };
+  } catch {
+    throw new Error(
+      "Peekaboo reported click success but re-observation failed. Inspect the test window.",
+    );
+  }
+}
+
+export async function clickPeekabooSnapshot(
+  window: PeekabooWindow,
+  snapshotId: string,
+  point: string,
+  signal?: AbortSignal,
+) {
   try {
     await runPeekaboo(
       window.executable,
@@ -147,19 +164,11 @@ export async function provePeekabooClick(window: PeekabooWindow, point: string) 
         "--at",
         point,
       ],
-      processLimits,
+      { ...processLimits, ...(signal && { signal }) },
     );
   } catch {
     throw new Error(
       "Peekaboo click outcome is uncertain. Inspect the test window before another action.",
-    );
-  }
-  try {
-    const { capture: after } = await capturePeekabooWindow(window);
-    return { before, after };
-  } catch {
-    throw new Error(
-      "Peekaboo reported click success but re-observation failed. Inspect the test window.",
     );
   }
 }
