@@ -30,6 +30,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
+import { samePolicyRunWork, type PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
 import {
   handoffBudget,
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -65,7 +66,11 @@ type PrepareExactInterruptInput = Pick<
   | "attemptId"
   | "providerThreadId"
   | "providerTurnId"
-> & { readonly threadId: ThreadId };
+> & {
+  readonly threadId: ThreadId;
+  /** Internal only: the orchestrator has verified this accepted Stop's durable scope. */
+  readonly stoppedWork?: PolicyWorkStopTarget;
+};
 
 export interface ProviderTurnControlServiceV2Shape {
   readonly prepareExactInterrupt: (
@@ -328,7 +333,21 @@ export const layer: Layer.Layer<
               providerTurn.nativeThreadRef.nativeId !== nativeThreadId)
           )
             return yield* refusal("busy");
-          yield* projections.assertThreadPolicyWork(run, records.thread);
+          if (input.stoppedWork === undefined) {
+            yield* projections.assertThreadPolicyWork(run, records.thread);
+          } else {
+            const stopped = input.stoppedWork;
+            if (
+              stopped.childThreadId !== input.threadId ||
+              stopped.runId !== run.id ||
+              stopped.messageId !== run.userMessageId ||
+              stopped.attemptId !== attempt.id ||
+              stopped.parentThreadId !== run.policyWork.parentThreadId ||
+              (stopped.providerTurnId !== null && stopped.providerTurnId !== providerTurn.id) ||
+              !samePolicyRunWork(stopped.policyWork, run.policyWork)
+            )
+              return yield* refusal("stale-decision");
+          }
           const live = yield* sessions.getExactInterruptRuntime(providerThread.providerSessionId);
           if (Option.isNone(live)) return yield* refusal("unavailable");
           const { exactInterrupt } = live.value.runtime;
