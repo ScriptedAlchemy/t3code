@@ -251,7 +251,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   // The narrow nav collapses to an icon strip with no room for results.
   if (isNarrow && isSearching && !compactSearchOpen) clearSearch();
   const handleSearchResultClick = (item: SettingsSearchItem | RegisteredPluginPage) => {
-    clearSearch();
     setCompactSearchOpen(false);
     if ("Component" in item) {
       void navigate(pluginPageLink(item));
