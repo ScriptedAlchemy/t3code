@@ -48,6 +48,24 @@ function panel(onToggleOption: (questionId: string, optionValue: string) => bool
 it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   { focus: "a page button", control: <button type="button" aria-label="Focused" />, toggles: true },
   {
+    focus: "the workspace request list",
+    control: (
+      <div data-right-panel-surface-content>
+        <button type="button" aria-label="Focused" />
+      </div>
+    ),
+    toggles: false,
+  },
+  {
+    focus: "a different pending approval",
+    control: (
+      <div data-runtime-request-id="approval">
+        <button type="button" aria-label="Focused" />
+      </div>
+    ),
+    toggles: false,
+  },
+  {
     focus: "a dialog",
     control: (
       <div role="dialog">

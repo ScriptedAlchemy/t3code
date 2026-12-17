@@ -185,25 +185,28 @@ describe("workspace request navigation", () => {
     ];
     for (const candidate of refused) expect(resolveWorkspaceRuntimeRequest(candidate)).toBeNull();
     const question = { ...request, kind: "user_input" as const };
-    expect(
-      resolveWorkspaceRuntimeRequest({
-        ...input,
-        owner: {
-          ...owner,
-          runtimeRequests: [question],
-          turnItems: [
-            {
-              ...command(1),
-              type: "user_input_request",
-              requestId: question.id,
-              questions: [
-                { id: "next", header: "Next", question: "What happens next?", options: [] },
-              ],
-            },
-          ],
-        },
-      }),
-    ).toBe(question);
+    const item = {
+      ...command(1),
+      type: "user_input_request" as const,
+      requestId: question.id,
+      questions: [{ id: "next", header: "Next", question: "What happens next?", options: [] }],
+    };
+    const questionOwner = { ...owner, runtimeRequests: [question], turnItems: [item] };
+    expect(resolveWorkspaceRuntimeRequest({ ...input, owner: questionOwner })).toBe(question);
+    for (const latest of [
+      { ...item, threadId: ThreadId.make("foreign") },
+      { ...item, questions: [] },
+    ]) {
+      expect(
+        resolveWorkspaceRuntimeRequest({
+          ...input,
+          owner: {
+            ...questionOwner,
+            turnItems: [item, { ...latest, id: TurnItemId.make("latest"), ordinal: 2 }],
+          },
+        }),
+      ).toBeNull();
+    }
   });
 });
 

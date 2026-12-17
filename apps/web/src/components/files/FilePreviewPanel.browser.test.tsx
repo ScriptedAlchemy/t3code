@@ -1,18 +1,26 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import {
+  AuthFilesystemWriteScope,
   EnvironmentId,
+  ProjectId,
   ThreadId,
   ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
-import { StrictMode, type ReactNode } from "react";
+import { toFeatureUiRelease, type FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import type { UiViewProps } from "@t3tools/plugin-api/ui";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { StrictMode, type ComponentProps, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
+import { DraftId } from "~/composerDraftStore";
+import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { isMacPlatform } from "~/lib/utils";
 import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
@@ -29,6 +37,7 @@ const state = vi.hoisted(() => ({
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
+  canWriteFiles: true,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -39,7 +48,8 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
-  useEnvironmentScope: () => true,
+  useEnvironmentScope: (_environmentId, scope) =>
+    scope !== AuthFilesystemWriteScope || state.canWriteFiles,
 }));
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
@@ -163,6 +173,7 @@ vi.mock(import("../DiffWorkerPoolProvider"), () => ({
 }));
 vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
+  getProjectFileQueryAtom: () => savedRead,
   useProjectFileQuery: () => ({
     data: state.file,
     error: null,
@@ -192,6 +203,7 @@ import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
+const savedRead = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult>>(AsyncResult.initial());
 function setup() {
   const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
   const previous = keys.map((key) => localStorage.getItem(key));
@@ -206,6 +218,8 @@ function setup() {
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
+  state.canWriteFiles = true;
+  appAtomRegistry.set(savedRead, AsyncResult.initial());
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -239,6 +253,9 @@ function filePreview(
   workspaceMutationId: string | null = null,
   reveal: { line: number; requestId: number } | null = null,
   thread = threadRef,
+  props?: Partial<
+    Pick<ComponentProps<typeof FilePreviewPanel>, "projectId" | "composerDraftTarget">
+  >,
 ) {
   return (
     <FilePreviewPanel
@@ -259,6 +276,7 @@ function filePreview(
       onPendingChange={vi.fn()}
       selectedFilePending={false}
       workspaceMutationId={workspaceMutationId}
+      {...props}
     />
   );
 }
@@ -279,6 +297,190 @@ function deepActiveElement() {
   while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
   return active;
 }
+
+async function installFileActions() {
+  const feature: FeaturePluginRelease = {
+    ...featureHostCompatibility,
+    format: 6,
+    pluginId: "example/file-actions",
+    releaseId: "v1",
+    operations: [],
+    contributions: [
+      { localId: "file", kind: "view.contribution", surface: "file.preview.actions", order: 0 },
+    ],
+    artifacts: {
+      node: { entry: "file:///plugins/file-actions/mf-manifest.json", expose: "./feature" },
+      web: { entry: "/plugins/file-actions/mf-manifest.json", expose: "./ui" },
+    },
+  };
+  const release = toFeatureUiRelease(feature);
+  const module = {
+    uiPlugin: {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "web",
+      contributions: [
+        {
+          ...feature.contributions[0],
+          Component: ({ scope, data }: UiViewProps<"file.preview.actions">) => (
+            <button type="button" data-preview={JSON.stringify({ scope, data })}>
+              Inspect file
+            </button>
+          ),
+        },
+      ],
+    },
+  };
+  const installed = await initializeFederatedFeaturePlugins(
+    undefined,
+    { format: 1, plugins: [{ enabled: true, release: feature }] },
+    async () => module,
+  );
+  return {
+    registry: installed.registry,
+    load: () => installed.registry.register(release, module),
+    withdraw: () => installed.registry.markUnavailable(release.pluginId, new Error("Withdrawn")),
+    [Symbol.dispose]: installed.dispose,
+  };
+}
+
+describe("scoped source file actions", () => {
+  it.each([true, false])(
+    "keeps the source viewer live when file actions change (write=%s)",
+    async (canWriteFiles) => {
+      using _settings = setup();
+      state.canWriteFiles = canWriteFiles;
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+      using plugin = await installFileActions();
+      expect(plugin.registry.getSnapshot().diagnostics).toEqual([]);
+
+      const projectId = ProjectId.make("source-project");
+      const relativePath = "src/server.ts";
+      const contents = Array.from(
+        { length: 200 },
+        (_, index) => `const line${index} = ${index};`,
+      ).join("\n");
+      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      const unmountSavedRead = appAtomRegistry.mount(savedRead);
+      using _savedRead = { [Symbol.dispose]: unmountSavedRead };
+      appAtomRegistry.set(savedRead, AsyncResult.success(state.file));
+      const panel = () => (
+        <AppAtomRegistryProvider>
+          <div className="flex h-100 flex-col">
+            {filePreview(`./${relativePath}`, null, null, threadRef, { projectId })}
+          </div>
+        </AppAtomRegistryProvider>
+      );
+      await using screen = await render(panel());
+      const actions = screen.getByRole("button", { name: "Inspect file" });
+      const expected = {
+        scope: { ...threadRef, projectId },
+        data: { path: relativePath, text: contents, initialLine: null },
+      };
+      expect(JSON.parse((await actions.element()).getAttribute("data-preview")!)).toEqual(expected);
+      await act(plugin.withdraw);
+      expect(actions.query()).toBeNull();
+
+      const viewer = () => screen.container.querySelector<HTMLElement>(".file-preview-virtualizer");
+      const source = () => viewer()?.querySelector("diffs-container")?.shadowRoot;
+      await vi.waitFor(() => expect(viewer()?.scrollHeight).toBeGreaterThan(2000));
+      const scroller = viewer()!;
+      scroller.scrollTop = 600;
+      const row = () => {
+        const top = scroller.getBoundingClientRect().top;
+        return [...(source()?.querySelectorAll<HTMLElement>("[data-line]") ?? [])].find(
+          (line) => line.getBoundingClientRect().top > top + 40,
+        );
+      };
+      await vi.waitFor(() => expect(row()).toBeDefined());
+      await userEvent.click(row()!);
+      if (canWriteFiles) {
+        await userEvent.keyboard("x");
+        await vi.waitFor(() => expect(state.optimistic?.contents).toBeDefined());
+        state.file = state.optimistic;
+        await screen.rerender(panel());
+        await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+      } else {
+        await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+      }
+      const offset = scroller.scrollTop;
+      const selection = document.getSelection()!.toString();
+      expect(offset).toBeGreaterThan(0);
+      if (!canWriteFiles) expect(selection.length).toBeGreaterThan(0);
+      const sourceRoot = source();
+      const assertViewerRetained = () => {
+        expect(viewer()).toBe(scroller);
+        expect(source()).toBe(sourceRoot);
+        expect(scroller.scrollTop).toBe(offset);
+        expect(document.getSelection()?.toString()).toBe(selection);
+      };
+
+      const unload = await act(plugin.load);
+      expect(JSON.parse((await actions.element()).getAttribute("data-preview")!)).toEqual(expected);
+      assertViewerRetained();
+      await act(unload);
+      expect(actions.query()).toBeNull();
+      assertViewerRetained();
+      if (canWriteFiles) {
+        const edited = state.optimistic!.contents;
+        expect(edited).toContain("x");
+        await userEvent.keyboard("y");
+        await vi.waitFor(() => expect(state.optimistic?.contents).toBe(edited.replace("x", "y")));
+      }
+    },
+  );
+
+  it("withholds actions for external, incomplete, and unrelated previews", async () => {
+    using _settings = setup();
+    using _plugin = await installFileActions();
+    using _savedRead = { [Symbol.dispose]: appAtomRegistry.mount(savedRead) };
+    const projectId = ProjectId.make("source-project");
+    const disk = {
+      relativePath: "src/server.ts",
+      contents: "const saved = 1;\n",
+      byteLength: 17,
+      truncated: false,
+    };
+    const panel = (path: string, props: Parameters<typeof filePreview>[4] = { projectId }) => (
+      <AppAtomRegistryProvider>
+        {filePreview(path, null, null, threadRef, props)}
+      </AppAtomRegistryProvider>
+    );
+    state.file = disk;
+    appAtomRegistry.set(savedRead, AsyncResult.success(disk));
+    await using screen = await render(panel(disk.relativePath));
+    const actions = screen.getByRole("button", { name: "Inspect file" });
+    await expect.element(actions).toBeVisible();
+
+    for (const [requestedPath, result] of [
+      ["/outside/server.ts", { ...disk, relativePath: "/outside/server.ts" }],
+      ["~/outside/server.ts", { ...disk, relativePath: "~/outside/server.ts" }],
+      ["src/symlink.ts", { ...disk, relativePath: "src/symlink.ts", readOnly: true }],
+      [disk.relativePath, { ...disk, truncated: true }],
+      [disk.relativePath, { ...disk, exists: false }],
+      ["README.md", { ...disk, relativePath: "README.md" }],
+    ] as const) {
+      state.file = result.truncated ? disk : result;
+      await act(() => appAtomRegistry.set(savedRead, AsyncResult.success(result)));
+      await screen.rerender(panel(requestedPath));
+      expect(actions.query(), requestedPath).toBeNull();
+    }
+
+    state.file = disk;
+    await act(() => appAtomRegistry.set(savedRead, AsyncResult.success(disk)));
+    await screen.rerender(panel(disk.relativePath, { projectId: undefined }));
+    expect(actions.query()).toBeNull();
+    await screen.rerender(
+      panel(disk.relativePath, { projectId, composerDraftTarget: DraftId.make("draft") }),
+    );
+    expect(actions.query()).toBeNull();
+  });
+});
 
 describe("source file focus", () => {
   it("hands panel focus to the file's editor, which owns mod+f", async () => {

@@ -10,6 +10,7 @@ import {
 import {
   makeThreadRequestsResolvedAnnouncer,
   pendingRequestNavigationAtom,
+  pendingRequestFocusAtom,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { RegistryContext } from "@effect/atom-react";
 import { AtomRegistry } from "effect/reactivity";
@@ -180,7 +181,10 @@ it("selects the requested pending question after chronology ordering and stops s
     }),
   );
   expect(requests.activePendingUserInput?.requestId).toBe("first");
-  await act(() => registry.set(pendingRequestNavigationAtom, destination));
+  await act(() => {
+    registry.set(pendingRequestNavigationAtom, destination);
+    registry.set(pendingRequestFocusAtom, destination);
+  });
   await screen.rerender(
     probe({
       ...projection,
@@ -191,6 +195,8 @@ it("selects the requested pending question after chronology ordering and stops s
       ),
     }),
   );
+  expect(requests.activePendingUserInput).toBeNull();
+  await act(() => registry.set(pendingRequestFocusAtom, null));
   expect(requests.activePendingUserInput?.requestId).toBe("first");
 });
 

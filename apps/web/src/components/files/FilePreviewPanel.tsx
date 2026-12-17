@@ -51,6 +51,7 @@ import {
 } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 import { useEditableAfterHighlight } from "./useEditableAfterHighlight";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import {
@@ -952,6 +953,35 @@ function WorkspaceSourcePreview({
 }: Omit<ComponentProps<typeof SourceFilePreview>, "cacheKey"> & { cwd: string }) {
   const cacheKey = projectFileCacheKey(cwd, name, text);
   return <SourceFilePreview {...props} name={name} text={text} cacheKey={cacheKey} />;
+}
+
+function WorkspaceSourceActions({
+  threadRef,
+  projectId,
+  cwd,
+  relativePath,
+  revealLine,
+}: {
+  threadRef: ScopedThreadRef;
+  projectId: ProjectId;
+  cwd: string;
+  relativePath: string;
+  revealLine: number | null;
+}) {
+  const result = useAtomValue(getProjectFileQueryAtom(threadRef.environmentId, cwd, relativePath));
+  if (result._tag !== "Success") return null;
+  const { relativePath: path, contents, truncated, readOnly, exists } = result.value;
+  if (truncated || readOnly || exists === false || isHostPath(path)) return null;
+  return (
+    <div className="shrink-0 empty:hidden">
+      <HostViewSurface
+        key={JSON.stringify([threadRef.environmentId, projectId, threadRef.threadId, path])}
+        surface="file.preview.actions"
+        scope={{ ...threadRef, projectId }}
+        data={{ path, text: contents, initialLine: revealLine }}
+      />
+    </div>
+  );
 }
 
 interface EditableFileSurfaceProps {
@@ -2033,6 +2063,22 @@ function FilePreviewPanelContent({
         <div
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
         >
+          {showsRawText &&
+          !showsLargeText &&
+          !isHostFile &&
+          !draft &&
+          projectId !== undefined &&
+          relativePath !== null &&
+          file.error === null &&
+          threadRef.environmentId === environmentId ? (
+            <WorkspaceSourceActions
+              threadRef={threadRef}
+              projectId={projectId}
+              cwd={cwd}
+              relativePath={relativePath}
+              revealLine={revealLine}
+            />
+          ) : null}
           {mayOpenEditor ? (
             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
             // 1px box workspace focus needs, and clips it so clicks in the file never reach it.

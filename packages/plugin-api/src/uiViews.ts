@@ -33,6 +33,12 @@ interface MessageViewData {
   readonly streaming: boolean;
 }
 
+interface FilePreviewViewData {
+  readonly path: string;
+  readonly text: string;
+  readonly initialLine: number | null;
+}
+
 export interface UiViewData {
   readonly "timeline.message": MessageViewData;
   readonly "timeline.actions": MessageViewData;
@@ -44,11 +50,8 @@ export interface UiViewData {
     readonly projectName: string | null;
     readonly workingDirectory: string | null;
   };
-  readonly "file.preview": {
-    readonly path: string;
-    readonly text: string;
-    readonly initialLine: number | null;
-  };
+  readonly "file.preview": FilePreviewViewData;
+  readonly "file.preview.actions": FilePreviewViewData;
   readonly "thread.linked-items": {
     readonly items: ReadonlyArray<{
       readonly id: string;

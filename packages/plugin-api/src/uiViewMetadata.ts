@@ -6,6 +6,7 @@ export const UiViewName = Schema.Literals([
   "sidebar.thread",
   "thread.details",
   "file.preview",
+  "file.preview.actions",
   "thread.linked-items",
   "settings.section",
 ]);

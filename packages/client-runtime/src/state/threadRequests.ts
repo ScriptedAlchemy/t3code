@@ -376,6 +376,8 @@ export interface PendingRequestNavigation extends ScopedThreadRef {
 
 /** One ephemeral destination; navigating never responds to or changes the canonical request. */
 export const pendingRequestNavigationAtom = Atom.make<PendingRequestNavigation | null>(null);
+/** Only set while the destination is mounting. After focus, normal queue progression resumes. */
+export const pendingRequestFocusAtom = Atom.make<PendingRequestNavigation | null>(null);
 
 export function prioritizePendingThreadRequest<
   Request extends { readonly requestId: RuntimeRequestId },

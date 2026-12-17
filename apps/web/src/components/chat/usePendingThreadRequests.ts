@@ -14,6 +14,7 @@ import {
 import {
   derivePendingThreadRequests,
   pendingRequestNavigationAtom,
+  pendingRequestFocusAtom,
   prioritizePendingThreadRequest,
   questionAnswerModel,
   seedUserInputDraftAnswers,
@@ -336,10 +337,19 @@ export function usePendingThreadRequests(input: {
   const setPendingUserInputAnswersByRequestId = usePendingUserInputAnswers.setState;
   const setPendingUserInputQuestionIndexByRequestId = usePendingUserInputQuestionIndex.setState;
   const navigation = useAtomValue(pendingRequestNavigationAtom);
-  const pendingRequests =
+  const focusing = useAtomValue(pendingRequestFocusAtom);
+  const pending =
     serverProjection !== null && serverProjection.thread.id === activeThreadId
       ? derivePendingThreadRequests(serverProjection)
       : NO_PENDING_REQUESTS;
+  // A different question must not take over the composer between opening the owner and focus.
+  const pendingRequests =
+    focusing?.environmentId === environmentId &&
+    focusing.threadId === activeThreadId &&
+    !pending.userInputs.some((request) => request.requestId === focusing.requestId) &&
+    !pending.approvals.some((request) => request.requestId === focusing.requestId)
+      ? NO_PENDING_REQUESTS
+      : pending;
   const requestThread =
     activeThreadId === null ? null : { environmentId, threadId: activeThreadId };
   // The projection changes on every streamed event, so shared empties keep the

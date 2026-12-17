@@ -27,6 +27,8 @@ export interface WorkspaceFocusTarget {
   area: string;
   selector?: string;
   restore?: boolean;
+  isAvailable?: () => boolean;
+  onSettled?: (result: "focused" | "cancelled" | "unavailable") => void;
 }
 
 function workspaceArea(element: Element): HTMLElement | null {
@@ -317,6 +319,7 @@ export function createWorkspaceFocusController(doc: Document) {
     const lostTop = lost.getBoundingClientRect().top;
     requestAnimationFrame(() => {
       if (
+        pending?.selector ||
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
@@ -378,17 +381,24 @@ export function createWorkspaceFocusController(doc: Document) {
   let deadline = 0;
   let cancelOnInput = false;
   const observer = new MutationObserver(() => schedule());
-  const cancelRequest = () => {
+  const settle = (result: "focused" | "cancelled" | "unavailable") => {
+    const target = pending;
     pending = undefined;
     cancelOnInput = false;
     observer.disconnect();
     cancelAnimationFrame(frame);
     clearTimeout(deadline);
+    target?.onSettled?.(result);
   };
+  const cancelRequest = () => settle("cancelled");
   const schedule = () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      if (pending && focus(pending.area, pending.restore, pending.selector)) cancelRequest();
+      const target = pending;
+      if (!target) return;
+      if (target.isAvailable?.() === false) settle("unavailable");
+      else if (focus(target.area, target.restore, target.selector) && pending === target)
+        settle("focused");
     });
   };
   const request = (target: WorkspaceFocusTarget) => {
@@ -404,7 +414,7 @@ export function createWorkspaceFocusController(doc: Document) {
       attributes: true,
       attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
     });
-    deadline = window.setTimeout(cancelRequest, 2000);
+    deadline = window.setTimeout(() => settle("unavailable"), 2000);
     schedule();
   };
   const onUserInput = () => {
@@ -491,7 +501,9 @@ export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string, doc?: D
 /** Explicit user actions request focus after React has committed the destination. */
 export function requestWorkspaceFocus(target: WorkspaceFocusTarget, doc?: Document) {
   focusRequestVersion++;
-  controllerOf(doc)?.request(target);
+  const controller = controllerOf(doc);
+  if (controller) controller.request(target);
+  else target.onSettled?.("cancelled");
 }
 
 export function requestWorkspaceContentFocus(doc?: Document) {

@@ -57,5 +57,6 @@ export function initializeFederatedFeaturePlugins(
     const feature = features.plugins.find((entry) => entry.release.pluginId === release.pluginId);
     if (feature !== undefined)
       validateFeatureReleaseCompatibility(feature.release, featureHostCompatibility);
+    return feature?.release;
   });
 }
