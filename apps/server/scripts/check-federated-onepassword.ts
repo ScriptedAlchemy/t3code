@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off -- Assertions check synthetic values at the credential boundary.
 import * as NodeAssert from "node:assert/strict";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

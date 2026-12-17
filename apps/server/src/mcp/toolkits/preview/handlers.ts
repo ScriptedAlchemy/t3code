@@ -236,7 +236,14 @@ const handlers = {
         .getThreadRecords(scope.thread.threadId, ["runs"], {
           runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
         })
-        .pipe(Effect.mapError(() => new BrowserCredentialError({ reason: "active_run_required" })));
+        .pipe(
+          Effect.tapError((error) =>
+            Effect.logDebug("Credential run lookup failed", {
+              errorType: error instanceof Error ? error.name : typeof error,
+            }),
+          ),
+          Effect.mapError(() => new BrowserCredentialError({ reason: "active_run_required" })),
+        );
       const run = ThreadManagementService.latestActiveRun(records);
       if (
         run === undefined ||
@@ -260,11 +267,23 @@ const handlers = {
               sink(
                 values[0]!,
                 validate.pipe(
+                  Effect.tapError((error) =>
+                    Effect.logDebug("Credential target authorization failed", {
+                      errorType: error instanceof Error ? error.name : typeof error,
+                    }),
+                  ),
                   Effect.mapError(() => new BrowserCredentialError({ reason: "unavailable" })),
                 ),
               ),
           )
-          .pipe(Effect.mapError(() => new BrowserCredentialError({ reason: "unavailable" }))),
+          .pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("Credential target validation failed", {
+                errorType: error instanceof Error ? error.name : typeof error,
+              }),
+            ),
+            Effect.mapError(() => new BrowserCredentialError({ reason: "unavailable" })),
+          ),
       );
     }),
   ),
