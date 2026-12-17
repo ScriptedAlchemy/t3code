@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off -- Assertions compare saved account values in this executable artifact check.
 import * as NodeAssert from "node:assert/strict";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
