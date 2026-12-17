@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthNativeInputScope,
@@ -30,8 +32,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as PolicyProviderFixture from "../orchestration-v2/testkit/PolicyProviderFixture.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as PolicyProviderFixture from "../../testkit/PolicyProviderFixture.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 
 const environmentId = EnvironmentId.make("environment:previews");
@@ -122,15 +124,27 @@ function layer(
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(selectedEnvironment),
         }),
-        Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          findThread: (id) =>
-            readAvailable()
-              ? Effect.succeed(readThread(id))
-              : Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId: id })),
-        }),
+        Layer.effect(
+          ProjectStore.ProjectStoreV2,
+          Effect.map(ProjectStore.ProjectStoreV2, (real) => ({
+            ...real,
+            get: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+          })),
+        ).pipe(Layer.provide(ProjectStore.layer), Layer.provide(SqlitePersistence.layerMemory)),
+        Layer.effect(
+          ProjectionStore.ProjectionStoreV2,
+          Effect.map(ProjectionStore.ProjectionStoreV2, (real) => ({
+            ...real,
+            findThread: (id) =>
+              readAvailable()
+                ? Effect.succeed(readThread(id))
+                : Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId: id })),
+          })),
+        ).pipe(
+          Layer.provide(ProjectionStore.layer),
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(SqlitePersistence.layerMemory),
+        ),
       ),
     ),
   );

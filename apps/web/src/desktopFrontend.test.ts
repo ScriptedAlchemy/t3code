@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Run the real dev server middleware with an isolated checkout and signing key.
+// oxlint-disable effecttsgo/node-builtin-import -- Run the real dev server middleware with an isolated checkout and signing key.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

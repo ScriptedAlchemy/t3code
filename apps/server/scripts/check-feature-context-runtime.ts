@@ -300,7 +300,7 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
 
     const notes = contexts.get(contextNotesIdentity.pluginId, "notes")!;
     const request = { ...orderedInput.turn, scope };
-    // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote errors are translated at this CLI proof boundary.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Remote errors are translated at this CLI proof boundary.
     const beforeDeletion = yield* notes.implementation.collect(request).pipe(
       Effect.provideService(FeatureContextInvocation, notes.invocation(request)),
       Effect.provideService(
@@ -328,7 +328,7 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
     yield* setSource(contextNotesIdentity.pluginId, contextNotesDomain.localId, "delete-note", {
       text: null,
     });
-    // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote errors are translated at this CLI proof boundary.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Remote errors are translated at this CLI proof boundary.
     const stillValid = yield* notes.implementation.revalidate(request, beforeDeletion).pipe(
       Effect.provideService(FeatureContextInvocation, notes.invocation(request)),
       Effect.provideService(

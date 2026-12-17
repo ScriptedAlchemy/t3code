@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ChildProcess is a deterministic source of real IPC lifecycle events, without spawning an app or server.
+// oxlint-disable effecttsgo/node-builtin-import -- ChildProcess is a deterministic source of real IPC lifecycle events, without spawning an app or server.
 import * as NodeChildProcess from "node:child_process";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

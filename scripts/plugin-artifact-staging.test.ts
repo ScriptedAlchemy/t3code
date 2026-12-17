@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises the distribution packager with real isolated filesystem trees.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the distribution packager with real isolated filesystem trees.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

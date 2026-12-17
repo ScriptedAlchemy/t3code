@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationReadScope,
@@ -5,11 +6,10 @@ import {
   PLUGIN_OPERATION_MAX_BYTES,
   PluginPreviewError,
   ProjectId,
-  ProviderInstanceId,
+  EventId,
   ThreadId,
   WS_METHODS,
   WsRpcGroup,
-  type OrchestrationV2AppThread,
   type PluginOperationInput,
   type PluginSubscriptionInput,
 } from "@t3tools/contracts";
@@ -44,7 +44,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -55,12 +54,14 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import migrateFeatureState from "../persistence/Migrations/134_FeaturePluginState.ts";
-import migrateFeatureDomains from "../persistence/Migrations/135_FeatureDomainTransactions.ts";
+import migrateFeatureState from "../persistence/FederationMigrations/134_FeaturePluginState.ts";
+import migrateFeatureDomains from "../persistence/FederationMigrations/135_FeatureDomainTransactions.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
@@ -173,47 +174,52 @@ function contributedDomain(localId: string): FeatureDomainImplementation {
   };
 }
 
-const project: ProjectStore.ProjectRow = {
-  projectId,
-  title: "Canonical project",
-  hasCustomTitle: false,
-  workspaceRoot: "/workspace/project",
-  defaultModelSelection: null,
-  defaultThreadEnvMode: null,
-  autoPull: false,
-  faviconPath: null,
-  projectIcon: null,
-  scripts: [],
-  trackedFolders: [],
-  pinnedAt: null,
-  archivedAt: null,
-  createdAt: "2026-11-01T00:00:00.000Z",
-  updatedAt: "2026-11-01T00:00:00.000Z",
-  deletedAt: null,
-};
-const thread: OrchestrationV2AppThread = {
-  createdBy: "user",
-  creationSource: "web",
-  id: threadId,
-  projectId,
-  title: "Canonical thread",
-  providerInstanceId: ProviderInstanceId.make("codex"),
-  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "default" },
-  runtimeMode: "approval-required",
-  interactionMode: "default",
-  branch: null,
-  worktreePath: null,
-  activeProviderThreadId: null,
-  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-  forkedFrom: null,
-  createdAt: now,
-  updatedAt: now,
-  archivedAt: null,
-  deletedAt: null,
-  settledOverride: null,
-  settledAt: null,
-  lastVisitedAt: null,
-};
+const layerRecords = (missingProject: boolean, deletedThread: boolean) =>
+  Layer.merge(ProjectStore.layer, ProjectionStore.layer).pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.tap((context) =>
+      Effect.gen(function* () {
+        const projects = Context.get(context, ProjectStore.ProjectStoreV2);
+        const threads = Context.get(context, ProjectionStore.ProjectionStoreV2);
+        const at = DateTime.formatIso(now);
+        for (const id of missingProject ? [otherProjectId] : [projectId, otherProjectId]) {
+          yield* projects.apply({
+            aggregateKind: "project",
+            aggregateId: id,
+            occurredAt: at,
+            sequence: id === projectId ? 1 : 2,
+            eventId: EventId.make(`event:${id}`),
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId: id,
+              title: "Canonical project",
+              workspaceRoot: `/workspace/${id}`,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: at,
+              updatedAt: at,
+            },
+          });
+        }
+        const thread = makeThread(threadId, now, { projectId, title: "Canonical thread" });
+        yield* threads.apply(threadCreatedEvent("event:thread:created", thread));
+        if (deletedThread) {
+          yield* threads.apply({
+            id: EventId.make("event:thread:deleted"),
+            type: "thread.deleted",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, deletedAt: now },
+          });
+        }
+      }),
+    ),
+  );
 
 const stateStorageLayer = () =>
   FeatureStateStore.layer.pipe(
@@ -240,8 +246,7 @@ function fixture(
     readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
     readonly selected?: unknown;
     readonly load?: FeatureRemoteLoader;
-    readonly thread?: OrchestrationV2AppThread | null;
-    readonly readThread?: () => OrchestrationV2AppThread | null;
+    readonly deletedThread?: boolean;
     readonly missingProject?: boolean;
     readonly providerPlugins?: ReadonlyArray<FeaturePluginIdentity>;
   } = {},
@@ -266,7 +271,7 @@ function fixture(
     options.load ?? (() => Promise.resolve(module)),
     options.providerPlugins,
   ).pipe(
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         options.domainRegistry === undefined
           ? DomainRegistry.layer
@@ -293,26 +298,7 @@ function fixture(
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(environmentId),
         }),
-        Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: (id) =>
-            Effect.succeed(
-              options.missingProject || (id !== projectId && id !== otherProjectId)
-                ? Option.none()
-                : Option.some({ ...project, projectId: id }),
-            ),
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          findThread: (id) =>
-            Effect.succeed(
-              id === threadId
-                ? options.readThread === undefined
-                  ? options.thread === undefined
-                    ? thread
-                    : options.thread
-                  : options.readThread()
-                : null,
-            ),
-        }),
+        layerRecords(options.missingProject ?? false, options.deletedThread ?? false),
       ),
     ),
   );
@@ -448,7 +434,7 @@ describe("feature subscription authorization and lifetime", () => {
             },
           },
           ...(kind === "missing-project" ? { missingProject: true } : {}),
-          ...(kind === "deleted-thread" ? { thread: { ...thread, deletedAt: now } } : {}),
+          deletedThread: kind === "deleted-thread",
         }),
       );
       const scope = {
@@ -476,22 +462,31 @@ describe("feature subscription authorization and lifetime", () => {
         const store = Context.get(storage, DomainStore.DomainStore);
         const sql = Context.get(storage, SqlClient.SqlClient);
         yield* store.install(release.pluginId, subscriptionDomain.declaration);
-        let currentThread: OrchestrationV2AppThread | null = thread;
         const currentPrincipal = { ...principal, scopes: [...principal.scopes] };
-        const runtime = yield* build(
+        const services = yield* Layer.build(
           fixture({
             selected: subscriptionSelection,
             domains: [subscriptionDomain],
             domainStore: store,
-            readThread: () => currentThread,
           }),
         );
+        const runtime = Context.get(services, FeatureRuntime);
         const pull = yield* Stream.toPull(
           runtime.subscribe(subscriptionRequest(runtime), currentPrincipal),
         );
         expect((yield* pull)[0]?.type).toBe("snapshot");
         if (kind === "permission") currentPrincipal.scopes.length = 0;
-        else currentThread = { ...thread, deletedAt: now };
+        else
+          yield* Context.get(services, ProjectionStore.ProjectionStoreV2).apply({
+            id: EventId.make("event:subscription:deleted"),
+            type: "thread.deleted",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...makeThread(threadId, now, { projectId, title: "Canonical thread" }),
+              deletedAt: now,
+            },
+          });
         yield* sql.withTransaction(
           store.persist(
             {
@@ -919,7 +914,7 @@ describe("feature activation and operations", () => {
             },
           ]),
           ...(kind === "missing-project" ? { missingProject: true } : {}),
-          ...(kind === "deleted-thread" ? { thread: { ...thread, deletedAt: now } } : {}),
+          deletedThread: kind === "deleted-thread",
         }),
       );
       const scope = {

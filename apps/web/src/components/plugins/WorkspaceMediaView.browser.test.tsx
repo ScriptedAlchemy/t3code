@@ -14,18 +14,7 @@ import { WorkspaceMediaView } from "./WorkspaceMediaView";
 import { browserWorkspaceMediaSource, deviceWorkspaceMediaSource } from "./workspaceMediaSources";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
 
-const mocks = vi.hoisted(() => ({ browser: vi.fn(), device: vi.fn() }));
-vi.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), async (original) => ({
-  ...(await original()),
-  createPreviewStreamClient: mocks.browser,
-}));
-vi.mock("@t3tools/client-runtime/device/stream", () => ({
-  createDeviceStreamClient: mocks.device,
-}));
-
 function setup(resource: WorkspaceResource) {
-  mocks.browser.mockReset();
-  mocks.device.mockReset();
   const scope = {
     environmentId: resource.environmentId,
     projectId: "project-a",
@@ -104,19 +93,20 @@ describe("workspace media observations", () => {
       stop: ReturnType<typeof vi.fn>;
       send: ReturnType<typeof vi.fn>;
     }[] = [];
-    mocks.browser.mockImplementation(
-      (_target: PreviewStreamTarget, events: PreviewStreamEvents) => {
-        const client = { events, stop: vi.fn(), send: vi.fn() };
-        connections.push(client);
-        return client;
-      },
-    );
-    const source = browserWorkspaceMediaSource({
-      access: fixture.access,
-      threadId: fixture.resource.threadId,
-      tabId: "browser-a",
-      onUnauthorized: vi.fn(),
+    const connect = vi.fn((_target: PreviewStreamTarget, events: PreviewStreamEvents) => {
+      const client = { events, stop: vi.fn(), send: vi.fn() };
+      connections.push(client);
+      return client;
     });
+    const source = browserWorkspaceMediaSource(
+      {
+        access: fixture.access,
+        threadId: fixture.resource.threadId,
+        tabId: "browser-a",
+        onUnauthorized: vi.fn(),
+      },
+      connect,
+    );
     const view = (live: boolean, canReadScreens = true, sourceKey = "ticket-one") => (
       <WorkspaceHostContext value={{ ...fixture.host, canReadScreens }}>
         <div className="flex h-100 flex-col">
@@ -217,20 +207,23 @@ describe("workspace media observations", () => {
     let sink: DeviceFrameSink | undefined;
     let events: DeviceStreamEvents | undefined;
     const client = { start: vi.fn(), stop: vi.fn(), setMjpegImage: vi.fn() };
-    mocks.device.mockImplementation(
+    const connect = vi.fn(
       (_target: DeviceStreamTarget, output: DeviceFrameSink, callbacks: DeviceStreamEvents) => {
         sink = output;
         events = callbacks;
         return client;
       },
     );
-    const source = deviceWorkspaceMediaSource({
-      access: fixture.access,
-      platform: "ios",
-      deviceId: "device-a",
-      serveSimOnly: false,
-      onUnauthorized: vi.fn(),
-    });
+    const source = deviceWorkspaceMediaSource(
+      {
+        access: fixture.access,
+        platform: "ios",
+        deviceId: "device-a",
+        serveSimOnly: false,
+        onUnauthorized: vi.fn(),
+      },
+      connect,
+    );
     const deviceObservation = fixture.nextObservation();
     // This observer has no navigation and needs no test router.
     await using screen = await render(
