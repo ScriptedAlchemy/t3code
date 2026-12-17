@@ -4,6 +4,7 @@ const require = NodeModule.createRequire(
   new URL("../../../apps/mobile/package.json", import.meta.url),
 );
 const [entry, runtimeVersion, platform = "ios"] = process.argv.slice(2);
+const token = { id: "example/native-scoped-note", version: "1", target: "native", scope: "thread" };
 if (!entry || !runtimeVersion)
   throw new Error(
     "Usage: node selection.mjs <native manifest URL> <installed runtimeVersion> [ios|android]",
@@ -16,7 +17,7 @@ console.log(
       {
         enabled: true,
         release: {
-          format: 1,
+          format: 2,
           pluginId: "example/native-notes",
           releaseId: "v1",
           hostApiVersion: "1",
@@ -30,6 +31,7 @@ console.log(
             "navigation.sheets.v1",
             "composer.tokens.v1",
           ],
+          requiredServices: [{ localId: "note", token, providers: ["example/native-services"] }],
           pages: [
             {
               localId: "notes",
@@ -45,6 +47,28 @@ console.log(
             },
           ],
           artifact: { entry, expose: "./native", container: "t3_native_contract" },
+        },
+      },
+      {
+        enabled: true,
+        release: {
+          format: 2,
+          pluginId: "example/native-services",
+          releaseId: "v1",
+          hostApiVersion: "1",
+          reactVersion: require("react/package.json").version,
+          reactNativeVersion: require("react-native/package.json").version,
+          effectVersion: require("effect/package.json").version,
+          runtimeVersion,
+          platforms: [platform],
+          requiredCapabilities: ["services.scoped.v1"],
+          pages: [],
+          providedServices: [{ localId: "note", token }],
+          artifact: {
+            entry: new URL("./services/mf-manifest.json", entry).href,
+            expose: "./native",
+            container: "t3_native_services",
+          },
         },
       },
     ],

@@ -104,11 +104,13 @@
     },
     "./feature-project-storage": {
       "types": "./src/featureProjectStorage.ts",
-      "import": "./src/featureProjectStorage.ts"
+      "import": "./src/featureProjectStorage.ts",
+      "default": "./src/featureProjectStorage.ts"
     },
     "./feature-state": {
       "types": "./src/featureState.ts",
-      "import": "./src/featureState.ts"
+      "import": "./src/featureState.ts",
+      "default": "./src/featureState.ts"
     },
     "./feature-domain": {
       "types": "./src/featureDomain.ts",
@@ -144,7 +146,8 @@
     },
     "./feature-services": {
       "types": "./src/featureServices.ts",
-      "import": "./src/featureServices.ts"
+      "import": "./src/featureServices.ts",
+      "default": "./src/featureServices.ts"
     },
     "./feature-preview": {
       "types": "./src/featurePreview.ts",

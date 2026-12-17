@@ -1,12 +1,14 @@
 import * as Schema from "effect/Schema";
 
 import { ProviderPluginRelease, validateManifestUrl } from "./release.ts";
+import { FeatureProvidedService, FeatureServiceDependency } from "./featureServices.ts";
 
 export const NATIVE_PLUGIN_API_VERSION = "1";
 export const NATIVE_PLUGIN_CAPABILITIES = [
   "navigation.pages.v1",
   "navigation.sheets.v1",
   "composer.tokens.v1",
+  "services.scoped.v1",
 ] as const;
 
 const Identifier = Schema.String.check(
@@ -28,7 +30,7 @@ export const NativePageParameters = Schema.Record(
 export type NativePageParameters = typeof NativePageParameters.Type;
 
 export const NativePluginRelease = Schema.Struct({
-  format: Schema.Literal(1),
+  format: Schema.Literals([1, 2]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: Identifier,
@@ -38,7 +40,7 @@ export const NativePluginRelease = Schema.Struct({
   runtimeVersion: Identifier,
   platforms: Schema.NonEmptyArray(Schema.Literals(["ios", "android"])),
   requiredCapabilities: Schema.Array(Identifier).check(Schema.isMaxLength(32)),
-  pages: Schema.NonEmptyArray(
+  pages: Schema.Array(
     Schema.Struct({
       localId: LocalId,
       title: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(120)),
@@ -46,6 +48,15 @@ export const NativePluginRelease = Schema.Struct({
       locations: Schema.NonEmptyArray(Schema.Literals(["settings", "composer"])),
     }),
   ).check(Schema.isMaxLength(32)),
+  providedServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureProvidedService).check(Schema.isMaxLength(32)),
+  ),
+  requiredServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureServiceDependency).check(Schema.isMaxLength(32)),
+  ),
+  optionalServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureServiceDependency).check(Schema.isMaxLength(32)),
+  ),
   artifact: Schema.Struct({
     ...ProviderPluginRelease.fields.artifacts.fields.web.fields,
     container: LocalId,
@@ -72,6 +83,23 @@ export function decodeNativePluginSelection(input: unknown): NativePluginSelecti
     containers.add(release.artifact.container);
     if (new Set(release.pages.map((page) => page.localId)).size !== release.pages.length)
       throw new Error("Native plugin declares a page more than once.");
+    const provided = release.providedServices ?? [];
+    const dependencies = [...(release.requiredServices ?? []), ...(release.optionalServices ?? [])];
+    const services = [...provided, ...dependencies];
+    if (
+      (release.format === 1 && services.length > 0) ||
+      (release.pages.length === 0 && provided.length === 0)
+    )
+      throw new Error(
+        "Native services require release format 2 and a plugin must contribute a page or service.",
+      );
+    if (services.some(({ token }) => token.target !== "native"))
+      throw new Error("Native releases may declare only native-target services.");
+    if (
+      new Set(provided.map(({ localId }) => localId)).size !== provided.length ||
+      new Set(dependencies.map(({ localId }) => localId)).size !== dependencies.length
+    )
+      throw new Error("Native plugin declares a service alias more than once.");
     validateManifestUrl(release.artifact.entry);
   }
   return selected;
@@ -103,6 +131,11 @@ export function validateNativeCompatibility(
     throw new Error("Native plugin does not support this platform.");
   const capabilities = new Set([
     ...release.requiredCapabilities,
+    ...(release.providedServices?.length ||
+    release.requiredServices?.length ||
+    release.optionalServices?.length
+      ? ["services.scoped.v1"]
+      : []),
     ...release.pages.map((page) =>
       page.presentation === "sheet" ? "navigation.sheets.v1" : "navigation.pages.v1",
     ),

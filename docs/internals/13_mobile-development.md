@@ -1,5 +1,15 @@
 # Mobile development lifecycle
 
+## Federated service lifetimes
+
+Native extensions are admitted against the installed binary's runtime and capabilities. Their
+service factories share the client service container with web, but declarations and implementations
+must target native and belong to a native release. A route leases services for its selected
+environment, project and thread; navigation or selection teardown revokes that lease. Nested calls
+can narrow this scope, never recover a thread from a broader caller. Client services have no direct
+server storage capability. The Nitro client does not install this runtime; it must explicitly supply
+its own compatible host before it can advertise the native service capability.
+
 ## Hot reload and native module traps
 
 - **HMR boundary.** The [connection runtime HMR wrapper](../../apps/mobile/src/lib/hot-swappable-atom-runtime.ts)

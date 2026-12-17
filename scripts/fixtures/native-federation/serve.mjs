@@ -3,15 +3,21 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
-const [availableRoot, mismatchedRoot, journal, manifestFile] = process.argv.slice(2);
+const [availableRoot, mismatchedRoot, journal, manifestFile, servicesRoot] = process.argv.slice(2);
 if (!availableRoot || !mismatchedRoot || !journal || !manifestFile || !process.send)
   throw new Error("Run this fixture as the native acceptance harness's IPC child.");
 process.send({ type: "started", pid: process.pid });
 NodeFS.writeFileSync(journal, "");
 let phase = "available";
 const server = NodeHttp.createServer((request, response) => {
-  const root = phase === "mismatched" ? mismatchedRoot : availableRoot;
   const path = new URL(request.url ?? "/", "http://fixture.invalid").pathname;
+  const serviceRequest = servicesRoot !== undefined && path.startsWith("/services/");
+  const root = serviceRequest
+    ? servicesRoot
+    : phase === "mismatched"
+      ? mismatchedRoot
+      : availableRoot;
+  const resourcePath = serviceRequest ? path.slice("/services".length) : path;
   // Expo gives the iOS launcher ten seconds for HEAD/GET. Serve the prepared Metro manifest
   // independently of both Metro config evaluation and the selected plugin release.
   if (path === "/expo-manifest.json" && (request.method === "GET" || request.method === "HEAD")) {
@@ -28,7 +34,7 @@ const server = NodeHttp.createServer((request, response) => {
     response.end(request.method === "HEAD" ? undefined : NodeFS.readFileSync(manifestFile));
     return;
   }
-  const file = NodePath.resolve(root, `.${path}`);
+  const file = NodePath.resolve(root, `.${resourcePath}`);
   const allowed = file.startsWith(`${root}${NodePath.sep}`);
   const status =
     phase !== "missing" && allowed && NodeFS.existsSync(file) && NodeFS.statSync(file).isFile()

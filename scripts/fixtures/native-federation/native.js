@@ -2,10 +2,12 @@ import { defineNativePlugin, useNativePage } from "@t3tools/plugin-api/native";
 import * as Effect from "effect/Effect";
 import { createElement, useEffect, useState } from "react";
 import { Button, Text, View } from "react-native";
+import { notesService } from "./notesService";
 
 function Notes({ parameters }) {
   const page = useNativePage();
   const [label, setLabel] = useState("");
+  const [scopedNote, setScopedNote] = useState("");
   useEffect(() => {
     let mounted = true;
     void import("./label").then((module) => {
@@ -21,6 +23,15 @@ function Notes({ parameters }) {
       <Text>{label || "Loading native extension"}</Text>
       {parameters.note ? <Text>{parameters.note}</Text> : null}
       <Text>{page.scope.threadId ?? "Open this page from a thread to insert context."}</Text>
+      {scopedNote ? <Text>{scopedNote}</Text> : null}
+      <Button
+        title="Read scoped note"
+        disabled={!page.scope.threadId}
+        onPress={async () => {
+          const result = await page.service("note", notesService, "Scoped native note");
+          if (result.ok) setScopedNote(result.value);
+        }}
+      />
       <Button
         title="Open note sheet"
         onPress={() => page.openPage("note", { note: "Keep this native route" })}

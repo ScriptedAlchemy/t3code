@@ -46,6 +46,7 @@ vi.mock("./composerTokens", () => ({
 }));
 vi.mock("./nativePlugins", () => ({
   currentNativePluginRegistry: () => state.registry!,
+  currentNativePluginServices: () => Promise.resolve(undefined),
   useNativePluginPages: () =>
     useSyncExternalStore(
       state.registry!.subscribe,
@@ -144,6 +145,7 @@ it("keeps a valid native release available when one route has invalid plugin par
     await render("invalid");
     expect(registry.getSnapshot().map(({ status }) => status)).toEqual(["available", "available"]);
     expect(registry.isActive(release.pluginId, release.releaseId)).toBe(true);
+    expect(registry.serviceCatalog().loaded.has(release.pluginId)).toBe(true);
     expect(container.textContent).toBe("Notes pageExtension unavailable");
     expect(state.disposedComposers).toBe(1);
     expect(retained.openPage("notes")).toBe(true);
