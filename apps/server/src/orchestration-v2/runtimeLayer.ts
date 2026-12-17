@@ -95,7 +95,6 @@ import * as GenerationPort from "../plugins/GenerationPort.ts";
 import * as FeatureEvidenceHost from "../plugins/FeatureEvidenceHost.ts";
 import * as FeatureProjectWorkers from "../plugins/FeatureProjectWorkers.ts";
 import * as FeatureWorkerResources from "../plugins/FeatureWorkerResources.ts";
-import * as ProcessRunner from "../processRunner.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
