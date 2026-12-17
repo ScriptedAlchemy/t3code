@@ -810,6 +810,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         RuntimeLayer.layerFeatureContextRegistry,
         RuntimeLayer.layerFeaturePreviews,
         RuntimeLayer.layerFeatureEvidence,
+        RuntimeLayer.layerFeatureProjectWorkers,
         RuntimeLayer.layerThreadPolicyRegistry,
         RuntimeLayer.layerThreadPolicyContinuations,
         RuntimeLayer.layerFeatureContextDeliveries,

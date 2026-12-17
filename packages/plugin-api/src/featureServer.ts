@@ -22,6 +22,10 @@ import {
 } from "./featurePreview.ts";
 import { FeaturePluginRelease } from "./featureRelease.ts";
 import {
+  validateFeatureProjectWorkers,
+  type FeatureProjectWorkerImplementation,
+} from "./featureProjectWorkers.ts";
+import {
   validateFeatureProjectCollections,
   type FeatureProjectCollectionImplementation,
   type FeatureProjectStorage,
@@ -113,6 +117,7 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
   readonly state?: FeatureStateImplementation;
   readonly projectStorage?: ReadonlyArray<FeatureProjectCollectionImplementation>;
+  readonly projectWorkers?: ReadonlyArray<FeatureProjectWorkerImplementation>;
   readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
   readonly contexts?: ReadonlyArray<FeatureContextImplementation>;
   readonly threadKinds?: ReadonlyArray<FeatureThreadKindImplementation>;
@@ -133,6 +138,7 @@ const ServerFeatureModule = Schema.Struct({
     target: Schema.Literal("node"),
     state: Schema.optionalKey(Schema.Unknown),
     projectStorage: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    projectWorkers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     contexts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     threadKinds: Schema.optionalKey(Schema.Array(Schema.Unknown)),
@@ -159,6 +165,7 @@ export function validateServerFeaturePluginIdentity(
   }
   const {
     projectStorage: exportedProjectStorage,
+    projectWorkers: exportedProjectWorkers,
     domains: exportedDomains,
     contexts: exportedContexts,
     threadKinds: exportedThreadKinds,
@@ -169,6 +176,10 @@ export function validateServerFeaturePluginIdentity(
   const projectStorage = validateFeatureProjectCollections(
     exportedProjectStorage,
     release.projectStorage,
+  );
+  const projectWorkers = validateFeatureProjectWorkers(
+    exportedProjectWorkers,
+    release.projectWorkers,
   );
   const providedServices = validateFeatureServiceImplementations(
     exportedServices,
@@ -202,6 +213,7 @@ export function validateServerFeaturePluginIdentity(
   const validated = {
     ...base,
     ...(projectStorage.length === 0 ? {} : { projectStorage }),
+    ...(projectWorkers === undefined ? {} : { projectWorkers }),
     ...(domains === undefined ? {} : { domains }),
     ...(contexts === undefined ? {} : { contexts }),
     ...(threadKinds === undefined ? {} : { threadKinds }),

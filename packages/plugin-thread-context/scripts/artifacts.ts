@@ -80,6 +80,9 @@ export const acquireThreadContextArtifacts = (port = 3103) =>
 export const acquireTransactionArtifacts = (port = 3104) =>
   acquireArtifacts(port, "../dist/federation/transaction-node");
 
+export const acquireProjectWorkerArtifacts = (port = 3116) =>
+  acquireArtifacts(port, "../dist/federation/project-worker-node");
+
 export const acquireScoringArtifacts = (port = 3105) =>
   acquireArtifacts(port, "../dist/federation/scoring-node");
 
