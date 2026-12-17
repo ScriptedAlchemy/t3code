@@ -18,7 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { vi } from "vite-plus/test";
+import { createEnvironmentSessionAtoms } from "../state/session.ts";
 
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -36,13 +36,6 @@ import {
   recoverThreadPolicyApproval,
   respondThreadPolicyApproval,
 } from "./threadPolicyApprovals.ts";
-
-vi.mock("../state/session.ts", () => ({
-  createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
-}));
-const sessions = Atom.family((_id: EnvironmentId) =>
-  Atom.make<AsyncResult.AsyncResult<AuthSessionState, string>>(AsyncResult.initial()),
-);
 
 const committed: ThreadPolicyApprovalRespondResult = {
   commandId: request.commandId,
@@ -197,19 +190,24 @@ describe("host thread policy approvals", () => {
           Layer.succeed(EnvironmentRegistry, { run } as EnvironmentRegistry["Service"]),
         );
         const commands = createThreadPolicyApprovalCommands(runtime);
-        const registry = AtomRegistry.make();
-        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
         const environmentId = request.scope.environmentId;
-        registry.mount(sessions(environmentId));
-        registry.set(
-          sessions(environmentId),
-          AsyncResult.success({
-            authenticated: true,
-            auth: policyClientConfig.auth,
-            scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
-            permissions: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
-          }),
-        );
+        const session = createEnvironmentSessionAtoms(runtime).sessionStateAtom(environmentId);
+        const registry = AtomRegistry.make({
+          initialValues: [
+            [
+              session,
+              AsyncResult.success({
+                authenticated: true,
+                auth: policyClientConfig.auth,
+                scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+                permissions: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+              } satisfies AuthSessionState),
+              { skipInitialRun: true },
+            ],
+          ],
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        registry.mount(session);
         const target = { environmentId, input: request };
         const changed = {
           environmentId,
