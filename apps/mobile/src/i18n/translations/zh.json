@@ -13297,14 +13297,21 @@
   "56ca96f12fa752cc": "查看插件从此对话分享的预览",
   "78a026eb571e68e5": "Field",
   "8e24e6c7d9263a57": "预览已断开连接",
-  "932344cf5ade5251": [["count", "plural", {"other": ["查看 ", ["count"], " 个预览"]}]],
+  "932344cf5ade5251": [["count", "plural", { "other": ["查看 ", ["count"], " 个预览"] }]],
   "985c46316bd863b9": "Approve fill",
   "9e5e322767f8285a": "Browser host",
   "a2f37a9a5a32ee82": "当前观测图像",
   "a6ac50c39421b909": "关闭预览会话",
   "a731337cdb37db50": "Approved for one browser fill",
   "bd08a6cf3676f163": "默认线程类型",
-  "cbec8c95b1805455": {"t": "Plural", "i": 1, "d": {"b": {"one": "已分享一个预览", "other": [{"i": 2, "v": "v"}, " 个预览已分享"]}, "t": "p"}},
+  "cbec8c95b1805455": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": { "one": "已分享一个预览", "other": [{ "i": 2, "v": "v" }, " 个预览已分享"] },
+      "t": "p"
+    }
+  },
   "d06038bc71c84ba2": "Allow vault prompts on the connected server",
   "d08413bf8b5bbd1d": "A context item is unavailable. Restore it on a supported device or remove it before sending.",
   "d491007c7a99a079": "发行版默认值（此服务器未声明）",

@@ -296,6 +296,16 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "browser",
     "Snapshot the preview page",
   ),
+  preview_prepare_credential: tool(
+    ["Prepare", "Preparing", "Prepared", "a browser credential field"],
+    "browser",
+    "browser",
+  ),
+  preview_fill_credential: tool(
+    ["Fill", "Filling", "Filled", "a browser credential field"],
+    "browser",
+    "browser",
+  ),
   preview_act: tool(["Use", "Using", "Used", "the preview browser"], "browser", "browser"),
   preview_click: tool(
     ["Click", "Clicking", "Clicked", "in the preview browser"],

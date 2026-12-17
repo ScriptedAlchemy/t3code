@@ -987,7 +987,8 @@ type FocusCandidate = EventTarget & {
 };
 
 // Serialized into the page's main world, so it must not reference module scope.
-const textTarget = (target: FocusCandidate | null, fill = false) => {
+const textTarget = (elementHandle: unknown, fill = false) => {
+  const target = elementHandle as FocusCandidate | null;
   // Resolve labels before fill, whose input event can move focus to another field.
   if (target && fill) {
     if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)

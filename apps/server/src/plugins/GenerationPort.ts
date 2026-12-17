@@ -183,6 +183,11 @@ const make = Effect.gen(function* () {
         generate,
         capabilities: Effect.fn("GenerationPort.capabilities")(function* (selection) {
           const decoded = yield* decodeModelSelection(selection).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("Invalid generation input", {
+                errorType: error instanceof Error ? error.name : typeof error,
+              }),
+            ),
             Effect.mapError(
               () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
             ),

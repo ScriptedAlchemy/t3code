@@ -10,7 +10,7 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -429,7 +429,7 @@ const singletonSurface = (
     case "device":
       return { id: "device", kind };
     case "plugin-preview":
-      return { id: "plugin-preview", kind, target: null, title: m(msg("Preview sessions")) };
+      return { id: "plugin-preview", kind, target: null, title: mSource(msg("Preview sessions")) };
   }
 };
 
@@ -1237,7 +1237,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 id: "plugin-preview",
                 kind,
                 target: null,
-                title: m(msg("Preview sessions")),
+                title: mSource(msg("Preview sessions")),
                 ownerThreadId: ref.threadId,
               });
             if (kind === "preview") {

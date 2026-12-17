@@ -585,6 +585,11 @@ const make = Effect.gen(function* () {
         selection.defaultThreadPolicySelection === undefined
           ? undefined
           : yield* copyBinding({ ...selection.defaultThreadPolicySelection, revision: 1 }).pipe(
+              Effect.tapError((error) =>
+                Effect.logDebug("Incompatible thread policy selection", {
+                  errorType: error instanceof Error ? error.name : typeof error,
+                }),
+              ),
               Effect.mapError(() => new ThreadPolicyRegistryError({ reason: "incompatible" })),
             );
       const selected = new Map<string, ThreadKindDeclaration>();
