@@ -85,14 +85,10 @@ jobs:
         with:
           install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/scripts...
 
-      - name: Typecheck the affected packages
+      - name: Check the affected packages
         run: >-
-          vp run --concurrency-limit 1
-          --filter t3
-          --filter @t3tools/web
-          --filter @t3tools/client-runtime
-          --filter @t3tools/provider-cursor
-          typecheck --pretty false
+          vp exec effect-tsgo vp check --no-fmt
+          apps/server apps/web packages/client-runtime packages/provider-cursor
 
       - name: Build the Node and browser remotes
         run: vp run --filter @t3tools/provider-cursor build:federation
