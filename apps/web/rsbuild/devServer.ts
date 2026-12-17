@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Rsbuild's dev server runs before an Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Rsbuild's dev server runs before an Effect runtime exists.
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 

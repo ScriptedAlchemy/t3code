@@ -30,7 +30,6 @@ import {
   threadRoutingIdentity,
   threadRoutingRelease,
 } from "@t3tools/plugin-thread-context/thread-routing-metadata";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -43,13 +42,13 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { acquireThreadRoutingArtifacts } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
-import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
@@ -102,17 +101,13 @@ const message = {
   dispatchMode: { type: "start_immediately" },
 } as const satisfies OrchestrationV2Command;
 
-const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
-  Effect.map(ProviderAdapter.ProviderAdapterV2, (adapter) => [adapter]),
-).pipe(
-  Layer.provide(
-    Layer.mock(ProviderAdapter.ProviderAdapterV2)({
-      instanceId: providerInstanceId,
-      driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-    }),
-  ),
-);
+const providerLayer = ProviderAdapterRegistry.layerSingle({
+  instanceId: providerInstanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: () => Effect.die("Routing must not start a provider session"),
+});
 
 function runtimeLayer(
   filename: string,
@@ -145,7 +140,7 @@ function runtimeLayer(
   return ProviderReplayHarness.layerWithRegistry(
     { name: "emitted-thread-routing" },
     providerLayer,
-    { databaseLayer: database, runEffectWorker: false, runContinuationWorker: false },
+    { environmentId, databaseLayer: database, runEffectWorker: false },
   ).pipe(Layer.provideMerge(Layer.merge(feature, routing)));
 }
 
