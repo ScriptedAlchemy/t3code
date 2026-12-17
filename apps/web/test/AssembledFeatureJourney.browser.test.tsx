@@ -41,7 +41,6 @@ import {
 import { act, render } from "./render";
 import { pluginPageLink } from "~/components/plugins/pluginPageNavigation";
 
-
 const identity = {
   pluginId: "example/feature-journey",
   releaseId: "v1",
@@ -324,13 +323,18 @@ it("opens the selected child's exact approval and digest-checked source, then re
 
 it("keeps the mounted review read-only and cancels an outstanding read when its owner closes", async () => {
   const child = threadWithHistory("review-owner", 1);
+  const reviewIdentity = {
+    pluginId: "example/review",
+    releaseId: "v1",
+    hostApiVersion: "1",
+  } as const;
   const scope = { ...address, threadId: child.id };
   const { input, output, error } = readDecision;
   const command = defineFeatureCommand({ localId: "remember", version: "1", input, output, error });
   using _environment = installFakeEnvironment([child], {
     featurePlugins: [
       {
-        ...identity,
+        ...reviewIdentity,
         available: true,
         generation: "review",
         operations: [decisionRead],
@@ -340,10 +344,12 @@ it("keeps the mounted review read-only and cancels an outstanding read when its 
   });
   const started = Promise.withResolvers<void>();
   const interrupted = Promise.withResolvers<void>();
-  const read = vi.fn(() => {
-    started.resolve();
-    return Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => interrupted.resolve())));
-  });
+  const read = vi.fn(() =>
+    Effect.sync(() => started.resolve()).pipe(
+      Effect.andThen(Effect.never),
+      Effect.onInterrupt(() => Effect.sync(() => interrupted.resolve())),
+    ),
+  );
   const write = vi.fn(() => Effect.die("unexpected write"));
   using _read = answerRpc(WS_METHODS.pluginsInvoke, read);
   using _write = answerRpc(WS_METHODS.pluginsCommand, write);
@@ -354,7 +360,7 @@ it("keeps the mounted review read-only and cancels an outstanding read when its 
     return (
       <button
         type="button"
-        disabled={!client.availability(identity, readDecision, scope).available}
+        disabled={!client.availability(reviewIdentity, readDecision, scope).available}
         onClick={() => capture(client)}
       >
         Read review evidence
@@ -375,13 +381,13 @@ it("keeps the mounted review read-only and cancels an outstanding read when its 
   const [client] = capture.mock.calls[0]!;
   const options = { scope, commandId: "forbidden-write" };
   await expect(
-    client.command(identity, "knowledge", command, { revision: 7 }, options),
+    client.command(reviewIdentity, "knowledge", command, { revision: 7 }, options),
   ).resolves.toMatchObject({ ok: false, code: "forbidden" });
   expect(write).not.toHaveBeenCalled();
 
-  const invoke = () => client.invoke(identity, readDecision, { revision: 7 }, { scope });
+  const invoke = () => client.invoke(reviewIdentity, readDecision, { revision: 7 }, { scope });
   const pending = invoke();
-  await started.promise;
+  await expect(Promise.race([started.promise, pending])).resolves.toBeUndefined();
   await screen.unmount();
   await expect(pending).resolves.toMatchObject({ ok: false, code: "cancelled" });
   await interrupted.promise;

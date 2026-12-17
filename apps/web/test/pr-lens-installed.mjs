@@ -42,7 +42,10 @@ async function browserConfig(t, scope) {
   config.plugins.push({
     name: "review-fixture-scope",
     resolveId(source, importer) {
-      if (source === "./driver.ts" && importer?.endsWith("/client-runtime/src/connection/layer.ts")) {
+      if (
+        source === "./driver.ts" &&
+        importer?.endsWith("/client-runtime/src/connection/layer.ts")
+      ) {
         return NodePath.join(web, "test/composer-ui.driver.ts");
       }
     },

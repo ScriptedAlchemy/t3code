@@ -49,7 +49,6 @@ import {
   answerRpc,
   installFakeEnvironment,
   threadWithHistory,
-  PROJECT_ID,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, render, stubGlobal } from "./render";

@@ -1375,7 +1375,9 @@ if (context.update?.status === "pending") {
             );
             assert.deepEqual(
               restored
-                .prepare("SELECT migration_id, name FROM federation_sql_migrations ORDER BY migration_id")
+                .prepare(
+                  "SELECT migration_id, name FROM federation_sql_migrations ORDER BY migration_id",
+                )
                 .all()
                 .map((row) => [row.migration_id, row.name] as const),
               federationManifest.filter(([id]) => id <= pilotHead),

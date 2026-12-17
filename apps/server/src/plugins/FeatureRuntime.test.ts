@@ -54,6 +54,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -692,7 +693,7 @@ describe("descendant tool reads", () => {
       const { runtime, operation, tool, state, nodes } = yield* setup();
       const expected = {
         title: leaf.title,
-        project: project.title,
+        project: "Canonical project",
         sessionId: principal.sessionId,
         echo: "nested",
       };
