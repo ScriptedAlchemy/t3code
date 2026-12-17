@@ -121,6 +121,9 @@ export async function reopenClosedView(
   )
     return false;
   switch (surface.kind) {
+    case "plugin-panel":
+      panels.openPluginPanel(ref, surface.contributionId, surface.title);
+      break;
     case "preview":
       if (surface.resourceId !== null) return false;
       panels.openBrowser(ref, null);

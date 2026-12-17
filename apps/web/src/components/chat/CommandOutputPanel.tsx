@@ -4,7 +4,7 @@ import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminal
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { T, Var, useGT } from "gt-react";
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useViewportSize } from "../../hooks/useViewportSize";
 import { cn } from "../../lib/utils";
@@ -41,6 +41,10 @@ export function CommandOutputPanel(props: {
   readonly itemId: TurnItemId;
   readonly resizable?: "compact" | "full";
   readonly source?: TurnItemSource["commandOutput"] | undefined;
+  readonly onOutputChange?:
+    | ((output: { readonly text: string; readonly truncated: boolean } | null) => void)
+    | undefined;
+  readonly live?: boolean | undefined;
 }) {
   const input = { threadId: props.threadId, itemId: props.itemId };
   const { data, error } = useEnvironmentQuery<CommandOutputView, unknown>(
@@ -48,11 +52,22 @@ export function CommandOutputPanel(props: {
       ? props.source(input)
       : orchestrationEnvironment.v2.commandOutput({ environmentId: props.environmentId, input }),
   );
+  const [held, setHeld] = useState(data);
+  if (props.live !== undefined && data !== held && (props.live || held === null)) setHeld(data);
+  const displayed = props.live === false ? held : data;
   const [height, setHeight] = useState<number>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
-  const text = data?.output.text ?? "";
+  const text = displayed?.output.text ?? "";
   const { resolvedTheme } = useTheme();
+  const onOutputChange = props.onOutputChange;
+  const output = onOutputChange ? (displayed?.output ?? null) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exposes only the mounted output's current snapshot to its host capture owner
+  useEffect(() => {
+    if (!onOutputChange) return;
+    onOutputChange(output);
+    return () => onOutputChange(null);
+  }, [onOutputChange, output]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the output scroller's scrollTop to the bottom after each commit while the user follows
   useLayoutEffect(() => {
@@ -70,14 +85,14 @@ export function CommandOutputPanel(props: {
         </div>
       );
     }
-    if (data === null) {
+    if (displayed === null) {
       return (
         <div className="text-muted-foreground italic">
           <T>Loading output…</T>
         </div>
       );
     }
-    return data.running ? null : (
+    return displayed?.running ? null : (
       <div className="text-muted-foreground italic">
         <T>No output.</T>
       </div>
@@ -101,7 +116,7 @@ export function CommandOutputPanel(props: {
         )}
         style={{ height }}
       >
-        {data?.output.truncated ? (
+        {displayed?.output.truncated ? (
           <div className="italic">
             <T>Earlier output not shown</T>
           </div>

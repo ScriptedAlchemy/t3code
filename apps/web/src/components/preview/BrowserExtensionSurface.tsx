@@ -24,6 +24,7 @@ import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { Button } from "~/components/ui/button";
+import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { getUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { DEFAULT_LOCALE } from "~/i18n/locales";
@@ -35,6 +36,7 @@ import {
   type DesktopPreviewOverlay,
 } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useQuietThreadShell } from "~/state/entities";
 import { readPrimaryEnvironmentId } from "~/state/environments";
 import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 
@@ -138,6 +140,7 @@ export function BrowserExtensionSurface(props: {
   readonly serverSurfaceRef: RefObject<ServerBrowserHandle | null>;
 }) {
   const { threadRef, session, renderer } = props;
+  const thread = useQuietThreadShell(threadRef);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const transportAtom = environmentSession.transportSessionAtom(threadRef.environmentId);
   const transport = useAtomValue(transportAtom);
@@ -230,5 +233,12 @@ export function BrowserExtensionSurface(props: {
         recordVisitForThread(threadRef, url);
     },
   });
-  return <ExtensionOwner key={snapshot.target.generation} snapshot={snapshot} actions={actions} />;
+  return (
+    <HostFeatureClientProvider
+      key={snapshot.target.generation}
+      snapshot={{ ...threadRef, projectId: thread?.projectId ?? null }}
+    >
+      <ExtensionOwner snapshot={snapshot} actions={actions} />
+    </HostFeatureClientProvider>
+  );
 }

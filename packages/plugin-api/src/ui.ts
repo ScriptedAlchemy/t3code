@@ -11,6 +11,27 @@ import {
 } from "react";
 
 import type { BrowserSurfaceProps } from "./browser.ts";
+import type { WorkspacePanelProps } from "./workspace.ts";
+export {
+  WorkspacePanelSurface,
+  useWorkspacePanels,
+  type WorkspaceActionResult,
+  type WorkspaceObservation,
+  type WorkspaceResourceViewProps,
+  type WorkspaceActionButtonProps,
+  type WorkspaceLabels,
+  type WorkspacePanelProps,
+} from "./workspace.ts";
+export {
+  createActivityController,
+  workspaceResourceKey,
+  type ActivityController,
+  type ActivityScope,
+  type ActivityActor,
+  type ActivityEntry,
+  type ActivitySnapshot,
+  type WorkspaceResource,
+} from "./activity.ts";
 export {
   BrowserExtensionSurface,
   BrowserParts,
@@ -82,6 +103,11 @@ export interface ComposerSurfaceProps {
 }
 
 export type UiContribution =
+  | {
+      readonly localId: string;
+      readonly kind: "workspace.panel";
+      readonly Component: ComponentType<WorkspacePanelProps>;
+    }
   | {
       readonly localId: string;
       readonly kind: "browser.toolbar";

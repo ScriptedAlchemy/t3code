@@ -1,0 +1,219 @@
+import {
+  Component,
+  Suspense,
+  createElement,
+  useMemo,
+  useSyncExternalStore,
+  type ComponentType,
+  type ReactNode,
+} from "react";
+
+import type {
+  ActivityController,
+  ActivityScope,
+  ActivitySnapshot,
+  WorkspaceResource,
+} from "./activity.ts";
+import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "./uiRegistry.ts";
+
+export type WorkspaceActionResult =
+  | { readonly status: "completed" }
+  | {
+      readonly status: "refused";
+      readonly reason:
+        | "inactive"
+        | "stale-observation"
+        | "scope-mismatch"
+        | "unavailable"
+        | "permission-denied";
+    }
+  | { readonly status: "failed" };
+
+/** The host retains the captured content; this reference alone cannot manufacture an attachment. */
+export interface WorkspaceObservation {
+  readonly id: string;
+  readonly label: string;
+  readonly resource: WorkspaceResource;
+  readonly selectionText?: string;
+}
+
+export interface WorkspaceResourceViewProps {
+  readonly resource: WorkspaceResource;
+  /** A paused viewer retains the bytes it displayed until the resource changes. */
+  readonly live?: boolean;
+  readonly onUserInteraction?: () => void;
+  readonly onObservationChange?: (observation: WorkspaceObservation | null) => void;
+}
+
+export interface WorkspaceActionButtonProps {
+  readonly children?: ReactNode;
+  readonly onClick: () => void;
+  readonly disabled?: boolean;
+  readonly title?: string;
+  readonly "aria-label"?: string;
+  readonly "aria-pressed"?: boolean;
+  readonly "data-testid"?: string;
+}
+
+export interface WorkspaceLabels {
+  readonly agents: string;
+  readonly activity: string;
+  readonly follow: string;
+  readonly following: string;
+  readonly pause: string;
+  readonly paused: string;
+  readonly resume: string;
+  readonly pin: string;
+  readonly pinned: string;
+  readonly unpin: string;
+  readonly attach: string;
+  readonly attached: string;
+  readonly attachUnavailable: string;
+  readonly open: string;
+  readonly loading: string;
+  readonly unavailable: string;
+  readonly disconnected: string;
+  readonly waiting: string;
+  readonly noTarget: string;
+  readonly truncated: string;
+  readonly newActivity: string;
+}
+
+export interface WorkspacePanelProps {
+  readonly scope: ActivityScope;
+  readonly activity: ActivityController;
+  readonly parts: {
+    readonly ResourceView: ComponentType<WorkspaceResourceViewProps>;
+    readonly ActionButton: ComponentType<WorkspaceActionButtonProps>;
+  };
+  readonly actions: {
+    readonly attachObservation: (observation: WorkspaceObservation) => WorkspaceActionResult;
+    readonly canOpenResource?: (resource: WorkspaceResource) => boolean;
+    readonly openResource: (resource: WorkspaceResource) => WorkspaceActionResult;
+  };
+  readonly labels: WorkspaceLabels;
+}
+
+const inactive = Object.freeze({ status: "refused", reason: "inactive" } as const);
+
+export function scopeWorkspacePanelProps(
+  props: WorkspacePanelProps,
+  registry: ComposerUiRegistry,
+  entry: RegisteredWorkspacePanel,
+): WorkspacePanelProps {
+  const current = () =>
+    registry
+      .getSnapshot()
+      .workspacePanels.some(
+        (candidate) => candidate.id === entry.id && candidate.instanceId === entry.instanceId,
+      );
+  let source = props.activity.getSnapshot();
+  let enabled = current();
+  const unavailable = (value: ActivitySnapshot): ActivitySnapshot =>
+    Object.freeze({
+      ...value,
+      status: "deleted",
+      actors: Object.freeze([]),
+      entries: Object.freeze([]),
+    });
+  let snapshot = enabled ? source : unavailable(source);
+  return Object.freeze({
+    ...props,
+    activity: Object.freeze({
+      getSnapshot: () => {
+        const next = props.activity.getSnapshot();
+        const nextEnabled = current();
+        if (next !== source || nextEnabled !== enabled) {
+          source = next;
+          enabled = nextEnabled;
+          snapshot = enabled ? source : unavailable(source);
+        }
+        return snapshot;
+      },
+      subscribe: (listener: () => void) => {
+        const stopActivity = props.activity.subscribe(listener);
+        const stopRegistry = registry.subscribe(listener);
+        return () => {
+          stopActivity();
+          stopRegistry();
+        };
+      },
+    }),
+    actions: Object.freeze({
+      attachObservation: (observation: WorkspaceObservation) =>
+        current() ? props.actions.attachObservation(observation) : inactive,
+      canOpenResource: (resource: WorkspaceResource) =>
+        current() && (props.actions.canOpenResource?.(resource) ?? true),
+      openResource: (resource: WorkspaceResource) =>
+        current() ? props.actions.openResource(resource) : inactive,
+    }),
+  });
+}
+
+export function useWorkspacePanels(registry: ComposerUiRegistry) {
+  return useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot)
+    .workspacePanels;
+}
+
+interface PanelBoundaryProps {
+  readonly registry: ComposerUiRegistry;
+  readonly entry: RegisteredWorkspacePanel;
+  readonly children?: ReactNode;
+  readonly fallback?: ReactNode;
+  readonly onError?: (error: unknown, contributionId: string) => void;
+}
+
+class PanelBoundary extends Component<PanelBoundaryProps, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch(error: unknown) {
+    this.props.registry.reportRenderFailure(this.props.entry.id, error);
+    this.props.onError?.(error, this.props.entry.id);
+  }
+  override render() {
+    return this.state.failed
+      ? this.props.fallback
+      : createElement(Suspense, { fallback: this.props.fallback }, this.props.children);
+  }
+}
+
+function WorkspacePanelInstance(props: {
+  readonly registry: ComposerUiRegistry;
+  readonly entry: RegisteredWorkspacePanel;
+  readonly panelProps: WorkspacePanelProps;
+}) {
+  const scoped = useMemo(
+    () => scopeWorkspacePanelProps(props.panelProps, props.registry, props.entry),
+    [props.panelProps, props.registry, props.entry],
+  );
+  return createElement(props.entry.Component, scoped);
+}
+
+export function WorkspacePanelSurface(props: {
+  readonly registry: ComposerUiRegistry;
+  readonly contributionId: string;
+  readonly panelProps: WorkspacePanelProps;
+  readonly fallback?: ReactNode;
+  readonly onError?: (error: unknown, contributionId: string) => void;
+}) {
+  const panels = useWorkspacePanels(props.registry);
+  const entry = panels.find((candidate) => candidate.id === props.contributionId);
+  if (!entry) return props.fallback ?? null;
+  return createElement(
+    PanelBoundary,
+    {
+      key: JSON.stringify([entry.id, entry.instanceId]),
+      registry: props.registry,
+      entry,
+      fallback: props.fallback,
+      ...(props.onError ? { onError: props.onError } : {}),
+    },
+    createElement(WorkspacePanelInstance, {
+      registry: props.registry,
+      entry,
+      panelProps: props.panelProps,
+    }),
+  );
+}
