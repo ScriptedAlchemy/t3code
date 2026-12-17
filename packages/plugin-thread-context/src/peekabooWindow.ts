@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This Node-only proof invokes and reads the output of a local executable.
+// oxlint-disable effecttsgo/node-builtin-import -- This Node-only proof invokes and reads the output of a local executable.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
