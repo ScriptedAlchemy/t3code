@@ -28,7 +28,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
   loadProviderModule,
   makeLazyProviderAdapter,
-  makeLazyProviderTextGeneration,
+  makeLazyFeatureTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -593,7 +593,7 @@ export const OpenCodeDriver: ProviderDriver<
     });
     const textGeneration = selectOpenCodeRuntimeTextGeneration(
       resolveRuntime,
-      yield* makeLazyProviderTextGeneration({
+      yield* makeLazyFeatureTextGeneration({
         driver: DRIVER_KIND,
         load: Effect.promise(() => import("./textGeneration.ts")).pipe(
           Effect.flatMap(({ makeOpenCodeTextGeneration }) =>
@@ -603,7 +603,7 @@ export const OpenCodeDriver: ProviderDriver<
           ),
         ),
       }),
-      yield* makeLazyProviderTextGeneration({
+      yield* makeLazyFeatureTextGeneration({
         driver: DRIVER_KIND,
         load: Effect.promise(() => import("./v2/textGeneration.ts")).pipe(
           Effect.flatMap(({ make }) =>

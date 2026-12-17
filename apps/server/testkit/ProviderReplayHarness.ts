@@ -198,7 +198,7 @@ export const enabledInstanceSettings = (variant: {
 export interface ProviderReplayLayerOptions {
   readonly configureContext?: (
     registry: ContextRegistry.ContextRegistry["Service"],
-  ) => Effect.Effect<void, ContextRegistry.ContextRegistryError, Scope.Scope>;
+  ) => Effect.Effect<void, ContextRegistry.ContextRegistryError, Scope.Scope | SqlClient.SqlClient>;
   readonly environmentId?: EnvironmentId;
   readonly databaseLayer?: Layer.Layer<
     SqlClient.SqlClient,

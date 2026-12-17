@@ -1,6 +1,6 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- The checkout digest must match the isolated worker's SHA-256 of the native realpath.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The checkout digest must match the isolated worker's SHA-256 of the native realpath.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Use native realpath and bigint directory identities for Git checkout evidence.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Use native realpath and bigint directory identities for Git checkout evidence.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "@effect/platform-node/NodePath";
 import {
@@ -133,7 +133,7 @@ const directory = Effect.fn("FeatureEvidenceHost.checkoutDirectory")(function* (
   if (!stat.isDirectory()) return yield* checkoutUnavailable();
   return { path: canonical, identity: [stat.dev, stat.ino].join(":") };
 });
-const asInvalidEvidence = (reason: "invalid-scope" | "invalid-input") =>
+const asInvalidEvidence = (reason: "invalid-scope" | "invalid-input" | "internal") =>
   // oxlint-disable-next-line t3code/require-error-cause -- Parser failures can contain evidence queries or other private data.
   Effect.mapError(() => new FeatureEvidenceError({ reason }));
 
@@ -412,9 +412,7 @@ const make = Effect.gen(function* () {
     return FeatureEvidence.of({
       readWorkspace: read(true, decodeWorkspace),
       readCheckoutIdentity: Effect.fn("FeatureEvidence.readCheckoutIdentity")(function* (input) {
-        const revision = yield* decodeRevision(input).pipe(
-          Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
-        );
+        const revision = yield* decodeRevision(input).pipe(asInvalidEvidence("invalid-input"));
         const checkedWorkspace = read(false, (snapshot) => {
           if (snapshot.revision !== revision)
             return Effect.fail(new FeatureEvidenceError({ reason: "stale" }));
@@ -437,6 +435,9 @@ const make = Effect.gen(function* () {
           expected: typeof project.root,
         ) {
           const observed = yield* directory(path).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("Checkout identity changed", { reason: error.reason }),
+            ),
             Effect.mapError(() => new FeatureEvidenceError({ reason: "stale" })),
           );
           if (observed.path !== expected.path || observed.identity !== expected.identity)
@@ -453,14 +454,11 @@ const make = Effect.gen(function* () {
           project.root,
           checkout.root,
           project.common,
-        ]).pipe(Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })));
+        ]).pipe(asInvalidEvidence("internal"));
         return yield* decodeCheckoutIdentity({
           digest: sha256(checkout.root.path),
           binding: sha256(binding),
-        }).pipe(
-          Effect.map(freezeDecodedInput),
-          Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })),
-        );
+        }).pipe(Effect.map(freezeDecodedInput), asInvalidEvidence("internal"));
       }),
       readLinkedPullRequest: Effect.fn("FeatureEvidence.readLinkedPullRequest")(function* (input) {
         if (version === "1") return yield* new FeatureEvidenceError({ reason: "undeclared" });
