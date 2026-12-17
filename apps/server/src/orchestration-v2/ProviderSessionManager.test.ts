@@ -2098,6 +2098,7 @@ it.effect(
 it.effect("authorizes the active provider's own checkout for the life of its run", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    let failStart = true;
     yield* Effect.gen(function* () {
       const events = yield* EventSink.EventSinkV2;
       const ids = yield* IdAllocator.IdAllocatorV2;
@@ -2168,7 +2169,7 @@ it.effect("authorizes the active provider's own checkout for the life of its run
         ],
       });
       assert.isUndefined(yield* prepare);
-      yield* session.startTurn({
+      const start = session.startTurn({
         appThread,
         threadId,
         runId,
@@ -2187,6 +2188,12 @@ it.effect("authorizes the active provider's own checkout for the life of its run
           attachments: [],
         },
       });
+      const target = { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 };
+      assert.isUndefined(yield* manager.holdForTurnStart(target, prepare));
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(start)));
+      assert.isUndefined(yield* prepare);
+      failStart = false;
+      yield* manager.holdForTurnStart(target, start);
       const check = yield* prepare;
       assert.isDefined(check);
       const checkout = {
@@ -2195,6 +2202,7 @@ it.effect("authorizes the active provider's own checkout for the life of its run
         worktreePath: null,
         workspaceRoot: runtimePolicy.cwd,
       };
+      assert.isTrue(yield* manager.holdForTurnStart(target, check!(checkout)));
       assert.isTrue(yield* check!(checkout));
       assert.isFalse(yield* check!({ ...checkout, workspaceRoot: "/different-checkout" }));
       assert.isFalse(yield* check!({ ...checkout, threadId: ThreadId.make("any-sibling") }));
@@ -2217,7 +2225,17 @@ it.effect("authorizes the active provider's own checkout for the life of its run
       assert.isUndefined(yield* prepare);
       yield* manager.close(providerSessionId);
       assert.isUndefined(yield* registry.resolve(token));
-    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          startTurn: Effect.suspend(() =>
+            failStart ? unimplemented("failed start") : Effect.void,
+          ),
+        }),
+      ),
+    );
   }),
 );
 

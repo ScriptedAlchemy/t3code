@@ -368,10 +368,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2Shape
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
-type BusyTurn = Pick<
-  ProviderAdapter.ProviderAdapterTurnInput,
-  "runId" | "attemptId" | "threadId"
-> &
+type BusyTurn = Pick<ProviderAdapter.ProviderAdapterTurnInput, "runId" | "attemptId" | "threadId"> &
   Pick<OrchestrationV2AppThread, "projectId" | "worktreePath"> & {
     readonly cwd: string | null;
   };
@@ -395,7 +392,8 @@ interface LiveSessionEntry {
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
-  readonly busyTurns: ReadonlyMap<string, BusyTurn>;
+  /** A baseline hold keeps the session busy without authorizing checkout reads. */
+  readonly busyTurns: ReadonlyMap<string, BusyTurn | symbol>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
@@ -890,6 +888,7 @@ export const layerWithOptions = (
           const busy = entry.busyTurns.get(busyTurnKey(run.providerThreadId, run.ordinal));
           if (
             busy === undefined ||
+            typeof busy === "symbol" ||
             busy.threadId !== threadId ||
             busy.runId !== run.id ||
             busy.attemptId !== run.activeAttemptId ||
@@ -2453,7 +2452,7 @@ export const layerWithOptions = (
       const markBusy = (
         providerSessionId: ProviderSessionId,
         turnKey: string,
-        turn: BusyTurn,
+        turn: BusyTurn | symbol,
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
       ) =>
         withActivityError(
@@ -2462,7 +2461,11 @@ export const layerWithOptions = (
             const key = sessionKey(providerSessionId);
             const marked = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
-              if (entry === undefined || entry.runtime !== runtime) {
+              if (
+                entry === undefined ||
+                entry.runtime !== runtime ||
+                (typeof turn === "symbol" && entry.busyTurns.has(turnKey))
+              ) {
                 return [undefined, current] as const;
               }
               const updated = new Map(current);
@@ -2484,6 +2487,7 @@ export const layerWithOptions = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
         runOrdinal: number,
+        owner?: BusyTurn | symbol,
       ) =>
         withActivityError(
           providerSessionId,
@@ -2491,11 +2495,15 @@ export const layerWithOptions = (
             const key = sessionKey(providerSessionId);
             yield* Ref.update(sessions, (current) => {
               const entry = current.get(key);
-              if (entry === undefined) {
+              const turnKey = busyTurnKey(providerThreadId, runOrdinal);
+              if (
+                entry === undefined ||
+                (owner !== undefined && entry.busyTurns.get(turnKey) !== owner)
+              ) {
                 return current;
               }
               const busyTurns = new Map(entry.busyTurns);
-              busyTurns.delete(busyTurnKey(providerThreadId, runOrdinal));
+              busyTurns.delete(turnKey);
               const updated = new Map(current);
               updated.set(key, {
                 ...entry,
@@ -2999,8 +3007,16 @@ export const layerWithOptions = (
             | "appThread"
           >,
           run: () => Effect.Effect<void, E>,
-        ) =>
-          observeActivity(
+        ) => {
+          const turn: BusyTurn = {
+            runId: input.runId,
+            attemptId: input.attemptId,
+            threadId: input.threadId,
+            projectId: input.appThread.projectId,
+            worktreePath: input.appThread.worktreePath,
+            cwd: input.runtimePolicy.cwd,
+          };
+          return observeActivity(
             providerSessionId,
             ensureThreadAttached({
               providerSessionId,
@@ -3021,14 +3037,7 @@ export const layerWithOptions = (
                 markBusy(
                   providerSessionId,
                   busyTurnKey(input.providerThread.id, input.runOrdinal),
-                  {
-                    runId: input.runId,
-                    attemptId: input.attemptId,
-                    threadId: input.threadId,
-                    projectId: input.appThread.projectId,
-                    worktreePath: input.appThread.worktreePath,
-                    cwd: input.runtimePolicy.cwd,
-                  },
+                  turn,
                   runtime,
                 ).pipe(
                   Effect.catchCause((cause) =>
@@ -3058,7 +3067,12 @@ export const layerWithOptions = (
                   Exit.isFailure(exit)
                     ? observeActivity(
                         providerSessionId,
-                        markIdle(providerSessionId, input.providerThread.id, input.runOrdinal),
+                        markIdle(
+                          providerSessionId,
+                          input.providerThread.id,
+                          input.runOrdinal,
+                          turn,
+                        ),
                       ).pipe(
                         // A failed start can leave its native thread gone (Claude rejecting a
                         // resume), so the next start must ask the adapter to resume it again.
@@ -3074,6 +3088,7 @@ export const layerWithOptions = (
               ),
             ),
           );
+        };
         return {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
@@ -4120,6 +4135,7 @@ export const layerWithOptions = (
           },
           effect: Effect.Effect<A, E, R>,
         ): Effect.fn.Return<A, E, R> {
+          const hold = Symbol("baseline");
           return yield* Effect.acquireUseRelease(
             Effect.gen(function* () {
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
@@ -4127,15 +4143,19 @@ export const layerWithOptions = (
               return yield* markBusy(
                 input.providerSessionId,
                 busyTurnKey(input.providerThreadId, input.runOrdinal),
+                hold,
                 entry.runtime,
               );
             }).pipe(Effect.orElseSucceed(() => false)),
             () => effect,
             (marked) =>
               marked
-                ? markIdle(input.providerSessionId, input.providerThreadId, input.runOrdinal).pipe(
-                    Effect.ignore,
-                  )
+                ? markIdle(
+                    input.providerSessionId,
+                    input.providerThreadId,
+                    input.runOrdinal,
+                    hold,
+                  ).pipe(Effect.ignore)
                 : Effect.void,
           );
         }),

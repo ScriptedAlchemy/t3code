@@ -42,6 +42,7 @@ on:
       - apps/server/scripts/check-feature-context-runtime.ts
       - apps/server/scripts/check-feature-services-runtime.ts
       - apps/web/test/feature-web-services.browser.test.tsx
+      - apps/web/test/plugin-search.browser.test.tsx
       - apps/web/test/feature-web-services.vite.config.ts
       - apps/server/scripts/feature-provider-delivery-proof.ts
       - apps/server/scripts/check-thread-policy-runtime.ts
