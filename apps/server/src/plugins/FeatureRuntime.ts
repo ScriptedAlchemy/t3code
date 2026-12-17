@@ -13,6 +13,7 @@ import {
   type PluginOperationResult,
   type ServerFeaturePlugin,
   type ThreadId,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
@@ -107,6 +108,8 @@ export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   {
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
+    /** The thread policy a distribution's manifest declares for `"distribution"` defaults. */
+    readonly distributionThreadPolicyDefault: ThreadPolicySelection | undefined;
     readonly tools: ReadonlyArray<FeatureToolBinding>;
     readonly subscribe: (
       input: PluginSubscriptionInput,
@@ -127,6 +130,7 @@ const unavailable = ({ requestId }: { readonly requestId: string }) =>
   Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false }));
 
 export const layerEmpty = Layer.succeed(FeatureRuntime, {
+  distributionThreadPolicyDefault: undefined,
   catalog: [],
   tools: [],
   invoke: unavailable,
@@ -830,6 +834,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   });
   return FeatureRuntime.of({
     catalog: Object.freeze(catalog),
+    distributionThreadPolicyDefault: selected.defaultThreadPolicySelection,
     tools: Object.freeze(tools),
     subscribe,
     invoke,

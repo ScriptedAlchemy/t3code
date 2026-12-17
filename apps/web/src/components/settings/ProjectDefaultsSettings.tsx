@@ -1,5 +1,12 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
+  matchingThreadPolicyDefaultChoice,
+  threadPolicyDefaultChoices,
+  threadPolicyDefaultLabel,
+  unmatchedThreadPolicyDefaultLabel,
+} from "@t3tools/client-runtime/thread-policy-default";
+import {
+  AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   type ModelSelection,
   type WorktreeSubmodules,
@@ -16,6 +23,7 @@ import {
 } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
@@ -107,6 +115,15 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
+  const operable = useEnvironmentsWithScope(connectedEnvironments, AuthOrchestrationOperateScope);
+  const mixedThreadType = useScopedSettingsMixed(["defaultThreadPolicySelection"]);
+  const threadTypeChoices = threadPolicyDefaultChoices(
+    targets.map(
+      (candidate) =>
+        environments.find((environment) => environment.environmentId === candidate.environmentId)
+          ?.serverConfig,
+    ),
+  );
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
   const mixedAgentCredits = useScopedSettingsMixed(["removeAgentCreditsOnMerge"]);
@@ -117,6 +134,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const effective = target
     ? resolveProjectSettings(target.settings, null, null, null).settings
     : null;
+  const threadTypeSelection = effective?.defaultThreadPolicySelection ?? null;
+  const threadTypeMatch = matchingThreadPolicyDefaultChoice(threadTypeChoices, threadTypeSelection);
+  const threadTypeUnmatched = unmatchedThreadPolicyDefaultLabel(
+    threadTypeSelection,
+    threadTypeChoices,
+    m,
+  );
 
   const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
   const effortDisabledReason = selection
@@ -268,6 +292,61 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
+  const threadTypeRow = (
+    <SettingsRow
+      serverScoped
+      settingKeys={["defaultThreadPolicySelection"]}
+      managed={
+        targets.some((candidate) => !operable.has(candidate.environmentId))
+          ? gt`This connection lacks permission to change settings on the selected environment.`
+          : undefined
+      }
+      mixed={mixedThreadType}
+      id="default-thread-type"
+      title={gt`Default thread type`}
+      description={
+        isProjectScope
+          ? gt`The kind of agent thread new threads in this project start as.`
+          : gt`The kind of agent thread new threads start as. Projects can override it.`
+      }
+      status={threadTypeUnmatched ?? undefined}
+      resetAction={
+        !isProjectScope && threadTypeSelection !== null ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default thread type to default`}
+            onClick={() => updateSettings({ defaultThreadPolicySelection: null })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={threadTypeMatch?.id ?? null}
+          onValueChange={(value) => {
+            const choice = threadTypeChoices.find((candidate) => candidate.id === value);
+            if (choice) updateSettings({ defaultThreadPolicySelection: choice.value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Default thread type`}>
+            <SelectValue>
+              {() =>
+                mixedThreadType
+                  ? gt({ context: "values differ across targets" })`Mixed`
+                  : (threadTypeUnmatched ?? threadPolicyDefaultLabel(threadTypeMatch!, m))
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {threadTypeChoices.map((choice) => (
+              <SelectItem key={choice.id} value={choice.id}>
+                {threadPolicyDefaultLabel(choice, m)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+
   const fallbackRow = !isProjectScope ? (
     <SettingsRow
       serverScoped
@@ -359,11 +438,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           {modelRow}
           {fallbackRow}
           {workspaceRow}
+          {threadTypeRow}
         </>
       ) : category === "general" ? (
         <>
           {modelRow}
           {fallbackRow}
+          {threadTypeRow}
           <SettingsRow
             serverScoped
             settingKeys={["defaultRuntimeMode"]}

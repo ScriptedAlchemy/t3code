@@ -1,7 +1,17 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  codexMcpToolApprovalKey,
+} from "@t3tools/contracts";
+import {
+  matchingThreadPolicyDefaultChoice,
+  threadPolicyDefaultChoices,
+  threadPolicyDefaultLabel,
+  unmatchedThreadPolicyDefaultLabel,
+} from "@t3tools/client-runtime/thread-policy-default";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -66,6 +76,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
   threads: [
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
+    "defaultThreadPolicySelection",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
@@ -199,6 +210,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const operable = useEnvironmentsWithScope(selectedTargets, AuthOrchestrationOperateScope);
   const projectSelected = selectedProjectKey !== null;
   const targets = resolveMobileSettingsTargets(
     selectedTargets,
@@ -217,6 +229,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const canWriteSettings =
     targets.length > 0 &&
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
+  const canChangeThreadType = targets.every((target) =>
+    operable.has(target.environment.environmentId),
+  );
+  const resetsThreadType =
+    props.page === "threads" &&
+    targets.some((target) => target.sources.defaultThreadPolicySelection === "project");
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
@@ -241,6 +259,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     }
     if (
       !hasConnectedSelection ||
+      (patch.defaultThreadPolicySelection !== undefined &&
+        !targets.every((target) =>
+          readEnvironmentScope(target.environment.environmentId, AuthOrchestrationOperateScope),
+        )) ||
       !targets.every((target) =>
         readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
@@ -265,6 +287,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const clearProjectOverrides = () => {
     if (
       writeInFlight.current ||
+      (resetsThreadType &&
+        !targets.every((target) =>
+          readEnvironmentScope(target.environment.environmentId, AuthOrchestrationOperateScope),
+        )) ||
       !targets.every((target) =>
         readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
@@ -295,6 +321,18 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.map((target) => target.environment.serverConfig.managedPolicy),
     m,
   );
+  const threadTypeChoices = threadPolicyDefaultChoices(
+    targets.map((target) => target.environment.serverConfig),
+  );
+  const threadTypeSelection = reference?.settings.defaultThreadPolicySelection ?? null;
+  const threadTypeMatch =
+    reference === null || isMixed("defaultThreadPolicySelection")
+      ? undefined
+      : matchingThreadPolicyDefaultChoice(threadTypeChoices, threadTypeSelection);
+  const threadTypeUnmatched =
+    reference === null || isMixed("defaultThreadPolicySelection")
+      ? null
+      : unmatchedThreadPolicyDefaultLabel(threadTypeSelection, threadTypeChoices, m);
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
@@ -328,7 +366,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   PAGE_PROJECT_KEYS[props.page].some((key) => target.sources[key] === "project"),
                 )}
                 pending={pendingWrites > 0}
-                disabled={!canWriteSettings}
+                disabled={!canWriteSettings || (resetsThreadType && !canChangeThreadType)}
                 onClear={clearProjectOverrides}
               />
             ) : null}
@@ -380,6 +418,31 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         disabledFor("defaultRuntimeMode") || choice.disabledReason !== undefined
                       }
                       onPress={() => write({ defaultRuntimeMode: choice.mode })}
+                    />
+                  ))}
+                </SettingsSection>
+                <SettingsSection
+                  title={gt`Default thread type`}
+                  footer={managed("defaultThreadPolicySelection")}
+                  trailing={
+                    pendingWrites === 0 && isMixed("defaultThreadPolicySelection") ? (
+                      <MixedValuesLabel projectSelected={projectSelected} />
+                    ) : null
+                  }
+                >
+                  {threadTypeUnmatched !== null ? (
+                    <Text className="px-2 text-sm text-foreground-muted android:px-4">
+                      {threadTypeUnmatched}
+                    </Text>
+                  ) : null}
+                  {threadTypeChoices.map((choice, index) => (
+                    <SettingsChoiceRow
+                      key={choice.id}
+                      label={threadPolicyDefaultLabel(choice, m)}
+                      selected={threadTypeMatch?.id === choice.id}
+                      separated={index > 0}
+                      disabled={!canChangeThreadType || disabledFor("defaultThreadPolicySelection")}
+                      onPress={() => write({ defaultThreadPolicySelection: choice.value })}
                     />
                   ))}
                 </SettingsSection>

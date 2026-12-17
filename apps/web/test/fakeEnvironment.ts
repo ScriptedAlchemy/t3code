@@ -612,6 +612,7 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
+    readonly distributionThreadPolicyDefault?: ServerConfig["distributionThreadPolicyDefault"];
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
   },
@@ -626,6 +627,9 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
     ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
+    ...(options?.distributionThreadPolicyDefault === undefined
+      ? {}
+      : { distributionThreadPolicyDefault: options.distributionThreadPolicyDefault }),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;

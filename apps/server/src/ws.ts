@@ -2392,6 +2392,9 @@ export const layerServerConfigWsRpc = (options: {
           providers,
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
           featurePlugins: featureRuntime.catalog,
+          ...(featureRuntime.distributionThreadPolicyDefault === undefined
+            ? {}
+            : { distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault }),
           ...discovery,
           observability: {
             logsDirectoryPath: config.logsDir,

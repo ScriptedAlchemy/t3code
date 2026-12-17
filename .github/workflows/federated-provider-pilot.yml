@@ -28,6 +28,7 @@ on:
         codex/federated-policy-defaults,
         codex/federated-platform-composition,
         codex/federated-policy-approval-visibility,
+        codex/federated-distribution-defaults,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -462,6 +463,7 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-thread-policy.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-defaults.browser.test.tsx
 
       - name: Upload federated browser evidence
         if: always()
