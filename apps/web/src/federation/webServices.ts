@@ -163,10 +163,15 @@ export function createWebServiceContainer(input: {
           const narrowed = scopeFor(binding.token, current.owner);
           if (narrowed === null) return yield* new FeatureServiceError({ reason: "incompatible" });
           const decoded = yield* decodeInput(value).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("webServices invalid-input", {
+                errorType: error instanceof Error ? error.name : typeof error,
+              }),
+            ),
             Effect.mapError(() => new FeatureServiceError({ reason: "invalid-input" })),
           );
           if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
-          // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The provider's declared error is encoded at this boundary.
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The provider's declared error is encoded at this boundary.
           const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
             Effect.mapError((cause) => new WebServiceHandlerError({ cause })),
             Effect.provideService(FeatureServiceInvocation, {
@@ -180,6 +185,11 @@ export function createWebServiceContainer(input: {
                 isFeatureServiceError(cause)
                   ? Effect.fail(cause)
                   : encodeError(cause).pipe(
+                      Effect.tapError((error) =>
+                        Effect.logDebug("webServices internal", {
+                          errorType: error instanceof Error ? error.name : typeof error,
+                        }),
+                      ),
                       Effect.mapError(() => new FeatureServiceError({ reason: "internal" })),
                       Effect.flatMap((encodedError) =>
                         Effect.fail(
@@ -191,6 +201,11 @@ export function createWebServiceContainer(input: {
             Effect.scoped,
           );
           const encoded = yield* encodeOutput(result).pipe(
+            Effect.tapError((error) =>
+              Effect.logDebug("webServices invalid-output", {
+                errorType: error instanceof Error ? error.name : typeof error,
+              }),
+            ),
             Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" })),
           );
           if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
@@ -216,10 +231,15 @@ export function createWebServiceContainer(input: {
             if (planned.get(pluginId)?.unavailable !== undefined) continue;
             const services = new Map<string, ActivatedWebServiceHandle>();
             for (const implementation of input.implementations.get(pluginId) ?? []) {
-              // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote acquisition failure is wrapped at this boundary.
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote acquisition failure is wrapped at this boundary.
               const handle = yield* implementation.acquire.pipe(
                 Effect.provideService(FeatureServices, bind(scoped, pluginId)),
                 Effect.provideService(FeatureState, statelessFeatureState),
+                Effect.tapError((error) =>
+                  Effect.logDebug("webServices unavailable", {
+                    errorType: error instanceof Error ? error.name : typeof error,
+                  }),
+                ),
                 Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
               );
               if (typeof handle !== "function")
@@ -238,6 +258,11 @@ export function createWebServiceContainer(input: {
         // Providers register their finalizers on the owner's scope, so they outlive this acquisition.
         const acquired = yield* restore(activate).pipe(
           Scope.provide(closeable),
+          Effect.tapError((error) =>
+            Effect.logDebug("webServices unavailable", {
+              errorType: error instanceof Error ? error.name : typeof error,
+            }),
+          ),
           Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
           Effect.exit,
         );
