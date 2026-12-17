@@ -4,7 +4,9 @@ import {
   PluginOperationScope,
   ProviderInteractionMode,
   RuntimeMode,
+  RunId,
   ThreadId,
+  ThreadPolicyWorkTarget,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -103,6 +105,18 @@ export const FeatureHostIntent = Schema.Union([
     modelSelection: Schema.optionalKey(ModelSelection),
     runtimeMode: Schema.optionalKey(RuntimeMode),
     interactionMode: Schema.optionalKey(ProviderInteractionMode),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("related-work.enqueue"),
+    target: ThreadPolicyWorkTarget,
+    key: FeatureDomainIdentifier,
+    text: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(65_536)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("related-work.cancel"),
+    target: ThreadPolicyWorkTarget,
+    key: FeatureDomainIdentifier,
+    runId: RunId,
   }),
 ]);
 export type FeatureHostIntent = typeof FeatureHostIntent.Type;

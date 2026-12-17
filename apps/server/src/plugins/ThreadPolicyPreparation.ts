@@ -15,6 +15,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import { captureRelatedWork } from "./ThreadPolicyRelatedWork.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 
 export const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["reason"] => {
@@ -104,7 +105,20 @@ export const make = Effect.gen(function* () {
       }
     });
     yield* includeTargets(snapshot.relations.map((relation) => relation.targetThreadId));
+    const captured = pin.supportsRelatedWork
+      ? yield* captureRelatedWork({
+          thread,
+          binding: pin.binding,
+          domainId,
+          coreRevisions: [...revisions.values()],
+        }).pipe(
+          Effect.provideService(DomainStore.DomainStore, store),
+          Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+        )
+      : undefined;
+    for (const entry of captured?.coreRevisions ?? []) revisions.set(entry.threadId, entry);
     return {
+      relatedWork: captured?.relatedWork,
       registration,
       scope,
       snapshot,

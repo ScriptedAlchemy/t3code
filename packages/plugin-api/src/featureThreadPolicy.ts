@@ -7,20 +7,54 @@ import {
   NodeId,
   NonNegativeInt,
   OrchestrationV2RunStatus,
+  OrchestrationV2Subagent,
   RunAttemptId,
   RunId,
   ThreadId,
   ThreadKindDeclaration,
   ThreadPolicyBinding,
   ThreadPolicyContinuationLineage,
+  ThreadPolicyWorkTarget,
 } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { FeatureDomainPlan, FeatureDomainSnapshot } from "./featureDomain.ts";
+import {
+  FeatureDomainIdentifier,
+  FeatureDomainPlan,
+  FeatureDomainSnapshot,
+} from "./featureDomain.ts";
 
 export const FeatureThreadKindDeclaration = ThreadKindDeclaration;
 export type FeatureThreadKindDeclaration = typeof FeatureThreadKindDeclaration.Type;
+
+export const FEATURE_THREAD_RELATED_WORK_LIMIT = 31;
+export const FEATURE_THREAD_RELATED_EXECUTION_LIMIT = 256;
+
+export const FeatureThreadRelatedWork = Schema.Struct({
+  target: ThreadPolicyWorkTarget,
+  status: OrchestrationV2Subagent.fields.status,
+  executions: Schema.Array(
+    Schema.Struct({
+      key: FeatureDomainIdentifier,
+      runId: RunId,
+      messageId: MessageId,
+      status: OrchestrationV2RunStatus,
+    }),
+  ).check(Schema.isMaxLength(FEATURE_THREAD_RELATED_EXECUTION_LIMIT)),
+});
+export type FeatureThreadRelatedWork = typeof FeatureThreadRelatedWork.Type;
+
+export const FeatureThreadRelatedWorkSnapshot = Schema.Array(FeatureThreadRelatedWork).check(
+  Schema.isMaxLength(FEATURE_THREAD_RELATED_WORK_LIMIT),
+  Schema.makeFilter(
+    (entries) =>
+      entries.reduce((count, entry) => count + entry.executions.length, 0) <=
+      FEATURE_THREAD_RELATED_EXECUTION_LIMIT,
+    { message: "Related policy work exceeds the execution limit." },
+  ),
+);
+export type FeatureThreadRelatedWorkSnapshot = typeof FeatureThreadRelatedWorkSnapshot.Type;
 
 export const FeatureThreadRoutingRequest = Schema.Struct({
   phase: Schema.Literal("after-message-plan"),
@@ -36,6 +70,7 @@ export const FeatureThreadRoutingRequest = Schema.Struct({
     status: OrchestrationV2RunStatus,
   }),
   snapshot: FeatureDomainSnapshot,
+  relatedWork: Schema.optionalKey(FeatureThreadRelatedWorkSnapshot),
   revisions: Schema.Array(
     Schema.Struct({
       threadId: ThreadId,
@@ -96,6 +131,7 @@ export const FeatureThreadContinuationRequest = Schema.Struct({
   phase: Schema.Literal("after-run-settled"),
   observation: FeatureThreadContinuationObservation,
   snapshot: FeatureDomainSnapshot,
+  relatedWork: Schema.optionalKey(FeatureThreadRelatedWorkSnapshot),
   revisions: FeatureThreadRoutingRequest.fields.revisions,
   logicalTime: IsoDateTime,
   allocatedIds: FeatureThreadRoutingRequest.fields.allocatedIds,

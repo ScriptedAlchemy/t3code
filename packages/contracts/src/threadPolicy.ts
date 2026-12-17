@@ -4,6 +4,7 @@ import {
   CommandId,
   EnvironmentId,
   IsoDateTime,
+  NodeId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -73,6 +74,26 @@ export const ThreadPolicyWorkOwner = Schema.Struct({
   key: Identifier.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/)),
 });
 export type ThreadPolicyWorkOwner = typeof ThreadPolicyWorkOwner.Type;
+
+export const ThreadPolicyWorkTarget = Schema.Struct({
+  parentRunId: RunId,
+  taskId: NodeId,
+  childThreadId: ThreadId,
+  key: ThreadPolicyWorkOwner.fields.key,
+});
+export type ThreadPolicyWorkTarget = typeof ThreadPolicyWorkTarget.Type;
+
+/** The host stamps the queued run; plugins cannot claim ownership of arbitrary child work. */
+export const ThreadPolicyRunWork = Schema.Struct({
+  parentThreadId: ThreadId,
+  parentRunId: RunId,
+  taskId: NodeId,
+  owner: ThreadPolicyWorkOwner,
+  key: ThreadPolicyWorkOwner.fields.key,
+  commandId: CommandId,
+  queuedOrdinal: NonNegativeInt,
+});
+export type ThreadPolicyRunWork = typeof ThreadPolicyRunWork.Type;
 
 const ThreadPolicyConfiguration = Schema.Json.check(
   Schema.makeFilter(

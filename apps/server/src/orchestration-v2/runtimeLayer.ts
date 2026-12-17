@@ -154,7 +154,7 @@ export const layerDomainCommit = DomainCommit.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFeatureDomainRegistries, layerStores, layerEventSink)),
 );
 const layerThreadPolicyRouting = ThreadPolicyRouting.layer.pipe(
-  Layer.provide(Layer.merge(layerFeatureDomainRegistries, layerStores)),
+  Layer.provide(Layer.mergeAll(layerFeatureDomainRegistries, layerStores, ProjectionStore.layer)),
 );
 const layerThreadPolicyContinuation = ThreadPolicyContinuation.layer.pipe(
   Layer.provide(
@@ -300,7 +300,6 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerThreadPolicyRegistry,
-      layerThreadPolicyRouting,
       layerThreadPolicyContinuations,
       BackgroundCompactionService.layer,
       layerCheckpointServiceProvided,
@@ -511,6 +510,7 @@ export const layerCore = Layer.mergeAll(
 );
 
 const layerLeaves = Layer.mergeAll(
+  layerThreadPolicyRouting,
   layerThreadPolicyContinuation,
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
   // The adapters' drivers take this same layer, so memoization shares one queue.

@@ -185,6 +185,7 @@ it.layer(replay)("context steering", (it) => {
             binding: selected,
             releaseId: "review-1",
             generation: "review-generation-1",
+            supportsRelatedWork: false,
             isCurrent: () => policyLive,
           }),
       });
