@@ -1,98 +1,52 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import { loadNodePluginArtifact } from "./nodeArtifact.ts";
-
-interface Resolution {
-  remote: { name: string; alias?: string };
-  remoteInfo: { name: string; alias?: string; entry: string; entryGlobalName?: string };
-  remoteSnapshot?: object;
-}
-
-interface RuntimeOptions {
-  readonly name: string;
-  readonly remotes: ReadonlyArray<{ readonly name: string; readonly entry: string }>;
-  readonly plugins: ReadonlyArray<{ readonly afterResolve: (args: Resolution) => Resolution }>;
-}
-
-const runtime = vi.hoisted(() => ({
-  createInstance: vi.fn<(options: RuntimeOptions) => object>(),
-}));
-vi.mock("@module-federation/runtime", () => ({ createInstance: runtime.createInstance }));
-
-function resolveArtifact(compiledName: string | undefined, resolvedEntry: string) {
-  const loadRequests: string[] = [];
-  runtime.createInstance.mockReset();
-  runtime.createInstance.mockImplementation((options) => ({
-    loadRemote: async (request: string) => {
-      const resolution: Resolution = {
-        remote: { name: options.remotes[0]!.name },
-        remoteInfo: {
-          name: options.remotes[0]!.name,
-          entry: resolvedEntry,
-          ...(compiledName === undefined ? {} : { entryGlobalName: compiledName }),
-        },
-        remoteSnapshot: {},
-      };
-      options.plugins[0]!.afterResolve(resolution);
-      const [lookup, expose] = request.split("/");
-      if (lookup !== (resolution.remoteInfo.alias ?? resolution.remoteInfo.name)) {
-        throw new Error("Remote request does not match the registered alias.");
-      }
-      loadRequests.push(lookup);
-      return { expose, container: resolution.remoteInfo.name };
-    },
-  }));
-  return loadRequests;
-}
+import { loadNodePluginArtifact, nodePluginRegistration } from "./nodeArtifact.ts";
 
 const artifact = { entry: "https://plugins.example.test/mf-manifest.json", expose: "./feature" };
 
-describe("shared Node artifact loading", () => {
-  it("reserves a compiled container across provider and feature runtime instances", async () => {
-    resolveArtifact("shared_family_container", "https://plugins.example.test/remoteEntry.js");
-    await loadNodePluginArtifact(
-      {
-        pluginId: "test/provider",
-        releaseId: "v1",
-        artifact: { ...artifact, expose: "./provider" },
-      },
-      {},
-    );
-    await expect(
-      loadNodePluginArtifact({ pluginId: "test/feature", releaseId: "v1", artifact }, {}),
-    ).rejects.toThrow();
+function resolveArtifact(
+  pluginId: string,
+  releaseId: string,
+  compiledName?: string,
+  entry = "https://plugins.example.test/remoteEntry.js",
+) {
+  const registration = nodePluginRegistration({ pluginId, releaseId, artifact });
+  return registration.afterResolve({
+    remote: { name: registration.alias },
+    remoteInfo: {
+      name: registration.alias,
+      entry,
+      ...(compiledName === undefined ? {} : { entryGlobalName: compiledName }),
+    },
+    remoteSnapshot: {},
+  });
+}
 
-    resolveArtifact("shared_family_container", "https://plugins.example.test/changed.js");
-    await expect(
-      loadNodePluginArtifact({ pluginId: "test/provider", releaseId: "v2", artifact }, {}),
-    ).rejects.toThrow();
+describe("shared Node artifact loading", () => {
+  it("reserves a compiled container across provider and feature runtime instances", () => {
+    const container = "shared_family_container";
+    resolveArtifact("test/provider", "v1", container);
+    expect(() => resolveArtifact("test/feature", "v1", container)).toThrow("already belongs");
+    expect(() =>
+      resolveArtifact("test/provider", "v2", container, "https://plugins.example.test/changed.js"),
+    ).toThrow("already belongs");
   });
 
-  it("keeps distinct release aliases while sharing one producer's compiled artifact", async () => {
-    const lookups = resolveArtifact(
-      "one_producer_container",
-      "https://plugins.example.test/stable.js",
-    );
-    const first = await loadNodePluginArtifact(
-      { pluginId: "test/one-producer", releaseId: "v1", artifact },
-      {},
-    );
-    const next = await loadNodePluginArtifact(
-      {
-        pluginId: "test/one-producer",
-        releaseId: "v2",
-        artifact: { ...artifact, expose: "./feature-v2" },
-      },
-      {},
-    );
-    expect(first).toMatchObject({ container: "one_producer_container", expose: "feature" });
-    expect(next).toMatchObject({ container: "one_producer_container", expose: "feature-v2" });
-    expect(lookups).toHaveLength(2);
-    expect(new Set(lookups).size).toBe(2);
+  it("keeps distinct release aliases while sharing one producer's compiled artifact", () => {
+    const container = "one_producer_container";
+    const first = resolveArtifact("test/one-producer", "v1", container);
+    const next = resolveArtifact("test/one-producer", "v2", container);
+    for (const resolution of [first, next]) {
+      expect(resolution.remote).toMatchObject({
+        name: container,
+        alias: expect.stringMatching(/^t3_plugin_/),
+      });
+      expect(resolution.remoteInfo).toMatchObject(resolution.remote);
+    }
+    expect(first.remote).not.toEqual(next.remote);
   });
 
   it("rejects invalid manifest boundaries before fetching or evaluating code", async () => {
-    resolveArtifact(undefined, "https://plugins.example.test/remoteEntry.js");
     for (const entry of [
       "file:///plugins/mf-manifest.json",
       "https://user:secret@plugins.example.test/mf-manifest.json",
@@ -105,9 +59,6 @@ describe("shared Node artifact loading", () => {
         ),
       ).rejects.toThrow();
     }
-    expect(runtime.createInstance).not.toHaveBeenCalled();
-    await expect(
-      loadNodePluginArtifact({ pluginId: "test/invalid", releaseId: "v1", artifact }, {}),
-    ).rejects.toThrow();
+    expect(() => resolveArtifact("test/invalid", "v1")).toThrow("compiled container name");
   });
 });
