@@ -61,6 +61,7 @@ on:
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
+      - apps/server/src/textGeneration/**
       - apps/server/src/persistence/OrchestrationEventStore.ts
       - apps/server/testkit/FederationMigrationFixtures.ts
       - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
@@ -541,6 +542,7 @@ jobs:
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
           src/plugins/GenerationWorkspace.test.ts
+          src/textGeneration/ClaudeTextGeneration.test.ts
           src/textGeneration/TextGenerators.test.ts
           src/plugins/FinalizationContributions.test.ts
           src/orchestration-v2/PluginTaskWorker.test.ts

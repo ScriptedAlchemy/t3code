@@ -8,7 +8,11 @@ import {
   PluginArtifactLock,
   validatePluginArtifactInventory,
 } from "@t3tools/plugin-api/artifacts";
-import { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import {
+  FEATURE_PLUGIN_API_VERSION,
+  FeaturePluginRelease,
+  validateFeatureReleaseCompatibility,
+} from "@t3tools/plugin-api/feature-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,6 +20,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { acquireServiceSelectionLock } from "../../apps/server/src/cloud/serviceSelectionLock.ts";
 import { ArtifactFiles } from "../../apps/server/src/plugins/artifactFiles.ts";
@@ -220,6 +225,15 @@ export const installPluginDistribution = Effect.fn("PluginDistribution.install")
     }),
     (unlock) => Effect.sync(unlock),
   );
+  const parent = path.dirname(output);
+  const stagePrefix = ".plugin-install-" + artifactSha256(output) + "-";
+  // The output lock excludes every other installer using this staging prefix.
+  for (const name of yield* fs.readDirectory(parent)) {
+    if (!name.startsWith(stagePrefix) || name.length === stagePrefix.length) continue;
+    const stage = path.join(parent, name);
+    if ((yield* fs.lstat(stage)).type === "Directory")
+      yield* fs.remove(stage, { recursive: true, force: true });
+  }
   const existing = yield* fs.lstat(output).pipe(
     Effect.catchIf(
       (error) => error.reason._tag === "NotFound",
@@ -240,6 +254,19 @@ export const installPluginDistribution = Effect.fn("PluginDistribution.install")
     });
   const variant = yield* selectVariant(bytes);
   const { release, inventorySha256, platform, architecture } = variant;
+  yield* Effect.try({
+    try: () =>
+      validateFeatureReleaseCompatibility(release, {
+        hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+        effectVersion: effectPackageJson.version,
+      }),
+    catch: (cause) =>
+      new PluginDistributionError({
+        reason: "unsupported",
+        message: "The selected plugin requires a different T3 host API or Effect version.",
+        cause,
+      }),
+  });
   const lock = pluginArtifactLock(release, inventorySha256);
   const selection = yield* prepareArtifactSelection(
     {
@@ -253,8 +280,8 @@ export const installPluginDistribution = Effect.fn("PluginDistribution.install")
   const root = existing
     ? output
     : yield* fs.makeTempDirectoryScoped({
-        directory: path.dirname(output),
-        prefix: ".plugin-install-",
+        directory: parent,
+        prefix: stagePrefix,
       });
   const store = path.join(root, "plugin-artifacts");
   const web = path.join(root, "public");

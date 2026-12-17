@@ -123,6 +123,7 @@ const detail: PullRequestDetail = {
   mergeCapabilities: { merge: false, squash: false, rebase: false },
 };
 const activity: PullRequestActivity = {
+  activityObservedAt: 122,
   comments: [],
   commentCount: 201,
   commentsTruncated: true,

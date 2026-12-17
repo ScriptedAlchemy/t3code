@@ -93,7 +93,9 @@ jobs:
         with:
           install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
       - name: Verify native harness readiness and simulator selection
-        run: vp test run scripts/mobile-behavior/environment.test.ts scripts/mobile-behavior/environment-rpc.test.ts scripts/mobile-behavior/development-bundle.test.ts scripts/mobile-behavior/device.test.ts scripts/mobile-behavior/native-editor.test.ts scripts/mobile-behavior/persisted-draft.test.ts scripts/mobile-behavior/ios-open-prompt.test.ts scripts/mobile-behavior/native-fixture.test.ts scripts/mobile-behavior/ios-simulator.test.ts
+        run: |
+          set -o pipefail
+          vp test run scripts/mobile-behavior/environment.test.ts scripts/mobile-behavior/environment-rpc.test.ts scripts/mobile-behavior/development-bundle.test.ts scripts/mobile-behavior/device.test.ts scripts/mobile-behavior/native-editor.test.ts scripts/mobile-behavior/persisted-draft.test.ts scripts/mobile-behavior/ios-open-prompt.test.ts scripts/mobile-behavior/native-fixture.test.ts scripts/mobile-behavior/ios-simulator.test.ts 2>&1 | tee "$RUNNER_TEMP/native-federation-readiness.log"
       - name: Expose the installed pnpm
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
@@ -154,6 +156,7 @@ jobs:
         with:
           name: t3-native-federation-ios-interactions
           path: |
+            ${{ runner.temp }}/native-federation-readiness.log
             ${{ runner.temp }}/native-federation-client.log
             ${{ runner.temp }}/native-federation-device/run-*/evidence/
             ${{ runner.temp }}/native-federation-device/run-*/remote-*.log
@@ -242,7 +245,11 @@ jobs:
           native_gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
           mkdir -p "$native_gradle_home"
           printf '\norg.gradle.daemon=false\n' >> "$native_gradle_home/gradle.properties"
-          node scripts/mobile-native-client.ts ensure android --prepare --abi x86_64 2>&1 | tee "$RUNNER_TEMP/native-federation-client.log"
+          build_log="$RUNNER_TEMP/native-federation-client.log"
+          if ! node scripts/mobile-native-client.ts ensure android --prepare --abi x86_64 2>&1 | tee "$build_log"; then
+            sed -n '/^\* What went wrong:/,/^\* Try:/p' "$build_log"
+            exit 1
+          fi
       - name: Retain the prepared Android dev client before interaction checks
         if: steps.native_client_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -23,6 +23,10 @@ const checksum = (value: string | Uint8Array) =>
 const identity = (value: { readonly pluginId: string; readonly releaseId: string }) =>
   JSON.stringify([value.pluginId, value.releaseId]);
 type InventoryFile = PluginArtifactInventory["files"][number];
+const verifiedNodeEntries = new Map<string, string>();
+
+export const verifiedNodeInventory = (entry: string): string | undefined =>
+  verifiedNodeEntries.get(entry);
 
 export interface ArtifactRelease {
   readonly pluginId: string;
@@ -182,6 +186,7 @@ export class ArtifactFiles {
   readonly #seedRoot: string | undefined;
   readonly #active = new Map<string, InstalledArtifact>();
   readonly #leases = new Set<string>();
+  readonly #nodeEntries = new Set<string>();
   readonly #nonce = NodeCrypto.randomUUID();
   #tail: Promise<void> = Promise.resolve();
   #server: NodeHttp.Server | undefined;
@@ -365,7 +370,10 @@ export class ArtifactFiles {
         this.#server = server;
         this.#origin = `http://127.0.0.1:${address.port}`;
       }
-      return `${this.#origin}/${this.#nonce}/${installed.digest}/${entry}`;
+      const url = `${this.#origin}/${this.#nonce}/${installed.digest}/${entry}`;
+      verifiedNodeEntries.set(url, installed.digest);
+      this.#nodeEntries.add(url);
+      return url;
     });
   }
 
@@ -501,6 +509,8 @@ export class ArtifactFiles {
     this.#closed = true;
     await this.#tail;
     this.#active.clear();
+    for (const entry of this.#nodeEntries) verifiedNodeEntries.delete(entry);
+    this.#nodeEntries.clear();
     if (this.#server !== undefined) {
       this.#server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>

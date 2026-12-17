@@ -3,6 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePathLayer from "@effect/platform-node/NodePath";
 import * as Effect from "effect/Effect";
 
 import {
@@ -14,6 +16,8 @@ import {
 } from "@t3tools/plugin-api/artifacts";
 import {
   prepareArtifactSelection,
+  readArtifactSelection,
+  resolvePluginEnvironment,
   selectedPluginReleases,
   selectPluginEnvironment,
 } from "@t3tools/plugin-api/artifact-selection";
@@ -140,20 +144,40 @@ export async function preparePluginArtifacts<Release extends ArtifactRelease>(in
   }
 }
 
+export async function resolveInstalledPluginEnvironment(
+  environment: Readonly<Record<string, string | undefined>>,
+): Promise<Readonly<Record<string, string | undefined>>> {
+  const root = environment.T3CODE_PLUGIN_ARTIFACT_STORE?.trim();
+  if (!root || environment.T3CODE_PLUGIN_ARTIFACT_LOCK?.trim()) return environment;
+  const defaults = await Effect.runPromise(
+    readArtifactSelection(root).pipe(
+      Effect.provide([NodeCryptoLayer.layer, NodeFileSystem.layer, NodePathLayer.layer]),
+    ),
+  );
+  return resolvePluginEnvironment(defaults, environment);
+}
+
+async function readPluginStagingInputs(environment: Readonly<Record<string, string | undefined>>) {
+  const root = environment.T3CODE_PLUGIN_ARTIFACT_STORE?.trim();
+  const configured = environment.T3CODE_PLUGIN_ARTIFACT_LOCK?.trim();
+  if (!root && !configured) return undefined;
+  if (!root) throw new Error("A distribution lock requires an installed artifact store.");
+  const lock = JSON.parse(
+    configured || (await NodeFSP.readFile(NodePath.join(root, "lock.json"), "utf8")),
+  );
+  return { root, lock, environment: await resolveInstalledPluginEnvironment(environment) };
+}
+
 export async function stageInstalledPluginWebArtifacts(
   publicRoot: string,
   environment: Readonly<Record<string, string | undefined>>,
   platform: string,
   architecture: string,
 ): Promise<void> {
-  const root = environment.T3CODE_PLUGIN_ARTIFACT_STORE?.trim();
-  const configured = environment.T3CODE_PLUGIN_ARTIFACT_LOCK?.trim();
-  if (!root && !configured) return;
-  if (!root) throw new Error("A distribution lock requires an installed artifact store.");
-  const lock = JSON.parse(
-    configured || (await NodeFSP.readFile(NodePath.join(root, "lock.json"), "utf8")),
-  );
-  const releases = selectedPluginReleases(selectPluginEnvironment(environment)).filter(
+  const inputs = await readPluginStagingInputs(environment);
+  if (inputs === undefined) return;
+  const { root, lock } = inputs;
+  const releases = selectedPluginReleases(selectPluginEnvironment(inputs.environment)).filter(
     (release) => "web" in release.artifacts && release.artifacts.web !== undefined,
   );
   for (const arch of architecture === "universal" ? ["x64", "arm64"] : [architecture]) {
@@ -173,15 +197,11 @@ export async function stageInstalledPluginStore(
   architecture: string,
 ): Promise<void> {
   await NodeFSP.mkdir(destination, { recursive: true });
-  const root = environment.T3CODE_PLUGIN_ARTIFACT_STORE?.trim();
-  const configured = environment.T3CODE_PLUGIN_ARTIFACT_LOCK?.trim();
-  if (!root && !configured) return;
-  if (!root) throw new Error("A distribution lock requires an installed artifact store.");
-  const lock = JSON.parse(
-    configured || (await NodeFSP.readFile(NodePath.join(root, "lock.json"), "utf8")),
-  );
+  const inputs = await readPluginStagingInputs(environment);
+  if (inputs === undefined) return;
+  const { root, lock } = inputs;
   const selection = await Effect.runPromise(
-    prepareArtifactSelection(environment, lock).pipe(Effect.provide(NodeCryptoLayer.layer)),
+    prepareArtifactSelection(inputs.environment, lock).pipe(Effect.provide(NodeCryptoLayer.layer)),
   );
   for (const arch of architecture === "universal" ? ["x64", "arm64"] : [architecture]) {
     const source = new ArtifactFiles(root, lock, platform, arch);

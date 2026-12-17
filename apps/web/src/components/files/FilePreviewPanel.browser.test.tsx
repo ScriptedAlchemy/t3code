@@ -203,7 +203,13 @@ import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
-const savedRead = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult>>(AsyncResult.initial());
+const savedFile = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult>>(AsyncResult.initial());
+// Keep the confirmed bytes while a workspace refresh is pending, as the cached file query does.
+const savedRead = Atom.writable(
+  (get) => get(savedFile),
+  (ctx, value: AsyncResult.AsyncResult<ProjectReadFileResult>) => ctx.set(savedFile, value),
+  () => {},
+);
 function setup() {
   const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
   const previous = keys.map((key) => localStorage.getItem(key));
@@ -369,10 +375,10 @@ describe("scoped source file actions", () => {
       const unmountSavedRead = appAtomRegistry.mount(savedRead);
       using _savedRead = { [Symbol.dispose]: unmountSavedRead };
       appAtomRegistry.set(savedRead, AsyncResult.success(state.file));
-      const panel = () => (
+      const panel = (workspaceRevision: string | null = null) => (
         <AppAtomRegistryProvider>
           <div className="flex h-100 flex-col">
-            {filePreview(`./${relativePath}`, null, null, threadRef, { projectId })}
+            {filePreview(`./${relativePath}`, workspaceRevision, null, threadRef, { projectId })}
           </div>
         </AppAtomRegistryProvider>
       );
@@ -380,7 +386,7 @@ describe("scoped source file actions", () => {
       const actions = screen.getByRole("button", { name: "Inspect file" });
       const expected = {
         scope: { ...threadRef, projectId },
-        data: { path: relativePath, text: contents, initialLine: null },
+        data: { path: relativePath, text: contents, initialLine: null, workspaceRevision: null },
       };
       expect(JSON.parse((await actions.element()).getAttribute("data-preview")!)).toEqual(expected);
       await act(plugin.withdraw);
@@ -422,6 +428,14 @@ describe("scoped source file actions", () => {
 
       const unload = await act(plugin.load);
       expect(JSON.parse((await actions.element()).getAttribute("data-preview")!)).toEqual(expected);
+      assertViewerRetained();
+      const action = await actions.element();
+      await screen.rerender(panel("other-file-change"));
+      expect(await actions.element()).toBe(action);
+      expect(JSON.parse(action.getAttribute("data-preview")!)).toEqual({
+        ...expected,
+        data: { ...expected.data, workspaceRevision: "other-file-change" },
+      });
       assertViewerRetained();
       await act(unload);
       expect(actions.query()).toBeNull();

@@ -470,6 +470,44 @@ describe("project worker lifetimes", () => {
     }).pipe(Effect.scoped, Effect.provide(platform)),
   );
 
+  it.effect("fences a closing generation and holds its registration until finalizers finish", () =>
+    Effect.gen(function* () {
+      const fixture = yield* harness();
+      yield* create(projectA, fixture.root).pipe(Effect.provide(fixture.infrastructure));
+      const started = yield* Deferred.make<FeatureProjectWorker["Service"]>();
+      const closing = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const worker: FeatureProjectWorkerImplementation = {
+        declaration: { localId: "index", version: 1 },
+        run: Effect.gen(function* () {
+          const context = yield* FeatureProjectWorker;
+          yield* Effect.addFinalizer(() =>
+            Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+          );
+          yield* Deferred.succeed(started, context);
+          return yield* Effect.never;
+        }),
+      };
+      const parent = yield* Effect.scope;
+      const first = yield* Scope.fork(parent, "parallel");
+      const replacement = yield* Scope.fork(parent);
+      yield* fixture.register(worker).pipe(Scope.provide(first));
+      const context = yield* Deferred.await(started);
+      const unload = yield* Scope.close(first, Exit.void).pipe(Effect.forkChild);
+      yield* Deferred.await(closing);
+      const lateRead = yield* context.worktrees({}).pipe(Effect.result);
+      const overlap = yield* fixture
+        .register(worker)
+        .pipe(Scope.provide(replacement), Effect.result);
+      yield* Deferred.succeed(finish, undefined);
+      yield* Fiber.join(unload);
+      expect(lateRead).toMatchObject({ failure: { reason: "unavailable" } });
+      expect(overlap).toMatchObject({ failure: { reason: "duplicate" } });
+      expect(fixture.host.statuses()).toEqual([]);
+      yield* fixture.register(worker).pipe(Scope.provide(replacement));
+    }).pipe(Effect.scoped, Effect.provide(platform)),
+  );
+
   it.effect(
     "starts existing projects, catches startup creates, fences unload and preserves restart cursors and caches",
     () =>

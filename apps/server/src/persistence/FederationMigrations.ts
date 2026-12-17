@@ -142,6 +142,12 @@ export const federationEntries = [
     () => import("./FederationMigrations/152_IsolateSubagentPromptAnchors.ts"),
     [],
   ],
+  [
+    153,
+    "FeatureProviderDispatches",
+    () => import("./FederationMigrations/153_FeatureProviderDispatches.ts"),
+    ["t3_feature_provider_dispatches"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

@@ -146,10 +146,10 @@ const make = Effect.gen(function* () {
   const registrations = new Map<string, () => ReadonlyArray<ProjectWorkerStatus>>();
 
   const register = Effect.fn("FeatureProjectWorkers.register")(function* (input: Registration) {
-    if (registrations.has(input.pluginId))
-      return yield* new ProjectWorkersError({ reason: "duplicate" });
-    const parent = yield* Effect.scope;
+    const owner = yield* Effect.scope;
+    const parent = yield* Scope.fork(owner, "sequential");
     let live = true;
+    const isLive = () => live && owner.state._tag !== "Closed" && parent.state._tag !== "Closed";
     const initialProjects = yield* Deferred.make<void>();
     type Entry = {
       project: ProjectStore.ProjectRow;
@@ -165,7 +165,19 @@ const make = Effect.gen(function* () {
     };
     const entries = new Map<string, Entry>();
     const status = () => [...entries.values()].map((entry) => entry.status);
-    registrations.set(input.pluginId, status);
+    yield* Effect.acquireRelease(
+      Effect.suspend(() => {
+        if (!isLive()) return Effect.fail(new ProjectWorkersError({ reason: "unavailable" }));
+        if (registrations.has(input.pluginId))
+          return Effect.fail(new ProjectWorkersError({ reason: "duplicate" }));
+        registrations.set(input.pluginId, status);
+        return Effect.void;
+      }),
+      () =>
+        Effect.sync(() => registrations.delete(input.pluginId)).pipe(
+          Effect.andThen(Deferred.succeed(initialProjects, undefined)),
+        ),
+    ).pipe(Scope.provide(parent));
     const projectDirectory = (projectId: ProjectId) =>
       path.join(cacheRoot, featureResourceDirectory(input.pluginId, projectId));
     const closeEntry = Effect.fn("FeatureProjectWorkers.closeEntry")(function* (
@@ -176,25 +188,29 @@ const make = Effect.gen(function* () {
       entry.status = { ...entry.status, status: "stopped", reason };
       yield* Scope.close(entry.scope, Exit.void);
     });
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        live = false;
-        for (const entry of entries.values()) entry.active = false;
-        if (registrations.get(input.pluginId) === status) registrations.delete(input.pluginId);
-      }).pipe(Effect.andThen(Deferred.succeed(initialProjects, undefined))),
-    );
     const prepared = new Map<string, WorkerResources.PreparedWorkerResources>();
-    if (
-      input.workers.some((worker) => worker.declaration.evidence !== undefined) &&
-      input.evidence === undefined
-    )
-      return yield* new ProjectWorkersError({ reason: "unavailable" });
-    for (const worker of input.workers)
-      prepared.set(worker.declaration.localId, yield* resources.prepare(input, worker.declaration));
+    yield* Effect.gen(function* () {
+      if (
+        input.workers.some((worker) => worker.declaration.evidence !== undefined) &&
+        input.evidence === undefined
+      )
+        return yield* new ProjectWorkersError({ reason: "unavailable" });
+      for (const worker of input.workers)
+        prepared.set(
+          worker.declaration.localId,
+          yield* resources.prepare(input, worker.declaration),
+        );
+    }).pipe(
+      Scope.provide(parent),
+      Effect.onError((cause) => Scope.close(parent, Exit.failCause(cause))),
+    );
+    if (!isLive()) return yield* new ProjectWorkersError({ reason: "unavailable" });
+    const workerScope = yield* Scope.fork(parent, "parallel");
     const start = Effect.fn("FeatureProjectWorkers.start")(function* (
       project: ProjectStore.ProjectRow,
       worker: FeatureProjectWorkerImplementation,
     ) {
+      if (!isLive()) return;
       const declaration = worker.declaration;
       const workerId = yield* encodeIdentity([input.pluginId, declaration.localId]);
       const cacheIdentity = yield* encodeCacheIdentity([
@@ -218,7 +234,7 @@ const make = Effect.gen(function* () {
             force: true,
           });
       }
-      const scope = yield* Scope.fork(parent, "parallel");
+      const scope = yield* Scope.fork(workerScope, "sequential");
       const initial = yield* random.uuidV4();
       const entry: Entry = {
         project,
@@ -238,17 +254,29 @@ const make = Effect.gen(function* () {
           status: "running",
         },
       };
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          entry.active = false;
+          if (entry.status.status !== "stopped")
+            entry.status = { ...entry.status, status: "stopped", reason: "unloaded" };
+        }).pipe(Effect.andThen(Deferred.succeed(entry.bound, undefined))),
+      );
       entries.set(yield* encodeIdentity([project.projectId, declaration.localId]), entry);
       const execute = Effect.gen(function* () {
         const attempts = declaration.restart?.attempts ?? 2;
         for (let attempt = 0; attempt <= attempts; attempt++) {
-          if (!live || !entry.active || !input.isCurrent()) break;
+          if (!isLive() || !entry.active || !input.isCurrent()) break;
           entry.generation = yield* random.uuidV4();
           const generation = entry.generation;
           let running = true;
           const closed = yield* Deferred.make<void>();
           const isCurrent = () =>
-            running && live && entry.active && entry.generation === generation && input.isCurrent();
+            running &&
+            isLive() &&
+            entry.active &&
+            entry.generation === generation &&
+            input.isCurrent();
           const current = Effect.gen(function* () {
             if (!isCurrent()) return false;
             const latest = yield* projects.get(project.projectId);
@@ -398,7 +426,7 @@ const make = Effect.gen(function* () {
               Effect.scoped,
             ),
           );
-          if (!entry.active || !live || !input.isCurrent()) break;
+          if (!entry.active || !isLive() || !input.isCurrent()) break;
           const reason = Exit.isSuccess(result) ? "exited" : "failure";
           entry.status = {
             ...entry.status,
@@ -421,13 +449,6 @@ const make = Effect.gen(function* () {
       yield* execute.pipe(
         Effect.ensuring(Deferred.succeed(entry.bound, undefined)),
         Effect.forkIn(scope),
-      );
-      yield* Scope.addFinalizer(
-        scope,
-        Effect.sync(() => {
-          entry.active = false;
-          entry.status = { ...entry.status, status: "stopped", reason: "unloaded" };
-        }),
       );
     });
     const reconcile = Effect.fn("FeatureProjectWorkers.reconcile")(function* (
@@ -506,7 +527,7 @@ const make = Effect.gen(function* () {
         }),
       ),
       Effect.ensuring(Deferred.succeed(initialProjects, undefined)),
-      Effect.forkScoped,
+      Effect.forkIn(parent),
     );
     const query: QueryWorker = Effect.fn("FeatureProjectWorkers.query")(function* (
       projectId: ProjectId,
@@ -518,10 +539,12 @@ const make = Effect.gen(function* () {
       const key = yield* encodeIdentity([projectId, workerId]).pipe(
         Effect.mapError(normalizeError),
       );
+      if (!isLive() || !input.isCurrent())
+        return yield* new ProjectWorkersError({ reason: "unavailable" });
       if (!entries.has(key)) yield* Deferred.await(initialProjects);
       const entry = entries.get(key);
       if (entry && !entry.query) yield* Deferred.await(entry.bound);
-      if (!live || !input.isCurrent() || !entry?.active || !entry.query)
+      if (!isLive() || !input.isCurrent() || !entry?.active || !entry.query)
         return yield* new ProjectWorkersError({ reason: "unavailable" });
       return yield* entry
         .query(resourceId, worktreePath, value)

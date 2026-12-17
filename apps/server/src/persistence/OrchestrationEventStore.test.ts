@@ -556,7 +556,10 @@ it.effect("upgrades recoverable prompt references and reports lost anchors only 
       WHERE stream_id IN (${unaffectedId}, ${lostId}, ${invalidId}) ORDER BY sequence
     `;
     const beforeUpgrade = yield* unchangedPayloads;
-    assert.deepEqual(yield* runMigrations(), [[152, "IsolateSubagentPromptAnchors"]]);
+    assert.deepEqual(yield* runMigrations(), [
+      [152, "IsolateSubagentPromptAnchors"],
+      [153, "FeatureProviderDispatches"],
+    ]);
     assert.deepEqual(yield* unchangedPayloads, beforeUpgrade);
     assert.deepEqual(yield* runMigrations(), []);
     yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${sourceId}`;

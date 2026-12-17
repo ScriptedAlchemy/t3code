@@ -8,7 +8,6 @@ import {
   FeatureResources as PublicFeatureResources,
 } from "@t3tools/plugin-api/feature-resources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,6 +20,7 @@ import * as Hex from "effect/encoding/Hex";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
+import { resolvePluginNodeProcess } from "./pluginNodeProcess.ts";
 
 interface ResourceSelection extends FeaturePluginIdentity {
   readonly resources?: ReadonlyArray<FeatureResourceDeclaration>;
@@ -56,11 +56,6 @@ const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const root = yield* ResourceRoot;
   const artifacts = yield* Effect.serviceOption(ArtifactStore.ArtifactStore);
-  const nodeExecutable = resolveNodeExecutable("Plugin helpers", environment).pipe(
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, path),
-    asResourceFailure("unavailable"),
-  );
 
   const within = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
@@ -146,7 +141,7 @@ const make = Effect.gen(function* () {
       yield* readResource(release, declaration);
       resources.set(declaration.localId, Object.freeze({ ...declaration }));
     }
-    if (resources.size > 0) yield* nodeExecutable;
+    const node = yield* resolvePluginNodeProcess();
     const run = Effect.fn("FeatureResources.run")(function* (
       localId: string,
       input: typeof PluginOperationJson.Type,
@@ -161,7 +156,6 @@ const make = Effect.gen(function* () {
         return yield* new FeatureResourceError({ code: "invalid-input" });
       }
       const source = yield* readResource(release, declaration);
-      const executable = yield* nodeExecutable;
       const temporary = yield* fs
         .makeTempDirectoryScoped({ prefix: "t3-plugin-helper-" })
         .pipe(asResourceFailure("internal"));
@@ -171,8 +165,8 @@ const make = Effect.gen(function* () {
       if (!isCurrent()) return yield* new FeatureResourceError({ code: "stale" });
       const output = yield* runner
         .run({
-          command: executable,
-          args: ["--", script],
+          command: node.command,
+          args: [...node.args, script],
           cwd: temporary,
           env: {
             ELECTRON_RUN_AS_NODE: "1",

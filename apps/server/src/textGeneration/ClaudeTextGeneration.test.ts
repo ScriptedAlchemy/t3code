@@ -8,6 +8,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
+import type { TurnTokenUsage } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -23,6 +24,7 @@ import {
 import * as TextGeneration from "./TextGeneration.ts";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
+import { ReportUsage } from "./FeatureProviderDispatches.ts";
 import { buildTranscriptionPostProcessingPrompt } from "./TranscriptionPostProcessing.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as Sink from "effect/Sink";
@@ -39,7 +41,11 @@ interface SpawnedClaude {
 }
 
 // Records each Claude command and answers like a CLI that rejects the flags `rejectArg` names.
-function makeRecordingSpawner(input: { readonly stdout: string; readonly rejectArg?: string }) {
+function makeRecordingSpawner(input: {
+  readonly stdout: string;
+  readonly rejectArg?: string;
+  readonly exitCode?: number;
+}) {
   const spawned: Array<SpawnedClaude> = [];
   const spawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
@@ -61,7 +67,9 @@ function makeRecordingSpawner(input: { readonly stdout: string; readonly rejectA
         stdin,
       });
       const rejected = input.rejectArg !== undefined && args.includes(input.rejectArg);
-      const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(rejected ? 1 : 0));
+      const exitCode = Effect.succeed(
+        ChildProcessSpawner.ExitCode(rejected ? 1 : (input.exitCode ?? 0)),
+      );
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode,
@@ -228,8 +236,15 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-feature-" });
         const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-home-" });
         const recorder = makeRecordingSpawner({
-          stdout: JSON.stringify({ structured_output: { summary: "done" } }),
+          stdout:
+            JSON.stringify({
+              type: "result",
+              subtype: "success",
+              structured_output: { summary: "done" },
+              usage: { input_tokens: 42, cache_read_input_tokens: 7, output_tokens: 3 },
+            }) + "\n",
         });
+        const usage: TurnTokenUsage[] = [];
 
         const result = yield* generateFeatureWith(recorder, {
           cwd,
@@ -240,9 +255,25 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
             homePath,
             launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example"}}'`,
           },
-        });
+        }).pipe(
+          Effect.provideService(ReportUsage, (value) =>
+            Effect.sync(() => {
+              usage.push(value);
+            }),
+          ),
+        );
 
         expect(result).toEqual({ summary: "done" });
+        expect(usage).toEqual([
+          {
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            hasSubagents: false,
+            inputTokens: 49,
+            cachedInputTokens: 7,
+            outputTokens: 3,
+          },
+        ]);
         expect(recorder.spawned).toHaveLength(1);
         const [spawned] = recorder.spawned;
         expect(spawned!.command).toBe("claude");
@@ -250,9 +281,10 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         expect(spawned!.stdin).toBe("Summarize the supplied context.");
         // The instance's own Claude home, and so its sign-in.
         expect(spawned!.env?.CLAUDE_CONFIG_DIR).toBe(homePath);
+        expect(spawned!.env?.CLAUDE_CODE_MAX_RETRIES).toBe("0");
         const args = spawned!.args;
         expect(args[0]).toBe("-p");
-        expect(argAfter(args, "--output-format")).toBe("json");
+        expect(argAfter(args, "--output-format")).toBe("stream-json");
         expect(argAfter(args, "--model")).toBe(`${SYNTHETIC_CLAUDE_CAPABLE_MODEL}[expanded]`);
         expect(argAfter(args, "--effort")).toBe("max");
         expect(argAfter(args, "--tools")).toBe("");
@@ -273,7 +305,13 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           required: ["summary"],
         });
         expect(JSON.parse(argAfter(args, "--settings")!)).toEqual({
-          env: { ANTHROPIC_BASE_URL: "https://gateway.example" },
+          env: {
+            ANTHROPIC_BASE_URL: "https://gateway.example",
+            CLAUDE_CODE_MAX_RETRIES: "0",
+            CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
+            CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0",
+            CLAUDE_CODE_NO_MODEL_FALLBACK: "1",
+          },
           disableAllHooks: true,
         });
       }),
@@ -298,6 +336,41 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       expect(error.detail).toContain("2.0.63");
       expect(recorder.spawned).toHaveLength(1);
       expect(recorder.spawned[0]!.args).toContain("--no-session-persistence");
+    }),
+  );
+
+  it.effect("leaves usage unavailable when Claude labels a failed request as success", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-feature-" });
+      const recorder = makeRecordingSpawner({
+        exitCode: 1,
+        stdout:
+          JSON.stringify({
+            type: "result",
+            subtype: "success",
+            is_error: true,
+            result: "Response lost",
+            usage: { input_tokens: 0, output_tokens: 0 },
+          }) + "\n",
+      });
+      const usage: TurnTokenUsage[] = [];
+      const failure = yield* generateFeatureWith(recorder, {
+        cwd,
+        model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+      }).pipe(
+        Effect.provideService(ReportUsage, (value) =>
+          Effect.sync(() => {
+            usage.push(value);
+          }),
+        ),
+        Effect.asVoid,
+        Effect.flip,
+      );
+      expect(failure.detail).toContain("Response lost");
+      expect(usage).toEqual([
+        { usageStatus: "unavailable", usageScope: "main_agent", hasSubagents: false },
+      ]);
     }),
   );
 

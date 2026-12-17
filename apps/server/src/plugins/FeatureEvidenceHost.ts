@@ -783,22 +783,22 @@ const make = Effect.gen(function* () {
             yield* current;
             if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
               return yield* new FeatureEvidenceError({ reason: "stale" });
-            const pruned = yield* events.prunedThroughSequence;
-            if (version === "2") {
-              const coveredAfter = yield* events.executionEvidenceCoveredAfter;
-              if (
-                cursor.evidenceVersion !== "2" ||
-                cursor.coveredAfter !== coveredAfter ||
-                cursor.afterSequence < coveredAfter ||
-                cursor.prunedThrough !== pruned
-              )
-                return yield* new FeatureEvidenceError({ reason: "stale" });
-            }
-            const watermark = Math.max(yield* events.latestApplicationSequence, pruned);
-            if (cursor.afterSequence > watermark)
-              return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-            yield* events
-              .awaitApplicationChange(cursor.afterSequence)
+            const { prunedThrough, coveredAfter } = cursor;
+            const execution =
+              version === "2" &&
+              cursor.evidenceVersion === "2" &&
+              prunedThrough !== undefined &&
+              coveredAfter !== undefined
+                ? { prunedThrough, coveredAfter }
+                : undefined;
+            if (version === "2" && execution === undefined)
+              return yield* new FeatureEvidenceError({ reason: "stale" });
+            const change = yield* events
+              .awaitProjectChange({
+                projectId,
+                afterSequence: cursor.afterSequence,
+                ...(execution === undefined ? {} : { execution }),
+              })
               .pipe(
                 Effect.raceFirst(
                   awaitClosed.pipe(
@@ -806,6 +806,9 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
+            if (change === "stale") return yield* new FeatureEvidenceError({ reason: "stale" });
+            if (change === "ahead")
+              return yield* new FeatureEvidenceError({ reason: "invalid-input" });
             yield* current;
           },
           Effect.mapError((cause) =>

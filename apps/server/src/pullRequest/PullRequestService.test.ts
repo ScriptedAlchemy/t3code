@@ -2625,6 +2625,24 @@ const activityListing = (
     }),
 });
 
+it.effect("preserves the provider observation time on a cached activity read", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), activityListing()),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    yield* TestClock.setTime(1_000);
+    expect((yield* service.activity(ref)).activityObservedAt).toBe(1_000);
+    yield* TestClock.adjust("1 second");
+    expect((yield* service.activity(ref)).activityObservedAt).toBe(1_000);
+    yield* TestClock.adjust("61 seconds");
+    expect((yield* service.activity(ref)).activityObservedAt).toBe(63_000);
+  }),
+);
+
 it.effect("reads revision files only for full commits on the selected pull request", () =>
   Effect.gen(function* () {
     const commit = "a".repeat(40);

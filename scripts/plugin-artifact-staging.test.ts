@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import {
   preparePluginArtifacts,
   stageInstalledPluginStore,
+  stageInstalledPluginWebArtifacts,
 } from "./lib/plugin-artifact-staging.ts";
 
 const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -146,6 +147,30 @@ describe("packaged plugin selection", () => {
           false,
         );
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("restages a sealed store and its web assets without repeating the selection", () =>
+    Effect.gen(function* () {
+      const f = yield* makeFixture;
+      yield* Effect.promise(f.stage);
+      const destination = NodePath.join(f.root, "desktop", "plugin-artifacts");
+      const publicRoot = NodePath.join(f.root, "desktop", "client");
+      const environment = { T3CODE_PLUGIN_ARTIFACT_STORE: f.destination };
+      yield* Effect.promise(async () => {
+        await stageInstalledPluginStore(destination, environment, "linux", "x64");
+        await stageInstalledPluginWebArtifacts(publicRoot, environment, "linux", "x64");
+      });
+      expect(yield* read(destination)).toEqual(selectPluginEnvironment(f.environment));
+      for (const { inventorySha256 } of f.lock.plugins.slice(0, 3)) {
+        const asset = NodePath.join(
+          publicRoot,
+          "federation/installed",
+          inventorySha256,
+          "web/remoteEntry.js",
+        );
+        expect(yield* Effect.promise(() => NodeFSP.readFile(asset, "utf8"))).toBe("export {};");
+      }
+    }).pipe(Effect.scoped),
   );
 
   it.effect(

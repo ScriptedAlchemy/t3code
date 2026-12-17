@@ -2421,7 +2421,11 @@ const make = Effect.gen(function* () {
             },
             mode,
           )
-          .pipe(Effect.mapError(toPullRequestError("activity"))),
+          .pipe(
+            Effect.mapError(toPullRequestError("activity")),
+            observeRead,
+            Effect.map(({ value, observedAt }) => ({ ...value, activityObservedAt: observedAt })),
+          ),
       ),
     );
 

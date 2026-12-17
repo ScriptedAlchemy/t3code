@@ -9,12 +9,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import {
-  EVENT_LOG_PRUNE_MARK,
-  EVENT_LOG_PRUNED_THROUGH,
-  LEGACY_THREAD_PROJECT_PRUNED_THROUGH,
-} from "../persistence/OrchestrationEventStore.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+
+const { EVENT_LOG_PRUNE_MARK, EVENT_LOG_PRUNED_THROUGH, LEGACY_THREAD_PROJECT_PRUNED_THROUGH } =
+  OrchestrationEventStore;
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -97,10 +96,11 @@ type MetadataRow = {
   readonly updated_at: string;
 };
 
-export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlClient> = Layer.effect(
+export const layerFromEventStore = Layer.effect(
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
 
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
@@ -864,8 +864,26 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               RETURNING last_sequence
             `)[0]!.last_sequence;
           if (throughSequence > prunedThrough) {
-            // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
-            yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
+            // Advance the durable floor before deleting any history or waking replay readers.
+            yield* sql<{ readonly last_sequence: number }>`
+              INSERT INTO orchestration_v2_projection_metadata
+                (projection_name, schema_version, last_sequence, updated_at)
+              VALUES (
+                ${EVENT_LOG_PRUNED_THROUGH},
+                ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+                ${throughSequence}, ${DateTime.formatIso(now)}
+              )
+              ON CONFLICT(projection_name) DO UPDATE SET
+                last_sequence = excluded.last_sequence,
+                updated_at = excluded.updated_at
+              WHERE orchestration_v2_projection_metadata.last_sequence < excluded.last_sequence
+              RETURNING last_sequence
+            `.pipe(
+              Effect.tap((rows) =>
+                rows.length > 0 ? events.publishPrune(throughSequence) : Effect.void,
+              ),
+              Effect.uninterruptible,
+            );
           }
           deletedEventCount += offline
             ? yield* pruneEventsOffline(throughSequence, head, legacyProjectPrunedThrough)
@@ -910,3 +928,5 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     return ProjectionMaintenanceV2.of({ pruneEventStore, purgeDeletedThread });
   }),
 );
+
+export const layer = layerFromEventStore.pipe(Layer.provide(OrchestrationEventStore.layer));

@@ -961,12 +961,14 @@ function WorkspaceSourceActions({
   cwd,
   relativePath,
   revealLine,
+  workspaceRevision,
 }: {
   threadRef: ScopedThreadRef;
   projectId: ProjectId;
   cwd: string;
   relativePath: string;
   revealLine: number | null;
+  workspaceRevision: string | null;
 }) {
   const result = useAtomValue(getProjectFileQueryAtom(threadRef.environmentId, cwd, relativePath));
   if (result._tag !== "Success") return null;
@@ -975,10 +977,10 @@ function WorkspaceSourceActions({
   return (
     <div className="shrink-0 empty:hidden">
       <HostViewSurface
-        key={JSON.stringify([threadRef.environmentId, projectId, threadRef.threadId, path])}
+        key={JSON.stringify([threadRef.environmentId, projectId, threadRef.threadId, cwd, path])}
         surface="file.preview.actions"
         scope={{ ...threadRef, projectId }}
-        data={{ path, text: contents, initialLine: revealLine }}
+        data={{ path, text: contents, initialLine: revealLine, workspaceRevision }}
       />
     </div>
   );
@@ -2077,6 +2079,7 @@ function FilePreviewPanelContent({
               cwd={cwd}
               relativePath={relativePath}
               revealLine={revealLine}
+              workspaceRevision={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
             />
           ) : null}
           {mayOpenEditor ? (

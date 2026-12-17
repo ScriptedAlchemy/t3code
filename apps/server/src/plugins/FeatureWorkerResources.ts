@@ -12,7 +12,6 @@ import {
   featureResourceDirectory,
 } from "@t3tools/plugin-api/feature-resources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
@@ -33,6 +32,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
 import * as WorkerStaging from "./FeatureWorkerStaging.ts";
+import { resolvePluginNodeProcess } from "./pluginNodeProcess.ts";
 
 type Json = typeof PluginOperationJson.Type;
 type Query = (
@@ -310,16 +310,7 @@ const make = Effect.gen(function* () {
       }
     }
     const node = selected.some((entry) => entry.kind === "node-worker")
-      ? yield* resolveNodeExecutable("Plugin helpers", environment).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.provideService(Path.Path, path),
-          Effect.tapError((error) =>
-            Effect.logDebug("Project worker Node executable unavailable", {
-              errorType: error._tag,
-            }),
-          ),
-          Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
-        )
+      ? yield* resolvePluginNodeProcess()
       : undefined;
     return {
       bind: (worker, isCurrent, owner) => {
@@ -369,8 +360,12 @@ const make = Effect.gen(function* () {
               const stream = processes
                 .open(
                   {
-                    command: resource.declaration.kind === "node-worker" ? node! : resource.path,
-                    args: resource.declaration.kind === "node-worker" ? ["--", resource.path] : [],
+                    command:
+                      resource.declaration.kind === "node-worker" ? node!.command : resource.path,
+                    args:
+                      resource.declaration.kind === "node-worker"
+                        ? [...node!.args, resource.path]
+                        : [],
                     cwd: worker.project.workspaceRoot,
                     env: {
                       ...(resource.declaration.kind === "node-worker"

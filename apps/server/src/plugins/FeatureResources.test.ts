@@ -152,15 +152,17 @@ describe("scoped feature helper resources", () => {
     ),
   );
 
-  it.effect("rejects helper admission when a standalone host has no Node runtime", () =>
+  it.effect("admits a verified helper on a standalone host without system Node", () =>
     Effect.gen(function* () {
       const fixture = yield* prepare(echo);
       const context = yield* Layer.build(
         FeatureResources.layerFromRoot(fixture.root).pipe(Layer.provide(ProcessRunner.layer)),
       );
       const host = Context.get(context, FeatureResources.FeatureResources);
-      const failure = yield* host.bind(fixture.release, () => true).pipe(Effect.flip);
-      expect(failure.code).toBe("unavailable");
+      const bound = yield* host.bind(fixture.release, () => true);
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(fixture.resourcePath, "throw new Error('changed');");
+      expect((yield* bound.run("helper", null).pipe(Effect.flip)).code).toBe("integrity");
     }).pipe(
       Effect.scoped,
       Effect.provide(services),

@@ -957,7 +957,9 @@ Run `node scripts/build-cli-archive.ts` with the same store and selections. The 
 verifies the selected releases against the target platform and architecture. It copies their
 browser files into `client/federation/installed/` and puts the locked store beside the executable.
 The executable discovers the store on launch and copies verified files into its writable state
-directory as needed. Node workers in a standalone archive require a compatible `node` on `PATH`.
+directory as needed. The standalone executable and Electron use their bundled Node runtime to
+launch verified plugin scripts and Node workers. Native addons must support that execution host's
+Node-API version.
 
 Include the plugin's required license texts and notices in its inventory so they travel with the
 verified files. For macOS notarization, sign native libraries before inventorying the signed bytes.
