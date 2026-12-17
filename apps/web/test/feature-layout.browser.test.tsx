@@ -3,7 +3,6 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
 import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
-import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -12,28 +11,9 @@ import "~/components/ChatView";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import {
-  ENVIRONMENT_ID,
-  installFakeEnvironment,
-  threadWithHistory,
-  type FakeDriver,
-} from "./fakeEnvironment";
+import { ENVIRONMENT_ID, installFakeEnvironment, threadWithHistory } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { render } from "./render";
-
-vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("./fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
-  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 // A separate module gives this unavailable-server scenario its own connection runtime/session.
 it("keeps all federated composer controls separate when the feature backend is unavailable", async () => {
