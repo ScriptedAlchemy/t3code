@@ -1,3 +1,4 @@
+import finalizations from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
 import domainTransactions from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import featureState from "./FederationMigrations/134_FeaturePluginState.ts";
 import { federationManifest } from "./FederationMigrations.ts";
@@ -90,6 +91,32 @@ describe("runMigrations", () => {
       );
       assert.deepStrictEqual(yield* sql`SELECT receipt_json FROM plugin_domain_commands`, [
         { receipt_json: '{"ok":true}' },
+      ]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("preserves legacy finalization receipts when upstream also uses migration 136", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 134 });
+      yield* sql`UPDATE effect_sql_migrations SET migration_id=154 WHERE migration_id=134`;
+      yield* featureState;
+      yield* domainTransactions;
+      yield* finalizations;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES
+        (134,'FeaturePluginState'),(135,'FeatureDomainTransactions'),(136,'FeatureFinalizationContributions')`;
+      yield* sql`INSERT INTO plugin_finalization_definitions VALUES ('plugin','score',1,'release','{}',1)`;
+      yield* sql`INSERT INTO plugin_finalization_receipts VALUES
+        ('plugin','score',1,'thread','run','terminal','task','{}')`;
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=136`,
+        [{ name: "FeatureFinalizationContributions" }],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT task_id FROM plugin_finalization_receipts`, [
+        { task_id: "task" },
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

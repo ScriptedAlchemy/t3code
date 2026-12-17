@@ -268,7 +268,6 @@ const layerStartupDependencies = (options: {
   ).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        ServerEnvironment.layerIdentity,
         ProjectionStore.layer,
         ProviderAdapterRegistry.layerFromAdapters([]),
         ProviderContinuationRequests.layer,
@@ -323,6 +322,7 @@ const layerStartupDependencies = (options: {
         SourceControlProviderRegistry.makeWithProviders([]),
       ).pipe(Layer.provide(Layer.merge(layerStubVcsDriverRegistry, TestSourceControlHost.layer()))),
     ),
+    Layer.provideMerge(ServerEnvironment.layerIdentity),
     Layer.provideMerge(layerSettings),
     Layer.provideMerge(layerConfig),
     Layer.provideMerge(layerDatabase),

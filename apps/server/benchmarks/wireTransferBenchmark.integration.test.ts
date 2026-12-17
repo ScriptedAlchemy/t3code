@@ -989,14 +989,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
                 currentSession: connection.session,
                 settingsClient: connection.settingsClient,
                 directFileAttachments: connection.directFileAttachments,
-              }).pipe(
-                Layer.provide(
-                  Layer.succeed(FeatureRuntime.FeatureRuntime, {
-                    catalog: [],
-                    invoke: () => Effect.die("Unexpected feature operation in this benchmark."),
-                  }),
-                ),
-              ),
+              }).pipe(Layer.provide(FeatureRuntime.layerEmpty)),
               Ws.layerServerLifecycleAndTelemetryWsRpc(connection.session.sessionId),
               Ws.layerOrchestrationReadWsRpc,
               Ws.layerOrchestrationDispatchWsRpc({

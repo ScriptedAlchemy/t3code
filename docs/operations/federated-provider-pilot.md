@@ -59,7 +59,7 @@ There is no hot replacement. A new selection requires a server restart and a cor
 
 ## Automated verification
 
-[The workflow](../../.github/workflows/federated-provider-pilot.yml) runs on PRs targeting `original-base`, `codex/federated-provider-pilot`, `codex/provider-contributions-release-selection`, and `codex/federated-composer-ui`, including changes to the public API, fixture, registries, handshake, and packaged checks.
+[The workflow](../../.github/workflows/federated-provider-pilot.yml) runs on PRs targeting `original-base`, `codex/federated-provider-pilot`, `codex/provider-contributions-release-selection`, `codex/federated-composer-ui`, `codex/federated-feature-runtime`, `codex/federated-feature-state`, and `codex/federated-domain-transactions`, including changes to the public API, fixture, registries, handshake, and packaged checks.
 
 The first job typechecks affected packages, builds and stages both producers, and runs focused compatibility, ownership, server registry, usage, client registry, and bootstrap tests. Its real Chromium checks load manifests, entries, and chunks through the normal browser loader. The fixture check proves the provider is absent before loading, registers its new ID, and gives the host a schema it can decode. The Grok check continues to cover replacing an existing contribution.
 
@@ -184,7 +184,7 @@ The independent transaction fixture uses a format-3 release and separate Node an
 
 The host commits the feature snapshot, versioned extension events, attributed notices, same-project relations, owned-work cancellation, queued tasks and command receipt in the existing event sink's transaction. Deciders receive immutable snapshots, a fixed logical time and stable allocated IDs; a revision race can rerun a decision without changing those inputs. Mutable domain state remains separate from the immutable environment configuration prepared during activation. An unsupported state version is retained and rejected rather than rewritten by an older handler.
 
-Task handlers are pinned to one admitted activation. Missing or incompatible handlers leave work parked without spending attempts or blocking ordinary turns. Task completion and its outbox settlement share a transaction and require the current worker, attempt and activation. Host Stop and thread deletion cancel owned work without loading the plugin. Extension observations are retained in a separate journal; this is not a promise that the bounded core event log can reconstruct every historical projection. Live replacement, general generation ports and extension streaming remain later work.
+Task handlers are pinned to one admitted activation. Missing or incompatible handlers leave work parked without spending attempts or blocking ordinary turns. Task completion and its outbox settlement share a transaction and require the current worker, attempt and activation. Host Stop and thread deletion cancel owned work without loading the plugin. Extension observations are retained in a separate journal; this is not a promise that the bounded core event log can reconstruct every historical projection. Live replacement, broader generation policies and extension streaming remain later work.
 
 After building and staging the package's federation outputs, run the real artifact and browser proofs:
 
@@ -196,6 +196,26 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.bro
 
 For the packaged check, generate the browser selection with `node scripts/feature-plugin-smoke-selection.ts --transaction` before the application build, then add `--feature-transaction-smoke` to the matching launch. The Node proof reopens activation scopes and one temporary SQLite database, including a claimed task before simulated process loss. The packaged check exercises the emitted UI, the authenticated server command, persisted receipt and completed task, and captures the retained draft and before/after layout.
 
+### Checkpoint scoring, controlled generation, and MCP reads
+
+The format-4 scoring fixture adds a read operation exposed through both the authenticated UI connection and the existing checked MCP registration. Both enter the same admitted operation with a canonical environment/project/thread scope. Tools are read-only in this increment; domain mutation continues through the command boundary.
+
+Finalization declarations are persisted host metadata. The host distinguishes terminal completion from checkpoint readiness and captures bounded final assistant evidence when it schedules the corresponding task. The core projection update, trigger receipt and outbox insertion share one transaction. Scheduling never executes plugin code. Matching metadata from a previously validated release can queue parked work while its enabled artifact is unavailable; disabling or omitting the selection suppresses new triggers. Existing queued work and committed data remain retained. Task execution still requires a live, compatible admitted handler, and duplicate receipts survive outbox compaction.
+
+Generation runs outside the transaction through an explicit configured HTTP text-generator account and model. This slice supports isolated input with no tools and no workspace access. Agent CLI runners, model options and other policies fail closed. Cancellation, deadlines and registration/claim fences prevent late results from committing. The scoring fixture's clear command cancels its owned work and retains the usual command receipt semantics. It does not yet define general workflow freshness or supersession policy.
+
+Build and stage the feature containers as above, then run:
+
+```sh
+node apps/server/scripts/check-feature-scoring-runtime.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
+```
+
+The emitted Node proof uses real checkpoint capture, SQLite, task execution and a local HTTP model fixture. It checks immutable evidence, duplicate scheduling, missing-code recovery, UI/MCP result equality, clear during generation and activation closure. It closes and reopens database and activation scopes; it does not simulate an operating-system process crash. No paid model or provider credentials are required.
+
+For the packaged proof, build with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring` and add `--feature-scoring-smoke` to the matching desktop launch. The smoke runner prepares one pending checkpoint task through the real event sink in its isolated historical database copy before launching the app. The production worker calls the local model on port `3106`, and the emitted toolbar reads the persisted score without changing the draft or attachment. The runner owns the scoring Node artifact server on `3105`; its screenshots, request evidence, durable records and production spans join the uploaded desktop artifact. Deterministic tool execution checks do not measure whether a real model chooses the tool appropriately. The existing MCP eval loads only built-in tools; it must first support an admitted feature catalog before a paid model-choice evaluation can validate this path.
+
 ## Remaining limits
 
-These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, and thread-scoped transactional commands with durable maintenance work. Full editor replacement, streams, general generation ports, tool adapters, thread-kind policies and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, and read-only MCP adapters. Full editor replacement, streams, broader generation policies, mutating tool adapters, thread-kind policies and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.

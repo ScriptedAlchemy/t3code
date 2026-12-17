@@ -27,6 +27,7 @@ import { withTurnStartLease } from "../workspace/workspaceLease.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 
 const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
@@ -35,7 +36,12 @@ const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
   Layer.provideMerge(WorkspacePaths.layer),
 );
 const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
-  Layer.provideMerge(RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata))),
+  Layer.provideMerge(
+    RuntimeLayer.layerProjectService.pipe(
+      Layer.provide(ServerEnvironment.layerIdentity),
+      Layer.provide(layerProjectMetadata),
+    ),
+  ),
   Layer.provideMerge(
     TaskFolders.layer.pipe(
       Layer.provide(

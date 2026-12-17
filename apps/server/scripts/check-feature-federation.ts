@@ -6,6 +6,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
+  FeatureDomainReadError,
   FeatureInvocation,
   validateFeatureOperationHandlers,
   validateServerFeaturePluginIdentity,
@@ -149,6 +150,8 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
         scope,
         principal: { sessionId: "feature-proof-session" },
         readThreadContext: Effect.succeed(context),
+        readDomainSnapshot: () =>
+          Effect.fail(new FeatureDomainReadError({ reason: "unavailable" })),
       }),
       Effect.mapError((cause) => new FeatureFederationCheckError({ stage: "invocation", cause })),
     );

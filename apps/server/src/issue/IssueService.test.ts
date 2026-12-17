@@ -25,6 +25,7 @@ import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTr
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import IssueTrackerBindingsMigration from "../persistence/Migrations/097_IssueTrackerBindings.ts";
@@ -242,7 +243,11 @@ function projectServiceLayer(projects: ReadonlyArray<OrchestrationProjectShell>)
       }
     }),
   );
-  return RuntimeLayer.layerProjectService.pipe(Layer.provide(seeded), Layer.provide(projectDeps));
+  return RuntimeLayer.layerProjectService.pipe(
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(seeded),
+    Layer.provide(projectDeps),
+  );
 }
 
 function makeService(input: {

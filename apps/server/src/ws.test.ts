@@ -429,10 +429,7 @@ const makeLayerConfigSources = () => {
     Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-config-" })),
   );
   const platform = Layer.mergeAll(
-    Layer.succeed(FeatureRuntime.FeatureRuntime, {
-      catalog: [],
-      invoke: () => Effect.die("Unexpected feature operation in this test."),
-    }),
+    FeatureRuntime.layerEmpty,
     FeatureFlags.layer,
     McpProviderSessions.layer,
     EventLoopMonitor.layer,

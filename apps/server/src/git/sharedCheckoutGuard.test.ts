@@ -23,6 +23,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -188,6 +189,7 @@ describe("assertCheckoutIdle", () => {
         Effect.succeed({ absolutePath: `${workspaceRoot}/${relativePath}`, relativePath }),
     });
     const layerProjects = RuntimeLayer.layerProjectService.pipe(
+      Layer.provide(ServerEnvironment.layerIdentity),
       Layer.provideMerge(ProjectEnrichmentService.layer),
       Layer.provideMerge(layerWorkspacePaths),
       Layer.provideMerge(repositoryIdentityResolverTestLayer()),

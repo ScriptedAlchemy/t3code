@@ -23,6 +23,12 @@ export const federationEntries = [
       "plugin_domain_core_revisions",
     ],
   ],
+  [
+    136,
+    "FeatureFinalizationContributions",
+    () => import("./FederationMigrations/136_FeatureFinalizationContributions.ts"),
+    ["plugin_finalization_definitions", "plugin_finalization_receipts"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

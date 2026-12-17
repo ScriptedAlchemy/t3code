@@ -1,5 +1,6 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
 import { FeatureTaskContext, type FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
+import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -39,6 +40,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
+import * as GenerationPort from "../plugins/GenerationPort.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
@@ -858,6 +860,9 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
     Effect.gen(function* () {
       const registry = yield* TaskRegistry.TaskRegistry;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const generationPort = Option.getOrUndefined(
+        yield* Effect.serviceOption(GenerationPort.GenerationPort),
+      );
       const find = (effect: EffectOutbox.OrchestrationEffectV2) =>
         effect.request.type !== "plugin.task" || effect.pluginTaskGeneration === undefined
           ? undefined
@@ -908,8 +913,19 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                 return "settled" as const;
               }
               const payload = yield* registered.decodePayload(request.task.payload);
+              const generation =
+                generationPort === undefined
+                  ? FeatureGeneration.of({
+                      generate: Effect.fn("FeatureGeneration.generate")(() =>
+                        Effect.fail(
+                          new FeatureGenerationError({ code: "unavailable", retryable: true }),
+                        ),
+                      ),
+                    })
+                  : yield* generationPort.forTask({ claim, isCurrent: registered.isCurrent });
               // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
               const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
+                Effect.provideService(FeatureGeneration, generation),
                 Effect.mapError(
                   (cause) =>
                     new OrchestrationEffectExecutionError({
@@ -1335,7 +1351,15 @@ export const layerWithTasksAndOptions = (options: OrchestrationEffectWorkerOptio
     Effect.map(DomainCommit.DomainCommit, (commits) => layerWithTaskCommits(options, commits)),
   );
 
-export const layerWithTasks = layerWithTasksAndOptions();
+export const layerWithFeaturesAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
+  Layer.unwrap(
+    Effect.map(GenerationPort.GenerationPort, (port) =>
+      layerWithTasksAndOptions(options).pipe(
+        Layer.provide(Layer.succeed(GenerationPort.GenerationPort, port)),
+      ),
+    ),
+  );
+export const layerWithFeatures = layerWithFeaturesAndOptions();
 
 export interface OrchestrationEffectLaneOptions {
   readonly concurrency: number;

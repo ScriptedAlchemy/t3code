@@ -395,7 +395,6 @@ export function layerWithRegistry<Error>(
             ),
           ),
           ProviderInstallationGate.layer,
-          FetchHttpClient.layer,
         ),
       ),
     ),
@@ -421,12 +420,13 @@ export function layerWithRegistry<Error>(
     ThreadCommandExecutor.layer,
     WorktreeSetupTracker.layer,
   ).pipe(
+    Layer.provideMerge(layerLeaves),
+    Layer.provide(FetchHttpClient.layer),
     Layer.provide(
       Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
         getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:provider-replay")),
       }),
     ),
-    Layer.provideMerge(layerLeaves),
     Layer.provide(
       CheckpointStore.layer.pipe(
         Layer.provide(VcsDriverRegistry.layer),

@@ -804,6 +804,7 @@ function layerTest(input: {
     Layer.provideMerge(WorkspacePaths.layer),
   );
   const layerTestProjectService = RuntimeLayer.layerProjectService.pipe(
+    Layer.provide(Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, fakeEnvironment)),
     Layer.provide(layerProjectMetadata),
     Layer.provide(layerRealGit),
     Layer.provide(ServerSettings.layerTest()),

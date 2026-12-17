@@ -80,6 +80,9 @@ export const acquireThreadContextArtifacts = (port = 3103) =>
 export const acquireTransactionArtifacts = (port = 3104) =>
   acquireArtifacts(port, "../dist/federation/transaction-node");
 
+export const acquireScoringArtifacts = (port = 3105) =>
+  acquireArtifacts(port, "../dist/federation/scoring-node");
+
 /** Promise adapter for the existing packaged-app script; every server resource belongs to this scope. */
 export async function serveThreadContextArtifacts(port = 3103) {
   const scope = await Effect.runPromise(Scope.make());
@@ -105,6 +108,19 @@ export async function serveTransactionArtifacts(port = 3104) {
         Scope.provide(scope),
         Effect.provide(NodeServices.layer),
       ),
+    );
+    return { ...artifact, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+  } catch (cause) {
+    await Effect.runPromise(Scope.close(scope, Exit.fail(cause)));
+    throw cause;
+  }
+}
+
+export async function serveScoringArtifacts(port = 3105) {
+  const scope = await Effect.runPromise(Scope.make());
+  try {
+    const artifact = await Effect.runPromise(
+      acquireScoringArtifacts(port).pipe(Scope.provide(scope), Effect.provide(NodeServices.layer)),
     );
     return { ...artifact, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
   } catch (cause) {
