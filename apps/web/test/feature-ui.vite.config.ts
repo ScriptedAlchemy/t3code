@@ -19,6 +19,7 @@ export default defineConfig(async (environment) => {
         "test/feature-scoring.browser.test.tsx",
         "test/feature-index.browser.test.tsx",
         "test/feature-thread-policy.browser.test.tsx",
+        "test/feature-defaults.browser.test.tsx",
       ],
     },
   };

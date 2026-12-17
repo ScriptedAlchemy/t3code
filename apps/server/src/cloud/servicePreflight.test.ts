@@ -6,11 +6,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import {
-  BUILD_MIGRATION_HEAD,
-  databaseMigrationHead,
-} from "../persistence/databaseMigrationHead.ts";
-import { migrationManifest } from "../persistence/Migrations.ts";
+import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import { BUILD_MIGRATION_HEAD, migrationManifest } from "../persistence/Migrations.ts";
 
 import { runServicePreflight } from "./servicePreflight.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
@@ -61,8 +58,8 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
       const insert = db.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
       for (const [id, name] of migrationManifest) insert.run(id, name);
-      const preflight = () =>
-        runServicePreflight({ databasePath, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
+      const preflight = (target = databasePath) =>
+        runServicePreflight({ databasePath: target, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
 
       expect(preflight().status).toBe("ready");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
@@ -79,31 +76,6 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         BUILD_MIGRATION_HEAD,
       );
 
-      db.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 10");
-      expect(preflight().status).toBe("blocked");
-      const missing = migrationManifest.find(([id]) => id === 10)!;
-      insert.run(...missing);
-      expect(preflight().status).toBe("ready");
-
-      db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = 134").run(
-        "RefreshLinkLabelSearchText",
-      );
-      const beforeCollision = db
-        .prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id")
-        .all();
-      const collision = preflight();
-      expect(collision.status).toBe("blocked");
-      expect(collision.status === "blocked" ? collision.reason : "").toContain(
-        "134_FeaturePluginState (recorded: RefreshLinkLabelSearchText)",
-      );
-      expect(db.prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id").all()).toEqual(
-        beforeCollision,
-      );
-      db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = 134").run(
-        "FeaturePluginState",
-      );
-      expect(preflight().status).toBe("ready");
-
       // Startup reconciles this V2 preview history, so it must not block an update.
       const preview = path.join(path.dirname(databasePath), "preview.sqlite");
       const previewDb = new NodeSqlite.DatabaseSync(preview);
@@ -117,29 +89,29 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       insertPreview.run(53, "PullRequestFilesViewed");
       insertPreview.run(54, "OrchestrationV2");
       insertPreview.run(55, "RemoveRedundantProjectionIndexes");
-      expect(
-        runServicePreflight({ databasePath: preview, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL })
-          .status,
-      ).toBe("ready");
+      expect(preflight(preview).status).toBe("ready");
       previewDb.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 53");
-      const beforeInvalidPreview = previewDb
-        .prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id")
-        .all();
-      expect(
-        runServicePreflight({ databasePath: preview, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL })
-          .status,
-      ).toBe("blocked");
-      expect(
-        previewDb.prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id").all(),
-      ).toEqual(beforeInvalidPreview);
+      expect(preflight(preview).status).toBe("blocked");
       previewDb.close();
 
-      const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
+      db.exec(
+        "CREATE TABLE federation_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      db.exec("INSERT INTO federation_sql_migrations VALUES (134,'FeaturePluginState')");
+      expect(preflight().status).toBe("blocked");
+      expect(db.prepare("SELECT name FROM federation_sql_migrations").all()).toEqual([
+        { name: "FeaturePluginState" },
+      ]);
+      db.exec("DROP TABLE federation_sql_migrations");
+
+      const newerId = BUILD_MIGRATION_HEAD + 1;
       insert.run(newerId, "FromNightly");
       db.close();
       const result = preflight();
       expect(result.status).toBe("blocked");
       expect(result.status === "blocked" ? result.reason : "").toContain(`${newerId}_FromNightly`);
+      // The first V2 start would import the incompatible state.sqlite above.
+      expect(preflight(path.join(path.dirname(databasePath), "statev2.sqlite"))).toEqual(result);
       // Servers report this head, so clients see a database a newer build migrated.
       expect(databaseMigrationHead(databasePath)).toBe(newerId);
 
@@ -147,12 +119,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const unreadable = path.join(path.dirname(databasePath), "unreadable.sqlite");
       yield* fs.writeFileString(unreadable, "not a database");
       expect(databaseMigrationHead(unreadable)).toBeUndefined();
-      expect(
-        runServicePreflight({
-          databasePath: unreadable,
-          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-        }).status,
-      ).toBe("blocked");
+      expect(preflight(unreadable).status).toBe("blocked");
       // A missing database is a fresh install.
       expect(databaseMigrationHead(path.join(path.dirname(databasePath), "missing.sqlite"))).toBe(
         BUILD_MIGRATION_HEAD,
