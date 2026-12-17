@@ -427,8 +427,8 @@ export function createHostFeatureClient(
 }
 
 interface HostClientContribution {
-  readonly isCurrent?: () => boolean;
-  readonly subscribe?: (listener: () => void) => () => void;
+  readonly isCurrent?: (() => boolean) | undefined;
+  readonly subscribe?: ((listener: () => void) => () => void) | undefined;
 }
 
 export function HostFeatureClientProvider(
