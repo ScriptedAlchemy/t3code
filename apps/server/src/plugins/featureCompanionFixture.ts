@@ -123,10 +123,17 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   return { pin: yield* sha(manifestBytes), inventorySha256, artifact, releaseId };
 });
 
-export const installer = (stateDir: string, napi = 10) =>
-  FeaturePluginInstaller.FeaturePluginInstaller.pipe(
-    Effect.provide(FeaturePluginInstaller.layer(stateDir)),
+export const onCompanionHost = <A, E, R>(effect: Effect.Effect<A, E, R>, napi = 10) =>
+  effect.pipe(
     Effect.provideService(HostProcess.Platform, "darwin"),
     Effect.provideService(HostProcess.Architecture, "arm64"),
     Effect.provideService(NodeApiVersion, napi),
+  );
+
+export const installer = (stateDir: string, napi = 10) =>
+  onCompanionHost(
+    FeaturePluginInstaller.FeaturePluginInstaller.pipe(
+      Effect.provide(FeaturePluginInstaller.layer(stateDir)),
+    ),
+    napi,
   );

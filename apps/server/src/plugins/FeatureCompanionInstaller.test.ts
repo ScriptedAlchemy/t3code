@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 
-import { installer, writeCompanion } from "./featureCompanionFixture.ts";
+import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
   "feature companion installation",
@@ -125,7 +125,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(active.plugins[0]?.release.releaseId).toBe(second.releaseId);
           yield* fs.remove(source, { recursive: true });
           expect(yield* service.enable(source, second.pin)).toEqual(active);
-          const installed = yield* readFeatureInstallation(stateDir);
+          const installed = yield* onCompanionHost(readFeatureInstallation(stateDir));
           const prefix = "/federation/installed/" + second.inventorySha256;
           expect(installed?.selection.plugins[0]?.release.artifacts.node.entry).toBe(
             "node/mf-manifest.json",
@@ -134,7 +134,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(installed?.webFiles.has(prefix + "/web/remoteEntry.js")).toBe(true);
           expect((yield* service.rollback()).plugins[0]?.release.releaseId).toBe(first.releaseId);
           expect((yield* service.disable()).plugins[0]?.enabled).toBe(false);
-          expect((yield* readFeatureInstallation(stateDir))?.webFiles.size).toBe(0);
+          expect((yield* onCompanionHost(readFeatureInstallation(stateDir)))?.webFiles.size).toBe(
+            0,
+          );
           expect((yield* service.rollback()).plugins[0]?.enabled).toBe(true);
           expect(yield* fs.readFileString(providerActivation)).toBe("previous provider selection");
         }).pipe(Effect.scoped),
