@@ -7,6 +7,70 @@ export const federationEntries = [
     () => import("./FederationMigrations/134_FeaturePluginState.ts"),
     ["plugin_feature_state", "plugin_feature_state_migrations", "plugin_feature_state_adoptions"],
   ],
+  [
+    135,
+    "FeatureDomainTransactions",
+    () => import("./FederationMigrations/135_FeatureDomainTransactions.ts"),
+    [
+      "plugin_domain_namespaces",
+      "plugin_domain_task_definitions",
+      "plugin_domain_aggregates",
+      "plugin_domain_commands",
+      "plugin_domain_events",
+      "plugin_domain_relations",
+      "plugin_domain_core_revisions",
+    ],
+  ],
+  [
+    136,
+    "FeatureFinalizationContributions",
+    () => import("./FederationMigrations/136_FeatureFinalizationContributions.ts"),
+    ["plugin_finalization_definitions", "plugin_finalization_receipts"],
+  ],
+  [
+    137,
+    "FeatureContextDeliveries",
+    () => import("./FederationMigrations/137_FeatureContextDeliveries.ts"),
+    ["plugin_context_deliveries"],
+  ],
+  [
+    143,
+    "FeatureContextHistory",
+    () => import("./FederationMigrations/143_FeatureContextHistory.ts"),
+    [
+      "plugin_context_native_sessions",
+      "plugin_context_native_boundaries",
+      "plugin_context_history",
+      "plugin_context_sources",
+      "plugin_context_source_tombstones",
+      "plugin_context_erased_threads",
+      "plugin_context_history_epoch",
+    ],
+  ],
+  [
+    144,
+    "FeatureTaskScheduling",
+    () => import("./FederationMigrations/144_FeatureTaskScheduling.ts"),
+    ["plugin_task_coalescing", "plugin_task_resource_capacity"],
+  ],
+  [
+    145,
+    "FeatureDomainMigrations",
+    () => import("./FederationMigrations/145_FeatureDomainMigrations.ts"),
+    ["plugin_domain_migrations"],
+  ],
+  [
+    147,
+    "FeatureProjectCollections",
+    () => import("./FederationMigrations/147_FeatureProjectCollections.ts"),
+    ["plugin_project_collections", "plugin_project_records", "plugin_project_commits"],
+  ],
+  [
+    153,
+    "FeatureProviderDispatches",
+    () => import("./FederationMigrations/153_FeatureProviderDispatches.ts"),
+    ["t3_feature_provider_dispatches"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);
@@ -16,7 +80,7 @@ export type MigrationRow = { readonly id: number; readonly name: string };
 
 // Preflight and startup must recognize the same schema, including names SQLite matches case-insensitively.
 export const migrationSchemaSql = `SELECT lower(name) AS name, type FROM sqlite_schema
-  WHERE type IN ('table', 'view')`;
+  WHERE type IN ('table', 'view', 'index')`;
 
 export function migrationSchemaError(
   schema: ReadonlyMap<string, string>,
@@ -55,10 +119,11 @@ export function migrationSchemaError(
       return badState(`Unsupported federation migration ${id}_${name}.`);
     }
   }
-  for (const [index, [, , , required]] of federationEntries.entries()) {
+  for (const [index, [id, , , required]] of federationEntries.entries()) {
     const applied = index < (federation?.length ?? 0);
+    const expectedType = id === 144 ? "index" : "table";
     for (const table of required) {
-      if (applied ? schema.get(table) !== "table" : schema.has(table)) {
+      if (applied ? schema.get(table) !== expectedType : schema.has(table)) {
         return badState(`The federation migration history disagrees with the schema for ${table}.`);
       }
     }
