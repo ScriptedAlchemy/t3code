@@ -1,4 +1,5 @@
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginOperationError,
@@ -21,6 +22,7 @@ import {
   validateServerFeaturePluginIdentity,
   type FeatureOperationHandler,
 } from "@t3tools/plugin-api/feature-server";
+import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -39,6 +41,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
+import * as FeatureStateStore from "./FeatureStateStore.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
@@ -91,6 +94,7 @@ const isPluginOperationError = Schema.is(PluginOperationError);
 function compileOperation(handler: FeatureOperationHandler) {
   return {
     version: handler.definition.version,
+    requiresCheckout: handler.definition.requiresCheckout,
     handle: handler.handle,
     decode: Schema.decodeUnknownEffect(handler.definition.input),
     encode: Schema.encodeEffect(handler.definition.output),
@@ -114,6 +118,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     try: () => decodeFeaturePluginSelection(input),
     catch: (cause) => new FeaturePluginSelectionError({ cause }),
   });
+  const stateStore = yield* FeatureStateStore.FeatureStateStore;
+  yield* stateStore.reserve(selected);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
@@ -169,6 +175,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         },
         catch: (cause) => new FeatureActivationError({ cause }),
       });
+      if (release.state !== undefined) {
+        const retained = yield* stateStore.inspect(release.state.namespace);
+        if (retained !== null && release.state.schemaVersion < retained.minimumReaderVersion) {
+          return yield* new FeatureActivationError({
+            cause: "The selected release cannot read the stored feature state.",
+          });
+        }
+      }
       const module = yield* Effect.tryPromise({
         try: () => remoteLoader(release),
         catch: (cause) => new FeatureActivationError({ cause }),
@@ -178,8 +192,18 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
+      const state =
+        plugin.state === undefined
+          ? {
+              get snapshot(): FeatureStateSnapshot {
+                throw new Error("A stateless feature has no state capability.");
+              },
+            }
+          : { snapshot: yield* stateStore.prepare(release, plugin.state) };
+      if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote failure is unknown until the host wraps it at this boundary.
       const handlers = yield* plugin.activate.pipe(
+        Effect.provideService(FeatureState, state),
         Scope.provide(scope),
         Effect.mapError((cause) => new FeatureActivationError({ cause })),
       );
@@ -255,7 +279,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     if (!operation || operation.version !== request.operationVersion)
       return yield* failure("incompatible");
 
-    const execute = Effect.gen(function* () {
+    const resolveScope = Effect.gen(function* () {
       if (request.scope.environmentId !== environmentId) return yield* failure("invalid-scope");
       const project = yield* projects
         .get(request.scope.projectId)
@@ -267,22 +291,41 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       if (
         thread === null ||
         thread.deletedAt !== null ||
-        thread.projectId !== project.value.projectId
+        thread.projectId !== project.value.projectId ||
+        (operation.requiresCheckout &&
+          (thread.archivedAt !== null || project.value.archivedAt !== null))
       ) {
         return yield* failure("invalid-scope");
       }
+      return { project: project.value, thread };
+    });
+    const execute = Effect.gen(function* () {
+      if (operation.requiresCheckout && !principal.scopes.includes(AuthFilesystemReadScope))
+        return yield* failure("forbidden");
+      const { project, thread } = yield* resolveScope;
+      const verifyCheckout = Effect.gen(function* () {
+        if (!operation.requiresCheckout) return;
+        const latest = yield* resolveScope;
+        if (
+          latest.project.createdAt !== project.createdAt ||
+          latest.project.workspaceRoot !== project.workspaceRoot ||
+          latest.thread.createdAt.epochMilliseconds !== thread.createdAt.epochMilliseconds ||
+          latest.thread.worktreePath !== thread.worktreePath
+        )
+          return yield* failure("invalid-scope");
+      });
       const decoded = yield* operation
         .decode(request.input)
         .pipe(Effect.mapError(() => failure("invalid-input")));
       const scope = Object.freeze({
         environmentId,
-        projectId: project.value.projectId,
+        projectId: project.projectId,
         threadId: thread.id,
       });
       const readThreadContext = Effect.succeed(
         Object.freeze({
           ...scope,
-          projectTitle: project.value.title.slice(0, 2048),
+          projectTitle: project.title.slice(0, 2048),
           threadTitle: thread.title.slice(0, 2048),
         }),
       );
@@ -293,12 +336,21 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           scope,
           principal: Object.freeze({ sessionId: principal.sessionId }),
           readThreadContext,
+          ...(operation.requiresCheckout
+            ? {
+                checkout: Object.freeze({
+                  workspaceRoot: project.workspaceRoot,
+                  worktreePath: thread.worktreePath,
+                }),
+              }
+            : {}),
         }),
         Effect.catchTags({
           FeatureHandlerError: (error) =>
             operation.encodeError(error.cause).pipe(
               Effect.flatMap(decodeJson),
               Effect.mapError(() => failure("internal")),
+              Effect.tap(() => verifyCheckout),
               Effect.flatMap((pluginError) =>
                 Effect.fail(
                   new PluginOperationError({
@@ -316,6 +368,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.flatMap(decodeJson),
         Effect.mapError(() => failure("internal")),
       );
+      yield* verifyCheckout;
       return { requestId: request.requestId, value: encoded };
     }).pipe(
       Effect.scoped,
@@ -362,6 +415,8 @@ export const layer = Layer.unwrap(
     const selection = yield* decodeSelectionJson(configured).pipe(
       Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
     );
-    return layerFromSelection(selection, loadRemote, providerCatalog.providerPlugins ?? []);
+    return layerFromSelection(selection, loadRemote, providerCatalog.providerPlugins ?? []).pipe(
+      Layer.provide(FeatureStateStore.layer),
+    );
   }),
 );

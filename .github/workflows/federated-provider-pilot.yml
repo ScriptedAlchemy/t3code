@@ -36,6 +36,12 @@ on:
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
+      - apps/server/src/persistence/Migrations.ts
+      - apps/server/src/persistence/FederationMigrations.ts
+      - apps/server/src/persistence/FederationMigrations/**
+      - apps/server/src/persistence/Sqlite.ts
+      - apps/server/src/persistence/databaseMigrationHead.ts
+      - apps/server/src/cloud/servicePreflight.ts
       - apps/server/src/provider/**
       - apps/server/src/usage/**
       - apps/server/src/server.ts
@@ -83,6 +89,7 @@ on:
       - packages/plugin-api/**
       - packages/plugin-composer-layout/**
       - packages/plugin-draft-action/**
+      - packages/plugin-tracedecay-search/**
       - examples/plugin-thread-context/**
       - packages/provider-core/**
       - packages/provider-acp/**
@@ -90,6 +97,7 @@ on:
       - packages/effect-acp/**
       - packages/contracts/**
       - packages/shared/src/HostProcess.ts
+      - packages/shared/src/nodeSqliteClient.ts
       - scripts/package.json
       - scripts/tsconfig.json
       - scripts/lib/**
@@ -140,18 +148,18 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-tracedecay-search... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
 
       - name: Check the affected packages
         run: >-
           vp exec effect-tsgo vp check --no-fmt
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture packages/plugin-api
-          packages/plugin-composer-layout packages/plugin-draft-action examples/plugin-thread-context packages/contracts
+          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-tracedecay-search examples/plugin-thread-context packages/contracts
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tracedecay-search build:federation
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
@@ -165,6 +173,9 @@ jobs:
       - name: Test plugin release compatibility and ownership
         run: vp run --filter @t3tools/plugin-api test
 
+      - name: Verify TraceDecay search replies
+        run: vp test run packages/plugin-tracedecay-search/src/worker.test.ts
+
       - name: Test server catalog, hydration, installation, and usage
         working-directory: apps/server
         run: >-
@@ -176,6 +187,7 @@ jobs:
           src/feedback/FeedbackReport.test.ts
           src/http.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureStateStore.test.ts
           src/plugins/nodeArtifact.test.ts
           src/ws.test.ts
           src/provider/ProviderInstanceRegistryHydration.test.ts
@@ -243,7 +255,7 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
 
-      - name: Load the real feature Node artifact and verify its activation lifetime
+      - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
 
