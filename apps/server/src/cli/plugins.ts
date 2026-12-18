@@ -33,7 +33,8 @@ function formatStatus(status: Status | undefined) {
         : enabled
           ? "enabled"
           : "disabled";
-      return `${release.pluginId} ${release.releaseId} ${state}`;
+      const label = release.title ? `${release.title} (${release.pluginId})` : release.pluginId;
+      return `${label} ${release.releaseId} ${state}`;
     }),
     ...status.remotes.map(
       ({ source, pluginId }) => `Remote provider ${pluginId} from ${new URL(source).origin}`,

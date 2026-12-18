@@ -1621,6 +1621,8 @@ export const ProviderPluginManagementResult = Schema.Struct({
       pluginId: Schema.String,
       releaseId: Schema.String,
       enabled: Schema.Boolean,
+      title: Schema.optionalKey(Schema.String),
+      description: Schema.optionalKey(Schema.String),
       origin: Schema.optionalKey(Schema.String),
       unavailable: Schema.optionalKey(Schema.String),
     }),

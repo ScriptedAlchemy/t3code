@@ -22,7 +22,7 @@ t3 plugins add http://127.0.0.1:3102/provider.json
 t3 plugins status
 ```
 
-Expect `t3/reference-provider fixture-v1 enabled`. Quit and reopen T3 Code Desktop, or restart the server and reload its web app. In **Settings → Providers → Add provider**, expand the list and choose **Federation fixture**. Save an account and reopen it to check the saved fields. The fixture needs no model service and does not support chat.
+Expect `Reference Provider (t3/reference-provider) fixture-v1 enabled`. Quit and reopen T3 Code Desktop, or restart the server and reload its web app. In **Settings → Providers → Add provider**, expand the list and choose **Federation fixture**. Save an account and reopen it to check the saved fields. The fixture needs no model service and does not support chat.
 
 `add` registers or updates one remote by `pluginId`. It keeps other remotes and the local distribution. If the local distribution already contains that ID, `add` fails. To **replace the entire selection** with one remote, use `install` instead.
 
@@ -38,7 +38,7 @@ Build a Node driver and a browser client with the public `@t3tools/plugin-api/se
 
 The example’s `build:federation` writes `dist/federation/provider.json` next to `node/` and `web/`. Upload that directory together. The two `mf-manifest.json` files come from Module Federation. T3 uses the top-level file to identify the plugin and locate both targets.
 
-For your own build, publish one [`ProviderPluginRelease`](../../packages/plugin-api/src/release.ts) as JSON. The [fixture release](../../examples/provider-fixture/src/release.ts) shows how to generate the descriptor with the installed Effect version.
+For your own build, publish one [`ProviderPluginRelease`](../../packages/plugin-api/src/release.ts) as JSON. The [fixture release](../../examples/provider-fixture/src/release.ts) shows how to generate the descriptor with the installed Effect version. Settings shows the optional `title` and `description` alongside the plugin ID. The CLI shows the title and ID.
 
 ```json
 {
@@ -47,6 +47,8 @@ For your own build, publish one [`ProviderPluginRelease`](../../packages/plugin-
   "releaseId": "fixture-v1",
   "hostApiVersion": "1",
   "effectVersion": "4.2.0",
+  "title": "Reference Provider",
+  "description": "Example federated provider used to verify T3 Code plugin loading end to end.",
   "providers": [{ "localId": "fixture", "driverKind": "federationFixture", "driverOrder": 100 }],
   "artifacts": {
     "node": { "entry": "./node/mf-manifest.json", "expose": "./provider" },

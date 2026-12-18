@@ -46,7 +46,10 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
     ? decodeProviderPluginSelection(JSON.parse(providers)).plugins
     : [];
   const uiPlugins = ui ? decodeUiPluginSelection(JSON.parse(ui)).plugins : [];
-  const unselected = (plugins: typeof providerPlugins | typeof uiPlugins, names: string[]) =>
+  const unselectedDirectories = (
+    plugins: typeof providerPlugins | typeof uiPlugins,
+    names: string[],
+  ) =>
     names
       .map((name) => `federation/${name}`)
       .filter(
@@ -56,6 +59,10 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
               enabled && release.artifacts.web.entry.startsWith(`/${directory}/`),
           ),
       );
+  const unselected = [
+    ...unselectedDirectories(providerPlugins, ["grok", "fixture", "installed"]),
+    ...unselectedDirectories(uiPlugins, ["composer-layout", "draft-action"]),
+  ];
   // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
   const allowedHosts = [
     ".ts.net",
@@ -74,12 +81,7 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
         : {},
     },
     server: {
-      publicDir: {
-        ignore: [
-          ...unselected(providerPlugins, ["grok", "fixture", "installed"]),
-          ...unselected(uiPlugins, ["composer-layout", "draft-action"]),
-        ],
-      },
+      publicDir: { ignore: unselected },
       // The dev runner names the address its announced URL uses; a HOST from .env must not move
       // the bind elsewhere, where another account could serve that URL. Numeric, so the dev
       // server and the announced URL name the same socket.
@@ -93,7 +95,10 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
         ? {
             // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
             proxy: Object.fromEntries(
-              DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
+              DEV_PROXIED_PATH_PREFIXES.filter(
+                (prefix) =>
+                  prefix !== "/federation/installed" || unselected.includes("federation/installed"),
+              ).map((prefix) => [
                 prefix,
                 {
                   target,

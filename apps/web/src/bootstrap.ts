@@ -29,7 +29,7 @@ async function prepareProviders() {
     const { initializeFederatedProviderClients } = await import("./federation/providerClients");
     return initializeFederatedProviderClients(configured);
   }
-  if (import.meta.env.DEV || import.meta.env.VITE_HOSTED_APP_CHANNEL) return;
+  if (import.meta.env.VITE_HOSTED_APP_CHANNEL) return;
 
   try {
     const selection = await readServingOriginProviderSelection();
