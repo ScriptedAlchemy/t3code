@@ -186,6 +186,11 @@
       "includeEntryExports": true,
       "ignore": ["content/**"],
     },
+    "packages/plugin-pr-lens": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
     "packages/provider-cursor": {
       "includeEntryExports": true,
       // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.
