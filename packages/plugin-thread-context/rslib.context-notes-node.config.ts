@@ -1,34 +1,5 @@
-import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
-import { defineConfig } from "@rslib/core";
-import { featureNodeShareKeys } from "@t3tools/plugin-api/feature-sharing";
+import { nodeRemote } from "./federation.shared.config.ts";
 
-import { threadContextProducerShares } from "./federation.shared.config.ts";
-
-export default defineConfig({
-  source: { entry: {} },
-  lib: [
-    {
-      format: "mf",
-      dts: false,
-      output: {
-        target: "node",
-        assetPrefix: "auto",
-        distPath: { root: "./dist/federation/context-notes-node" },
-        autoExternal: false,
-      },
-      tools: { rspack: { externalsType: "commonjs" } },
-    },
-  ],
-  plugins: [
-    pluginModuleFederation(
-      {
-        name: "t3_context_notes_fixture_node",
-        filename: "remoteEntry.js",
-        exposes: { "./context-notes": "./src/contextNotesServer.ts" },
-        dts: false,
-        shared: threadContextProducerShares(featureNodeShareKeys),
-      },
-      { target: "node" },
-    ),
-  ],
+export default nodeRemote("context-notes-node", "t3_context_notes_fixture_node", {
+  "./context-notes": "./src/contextNotesServer.ts",
 });

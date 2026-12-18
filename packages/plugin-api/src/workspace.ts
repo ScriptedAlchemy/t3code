@@ -320,22 +320,12 @@ export function scopeWorkspacePanelProps(
         current() ? props.actions.openResource(resource) : inactive,
     }),
   };
-  if (entry.followActiveThread && "followFile" in props) {
-    Object.defineProperty(scoped, "followFile", {
+  for (const key of ["followFile", "operatorPresence", "operatorActivity"] as const) {
+    if (key === "followFile" && !entry.followActiveThread) continue;
+    if (!(key in props)) continue;
+    Object.defineProperty(scoped, key, {
       enumerable: true,
-      get: () => (current() ? props.followFile : undefined),
-    });
-  }
-  if ("operatorPresence" in props) {
-    Object.defineProperty(scoped, "operatorPresence", {
-      enumerable: true,
-      get: () => (current() ? props.operatorPresence : undefined),
-    });
-  }
-  if ("operatorActivity" in props) {
-    Object.defineProperty(scoped, "operatorActivity", {
-      enumerable: true,
-      get: () => (current() ? props.operatorActivity : undefined),
+      get: () => (current() ? props[key] : undefined),
     });
   }
   return Object.freeze(scoped);
