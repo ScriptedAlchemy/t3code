@@ -63,6 +63,14 @@
       "types": "./src/featureServer.ts",
       "import": "./src/featureServer.ts"
     },
+    "./feature-project-workers": {
+      "types": "./src/featureProjectWorkers.ts",
+      "import": "./src/featureProjectWorkers.ts"
+    },
+    "./feature-resources": {
+      "types": "./src/featureResources.ts",
+      "import": "./src/featureResources.ts"
+    },
     "./feature-state": {
       "types": "./src/featureState.ts",
       "import": "./src/featureState.ts"

@@ -1,4 +1,8 @@
-import { PluginOperationDeclaration, type PluginOperationScope } from "@t3tools/contracts";
+import {
+  PluginOperationDeclaration,
+  type PluginOperationJson,
+  type PluginOperationScope,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -6,6 +10,11 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
+import {
+  validateFeatureProjectWorkers,
+  type FeatureProjectWorkerError,
+  type FeatureProjectWorkerImplementation,
+} from "./featureProjectWorkers.ts";
 import type { FeaturePluginRelease } from "./featureRelease.ts";
 import {
   validateFeatureStateImplementation,
@@ -31,6 +40,16 @@ export class FeatureInvocation extends Context.Service<
     readonly principal: { readonly sessionId: string };
     readonly readThreadContext: Effect.Effect<FeatureThreadContext>;
     readonly checkout?: FeatureCheckout;
+    /**
+     * Queries a project worker in the thread's checkout, or in a repository the host registered
+     * for this thread. The host rechecks the checkout after the reply and refuses a changed one.
+     */
+    readonly queryProjectWorker?: (
+      workerId: string,
+      resourceId: string,
+      input: typeof PluginOperationJson.Type,
+      repositoryId?: string,
+    ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureProjectWorkerError>;
   }
 >()("@t3tools/plugin-api/featureServer/FeatureInvocation") {}
 
@@ -55,6 +74,7 @@ export function implementFeatureOperation<Input, Output, Error>(
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
   readonly state?: FeatureStateImplementation;
+  readonly projectWorkers?: ReadonlyArray<FeatureProjectWorkerImplementation>;
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
@@ -69,6 +89,7 @@ const ServerFeatureModule = Schema.Struct({
     hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
     state: Schema.optionalKey(Schema.Unknown),
+    projectWorkers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
       Effect.isEffect(value),
     ),
@@ -80,7 +101,9 @@ export function validateServerFeaturePluginIdentity(
   module: unknown,
   release: FeaturePluginRelease,
 ): ServerFeaturePlugin {
-  const { featurePlugin } = decodeServerModule(module);
+  const {
+    featurePlugin: { projectWorkers: workerValues, ...featurePlugin },
+  } = decodeServerModule(module);
   if (
     featurePlugin.pluginId !== release.pluginId ||
     featurePlugin.releaseId !== release.releaseId ||
@@ -88,15 +111,21 @@ export function validateServerFeaturePluginIdentity(
   ) {
     throw new Error(`Feature plugin '${release.pluginId}' exported a different release.`);
   }
+  const projectWorkers = validateFeatureProjectWorkers(
+    workerValues,
+    "projectWorkers" in release ? release.projectWorkers : undefined,
+  );
+  const workers = projectWorkers === undefined ? {} : { projectWorkers };
   if (release.state === undefined) {
     if (featurePlugin.state !== undefined) {
       throw new Error("A stateless release exported an undeclared state implementation.");
     }
     const { state: _, ...stateless } = featurePlugin;
-    return stateless;
+    return { ...stateless, ...workers };
   }
   return {
     ...featurePlugin,
+    ...workers,
     state: validateFeatureStateImplementation(featurePlugin.state, release.state),
   };
 }
