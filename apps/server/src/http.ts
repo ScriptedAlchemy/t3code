@@ -1006,16 +1006,6 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     const config = yield* ServerConfig.ServerConfig;
-    if (config.devUrl && isDevProxiedPath(url.value.pathname)) {
-      return HttpServerResponse.text("Not Found", { status: 404 });
-    }
-
-    if (config.devUrl && isLoopbackHostname(url.value.hostname)) {
-      return HttpServerResponse.redirect(resolveDevRedirectUrl(config.devUrl, url.value), {
-        status: 302,
-      });
-    }
-
     const pathname = url.value.pathname;
     const rawPath = request.url.split("?", 1)[0]!;
     const federation = pathname.startsWith("/federation/") || rawPath.startsWith("/federation/");
@@ -1042,6 +1032,16 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
           return HttpServerResponse.empty({ status: 404 });
         }
       }
+    }
+
+    if (config.devUrl && isDevProxiedPath(pathname)) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+
+    if (config.devUrl && isLoopbackHostname(url.value.hostname)) {
+      return HttpServerResponse.redirect(resolveDevRedirectUrl(config.devUrl, url.value), {
+        status: 302,
+      });
     }
 
     const staticDir =

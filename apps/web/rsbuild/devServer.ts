@@ -80,7 +80,10 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
         ? {
             // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
             proxy: Object.fromEntries(
-              DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
+              DEV_PROXIED_PATH_PREFIXES.filter(
+                (prefix) =>
+                  prefix !== "/federation/installed" || unselected.includes("federation/installed"),
+              ).map((prefix) => [
                 prefix,
                 {
                   target,
