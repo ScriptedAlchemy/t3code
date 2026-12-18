@@ -18,7 +18,10 @@ const FixtureSettings = Schema.Struct({
   note: Schema.String,
 });
 
-it("loads an independently built unknown provider through the generic browser adapter", async () => {
+it.for([
+  { releaseId: "fixture-v1", expose: "./provider" },
+  { releaseId: "fixture-v2", expose: "./provider-v2" },
+])("loads the independently built provider for $releaseId", async ({ releaseId, expose }) => {
   // Vitest has no Rsbuild compilation to install the host share scope.
   createInstance({
     name: "t3_web_host",
@@ -39,12 +42,12 @@ it("loads an independently built unknown provider through the generic browser ad
           release: {
             format: 1,
             pluginId: "t3/reference-provider",
-            releaseId: "fixture-v1",
+            releaseId,
             ...providerHostCompatibility,
             providers: [{ localId: "fixture", driverKind: driver, driverOrder: 100 }],
             artifacts: {
-              node: { entry: "http://127.0.0.1:3102/mf-manifest.json", expose: "./provider" },
-              web: { entry: "/federation/fixture/mf-manifest.json", expose: "./provider" },
+              node: { entry: "http://127.0.0.1:3102/mf-manifest.json", expose },
+              web: { entry: "/federation/fixture/mf-manifest.json", expose },
             },
           },
         },
@@ -65,7 +68,7 @@ it("loads an independently built unknown provider through the generic browser ad
     expect(getProviderPluginClients()).toMatchObject([
       {
         pluginId: "t3/reference-provider",
-        releaseId: "fixture-v1",
+        releaseId,
         driverKinds: ["federationFixture"],
         available: true,
       },
