@@ -62,6 +62,8 @@ def scan_workflows(workflows_dir=WORKFLOWS_DIR):
     for path in paths:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             code = strip_comment(line)
+            # This gh attestation verify flag rejects private runners.
+            code = re.sub(r"(?<!\S)--deny-self-hosted-runners(?=\s|$)", "", code)
             match = FORBIDDEN_REFERENCE.search(code)
             if match:
                 problems.append(
