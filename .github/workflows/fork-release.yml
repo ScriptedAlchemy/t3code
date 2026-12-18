@@ -270,17 +270,24 @@ jobs:
           node scripts/merge-update-manifests.ts --platform win assets/nightly-win-x64.yml assets/nightly-win-arm64.yml assets/nightly.yml
           cd assets
           rm nightly-mac-x64.yml nightly-win-x64.yml nightly-win-arm64.yml
-          for manifest in nightly.yml nightly-mac.yml nightly-linux.yml nightly-linux-arm64.yml; do
-            test -s "$manifest"
+          required=(
+            nightly.yml nightly-mac.yml nightly-linux.yml nightly-linux-arm64.yml
+            "t3-${VERSION}-darwin-arm64.tar.gz"
+            "t3-${VERSION}-linux-arm64.tar.gz"
+            "t3-${VERSION}-linux-x64.tar.gz"
+            "t3-${VERSION}-win32-arm64.zip"
+            "t3-${VERSION}-win32-x64.zip"
+          )
+          for asset in "${required[@]}"; do
+            if [[ ! -f "$asset" || ! -s "$asset" ]]; then
+              echo "::error::Missing or empty release asset $asset" >&2
+              exit 1
+            fi
           done
           rm -f builder-debug.yml
           shopt -s nullglob
           archives=(t3-*.tar.gz t3-*.zip T3-Code-*.dmg T3-Code-*.zip T3-Code-*.exe T3-Code-*.AppImage T3-Code-*.deb)
           shopt -u nullglob
-          if [[ ${#archives[@]} -eq 0 ]]; then
-            echo "No release archives were produced." >&2
-            exit 1
-          fi
           sha256sum "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
           sha256sum -- * > ../release.sha256
