@@ -140,19 +140,32 @@ const runFeature = Effect.fn("plugins.feature.run")(function* (
   yield* Console.log(typeof result === "string" ? result : formatFeatureStatus(result));
 });
 
-const featureStage = Command.make("stage", {
-  directory: Argument.String("directory"),
+const companionFlags = {
+  source: Argument.String("path-or-url").pipe(
+    Argument.withDescription("Trusted companion directory or HTTPS URL."),
+  ),
   manifestSha256: Flag.String("manifest-sha256").pipe(
     Flag.withSchema(LocalProviderInstallPointer.fields.lockSha256),
     Flag.withDescription("Expected SHA-256 of federation-artifacts.json."),
   ),
   baseDir: baseDirFlag,
-}).pipe(
+};
+
+const featureStage = Command.make("stage", companionFlags).pipe(
   Command.withDescription(
-    "Verify and stage the local companion for this host without changing activation.",
+    "Verify and stage a trusted companion for this host without changing activation.",
   ),
-  Command.withHandler(({ directory, manifestSha256, baseDir }) =>
-    runFeature(baseDir, (installer) => installer.stage(directory, manifestSha256)),
+  Command.withHandler(({ source, manifestSha256, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.stage(source, manifestSha256)),
+  ),
+);
+
+const featureEnable = Command.make("enable", companionFlags).pipe(
+  Command.withDescription(
+    "Install and select a trusted companion for this host. Restart T3 Code to load it.",
+  ),
+  Command.withHandler(({ source, manifestSha256, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.enable(source, manifestSha256)),
   ),
 );
 
@@ -192,6 +205,7 @@ const feature = Command.make("feature").pipe(
   Command.withDescription("Install and manage locally trusted feature plugins."),
   Command.withSubcommands([
     featureStage,
+    featureEnable,
     featureInstall,
     featureStatus,
     featureDisable,

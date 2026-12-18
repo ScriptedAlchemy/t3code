@@ -1,9 +1,10 @@
 import {
   FEATURE_COMPANION_MANIFEST,
+  FeatureSha256,
+  acquireCompanionArtifact,
+  readPinnedCompanionVariant,
   NodeApiVersion,
-  selectCompanionVariant,
   verifyCompanionArtifact,
-  verifyCompanionPin,
 } from "@t3tools/plugin-api/feature-installation";
 import { canonicalizeJson } from "@t3tools/contracts";
 import {
@@ -30,6 +31,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
+import { readRemoteCompanionFile } from "./remoteFeatureCompanion.ts";
+
+const isFeatureSha256 = Schema.is(FeatureSha256);
 
 const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(FeaturePluginSelection));
 
@@ -51,6 +55,10 @@ export class FeaturePluginInstaller extends Context.Service<
       pin: string,
     ) => Effect.Effect<string, ProviderInstallationError>;
     readonly install: (
+      source: string,
+      pin: string,
+    ) => Effect.Effect<Status, ProviderInstallationError>;
+    readonly enable: (
       source: string,
       pin: string,
     ) => Effect.Effect<Status, ProviderInstallationError>;
@@ -91,33 +99,99 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   );
   const inspect = (pointer: unknown) => verifyFeatureInstallation(root, pointer);
 
+  const acquireCompanion = Effect.fn("FeaturePluginInstaller.acquireCompanion")(function* (
+    source: string,
+    pin: string,
+  ) {
+    if (!isFeatureSha256(pin)) {
+      return yield* new ProviderInstallationError({ problem: "Expected a trusted SHA-256 pin." });
+    }
+    const remote = yield* Effect.try({
+      try: () => {
+        if (!/^[a-z][a-z0-9+.-]*:/i.test(source) || /^[a-z]:[\\/]/i.test(source)) {
+          return undefined;
+        }
+        const url = new URL(source);
+        if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+          throw new Error("Invalid companion source URL.");
+        }
+        if (url.pathname.endsWith("/" + FEATURE_COMPANION_MANIFEST)) {
+          return new URL("./", url);
+        }
+        if (!url.pathname.endsWith("/")) url.pathname += "/";
+        return url;
+      },
+      catch: () =>
+        new ProviderInstallationError({
+          problem:
+            "Use a local directory or an HTTPS companion URL without credentials, query or fragment.",
+        }),
+    });
+    const locks = path.join(root, "locks");
+    const installed = path.join(root, "installed");
+    const cached = yield* Effect.gen(function* () {
+      yield* requireDirectory(locks);
+      const lockBytes = yield* readPluginFile(path.join(locks, pin + ".json"), MAX_METADATA_BYTES);
+      const variant = yield* readPinnedCompanionVariant(lockBytes, pin);
+      yield* requireDirectory(installed);
+      yield* verifyCompanionArtifact(path.join(installed, variant.inventorySha256), variant);
+      return variant;
+    }).pipe(Effect.option);
+    if (Option.isSome(cached)) return cached.value;
+
+    const local = path.resolve(source);
+    if (remote === undefined) yield* requireDirectory(local);
+    const lockBytes = yield* remote === undefined
+      ? readPluginFile(path.join(local, FEATURE_COMPANION_MANIFEST), MAX_METADATA_BYTES)
+      : readRemoteCompanionFile(new URL(FEATURE_COMPANION_MANIFEST, remote), MAX_METADATA_BYTES);
+    const variant = yield* readPinnedCompanionVariant(lockBytes, pin);
+    const digest = variant.inventorySha256;
+    const artifact = yield* remote === undefined
+      ? Effect.gen(function* () {
+          const store = path.join(local, "plugin-artifacts");
+          yield* requireDirectory(store);
+          const variants = path.join(store, "installed");
+          yield* requireDirectory(variants);
+          return yield* verifyCompanionArtifact(path.join(variants, digest), variant);
+        })
+      : acquireCompanionArtifact(variant, (file, limit, exactSize) =>
+          readRemoteCompanionFile(
+            new URL("plugin-artifacts/installed/" + digest + "/" + file, remote),
+            limit,
+            exactSize,
+          ),
+        );
+    yield* stageDistribution(
+      {
+        pointer: { lockSha256: pin },
+        lockBytes,
+        artifacts: [{ ...artifact, release: variant, digest }],
+      },
+      verifyCompanionArtifact,
+    );
+    return variant;
+  });
+
   const stage = Effect.fn("FeaturePluginInstaller.stage")(function* (source: string, pin: string) {
-    const directory = path.resolve(source);
+    const variant = yield* exclusive("stage", acquireCompanion(source, pin));
+    return `Staged ${variant.release.pluginId} ${variant.release.releaseId} (${variant.inventorySha256}). Feature activation unchanged.`;
+  }, Effect.provide(context));
+
+  const enable = Effect.fn("FeaturePluginInstaller.enable")(function* (
+    source: string,
+    pin: string,
+  ) {
     return yield* exclusive(
-      "stage",
+      "enable",
       Effect.gen(function* () {
-        yield* requireDirectory(directory);
-        const lockBytes = yield* readPluginFile(
-          path.join(directory, FEATURE_COMPANION_MANIFEST),
-          MAX_METADATA_BYTES,
-        );
-        yield* verifyCompanionPin(lockBytes, pin);
-        const variant = yield* selectCompanionVariant(lockBytes);
-        const store = path.join(directory, "plugin-artifacts");
-        yield* requireDirectory(store);
-        const installed = path.join(store, "installed");
-        yield* requireDirectory(installed);
-        const digest = variant.inventorySha256;
-        const artifact = yield* verifyCompanionArtifact(path.join(installed, digest), variant);
-        yield* stageDistribution(
-          {
-            pointer: { lockSha256: pin },
-            lockBytes,
-            artifacts: [{ ...artifact, release: variant, digest }],
-          },
-          verifyCompanionArtifact,
-        );
-        return `Staged ${variant.release.pluginId} ${variant.release.releaseId} (${digest}). Feature activation unchanged.`;
+        const activation = yield* readFeatureActivation(root);
+        yield* acquireCompanion(source, pin);
+        const installed = yield* inspect({ format: 2, lockSha256: pin, enabled: true });
+        yield* requireComplete(installed);
+        const unchanged =
+          canonicalizeJson(activation?.active ?? null) === canonicalizeJson(installed.pointer);
+        if (!unchanged) yield* activate(installed.pointer, activation?.active);
+        return describe(installed, (unchanged ? activation?.previous : activation) !== undefined);
       }),
     );
   }, Effect.provide(context));
@@ -172,15 +246,18 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         if (!selection.plugins.some(({ enabled }) => enabled)) {
           return describe(current, activation.previous !== undefined);
         }
-        const pointer = {
-          ...current.pointer,
-          environment: {
-            T3CODE_FEATURE_PLUGINS: yield* encodeSelection({
-              ...selection,
-              plugins: selection.plugins.map((plugin) => ({ ...plugin, enabled: false })),
-            }),
-          },
-        };
+        const pointer =
+          current.pointer.format === 2
+            ? { ...current.pointer, enabled: false }
+            : {
+                ...current.pointer,
+                environment: {
+                  T3CODE_FEATURE_PLUGINS: yield* encodeSelection({
+                    ...selection,
+                    plugins: selection.plugins.map((plugin) => ({ ...plugin, enabled: false })),
+                  }),
+                },
+              };
         const disabled = yield* inspect(pointer);
         yield* activate(disabled.pointer, current.pointer);
         return describe(disabled, true);
@@ -206,7 +283,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
-  return FeaturePluginInstaller.of({ stage, install, status, disable, rollback });
+  return FeaturePluginInstaller.of({ stage, install, enable, status, disable, rollback });
 });
 
 export const layer = (stateDir: string) => Layer.effect(FeaturePluginInstaller, make(stateDir));

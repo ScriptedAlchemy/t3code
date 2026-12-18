@@ -1,125 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { canonicalizeJson } from "@t3tools/contracts";
-import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
-import { FEATURE_PLUGIN_API_VERSION } from "@t3tools/plugin-api/feature-release";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Digest from "effect/crypto/Digest";
+import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
-import effectPackageJson from "effect/package.json" with { type: "json" };
 
-import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
-
-const encoder = new TextEncoder();
-const manifest = (expose: string) =>
-  JSON.stringify({
-    metaData: { publicPath: "auto", remoteEntry: { name: "remoteEntry.js", path: "" } },
-    shared: [],
-    exposes: [{ name: expose }],
-    remotes: [],
-  });
-
-const writeCompanion = Effect.fn("test.writeCompanion")(function* (
-  root: string,
-  options: { readonly nativeWorker?: boolean; readonly releaseId?: string } = {},
-) {
-  const releaseId = options.releaseId ?? "companion-v1";
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const digest = yield* Digest.Digest;
-  const sha = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
-  const resources = "resources/release";
-  const contents = new Map<string, Uint8Array>([
-    ["node/mf-manifest.json", encoder.encode(manifest("feature"))],
-    ["node/remoteEntry.js", encoder.encode("module.exports = {};")],
-    ["web/mf-manifest.json", encoder.encode(manifest("ui"))],
-    ["web/remoteEntry.js", encoder.encode("self.ui = {};")],
-    [`${resources}/engine.mjs`, encoder.encode("export {};")],
-  ]);
-  const files = [];
-  for (const [file, bytes] of contents) {
-    files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode: 0o444 });
-  }
-  const inventoryBytes = encoder.encode(
-    canonicalizeJson({
-      format: 1,
-      pluginId: "example/companion",
-      releaseId,
-      platforms: ["darwin"],
-      architectures: ["arm64"],
-      targets: { node: "node/mf-manifest.json", web: "web/mf-manifest.json", resources },
-      files,
-    }),
-  );
-  const inventorySha256 = yield* sha(inventoryBytes);
-  const engine = files.find((file) => file.path.endsWith("engine.mjs"))!;
-  const release = {
-    format: 29,
-    pluginId: "example/companion",
-    releaseId,
-    hostApiVersion: FEATURE_PLUGIN_API_VERSION,
-    effectVersion: effectPackageJson.version,
-    reactVersion: "19.2.4",
-    operations: [{ localId: "project-map", version: "1", scope: "project", access: "read" }],
-    contributions: [],
-    artifacts: {
-      node: { entry: "http://127.0.0.1:1/unavailable/mf-manifest.json", expose: "./feature" },
-      web: {
-        entry: `/federation/installed/${inventorySha256}/web/mf-manifest.json`,
-        expose: "./ui",
-      },
-    },
-    projectWorkers: [
-      {
-        localId: "project",
-        version: 1,
-        resources: [
-          {
-            localId: "engine",
-            kind: options.nativeWorker ? "native-worker" : "node-worker",
-            path: "engine.mjs",
-            sha256: engine.sha256,
-            size: engine.size,
-            platforms: ["darwin"],
-            architectures: ["arm64"],
-            maxInputBytes: 1024,
-            maxFrameBytes: 1024,
-          },
-        ],
-      },
-    ],
-  };
-  const artifact = path.join(root, "plugin-artifacts", "installed", inventorySha256);
-  for (const [file, bytes] of contents) {
-    yield* fs.makeDirectory(path.dirname(path.join(artifact, "files", file)), { recursive: true });
-    yield* fs.writeFile(path.join(artifact, "files", file), bytes);
-  }
-  yield* fs.writeFile(path.join(artifact, "inventory.json"), inventoryBytes);
-  const manifestBytes = encoder.encode(
-    canonicalizeJson({
-      format: 1,
-      pluginId: release.pluginId,
-      releaseId: release.releaseId,
-      variants: [
-        { platform: "darwin", architecture: "arm64", minNapi: 8, release, inventorySha256 },
-      ],
-    }),
-  );
-  yield* fs.writeFile(path.join(root, "federation-artifacts.json"), manifestBytes);
-  return { pin: yield* sha(manifestBytes), inventorySha256, artifact };
-});
-
-const installer = (stateDir: string, napi = 10) =>
-  FeaturePluginInstaller.FeaturePluginInstaller.pipe(
-    Effect.provide(FeaturePluginInstaller.layer(stateDir)),
-    Effect.provideService(HostProcess.Platform, "darwin"),
-    Effect.provideService(HostProcess.Architecture, "arm64"),
-    Effect.provideService(NodeApiVersion, napi),
-  );
+import { installer, writeCompanion } from "./featureCompanionFixture.ts";
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
   "feature companion installation",
@@ -215,5 +104,120 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
       );
     });
+    it.effect(
+      "enables a local companion, reuses it offline, disables and rolls back independently of providers",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const providerRoot = path.join(stateDir, "plugin-artifacts");
+          const providerActivation = path.join(providerRoot, "activation.json");
+          yield* fs.makeDirectory(providerRoot);
+          yield* fs.writeFileString(providerActivation, "previous provider selection");
+          const first = yield* writeCompanion(source, { hosted: true });
+          const service = yield* installer(stateDir);
+          expect((yield* service.enable(source, first.pin)).canRollback).toBe(false);
+          const second = yield* writeCompanion(source, { hosted: true, releaseId: "companion-v2" });
+          const active = yield* service.enable(source, second.pin);
+          expect(active.canRollback).toBe(true);
+          expect(active.plugins[0]?.release.releaseId).toBe(second.releaseId);
+          yield* fs.remove(source, { recursive: true });
+          expect(yield* service.enable(source, second.pin)).toEqual(active);
+          const installed = yield* readFeatureInstallation(stateDir);
+          const prefix = "/federation/installed/" + second.inventorySha256;
+          expect(installed?.selection.plugins[0]?.release.artifacts.node.entry).toBe(
+            "node/mf-manifest.json",
+          );
+          expect(installed?.nodeFiles.has(prefix + "/node/remoteEntry.js")).toBe(true);
+          expect(installed?.webFiles.has(prefix + "/web/remoteEntry.js")).toBe(true);
+          expect((yield* service.rollback()).plugins[0]?.release.releaseId).toBe(first.releaseId);
+          expect((yield* service.disable()).plugins[0]?.enabled).toBe(false);
+          expect((yield* readFeatureInstallation(stateDir))?.webFiles.size).toBe(0);
+          expect((yield* service.rollback()).plugins[0]?.enabled).toBe(true);
+          expect(yield* fs.readFileString(providerActivation)).toBe("previous provider selection");
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "keeps activation and rollback unchanged when enabling an unsupported release or a corrupted artifact",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const service = yield* installer(stateDir);
+          const initial = yield* writeCompanion(source, { hosted: true });
+          yield* service.enable(source, initial.pin);
+          const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+          const before = yield* fs.readFileString(activation);
+          const unsupported = yield* writeCompanion(source, {
+            incompatible: true,
+            releaseId: "unsupported",
+          });
+          const refusal = yield* service.enable(source, unsupported.pin).pipe(Effect.flip);
+          expect(refusal.message).toMatch(/unsupported by this host|different feature API version/);
+          const corrupt = yield* writeCompanion(source, { hosted: true, releaseId: "corrupt" });
+          yield* fs.writeFileString(
+            path.join(corrupt.artifact, "files", "web", "remoteEntry.js"),
+            "invalid",
+          );
+          const failure = yield* service.enable(source, corrupt.pin).pipe(Effect.flip);
+          expect(failure.message).toBe("Artifact file size or SHA-256 differs from inventory.");
+          expect(yield* fs.readFileString(activation)).toBe(before);
+          expect((yield* service.status())?.plugins[0]?.release.releaseId).toBe(initial.releaseId);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "enables an HTTPS source by pin and reuses verified files without network access",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const { pin, inventorySha256 } = yield* writeCompanion(source, { hosted: true });
+          const prefix = "plugin-artifacts/installed/" + inventorySha256 + "/";
+          const directory = "https://releases.example.test/companion/";
+          const responses = new Map<string, Uint8Array>();
+          for (const relative of [
+            "federation-artifacts.json",
+            ...[
+              "inventory.json",
+              "files/node/mf-manifest.json",
+              "files/node/remoteEntry.js",
+              "files/web/mf-manifest.json",
+              "files/web/remoteEntry.js",
+              "files/resources/release/engine.mjs",
+            ].map((file) => prefix + file),
+          ]) {
+            responses.set(
+              new URL(relative, directory).href,
+              yield* fs.readFile(path.join(source, relative)),
+            );
+          }
+          const requested: string[] = [];
+          const fetch: typeof globalThis.fetch = async (input) => {
+            const href = String(input);
+            requested.push(href);
+            const body = responses.get(href);
+            return body === undefined
+              ? new Response(null, { status: 404 })
+              : new Response(Uint8Array.from(body));
+          };
+          const service = yield* installer(stateDir);
+          const enable = service
+            .enable(directory + "federation-artifacts.json", pin)
+            .pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+          expect((yield* enable).plugins[0]?.enabled).toBe(true);
+          expect(requested).toEqual([...responses.keys()]);
+          responses.clear();
+          expect((yield* enable).plugins[0]?.enabled).toBe(true);
+          expect(requested).toHaveLength(7);
+        }).pipe(Effect.scoped),
+    );
   },
 );

@@ -19,7 +19,7 @@ import {
   validateManifest,
   readArtifactFiles,
   validateArtifactPaths,
-} from "./installation.ts";
+} from "./artifactInstallation.ts";
 import { ProviderPluginRelease } from "./release.ts";
 
 export const FEATURE_COMPANION_MANIFEST = "federation-artifacts.json";
@@ -184,30 +184,37 @@ function validateFeatureInventory(inventory: FeatureInventory, variant: FeatureC
   return directories;
 }
 
-export const verifyCompanionArtifact = Effect.fn("FeatureInstallation.verifyCompanionArtifact")(
-  function* (directory: string, variant: FeatureCompanionVariant) {
-    const path = yield* Path.Path;
+const verifyCompanionInventory = Effect.fn("FeatureInstallation.verifyCompanionInventory")(
+  function* (inventoryBytes: Uint8Array, variant: FeatureCompanionVariant) {
     const digest = yield* Digest.Digest;
-    const fileRoot = path.join(directory, "files");
-    yield* requireDirectory(directory);
-    yield* requireDirectory(fileRoot);
-    const inventoryBytes = yield* readPluginFile(
-      path.join(directory, "inventory.json"),
-      MAX_METADATA_BYTES,
-    );
     if ((yield* digest.digestHex(Digest.sha256, inventoryBytes)) !== variant.inventorySha256) {
       return yield* new ProviderInstallationError({
         problem: "Inventory SHA-256 differs from the companion manifest.",
       });
     }
-    const { inventory, directories } = yield* Effect.try({
+    return yield* Effect.try({
       try: () => {
-        const result = decodeInventory(parseJson(inventoryBytes), strict);
-        return { inventory: result, directories: validateFeatureInventory(result, variant) };
+        const inventory = decodeInventory(parseJson(inventoryBytes), strict);
+        return { inventory, directories: validateFeatureInventory(inventory, variant) };
       },
       catch: invalid("Invalid feature inventory or worker resources."),
     });
-    const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
+  },
+);
+
+export const readPinnedCompanionVariant = Effect.fn("FeatureInstallation.readPinnedVariant")(
+  function* (lockBytes: Uint8Array, pin: string) {
+    yield* verifyCompanionPin(lockBytes, pin);
+    return yield* selectCompanionVariant(lockBytes);
+  },
+);
+
+const verifyCompanionManifests = Effect.fn("FeatureInstallation.verifyCompanionManifests")(
+  function* (
+    inventory: FeatureInventory,
+    variant: FeatureCompanionVariant,
+    files: ReadonlyMap<string, Uint8Array>,
+  ) {
     yield* Effect.try({
       try: () => {
         const { node, web } = variant.release.artifacts;
@@ -223,10 +230,59 @@ export const verifyCompanionArtifact = Effect.fn("FeatureInstallation.verifyComp
       },
       catch: invalid("Invalid or unconfined federation manifest."),
     });
-    return {
-      inventoryBytes,
-      files,
-      modes: new Map(inventory.files.map((file) => [file.path, file.mode])),
-    };
+  },
+);
+
+const companionArtifact = (
+  inventoryBytes: Uint8Array,
+  inventory: FeatureInventory,
+  files: ReadonlyMap<string, Uint8Array>,
+) => ({
+  inventoryBytes,
+  files,
+  targets: inventory.targets,
+  modes: new Map(inventory.files.map((file) => [file.path, file.mode])),
+});
+
+export const verifyCompanionArtifact = Effect.fn("FeatureInstallation.verifyCompanionArtifact")(
+  function* (directory: string, variant: FeatureCompanionVariant) {
+    const path = yield* Path.Path;
+    const fileRoot = path.join(directory, "files");
+    yield* requireDirectory(directory);
+    yield* requireDirectory(fileRoot);
+    const inventoryBytes = yield* readPluginFile(
+      path.join(directory, "inventory.json"),
+      MAX_METADATA_BYTES,
+    );
+    const { inventory, directories } = yield* verifyCompanionInventory(inventoryBytes, variant);
+    const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
+    yield* verifyCompanionManifests(inventory, variant, files);
+    return companionArtifact(inventoryBytes, inventory, files);
+  },
+);
+
+export const acquireCompanionArtifact = Effect.fn("FeatureInstallation.acquireCompanionArtifact")(
+  function* <E, R>(
+    variant: FeatureCompanionVariant,
+    readFile: (file: string, limit: number, exactSize?: number) => Effect.Effect<Uint8Array, E, R>,
+  ) {
+    const digest = yield* Digest.Digest;
+    const inventoryBytes = yield* readFile("inventory.json", MAX_METADATA_BYTES);
+    const { inventory } = yield* verifyCompanionInventory(inventoryBytes, variant);
+    const files = new Map<string, Uint8Array>();
+    for (const file of inventory.files) {
+      const bytes = yield* readFile("files/" + file.path, file.size, file.size);
+      if (
+        bytes.length !== file.size ||
+        (yield* digest.digestHex(Digest.sha256, bytes)) !== file.sha256
+      ) {
+        return yield* new ProviderInstallationError({
+          problem: "Artifact file size or SHA-256 differs from inventory.",
+        });
+      }
+      files.set(file.path, bytes);
+    }
+    yield* verifyCompanionManifests(inventory, variant, files);
+    return companionArtifact(inventoryBytes, inventory, files);
   },
 );
