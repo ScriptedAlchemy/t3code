@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Rsbuild's dev server runs before an Effect runtime exists.
+import type * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
@@ -45,6 +46,12 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
   const providerPlugins = providers
     ? decodeProviderPluginSelection(JSON.parse(providers)).plugins
     : [];
+  const stagedProviders = providerPlugins.flatMap(({ enabled, release }) => {
+    const entry = release.artifacts.web.entry;
+    return enabled && entry.startsWith("/federation/installed/")
+      ? [NodePath.posix.dirname(entry) + "/"]
+      : [];
+  });
   const uiPlugins = ui ? decodeUiPluginSelection(JSON.parse(ui)).plugins : [];
   const unselectedDirectories = (
     plugins: typeof providerPlugins | typeof uiPlugins,
@@ -95,13 +102,17 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
         ? {
             // Share prefixes with the backend catch-all so the proxy and 404 lists cannot drift.
             proxy: Object.fromEntries(
-              DEV_PROXIED_PATH_PREFIXES.filter(
-                (prefix) =>
-                  prefix !== "/federation/installed" || unselected.includes("federation/installed"),
-              ).map((prefix) => [
+              DEV_PROXIED_PATH_PREFIXES.map((prefix) => [
                 prefix,
                 {
                   target,
+                  ...(prefix === "/federation/installed" && stagedProviders.length
+                    ? {
+                        bypass: (request: NodeHttp.IncomingMessage) =>
+                          stagedProviders.some((directory) => request.url?.startsWith(directory)) ||
+                          undefined,
+                      }
+                    : {}),
                   // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
                   // all compare against the URL the client used.
                   changeOrigin: false,

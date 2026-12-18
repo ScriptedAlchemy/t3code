@@ -6,6 +6,7 @@ export const DEV_PROXIED_PATH_PREFIXES = [
   "/ws",
   "/mcp",
   "/federation/provider-plugins.json",
+  "/federation/feature-plugins.json",
   "/federation/installed",
 ] as const;
 
