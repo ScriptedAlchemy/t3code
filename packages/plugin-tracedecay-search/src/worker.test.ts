@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
@@ -20,7 +21,16 @@ it("accepts only symbol text and projects one checkout's reply to relative locat
   const decodeQuery = Schema.decodeUnknownSync(search.input);
   expect(() => decodeQuery({ text: "main", worktreePath: "/other" })).toThrow();
   const symbol = { name: "main", kind: "function", path: "src/app.ts", startLine: 12 };
+  const headCommit = "a".repeat(40);
+  const index = {
+    state: "partial",
+    indexedCommit: headCommit,
+    headCommit,
+    changedFiles: 0,
+    changedPaths: [],
+  };
   const value = {
+    index,
     operation: "search",
     checkoutPath: "/project",
     coverage: { state: "partial", filesIndexed: 3, resultLimitReached: false },
@@ -37,6 +47,12 @@ it("accepts only symbol text and projects one checkout's reply to relative locat
     { id: 2, value },
     { id: 1, value: { ...value, operation: "callers" } },
     { id: 1, value: { state: "unavailable" } },
+    { id: 1, value: { ...value, index: { ...index, state: "stale" } } },
+    { id: 1, value: { ...value, index: { ...index, headCommit: "b".repeat(40) } } },
+    {
+      id: 1,
+      value: { ...value, index: { ...index, changedFiles: 1, changedPaths: [symbol.path] } },
+    },
     { id: 1, value: { ...value, matches: [{ symbol: { ...symbol, path: "../other.ts" } }] } },
   ]) {
     expect(() => decodeReply(JSON.stringify(invalid), "/project")).toThrow();
@@ -256,4 +272,25 @@ it.effect("refuses tampered metadata, compressed bytes and expanded bytes", () =
     yield* fs.writeFile(addonPath, archive);
     expect(yield* reject()).toBe("unavailable");
   }).pipe(Effect.provide(layers)),
+);
+
+it.live("admits one search when concurrent callers yield before launch", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    yield* fs.writeFile(path.join(directory, "engine.mjs"), helper);
+    yield* fs.writeFile(path.join(directory, "engine.node"), expanded);
+    const run = createSearchWorker(directory);
+    const checkout = { workspaceRoot: directory, worktreePath: null };
+    const query = Effect.match(run("project", checkout, "main"), {
+      onFailure: (error) => error,
+      onSuccess: () => "success",
+    });
+    const outcomes = yield* Effect.all([query, query], { concurrency: 2 }).pipe(
+      Effect.provideService(Scheduler.MaxOpsBeforeYield, 2),
+      Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")),
+    );
+    expect(outcomes.sort()).toEqual(["success", "unavailable"]);
+  }).pipe(Effect.scoped, Effect.provide(layers)),
 );

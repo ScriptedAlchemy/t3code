@@ -17,6 +17,13 @@ function SearchDialog({ scope }: { readonly scope: FeatureScope }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The worker belongs to this mounted thread and session.
   useEffect(() => () => pending.current?.abort(), []);
 
+  function closeDialog() {
+    pending.current?.abort();
+    pending.current = null;
+    setResult(null);
+    dialog.current?.close();
+  }
+
   async function submit() {
     const query = text.trim();
     if (!query || pending.current) return;
@@ -51,24 +58,18 @@ function SearchDialog({ scope }: { readonly scope: FeatureScope }) {
         ref={dialog}
         className={styles.dialog}
         aria-label="TraceDecay symbol search"
-        onClose={() => {
-          pending.current?.abort();
-          pending.current = null;
-          setResult(null);
-        }}
+        onCancel={closeDialog}
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.key === "Escape" && !event.nativeEvent.isComposing) {
             event.preventDefault();
-            event.currentTarget.close();
+            closeDialog();
           }
         }}
       >
         <div className={styles.row}>
           <strong>TraceDecay symbol search</strong>
-          <ComposerParts.ActionButton onClick={() => dialog.current?.close()}>
-            Close
-          </ComposerParts.ActionButton>
+          <ComposerParts.ActionButton onClick={closeDialog}>Close</ComposerParts.ActionButton>
         </div>
         <div className={styles.row}>
           <input
