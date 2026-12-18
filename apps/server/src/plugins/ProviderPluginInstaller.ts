@@ -8,7 +8,6 @@ import {
 import {
   ProviderInstallationError,
   encodeProviderActivation,
-  isProviderInstallationError,
   providerInstallationRoot,
   readProviderActivation,
   readProviderDistribution,
@@ -21,7 +20,6 @@ import {
 } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -30,7 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
 import { validateProviderOwnership } from "./providerOwnership.ts";
 import { fetchRemoteRelease } from "./remoteProviderRelease.ts";
 
@@ -89,57 +87,17 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
   const digest = yield* Digest.Digest;
   const platform = yield* HostProcess.Platform;
   const root = yield* providerInstallationRoot(stateDir);
-  const activationPath = path.join(root, "activation.json");
   const context = Context.make(FileSystem.FileSystem, fs).pipe(
     Context.add(Path.Path, path),
     Context.add(Digest.Digest, digest),
     Context.add(HostProcess.Platform, platform),
   );
 
-  const ensureDirectory = Effect.fn("ProviderPluginInstaller.ensureDirectory")(function* (
-    directory: string,
-  ) {
-    yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
-    if ((yield* fs.lstat(directory)).type !== "Directory") {
-      return yield* new ProviderInstallationError({
-        problem: "Invalid provider installation directory.",
-      });
-    }
-  });
-
-  const exclusive = <A, E, R>(operation: string, body: Effect.Effect<A, E, R>) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        yield* ensureDirectory(root);
-        yield* Effect.acquireRelease(
-          Effect.tryPromise({
-            try: () => acquireServiceSelectionLock(activationPath),
-            catch: (cause) =>
-              new ProviderInstallationError({ problem: "Cannot lock provider activation.", cause }),
-          }),
-          (release) =>
-            Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
-        );
-        return yield* body;
-      }),
-    ).pipe(
-      Effect.mapError((cause) =>
-        isProviderInstallationError(cause)
-          ? cause
-          : new ProviderInstallationError({
-              problem: `Cannot ${operation} provider installation.`,
-              cause,
-            }),
-      ),
-    );
-
-  const activate = Effect.fn("ProviderPluginInstaller.activate")(function* (
-    active: ProviderInstallPointer,
-    previous: unknown,
-  ) {
-    const contents = yield* encodeProviderActivation(active, previous);
-    yield* writeFileStringAtomically({ filePath: activationPath, contents, mode: 0o600 });
-  });
+  const { activate, exclusive, stageDistribution } = yield* makePluginArtifactStore(
+    "provider",
+    root,
+    encodeProviderActivation,
+  );
 
   const inspect = (pointer: unknown) => verifyProviderInstallation(root, pointer);
   const requireComplete = Effect.fn("ProviderPluginInstaller.requireComplete")(function* (
@@ -209,61 +167,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
       Effect.gen(function* () {
         yield* requireComplete(distribution);
         const activation = yield* readProviderActivation(root, { recoverMalformed: true });
-        const installedDir = path.join(root, "installed");
-        const locksDir = path.join(root, "locks");
-        yield* ensureDirectory(installedDir);
-        yield* ensureDirectory(locksDir);
-
-        for (const artifact of distribution.artifacts) {
-          const destination = path.join(installedDir, artifact.digest);
-          const exists = yield* fs.exists(destination);
-          if (
-            exists &&
-            (yield* verifyProviderArtifact(destination, artifact.release, artifact.digest).pipe(
-              Effect.isSuccess,
-            ))
-          )
-            continue;
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const stage = yield* fs.makeTempDirectoryScoped({
-                directory: installedDir,
-                prefix: ".install-",
-              });
-              yield* fs.writeFile(path.join(stage, "inventory.json"), artifact.inventoryBytes, {
-                mode: 0o444,
-              });
-              for (const [relative, bytes] of artifact.files) {
-                const file = path.join(stage, "files", relative);
-                yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-                yield* fs.writeFile(file, bytes, { mode: 0o444 });
-              }
-              yield* verifyProviderArtifact(stage, artifact.release, artifact.digest);
-              if (exists) {
-                const quarantine = yield* fs.makeTempDirectory({
-                  directory: installedDir,
-                  prefix: ".damaged-",
-                });
-                yield* fs.rename(destination, path.join(quarantine, artifact.digest));
-              }
-              yield* fs.rename(stage, destination);
-            }),
-          );
-        }
-
-        const lockPath = path.join(locksDir, `${distribution.pointer.lockSha256}.json`);
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const stage = yield* fs.makeTempDirectoryScoped({
-              directory: locksDir,
-              prefix: ".lock-",
-            });
-            const lockFile = path.join(stage, "lock.json");
-            yield* fs.writeFile(lockFile, distribution.lockBytes, { mode: 0o600 });
-            yield* fs.rename(lockFile, lockPath);
-          }),
-        );
-
+        yield* stageDistribution(distribution, verifyProviderArtifact);
         return yield* replaceWith(distribution.pointer, activation);
       }),
     );

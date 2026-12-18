@@ -9,18 +9,20 @@ import * as CliError from "effect/cli/CliError";
 
 import * as ServerConfig from "../config.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import * as FeaturePluginInstaller from "../plugins/FeaturePluginInstaller.ts";
 import * as ProviderPluginInstaller from "../plugins/ProviderPluginInstaller.ts";
 import { baseDirFlag } from "./serverFlags.ts";
 
-const description = "Install and manage locally trusted provider plugins.";
+const description = "Install and manage locally trusted plugins.";
 const lockSha256Flag = Flag.String("lock-sha256").pipe(
   Flag.withSchema(LocalProviderInstallPointer.fields.lockSha256),
   Flag.withDescription("Expected SHA-256 of lock.json for a local store."),
-  Flag.optional,
 );
 
 type Installer = ProviderPluginInstaller.ProviderPluginInstaller["Service"];
 type Status = Effect.Success<ReturnType<Installer["install"]>>;
+type FeatureInstaller = FeaturePluginInstaller.FeaturePluginInstaller["Service"];
+type FeatureStatus = Effect.Success<ReturnType<FeatureInstaller["install"]>>;
 
 function formatStatus(status: Status | undefined) {
   if (!status) return "No installed provider selection.";
@@ -42,15 +44,22 @@ function formatStatus(status: Status | undefined) {
   ].join("\n");
 }
 
-const run = Effect.fn("plugins.run")(function* (
+const resolveStateDir = Effect.fn("plugins.resolveStateDir")(function* (
   configuredBaseDir: Option.Option<string>,
-  use: (installer: Installer) => Effect.Effect<Status | undefined, ProviderInstallationError>,
 ) {
   const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
   const baseDir = yield* resolveBaseDir(
     Option.getOrUndefined(Option.orElse(configuredBaseDir, () => envHome)),
   );
   const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+  return stateDir;
+});
+
+const run = Effect.fn("plugins.run")(function* (
+  configuredBaseDir: Option.Option<string>,
+  use: (installer: Installer) => Effect.Effect<Status | undefined, ProviderInstallationError>,
+) {
+  const stateDir = yield* resolveStateDir(configuredBaseDir);
   const result = yield* Effect.flatMap(ProviderPluginInstaller.ProviderPluginInstaller, use).pipe(
     Effect.provide(ProviderPluginInstaller.layer(stateDir)),
     Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
@@ -74,7 +83,7 @@ const install = Command.make("install", {
   source: Argument.String("path-or-url").pipe(
     Argument.withDescription("Local store path or provider release descriptor URL."),
   ),
-  lockSha256: lockSha256Flag,
+  lockSha256: lockSha256Flag.pipe(Flag.optional),
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
@@ -100,7 +109,60 @@ const rollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
   Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.rollback())),
 );
 
+function formatFeatureStatus(status: FeatureStatus | undefined) {
+  if (!status) return "No installed feature selection.";
+  return [
+    `Feature lock ${status.lockSha256}`,
+    ...status.plugins.map(({ enabled, release }) => {
+      const unavailable = status.unavailable.find(({ pluginId }) => pluginId === release.pluginId);
+      const state = unavailable
+        ? `unavailable (${unavailable.reason})`
+        : enabled
+          ? "enabled"
+          : "disabled";
+      return `${release.pluginId} ${release.releaseId} ${state}`;
+    }),
+  ].join("\n");
+}
+
+const runFeature = Effect.fn("plugins.feature.run")(function* (
+  configuredBaseDir: Option.Option<string>,
+  use: (
+    installer: FeatureInstaller,
+  ) => Effect.Effect<FeatureStatus | undefined, ProviderInstallationError>,
+) {
+  const stateDir = yield* resolveStateDir(configuredBaseDir);
+  const result = yield* Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
+    Effect.provide(FeaturePluginInstaller.layer(stateDir)),
+    Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
+  );
+  yield* Console.log(formatFeatureStatus(result));
+});
+
+const featureInstall = Command.make("install", {
+  directory: Argument.String("directory").pipe(
+    Argument.withDescription("Local feature distribution from a trusted publisher."),
+  ),
+  lockSha256: lockSha256Flag,
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription("Install a local feature distribution. Restart T3 Code to load it."),
+  Command.withHandler(({ directory, lockSha256, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.install(directory, lockSha256)),
+  ),
+);
+
+const featureStatus = Command.make("status", { baseDir: baseDirFlag }).pipe(
+  Command.withDescription("Show the installed feature selection."),
+  Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.status())),
+);
+
+const feature = Command.make("feature").pipe(
+  Command.withDescription("Install and manage locally trusted feature plugins."),
+  Command.withSubcommands([featureInstall, featureStatus]),
+);
+
 export const pluginsCommand = Command.make("plugins").pipe(
   Command.withDescription(description),
-  Command.withSubcommands([add, install, status, disable, rollback]),
+  Command.withSubcommands([add, install, status, disable, rollback, feature]),
 );

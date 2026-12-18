@@ -1,0 +1,149 @@
+import {
+  ProviderInstallationError,
+  isProviderInstallationError,
+} from "@t3tools/plugin-api/installation";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
+import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+
+interface Distribution<Release> {
+  readonly pointer: { readonly lockSha256: string };
+  readonly lockBytes: Uint8Array;
+  readonly artifacts: ReadonlyArray<{
+    readonly release: Release;
+    readonly digest: string;
+    readonly inventoryBytes: Uint8Array;
+    readonly files: ReadonlyMap<string, Uint8Array>;
+  }>;
+}
+
+export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(function* <Pointer>(
+  kind: "provider" | "feature",
+  root: string,
+  encodeActivation: (
+    active: Pointer,
+    previous: unknown,
+  ) => Effect.Effect<string, ProviderInstallationError>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const activationPath = path.join(root, "activation.json");
+
+  const ensureDirectory = Effect.fn("PluginArtifactStore.ensureDirectory")(function* (
+    directory: string,
+  ) {
+    yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+    if ((yield* fs.lstat(directory)).type !== "Directory") {
+      return yield* new ProviderInstallationError({
+        problem: `Invalid ${kind} installation directory.`,
+      });
+    }
+  });
+
+  const exclusive = <A, E, R>(operation: string, body: Effect.Effect<A, E, R>) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* ensureDirectory(root);
+        yield* Effect.acquireRelease(
+          Effect.tryPromise({
+            try: () => acquireServiceSelectionLock(activationPath),
+            catch: (cause) =>
+              new ProviderInstallationError({ problem: `Cannot lock ${kind} activation.`, cause }),
+          }),
+          (release) =>
+            Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
+        );
+        return yield* body;
+      }),
+    ).pipe(
+      Effect.mapError((cause) =>
+        isProviderInstallationError(cause)
+          ? cause
+          : new ProviderInstallationError({
+              problem: `Cannot ${operation} ${kind} installation.`,
+              cause,
+            }),
+      ),
+    );
+
+  const activate = Effect.fn("PluginArtifactStore.activate")(function* (
+    active: Pointer,
+    previous: unknown,
+  ) {
+    const contents = yield* encodeActivation(active, previous);
+    yield* writeFileStringAtomically({ filePath: activationPath, contents, mode: 0o600 });
+  });
+
+  const stageDistribution = Effect.fn("PluginArtifactStore.stageDistribution")(function* <
+    Release,
+    E,
+    R,
+  >(
+    distribution: Distribution<Release>,
+    verifyArtifact: (
+      directory: string,
+      release: Release,
+      digest: string,
+    ) => Effect.Effect<unknown, E, R>,
+  ) {
+    const installedDir = path.join(root, "installed");
+    const locksDir = path.join(root, "locks");
+    yield* ensureDirectory(installedDir);
+    yield* ensureDirectory(locksDir);
+
+    for (const artifact of distribution.artifacts) {
+      const destination = path.join(installedDir, artifact.digest);
+      const exists = yield* fs.exists(destination);
+      if (
+        exists &&
+        (yield* verifyArtifact(destination, artifact.release, artifact.digest).pipe(
+          Effect.isSuccess,
+        ))
+      )
+        continue;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const stage = yield* fs.makeTempDirectoryScoped({
+            directory: installedDir,
+            prefix: ".install-",
+          });
+          yield* fs.writeFile(path.join(stage, "inventory.json"), artifact.inventoryBytes, {
+            mode: 0o444,
+          });
+          for (const [relative, bytes] of artifact.files) {
+            const file = path.join(stage, "files", relative);
+            yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+            yield* fs.writeFile(file, bytes, { mode: 0o444 });
+          }
+          yield* verifyArtifact(stage, artifact.release, artifact.digest);
+          if (exists) {
+            const quarantine = yield* fs.makeTempDirectory({
+              directory: installedDir,
+              prefix: ".damaged-",
+            });
+            yield* fs.rename(destination, path.join(quarantine, artifact.digest));
+          }
+          yield* fs.rename(stage, destination);
+        }),
+      );
+    }
+
+    const lockPath = path.join(locksDir, `${distribution.pointer.lockSha256}.json`);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const stage = yield* fs.makeTempDirectoryScoped({
+          directory: locksDir,
+          prefix: ".lock-",
+        });
+        const lockFile = path.join(stage, "lock.json");
+        yield* fs.writeFile(lockFile, distribution.lockBytes, { mode: 0o600 });
+        yield* fs.rename(lockFile, lockPath);
+      }),
+    );
+  });
+
+  return { activate, exclusive, stageDistribution };
+});
