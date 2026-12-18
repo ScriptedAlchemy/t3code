@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
@@ -15,7 +15,10 @@ const layerTest = FeatureCheckoutIdentity.layer.pipe(
   Layer.provideMerge(NodeServices.layer),
 );
 
-const git = Effect.fn("test.checkoutIdentity.git")(function* (cwd: string, args: readonly string[]) {
+const git = Effect.fn("test.checkoutIdentity.git")(function* (
+  cwd: string,
+  args: readonly string[],
+) {
   const vcs = yield* VcsProcess.VcsProcess;
   const platform = yield* HostProcess.Platform;
   yield* vcs.run({
@@ -53,7 +56,7 @@ const setup = Effect.gen(function* () {
   return { fs, paths, service, fixture, repo };
 });
 
-it.layer(layerTest)("feature checkout identity", (it) => {
+describe("feature checkout identity", () => {
   it.live("captures and verifies the main checkout across file edits and commits", () =>
     Effect.gen(function* () {
       const { fs, paths, service, repo } = yield* setup;
@@ -69,7 +72,7 @@ it.layer(layerTest)("feature checkout identity", (it) => {
       yield* git(repo, ["add", "notes.txt"]);
       yield* commit(repo, "add notes");
       yield* service.verify(identity);
-    }),
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.live("captures and verifies a linked worktree", () =>
@@ -83,7 +86,7 @@ it.layer(layerTest)("feature checkout identity", (it) => {
       expect(identity.root).toBe(yield* fs.realPath(checkout));
       expect(identity.key).not.toBe((yield* service.capture(repo)).key);
       yield* service.verify(identity);
-    }),
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.live("refuses a repository subdirectory, a non-Git folder, and invalid paths", () =>
@@ -94,13 +97,19 @@ it.layer(layerTest)("feature checkout identity", (it) => {
       yield* fs.makeDirectory(subdirectory);
       yield* fs.writeFileString(file, "");
 
-      for (const path of [subdirectory, fixture, file, paths.join(fixture, "missing"), "relative"]) {
+      for (const path of [
+        subdirectory,
+        fixture,
+        file,
+        paths.join(fixture, "missing"),
+        "relative",
+      ]) {
         expect(yield* Effect.flip(service.capture(path))).toMatchObject({
           _tag: "FeatureCheckoutIdentityError",
           reason: "unavailable",
         });
       }
-    }),
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.live.skipIf(!symlinksSupported)(
@@ -116,6 +125,6 @@ it.layer(layerTest)("feature checkout identity", (it) => {
         expect(identity.root).toBe(yield* fs.realPath(repo));
         expect(identity.key).toBe((yield* service.capture(repo)).key);
         yield* service.verify(identity);
-      }),
+      }).pipe(Effect.provide(layerTest)),
   );
 });

@@ -23,8 +23,12 @@ export class FeatureCheckoutIdentityError extends Schema.TaggedError<FeatureChec
 export class FeatureCheckoutIdentity extends Context.Service<
   FeatureCheckoutIdentity,
   {
-    readonly capture: (path: string) => Effect.Effect<CheckoutIdentity, FeatureCheckoutIdentityError>;
-    readonly verify: (identity: CheckoutIdentity) => Effect.Effect<void, FeatureCheckoutIdentityError>;
+    readonly capture: (
+      path: string,
+    ) => Effect.Effect<CheckoutIdentity, FeatureCheckoutIdentityError>;
+    readonly verify: (
+      identity: CheckoutIdentity,
+    ) => Effect.Effect<void, FeatureCheckoutIdentityError>;
   }
 >()("t3/plugins/FeatureCheckoutIdentity") {}
 
@@ -80,7 +84,6 @@ const make = Effect.gen(function* () {
         maxOutputBytes: 16_384,
         outputMode: "error",
       })
-      // oxlint-disable-next-line t3code/require-error-cause -- Git diagnostics may contain private paths.
       .pipe(Effect.mapError(unavailable));
 
     const [top, common, gitDirectory, ...extra] = result.stdout.replace(/\n$/u, "").split("\n");
@@ -100,10 +103,15 @@ const make = Effect.gen(function* () {
 
     const gitDir = yield* directory(gitDirectory);
     const commonDir = yield* directory(common);
-    return { path, root: root.path, key: JSON.stringify([root, gitDir, commonDir]) };
+    const key = [root, gitDir, commonDir]
+      .flatMap(({ path, device, inode }) => [path, device, inode])
+      .join("\0");
+    return { path, root: root.path, key };
   });
 
-  const verify = Effect.fn("FeatureCheckoutIdentity.verify")(function* (identity: CheckoutIdentity) {
+  const verify = Effect.fn("FeatureCheckoutIdentity.verify")(function* (
+    identity: CheckoutIdentity,
+  ) {
     const current = yield* capture(identity.path).pipe(Effect.mapError(changed));
     if (current.key !== identity.key) return yield* changed();
   });
