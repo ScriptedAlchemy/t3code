@@ -285,6 +285,16 @@ jobs:
           cat SHA256SUMS
           sha256sum -- * > ../release.sha256
 
+      - name: Check nightly order
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: v${{ needs.bundle.outputs.version }}
+        with:
+          retries: 3
+          script: |
+            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
+            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
+
       - name: Check for an existing release
         id: existing
         shell: bash

@@ -68,8 +68,9 @@ Manual dispatch defaults to packaging only. Select `main` and enable `publish` t
 publish a release. Other refs can only validate packaging.
 Before publication, the workflow verifies a GitHub build attestation that covers
 every release asset, including `SHA256SUMS`. Use the command in the release notes
-to verify a download against the workflow and source commit. A retry can update
-the feed only when the published files match the verified inventory.
+to verify a download against the workflow and source commit. A retry can repair
+the feed only when the published files match the verified inventory and no newer
+Nightly has shipped.
 Failed nightlies triggered by a push to `main` retry unsuccessful jobs up to twice,
 reusing successful builds. A cancelled or superseded nightly is not retried.
 No npm, mobile, relay, or hosted web deployment runs in this workflow.
