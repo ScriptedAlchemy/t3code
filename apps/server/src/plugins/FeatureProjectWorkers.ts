@@ -57,7 +57,7 @@ export interface ProjectWorkerStatus {
 
 export interface ProjectWorkersRegistration extends FeaturePluginIdentity {
   readonly workers: ReadonlyArray<FeatureProjectWorkerImplementation>;
-  /** Verified directory holding this release's worker resource files. */
+  /** Verified resource root; this release's files are under its `featureResourceDirectory`. */
   readonly resourceRoot: string | undefined;
   readonly state: FeatureState["Service"];
   readonly isCurrent: () => boolean;
