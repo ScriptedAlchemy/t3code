@@ -18,8 +18,10 @@ import * as Digest from "effect/crypto/Digest";
 
 import * as Resources from "./FeatureWorkerResources.ts";
 
-const fixture = "/Volumes/bigssd/projects/tracedecay-t3code/.audit/td-ab0e58fdf2-mac";
-const seed = fixture + "/seed";
+// Test-only: a local TraceDecay companion distribution and its trusted manifest digest.
+const testEnvironment = HostProcess.Environment.defaultValue();
+const seed = testEnvironment.TRACEDECAY_TEST_COMPANION_DIR ?? "";
+const seedPin = testEnvironment.TRACEDECAY_TEST_COMPANION_SHA256 ?? "";
 const inventoryPin = "18d8f5de5a76c9c220ae3b345e553d048efb5418b56f0a97117b11c01944237a";
 const decodeManifest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -52,10 +54,12 @@ const services = Resources.layer.pipe(
   Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)),
 );
 
-// The installed companion fixture is produced outside the checkout for macOS arm64.
+// Runs only with a pinned macOS arm64 companion supplied through the test environment.
 describe.skipIf(
   HostProcess.Platform.defaultValue() !== "darwin" ||
     HostProcess.Architecture.defaultValue() !== "arm64" ||
+    seed === "" ||
+    seedPin === "" ||
     !NodeFS.existsSync(seed),
 )("TraceDecay v36 companion resource staging", () => {
   it.live("stages the full verified native addon and refuses a single-byte corruption", () =>
@@ -64,9 +68,8 @@ describe.skipIf(
       const path = yield* Path.Path;
       const digest = yield* Digest.Digest;
       const host = yield* Resources.FeatureWorkerResources;
-      const pin = (yield* fs.readFileString(path.join(fixture, "pin"))).trim();
       const manifestBytes = yield* fs.readFile(path.join(seed, "federation-artifacts.json"));
-      yield* verifyCompanionPin(manifestBytes, pin);
+      yield* verifyCompanionPin(manifestBytes, seedPin);
       const {
         variants: [variant],
       } = yield* decodeManifest(new TextDecoder().decode(manifestBytes));
