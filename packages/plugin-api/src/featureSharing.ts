@@ -10,15 +10,28 @@ export const featureHostCompatibility = {
   reactVersion: reactPackageJson.version,
 } as const;
 
+const effectShareKeys = ["effect", "effect/"] as const;
+
+// Federation expands a trailing slash while compiling requests. Runtime-only
+// hosts and the browser's entry graph need the concrete namespace keys.
+export function featureEffectModules(root: typeof import("effect")) {
+  const modules: Record<string, object> = {};
+  for (const [name, value] of Object.entries(root)) {
+    if (typeof value === "object" && value !== null) modules[`effect/${name}`] = value;
+  }
+  return { effect: root, "effect/package.json": effectPackageJson, ...modules };
+}
+
 export const featureNodeShareKeys = [
   "@t3tools/contracts",
   "@t3tools/plugin-api/feature",
   "@t3tools/plugin-api/feature-server",
   "@t3tools/plugin-api/feature-state",
-  "effect/Context",
-  "effect/Effect",
-  "effect/Schema",
-  "effect/Scope",
+  "@t3tools/plugin-api/feature-context",
+  "@t3tools/plugin-api/feature-evidence",
+  "@t3tools/plugin-api/feature-project-workers",
+  "@t3tools/plugin-api/feature-resources",
+  ...effectShareKeys,
 ] as const;
 
 export const featureClientShareKeys = [
@@ -26,7 +39,7 @@ export const featureClientShareKeys = [
   "@t3tools/plugin-api/feature",
   "@t3tools/plugin-api/feature-client",
   "@t3tools/plugin-api/ui",
-  "effect/Schema",
+  ...effectShareKeys,
   "react",
   "react/jsx-runtime",
   "react/jsx-dev-runtime",
@@ -36,17 +49,22 @@ export const featureShareConfig = (key: string) => ({
   singleton: true,
   strictVersion: true,
   requiredVersion:
-    key.startsWith("effect/") || key.startsWith("@effect/")
+    key === "effect" || key.startsWith("effect/") || key.startsWith("@effect/")
       ? featureHostCompatibility.effectVersion
       : key === "react" || key.startsWith("react/")
         ? featureHostCompatibility.reactVersion
         : (false as const),
 });
 
+export const featureHostShareConfig = (key: string) => ({
+  ...featureShareConfig(key),
+  ...(key === "effect" || key.startsWith("effect/") ? { eager: true } : {}),
+});
+
 export const makeFeatureHostShares = (modules: Readonly<Record<string, object>>) =>
   Object.fromEntries(
     Object.entries(modules).map(([key, module]) => {
-      const shareConfig = featureShareConfig(key);
+      const shareConfig = featureHostShareConfig(key);
       return [
         key,
         { version: shareConfig.requiredVersion || "0.0.0", lib: () => module, shareConfig },

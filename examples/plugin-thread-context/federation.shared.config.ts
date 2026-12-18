@@ -6,6 +6,7 @@ export const threadContextProducerShares = (keys: ReadonlyArray<string>) =>
   Object.fromEntries(
     keys.flatMap((key) => {
       const config = { ...featureShareConfig(key), shareKey: key, import: false as const };
+      if (key.endsWith("/")) return [[key, config]];
       return [
         [key, config],
         [NodeURL.fileURLToPath(import.meta.resolve(key)), config],
