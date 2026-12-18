@@ -3,6 +3,7 @@ import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
 import { pluginReact } from "@rsbuild/plugin-react";
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
+import { featureClientShareKeys, featureShareConfig } from "@t3tools/plugin-api/feature-sharing";
 import { providerClientShareKeys, providerShareConfig } from "@t3tools/plugin-api/sharing";
 import { uiClientShareKeys, uiShareConfig } from "@t3tools/plugin-api/ui-sharing";
 import reactDom from "react-dom/package.json" with { type: "json" };
@@ -36,6 +37,12 @@ const hostShared = {
     requiredVersion: reactDom.version,
     version: reactDom.version,
   },
+  ...Object.fromEntries(
+    featureClientShareKeys.map((key) => {
+      const config = featureShareConfig(key);
+      return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
+    }),
+  ),
   ...Object.fromEntries(
     uiClientShareKeys.map((key) => {
       const config = uiShareConfig(key);

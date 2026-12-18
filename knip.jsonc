@@ -197,6 +197,11 @@
       "entry": ["src/client.tsx!"],
       "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
+    "examples/plugin-thread-context": {
+      "includeEntryExports": true,
+      "entry": ["src/{client,server,server-v2}.{ts,tsx}!"],
+      "ignoreIssues": { "src/{client,server,server-v2}.{ts,tsx}": ["exports"] },
+    },
     "packages/plugin-draft-action": {
       "includeEntryExports": true,
       "entry": ["src/client.tsx!"],

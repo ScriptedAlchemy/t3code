@@ -243,6 +243,51 @@ vp test run --config test/composer-ui.vite.config.ts
 
 The Chromium check uses the real browser loader and verifies that a corrected draft dispatches once. The packaged Linux job adds `--composer-plugins` to its available Grok launch to check the independent JavaScript and CSS requests, desktop script policy, keyboard and button validation, and draft and attachment retention after a view fails.
 
+## Scoped feature queries
+
+The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
+
+Build the two containers and stage the browser files from the repository root.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:federation
+node scripts/stage-feature-federation.ts
+```
+
+Serve the Node artifact in a separate terminal.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context serve:federation
+```
+
+Select the paired release before launching the web app and server with a fresh home directory.
+
+```sh
+export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts)"
+vp run dev --home-dir /tmp/t3-feature-plugin-pilot
+```
+
+Open a saved thread and choose **Insert thread context**. The action appends the project and thread titles to the draft. It needs no model or provider credentials. Unset `T3CODE_FEATURE_PLUGINS` and restart both processes to disable it. Production web selections take effect at build time.
+
+Each call requires `orchestration:read` on the connected environment. The server checks that the environment matches, the project and thread still exist, and the thread belongs to that project. The client checks the release, operation version and activation generation advertised by that session. Editing the draft, navigating away, losing permission or replacing the session cancels outstanding work.
+
+To check the unavailable state, change the server selection's Node entry to `http://127.0.0.1:3103/missing.json` and restart only the server. To check a release mismatch, select `thread-context-v2` with expose `./feature-v2` on the server while the browser still uses `thread-context-v1`. In both cases the action stays disabled and the draft remains intact.
+
+Both artifacts run as trusted code. Acquire resources inside activation or invocation scopes so the host can finalize them on failure, deadline or shutdown.
+
+The Node check loads the feature and provider fixture together. The browser checks use the staged feature and both staged composer examples.
+
+```sh
+vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
+node scripts/stage-composer-federation.ts
+node apps/server/scripts/check-feature-federation.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
+vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+```
+
+The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
+
 ## Remaining limits
 
-The composer extension points cover the auxiliary footer and draft validation. T3 keeps old local artifacts on disk. It does not provide publisher signatures, code isolation, or a marketplace.
+The installer covers pinned providers. Composer and feature plugins still require explicit selections. Feature operations support individual thread reads. Persistent plugin state, mutations, streams, native UI composition, signatures and code isolation are outside this pilot.
