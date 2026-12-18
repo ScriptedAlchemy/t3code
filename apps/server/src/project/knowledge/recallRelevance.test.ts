@@ -12,7 +12,7 @@ import * as Sqlite from "../../persistence/Sqlite.ts";
 import { makeStore } from "./persistence.ts";
 import {
   recallTrigger,
-  RECALL_MESSAGE_CHARS,
+  recallMessageText,
   rankRecallCandidates,
   type RecallFactText,
   type RecallMessage,
@@ -46,7 +46,7 @@ const checkRankings = (cases: ReadonlyArray<RankingCase>, docs: RecallVocabulary
     const store = yield* makeStore;
     const tokens = yield* store.tokenize(
       cases.flatMap(({ text, facts }) => [
-        text.slice(0, RECALL_MESSAGE_CHARS),
+        recallMessageText(text),
         ...facts.map((fact) => [fact.content, ...fact.entities].join(" ")),
       ]),
     );

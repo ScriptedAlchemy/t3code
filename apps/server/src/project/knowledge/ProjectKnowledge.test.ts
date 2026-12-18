@@ -61,6 +61,7 @@ import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectKnowledge from "./ProjectKnowledge.ts";
+import { RECALL_MESSAGE_CHARS } from "./recallRelevance.ts";
 
 const decodeKnowledgeSearchResult = Schema.decodeUnknownEffect(ProjectKnowledgeSearchResult);
 const decodeLegacyHistoryEvents = Schema.decodeEffect(
@@ -2002,6 +2003,13 @@ it.effect(
           })
           .pipe(Effect.map(attachedComposer));
 
+      const boundary = query.padEnd(RECALL_MESSAGE_CHARS - 1) + "😀";
+      assert.isNotNull(
+        yield* recall(
+          { query: boundary, composer: { text: boundary, records: [] } },
+          "unicode-boundary",
+        ),
+      );
       const recalled = yield* recall();
       const record = recalled?.records[0];
       assert.equal(record?.kind, "project-knowledge");

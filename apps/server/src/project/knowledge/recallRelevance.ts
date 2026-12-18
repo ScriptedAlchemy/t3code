@@ -14,6 +14,9 @@ const RECALL_RESTATED_MIN_TERMS = 4;
 // 40 hid a current fact behind near-duplicates. 100 and 200 delivered the same facts here, and 200 slowed the tail.
 export const RECALL_CANDIDATE_LIMIT = 100;
 
+export const recallMessageText = (message: string) =>
+  message.slice(0, RECALL_MESSAGE_CHARS).toWellFormed();
+
 const RECALL_STOPWORDS = new Set(
   `the and for this that with please help can you could would want need hello there thanks
 are was were is be to of in on it as at by an or not from into when should must use keep only any all its their
@@ -91,7 +94,7 @@ export const measureRecallCandidates = (
   facts: ReadonlyArray<RecallFactText>,
   stats: RecallVocabulary,
 ) => {
-  const text = message.slice(0, RECALL_MESSAGE_CHARS);
+  const text = recallMessageText(message);
   const { tokenize } = stats;
   const querySequence = recallTermSequence(text, tokenize);
   const queryTerms = new Set(querySequence);

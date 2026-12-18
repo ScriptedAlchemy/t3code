@@ -79,11 +79,11 @@ import { projectMemorySearchTokens } from "./holographicScoring.ts";
 import { RECALL_PLAN_MAX_CANDIDATES, selectedRecallPlan } from "./recallPlan.ts";
 import {
   rankRecallCandidates,
+  recallMessageText,
   recallTerms,
   recallTrigger,
   RECALL_CANDIDATE_LIMIT,
   RECALL_MAX_FACTS,
-  RECALL_MESSAGE_CHARS,
   type RecallVocabulary,
 } from "./recallRelevance.ts";
 import { conflictHints } from "./knowledgeConflicts.ts";
@@ -1541,7 +1541,7 @@ const make = Effect.gen(function* () {
       if (factBytes < RECALL_MIN_BYTES)
         return yield* note({ _tag: "Skipped", reason: "no_budget" });
       const lookup = Effect.gen(function* () {
-        const text = input.query.slice(0, RECALL_MESSAGE_CHARS);
+        const text = recallMessageText(input.query);
         const messageTokens = yield* store
           .tokenize([text])
           .pipe(Effect.mapError(storageError(input.projectId)));
