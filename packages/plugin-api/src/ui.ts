@@ -1,3 +1,13 @@
+import type { PullRequestCodeViewPlugin } from "@t3tools/pr-review-plugin-api";
+export type {
+  PullRequestCodePathOptions,
+  PullRequestCodePosition,
+  PullRequestCodeRevealResult,
+  PullRequestCodeViewProps,
+  PullRequestRevisionFile,
+  PullRequestFeatureContext,
+  PullRequestRead,
+} from "@t3tools/pr-review-plugin-api";
 import {
   Component,
   Fragment,
@@ -66,6 +76,7 @@ export interface ComposerSurfaceProps {
 }
 
 export type UiContribution =
+  | PullRequestCodeViewPlugin["contributions"][number]
   | {
       readonly localId: string;
       readonly kind: "toolbar" | "decorator" | "replacement";

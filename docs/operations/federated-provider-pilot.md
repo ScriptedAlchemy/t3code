@@ -269,15 +269,15 @@ export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts)
 vp run dev --home-dir /tmp/t3-feature-plugin-pilot
 ```
 
-Open a saved thread and choose **Insert thread context**. The action appends the project and thread titles to the draft. It needs no model or provider credentials. Unset `T3CODE_FEATURE_PLUGINS` and restart both processes to disable it. Production web selections take effect at build time.
+Open a saved thread and choose **Insert thread context**. The action adds the project and thread titles to the draft using labels saved on the connected environment. It needs no model or provider credentials. Unset `T3CODE_FEATURE_PLUGINS` and restart both processes to disable it. Production web selections take effect at build time.
 
 Each call requires `orchestration:read` on the connected environment. The server checks that the environment matches, the project and thread still exist, and the thread belongs to that project. The client checks the release, operation version and activation generation advertised by that session. Editing the draft, navigating away, losing permission or replacing the session cancels outstanding work.
 
-To check the unavailable state, change the server selection's Node entry to `http://127.0.0.1:3103/missing.json` and restart only the server. To check a release mismatch, select `thread-context-v2` with expose `./feature-v2` on the server while the browser still uses `thread-context-v1`. In both cases the action stays disabled and the draft remains intact.
+To check the unavailable state, change the server selection's Node entry to `http://127.0.0.1:3103/missing.json` and restart only the server. To check a release mismatch, select `thread-context-v2` with expose `./feature-v2` on the server while the browser still uses `thread-context-state-v2`. In both cases the action stays disabled and the draft remains intact.
 
 Both artifacts run as trusted code. Acquire resources inside activation or invocation scopes so the host can finalize them on failure, deadline or shutdown.
 
-The Node check loads the feature and provider fixture together. The browser checks use the staged feature and both staged composer examples.
+The Node check loads the feature and provider fixture together. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
 
 ```sh
 vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
@@ -290,6 +290,14 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
 
+### Feature state and recovery
+
+Use release format 2 for a stateful feature and format 1 for a stateless feature. The selection itself stays at format 1. Each enabled stateful feature reserves a namespace for its plugin ID on the connected environment. The host stores one JSON document of up to 256 KiB per namespace. The thread-context example saves its project label in version 1 and adds a thread label in version 2.
+
+The host commits the document and its migration records in one SQLite transaction before activation. A failed or interrupted migration rolls back both. If activation then fails, the upgraded document remains. For rollback, choose a release whose schema version meets the stored minimum reader version. The host checks this before loading the artifact. A compatible reader can use its known fields without removing newer ones. Changing the minimum reader version requires a new migration.
+
+Disabling a feature, removing it or losing its artifact preserves the document and namespace. An import requires an explicit mapping to a versioned snapshot. Stop the feature before using the host's cleanup service because each activation holds an immutable snapshot. Cleanup clears the document and migration records but retains ownership and the import receipt to prevent takeover or accidental reimport.
+
 ## Remaining limits
 
-The installer covers pinned providers. Composer and feature plugins still require explicit selections. Feature operations support individual thread reads. Persistent plugin state, mutations, streams, native UI composition, signatures and code isolation are outside this pilot.
+The installer covers providers. Composer and feature plugins still require explicit selections. Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.

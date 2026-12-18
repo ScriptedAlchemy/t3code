@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 
 import type {
   ComposerIntent,
+  PullRequestCodeViewProps,
   ComposerSurfaceProps,
   ComposerValidationResult,
   UiContribution,
@@ -29,7 +30,14 @@ export interface RegisteredUiComponent {
   readonly Component: ComponentType<ComposerSurfaceProps>;
 }
 
+export interface RegisteredPullRequestCodeView {
+  readonly id: string;
+  readonly label: string;
+  readonly Component: ComponentType<PullRequestCodeViewProps>;
+}
+
 export interface ComposerUiRegistrySnapshot {
+  readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
   readonly replacement: RegisteredUiComponent | null;
@@ -143,6 +151,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       .map((entry) => entry.id);
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
     const toolbar: RegisteredUiComponent[] = [];
+    const pullRequestCodeViews: RegisteredPullRequestCodeView[] = [];
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
     for (const entry of planned) {
@@ -153,6 +162,18 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         failedRenders.has(entry.id)
       )
         continue;
+      if (contribution.kind === "pull-request.code-view") {
+        if (entry.declaration.kind === contribution.kind) {
+          pullRequestCodeViews.push(
+            Object.freeze({
+              id: entry.id,
+              label: entry.declaration.label,
+              Component: contribution.Component,
+            }),
+          );
+        }
+        continue;
+      }
       const component = Object.freeze({
         id: entry.id,
         pluginId: entry.release.pluginId,
@@ -173,6 +194,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     }
     return Object.freeze({
       toolbar: Object.freeze(toolbar),
+      pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
       decorators: Object.freeze(decorators),
       replacement,
       missingRequiredValidators: Object.freeze(missingValidators()),

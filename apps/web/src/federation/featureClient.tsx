@@ -11,6 +11,7 @@ import {
   withEnvironmentRpcPermissions,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthFilesystemReadScope,
   CLIENT_GUARDED_RPC_SCOPES,
   EnvironmentId,
   WS_METHODS,
@@ -41,6 +42,7 @@ function createHostFeatureClient(
   session: RpcSession | null,
   config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
   canRead: boolean,
+  canReadFiles: boolean,
   lifetime: ReturnType<typeof createFeatureClientLifetime>,
 ): FeatureClient {
   const ownsScope = (scope: FeatureScope) =>
@@ -53,7 +55,8 @@ function createHostFeatureClient(
     if (!lifetime.isActive()) return { available: false, code: "unavailable" };
     if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
     if (session === null) return { available: false, code: "unavailable" };
-    if (!canRead) return { available: false, code: "forbidden" };
+    if (!canRead || (operation.requiresCheckout && !canReadFiles))
+      return { available: false, code: "forbidden" };
     return resolveFeatureOperation(config, identity, operation, scope);
   };
   const invoke: FeatureClient["invoke"] = async (identity, operation, input, options) => {
@@ -100,7 +103,7 @@ function createHostFeatureClient(
 }
 
 export function HostFeatureClientProvider(props: {
-  readonly snapshot: ComposerSnapshot;
+  readonly snapshot: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
   readonly children?: ReactNode;
 }) {
   const { environmentId: ownerEnvironment, projectId, threadId } = props.snapshot;
@@ -114,6 +117,7 @@ export function HostFeatureClientProvider(props: {
     environmentId,
     CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsInvoke],
   );
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
   const bind = () => {
     const lifetime = createFeatureClientLifetime();
@@ -122,6 +126,7 @@ export function HostFeatureClientProvider(props: {
       session,
       config,
       canRead,
+      canReadFiles,
       lifetime,
     );
     return {
@@ -129,6 +134,7 @@ export function HostFeatureClientProvider(props: {
       featureClient,
       session,
       canRead,
+      canReadFiles,
       environment: config?.environment.environmentId,
       plugins: config?.featurePlugins,
     };
@@ -137,6 +143,7 @@ export function HostFeatureClientProvider(props: {
   if (
     binding.session !== session ||
     binding.canRead !== canRead ||
+    binding.canReadFiles !== canReadFiles ||
     binding.environment !== config?.environment.environmentId ||
     binding.plugins !== config?.featurePlugins
   )
