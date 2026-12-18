@@ -11,6 +11,10 @@
       "types": "./src/release.ts",
       "import": "./src/release.ts"
     },
+    "./installation": {
+      "types": "./src/installation.ts",
+      "import": "./src/installation.ts"
+    },
     "./server": {
       "types": "./src/server.ts",
       "import": "./src/server.ts"
