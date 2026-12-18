@@ -43,6 +43,9 @@ export const DesktopBackendBootstrap = Schema.Struct({
   t3Home: Schema.optional(Schema.String),
   host: Schema.String,
   desktopBootstrapToken: Schema.String,
+  featureActivation: Schema.optionalKey(
+    Schema.Union([Schema.Literal("none"), LocalFeatureInstallPointer]),
+  ),
   providerActivation: Schema.optionalKey(
     Schema.Union([Schema.Literal("none"), ProviderInstallPointer]),
   ),

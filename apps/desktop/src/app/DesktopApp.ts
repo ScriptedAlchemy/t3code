@@ -1,4 +1,8 @@
-import { readProviderInstallation } from "@t3tools/plugin-api/installation";
+import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
+import {
+  readProviderInstallation,
+  readFeatureInstallation,
+} from "@t3tools/plugin-api/installation";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Deferred from "effect/Deferred";
@@ -214,7 +218,8 @@ const startLocalBackend = Effect.gen(function* () {
   const settings = yield* desktopSettings.get;
   const electronProtocol = yield* ElectronProtocol.ElectronProtocol;
   const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
-  const pilot = (yield* HostProcess.Environment).T3CODE_PROVIDER_PLUGINS;
+  const { T3CODE_PROVIDER_PLUGINS: pilot, T3CODE_FEATURE_PLUGINS: featurePilot } =
+    yield* HostProcess.Environment;
   const providers =
     environment.isDevelopment || pilot !== undefined
       ? undefined
@@ -233,12 +238,30 @@ const startLocalBackend = Effect.gen(function* () {
             ).pipe(Effect.as(undefined)),
           ),
         );
+  const features =
+    environment.isDevelopment || featurePilot !== undefined
+      ? undefined
+      : yield* environment.featureActivation.pipe(
+          Effect.flatMap((pin) => readFeatureInstallation(environment.stateDir, pin)),
+          Effect.map(
+            (installed) =>
+              installed && {
+                selection: projectBrowserFeatures(installed.selection),
+                webFiles: installed.webFiles,
+              },
+          ),
+          Effect.catch(() =>
+            logBootstrapWarning(
+              "Cannot read installed features. Run t3 plugins feature status.",
+            ).pipe(Effect.as(undefined)),
+          ),
+        );
   yield* electronProtocol.registerDesktopProtocol({
     custom: frontend.current,
     scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
     ...(environment.isDevelopment
       ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }
-      : { assetDirectory: environment.clientAssetsDir, providers }),
+      : { assetDirectory: environment.clientAssetsDir, providers, features }),
     clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
   });
   yield* installDesktopIpcHandlers();

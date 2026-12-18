@@ -118,6 +118,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           isPackaged: true,
           stateDir: "/isolated/userdata",
           providerActivation: Effect.succeed("none"),
+          featureActivation: Effect.succeed("none"),
           configuredBackendPort: Option.some(3773),
           defaultDesktopSettings: { serverExposureMode: "local-only" },
           ...stub.environment,

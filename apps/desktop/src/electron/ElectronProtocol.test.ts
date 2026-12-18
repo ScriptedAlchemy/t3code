@@ -89,6 +89,7 @@ describe("ElectronProtocol", () => {
       assert.equal(yield* Effect.promise(() => script.text()), "export default 1;");
       assert.include(script.headers.get("content-type") ?? "", "javascript");
       assert.equal((yield* request("/federation/provider-plugins.json")).status, 204);
+      assert.equal((yield* request("/federation/feature-plugins.json")).status, 204);
 
       assert.equal((yield* request("/missing.js")).status, 404);
       assert.equal((yield* request("/%2e%2e%2fsecret.txt")).status, 404);
@@ -105,6 +106,7 @@ describe("ElectronProtocol", () => {
       yield* fs.writeFileString(`${directory}/index.html`, "<html>app</html>");
       const root = `/federation/installed/${"a".repeat(64)}`;
       const entry = `${root}/web/remoteEntry.js`;
+      const featureEntry = `/federation/installed/${"b".repeat(64)}/web/remoteEntry.js`;
       const code = "export default 1;";
       const selection = { format: 1 as const, plugins: [] };
       let handler: (request: Request) => Promise<Response>;
@@ -117,10 +119,20 @@ describe("ElectronProtocol", () => {
         custom: () => undefined,
         assetDirectory: directory,
         providers: { selection, webFiles: new Map([[entry, new TextEncoder().encode(code)]]) },
+        features: {
+          selection,
+          webFiles: new Map([[featureEntry, new TextEncoder().encode("feature")]]),
+        },
         clerkFrontendApiHostname: undefined,
       });
       const request = (path: string, init?: RequestInit) =>
         Effect.promise(() => handler(new Request(`t3code://app${path}`, init)));
+      const featureCatalog = yield* request("/federation/feature-plugins.json");
+      assert.equal(featureCatalog.headers.get("cache-control"), "no-store");
+      assert.deepStrictEqual(yield* Effect.promise(() => featureCatalog.json()), selection);
+      const featureScript = yield* request(featureEntry);
+      assert.equal(yield* Effect.promise(() => featureScript.text()), "feature");
+      assert.equal((yield* request(featureEntry.replace("/web/", "/node/"))).status, 404);
       const catalog = yield* request("/federation/provider-plugins.json");
       assert.equal(catalog.headers.get("cache-control"), "no-store");
       assert.deepStrictEqual(yield* Effect.promise(() => catalog.json()), selection);

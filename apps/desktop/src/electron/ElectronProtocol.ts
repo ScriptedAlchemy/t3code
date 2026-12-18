@@ -1,4 +1,9 @@
-import { projectBrowserSelection, remoteWebOrigins } from "@t3tools/plugin-api/browser-selection";
+import {
+  projectBrowserSelection,
+  remoteWebOrigins,
+  FEATURE_SELECTION_PATH,
+  type BrowserFeatureSelection,
+} from "@t3tools/plugin-api/browser-selection";
 import type { ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -59,6 +64,12 @@ export class ElectronProtocolUnregistrationError extends Schema.TaggedError<Elec
 
 interface DesktopAssets {
   readonly assetDirectory: string;
+  readonly features?:
+    | {
+        readonly selection: BrowserFeatureSelection;
+        readonly webFiles: ReadonlyMap<string, Uint8Array>;
+      }
+    | undefined;
   readonly providers?:
     | {
         readonly selection: ProviderPluginSelection;
@@ -163,7 +174,7 @@ export const layerSchemePrivileges = Layer.effectDiscard(registerDesktopSchemePr
 
 const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   request: Request,
-  { assetDirectory, providers }: DesktopAssets,
+  { assetDirectory, providers, features }: DesktopAssets,
   local: boolean,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -175,15 +186,22 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   }
   const pathname = Option.getOrNull(Option.liftThrowable(decodeURIComponent)(url.pathname));
   if (pathname === null || pathname.includes("\0")) return new Response(null, { status: 400 });
-  if (!local && pathname === "/federation/provider-plugins.json") {
+  if (
+    !local &&
+    (pathname === "/federation/provider-plugins.json" || pathname === FEATURE_SELECTION_PATH)
+  ) {
     const headers = { "content-type": "application/json", "cache-control": "no-store" };
-    if (!providers) return new Response(null, { status: 204, headers });
+    const selection =
+      pathname === FEATURE_SELECTION_PATH
+        ? features?.selection
+        : providers && projectBrowserSelection(providers.selection);
+    if (!selection) return new Response(null, { status: 204, headers });
     return request.method === "HEAD"
       ? new Response(null, { headers })
-      : Response.json(projectBrowserSelection(providers.selection), { headers });
+      : Response.json(selection, { headers });
   }
-  if (providers && pathname.startsWith("/federation/installed/")) {
-    const bytes = providers.webFiles.get(pathname);
+  if ((providers || features) && pathname.startsWith("/federation/installed/")) {
+    const bytes = providers?.webFiles.get(pathname) ?? features?.webFiles.get(pathname);
     if (!bytes) return new Response(null, { status: 404 });
     return new Response(request.method === "HEAD" ? null : new Uint8Array(bytes), {
       headers: {

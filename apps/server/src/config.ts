@@ -10,7 +10,11 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import type { OtlpEndpointSource, ProviderInstallPointer } from "@t3tools/contracts";
+import type {
+  OtlpEndpointSource,
+  ProviderInstallPointer,
+  LocalFeatureInstallPointer,
+} from "@t3tools/contracts";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 import {
@@ -102,6 +106,7 @@ export class ServerConfig extends Context.Service<
     readonly noBrowser: boolean;
     readonly startupPresentation: StartupPresentation;
     readonly desktopBootstrapToken: string | undefined;
+    readonly featureActivation?: LocalFeatureInstallPointer | "none" | undefined;
     readonly providerActivation?: ProviderInstallPointer | "none" | undefined;
     readonly desktopBootstrapSecret?: string | undefined;
     readonly desktopReadinessSecret?: string | undefined;

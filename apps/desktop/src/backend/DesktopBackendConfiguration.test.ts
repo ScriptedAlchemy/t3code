@@ -279,9 +279,22 @@ describe("DesktopBackendConfiguration", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
 
+        const fs = yield* FileSystem.FileSystem;
+        const directory = environment.path.join(environment.stateDir, "feature-artifacts");
+        yield* fs.makeDirectory(directory, { recursive: true });
+        const activation = environment.path.join(directory, "activation.json");
+        const pin = {
+          format: 1 as const,
+          lockSha256: "a".repeat(64),
+          environment: { T3CODE_FEATURE_PLUGINS: '{"format":1,"plugins":[]}' },
+        };
+        yield* fs.writeFileString(activation, JSON.stringify({ format: 1, active: pin }));
         const first = yield* configuration.resolvePrimary;
+        yield* fs.remove(activation);
         const second = yield* configuration.resolvePrimary;
 
+        assert.deepStrictEqual(first.bootstrap.featureActivation, pin);
+        assert.deepStrictEqual(second.bootstrap.featureActivation, pin);
         assert.equal(first.executablePath, process.execPath);
         assert.deepEqual(first.args.slice(0, 3), [
           "--require",
