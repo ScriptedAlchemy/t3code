@@ -74,6 +74,18 @@
     "./feature-sharing": {
       "types": "./src/featureSharing.ts",
       "import": "./src/featureSharing.ts"
+    },
+    "./activity": {
+      "types": "./src/activity.ts",
+      "import": "./src/activity.ts"
+    },
+    "./feature-context": {
+      "types": "./src/featureContext.ts",
+      "import": "./src/featureContext.ts"
+    },
+    "./feature-evidence": {
+      "types": "./src/featureEvidence.ts",
+      "import": "./src/featureEvidence.ts"
     }
   },
   "scripts": {
