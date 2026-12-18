@@ -776,6 +776,26 @@ it("opens sibling, deep and root-owned requests from a nested agent's workspace"
     returnFocus: false,
   });
   await expect.element(openDeep).toBeVisible();
+  await act(() => openWorkspace(sibling));
+  const fromPopout = await vi.waitFor(() => {
+    const button = Array.from(popout.querySelectorAll("button")).find(
+      (node) => node.textContent === `Open ${lead.id}`,
+    );
+    expect(button?.disabled).toBe(false);
+    return button!;
+  });
+  const before = _workspace.requests.length;
+  fromPopout.click();
+  const mainApproval = `[data-runtime-request-id="${lead.runtimeRequests![1]!.id}"]`;
+  await vi.waitFor(() => expect(document.activeElement?.matches(mainApproval)).toBe(true));
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${lead.id}`);
+  expect(fromPopout.isConnected).toBe(true);
+  expect(_workspace.requests).toHaveLength(before + 1);
+  const toMain = _workspace.requests.at(-1);
+  expect(toMain?.status === "pending" ? await toMain.result : toMain).toEqual({
+    status: "completed",
+    returnFocus: false,
+  });
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
 });
 

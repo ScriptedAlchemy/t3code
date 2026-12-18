@@ -265,13 +265,14 @@ function WorkspacePanelInstance(props: {
     const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
     const ownThread = target.threadId === props.threadRef.threadId;
     const popout = threadPopoutWindow(target);
+    const destinationWindow = ownThread ? view : (popout ?? window);
     const inPanel = !ownThread && !popout && view === window;
     return focusRuntimeRequest({
       target,
       request,
-      otherWindow: !ownThread && !!popout,
+      otherWindow: destinationWindow !== view,
       inPanel,
-      document: (popout ?? (ownThread ? view : window)).document,
+      document: destinationWindow.document,
       open: () => {
         if (ownThread) panels.close(props.threadRef);
         else if (popout) revealThreadPopout(target);
