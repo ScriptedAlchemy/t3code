@@ -45,6 +45,7 @@ const EXECUTION_EVIDENCE_COVERED_AFTER = "execution-evidence-covered-after";
 
 export const THREAD_METADATA_VERSION = "2";
 
+/** Linked PR evidence uses `core:<seq>`. Thread and execution evidence use `core:2:<seq>`. */
 export function evidenceRevision(sequence: number, kind: "thread" | "execution" | "linked-pr") {
   return kind === "linked-pr" ? `core:${sequence}` : `core:${THREAD_METADATA_VERSION}:${sequence}`;
 }
@@ -71,7 +72,8 @@ export function evidenceRevisionSql(
     ${
       kind === "execution"
         ? sql`,
-      COALESCE((SELECT sequence FROM orchestration_v2_execution_evidence_changes
+      COALESCE((SELECT MAX(sequence, COALESCE(metadata_sequence, 0))
+        FROM orchestration_v2_execution_evidence_changes
         WHERE thread_id = ${scope.threadId}), 0),
       COALESCE((SELECT last_sequence FROM orchestration_v2_projection_metadata
         WHERE projection_name = ${EXECUTION_EVIDENCE_COVERED_AFTER}), 0)`
@@ -1206,6 +1208,7 @@ const makeEventStore = Effect.gen(function* () {
         ON source.sequence = ${input.includeExecutionInvalidations ? sql`changed.sequence` : sql`changed.metadata_sequence`}
       WHERE changed.thread_id = ${input.threadId}
         AND source.sequence > ${input.afterSequence} AND source.sequence <= ${input.throughSequence}
+        AND source.aggregate_kind = 'thread' AND source.application_event_version = 2
         AND source.stream_id <> ${input.threadId}
       ORDER BY sequence ASC LIMIT ${input.limit}
     `.pipe(
