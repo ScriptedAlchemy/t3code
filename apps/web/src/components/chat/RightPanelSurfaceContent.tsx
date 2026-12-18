@@ -86,6 +86,7 @@ interface RightPanelFileProps {
 }
 
 export function RightPanelSurfaceContent(props: {
+  readonly followSession?: object | undefined;
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
@@ -123,6 +124,8 @@ export function RightPanelSurfaceContent(props: {
       return props.files.projectId && visible && props.activeSurfaceId === surface.id ? (
         <Suspense fallback={null}>
           <HostWorkspacePanel
+            key={props.files.workspaceRoot}
+            followSession={props.followSession}
             contributionId={surface.contributionId}
             threadRef={threadRef}
             projectId={props.files.projectId}

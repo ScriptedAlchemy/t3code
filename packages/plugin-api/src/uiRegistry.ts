@@ -127,6 +127,7 @@ export interface ComposerUiRegistrySnapshot {
 }
 
 export interface RegisteredWorkspacePanel {
+  readonly followActiveThread?: true;
   readonly id: string;
   readonly pluginId: string;
   readonly releaseId: string;
@@ -489,6 +490,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         if (entry.declaration.kind !== "workspace.panel") continue;
         workspacePanels.push(
           Object.freeze({
+            ...(contribution.followActiveThread === true && { followActiveThread: true as const }),
             id: entry.id,
             pluginId: entry.release.pluginId,
             releaseId: entry.release.releaseId,

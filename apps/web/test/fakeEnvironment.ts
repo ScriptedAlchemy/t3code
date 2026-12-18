@@ -248,6 +248,7 @@ export interface FakeThread {
   readonly id: ThreadId;
   readonly title: string;
   readonly projectId?: ProjectId;
+  readonly worktreePath?: string;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -306,7 +307,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: "main",
-    worktreePath: null,
+    worktreePath: thread.worktreePath ?? null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
@@ -633,7 +634,10 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
-    readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
+    readonly extraProjects?: ReadonlyArray<
+      Pick<OrchestrationProjectShell, "id" | "title"> &
+        Partial<Pick<OrchestrationProjectShell, "workspaceRoot" | "archivedAt">>
+    >;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly openSession?: OpenSession;
@@ -665,7 +669,7 @@ export function installFakeEnvironment(
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,
-      workspaceRoot: `/workspace/${extra.title}`,
+      workspaceRoot: extra.workspaceRoot ?? `/workspace/${extra.title}`,
     })),
   ];
   publishSnapshots();
@@ -709,6 +713,16 @@ export function installFakeEnvironment(
   };
 }
 
+export function updateFakeProject(
+  id: ProjectId,
+  update: Partial<OrchestrationProjectShell> | null,
+): void {
+  projects = projects.flatMap((project) =>
+    project.id !== id ? [project] : update === null ? [] : [{ ...project, ...update }],
+  );
+  publishSnapshots();
+}
+
 /** Answers the oldest unanswered command with the server's rejection. */
 export async function rejectPendingCommand(message: string): Promise<void> {
   const pending = pendingDispatches.shift();
@@ -730,8 +744,10 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
 }
 
-export function updateFakeThread(thread: FakeThread): void {
+/** `shell` also republishes the shell snapshot, for fields the thread shell carries. */
+export function updateFakeThread(thread: FakeThread, options?: { readonly shell?: boolean }): void {
   threads = threads.map((previous) => (previous.id === thread.id ? thread : previous));
+  if (options?.shell) publishSnapshots();
   const subscriber = threadSubscribers.get(thread.id);
   if (subscriber === undefined) return;
   sequence += 1;

@@ -64,6 +64,7 @@ import {
 } from "./uiMetadata.ts";
 import type {
   OpenWorkspaceSource,
+  PluginProjectNavigation,
   WorkspaceActionResult,
   WorkspacePanelProps,
 } from "./workspace.ts";
@@ -89,6 +90,8 @@ export {
   type WorkspaceActionButtonProps,
   type WorkspaceLabels,
   type WorkspacePanelProps,
+  type PluginProjectDestination,
+  type PluginProjectNavigation,
 } from "./workspace.ts";
 export {
   createActivityController,
@@ -255,6 +258,10 @@ export interface PluginPageSettings {
 }
 
 export interface PluginPageProps {
+  /** Opaque identity for public presentation state across project remounts in one
+   * mounted page. Never use it to retain scoped data, clients or permissions. */
+  readonly pageInstance?: object;
+  readonly projectNavigation?: PluginProjectNavigation;
   readonly settings?: PluginPageSettings;
   readonly scope: PluginPageScope;
   readonly resultKey?: string;
@@ -334,6 +341,8 @@ export type UiContribution =
   | {
       readonly localId: string;
       readonly kind: "workspace.panel";
+      /** Keep the active panel visible across server threads in this environment. */
+      readonly followActiveThread?: true;
       readonly Component: ComponentType<WorkspacePanelProps>;
     }
   | {

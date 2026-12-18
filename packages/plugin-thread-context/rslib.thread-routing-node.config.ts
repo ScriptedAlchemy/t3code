@@ -1,34 +1,5 @@
-import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
-import { defineConfig } from "@rslib/core";
-import { featureNodeShareKeys } from "@t3tools/plugin-api/feature-sharing";
+import { nodeRemote } from "./federation.shared.config.ts";
 
-import { threadContextProducerShares } from "./federation.shared.config.ts";
-
-export default defineConfig({
-  source: { entry: {} },
-  lib: [
-    {
-      format: "mf",
-      dts: false,
-      output: {
-        target: "node",
-        assetPrefix: "auto",
-        distPath: { root: "./dist/federation/thread-routing-node" },
-        autoExternal: false,
-      },
-      tools: { rspack: { externalsType: "commonjs" } },
-    },
-  ],
-  plugins: [
-    pluginModuleFederation(
-      {
-        name: "t3_thread_routing_fixture_node",
-        filename: "remoteEntry.js",
-        exposes: { "./thread-routing": "./src/threadRoutingServer.ts" },
-        dts: false,
-        shared: threadContextProducerShares(featureNodeShareKeys),
-      },
-      { target: "node" },
-    ),
-  ],
+export default nodeRemote("thread-routing-node", "t3_thread_routing_fixture_node", {
+  "./thread-routing": "./src/threadRoutingServer.ts",
 });
