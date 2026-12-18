@@ -34,6 +34,7 @@ export class TextGenerators extends Context.Service<
     /** The runner for a text generator id, or undefined when the id names no text generator. */
     readonly runner: (
       id: ProviderInstanceId,
+      featureAdmission?: Effect.Effect<void, TextGenerationError>,
     ) => Effect.Effect<TextGenerationOperations.Runner | undefined>;
     readonly listModels: (
       input: ListTextGeneratorModelsInput,
@@ -88,13 +89,27 @@ export const make = Effect.gen(function* () {
   });
 
   const runnerFor =
-    (config: TextGeneratorConfig): TextGenerationOperations.Runner =>
+    (
+      config: TextGeneratorConfig,
+      beforeDispatch: Effect.Effect<void, TextGeneratorRequestError>,
+    ): TextGenerationOperations.Runner =>
     (request) => {
       const driver = TEXT_GENERATOR_DRIVERS[config.kind];
       const label = generatorLabel(config);
       return connect(config).pipe(
         Effect.flatMap((connection) =>
-          driver.generate(connection, request.modelSelection.model, request.prompt),
+          beforeDispatch.pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                driver.generate(
+                  connection,
+                  request.modelSelection.model,
+                  request.prompt,
+                  request.maxOutputTokens,
+                ),
+              ),
+            ),
+          ),
         ),
         Effect.provideService(HttpClient.HttpClient, http),
         Effect.mapError(
@@ -110,11 +125,15 @@ export const make = Effect.gen(function* () {
       );
     };
 
-  const runner = Effect.fn("TextGenerators.runner")(function* (id: ProviderInstanceId) {
+  const runner = Effect.fn("TextGenerators.runner")(function* (
+    id: ProviderInstanceId,
+    featureAdmission?: Effect.Effect<void, TextGenerationError>,
+  ) {
     const config = yield* readConfig(id).pipe(Effect.orElseSucceed(() => undefined));
     if (config === undefined) return undefined;
     const label = generatorLabel(config);
     if (!config.enabled) {
+      if (featureAdmission !== undefined) return undefined;
       return ((request) =>
         Effect.fail(
           new TextGenerationError({
@@ -123,7 +142,26 @@ export const make = Effect.gen(function* () {
           }),
         )) satisfies TextGenerationOperations.Runner;
     }
-    return runnerFor(config);
+    const beforeDispatch =
+      featureAdmission === undefined
+        ? Effect.void
+        : Effect.gen(function* () {
+            if (!Equal.equals(yield* readConfig(id), config)) {
+              return yield* new TextGeneratorRequestError({
+                detail: "The model API settings changed.",
+              });
+            }
+            yield* featureAdmission.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new TextGeneratorRequestError({
+                    detail: "The generation task is no longer current.",
+                    cause,
+                  }),
+              ),
+            );
+          });
+    return runnerFor(config, beforeDispatch);
   });
 
   const listModels = Effect.fn("TextGenerators.listModels")(

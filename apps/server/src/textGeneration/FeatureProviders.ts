@@ -1,0 +1,242 @@
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  resolveProjectProviderInstanceEnabled,
+  type ModelSelection,
+  type ProjectId,
+  TextGenerationError,
+} from "@t3tools/contracts";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Schema from "effect/Schema";
+
+import {
+  FeatureGenerationError,
+  FeatureProviderSelection,
+} from "@t3tools/plugin-api/feature-generation";
+import * as PayloadSigner from "../auth/PayloadSigner.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as Registry from "../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as FeatureProviderDispatches from "./FeatureProviderDispatches.ts";
+
+export interface FeatureProviderClaim {
+  readonly taskId: string;
+  readonly commandId: string;
+  readonly attempt: number;
+  readonly pluginId: string;
+  readonly domainId: string;
+  readonly scope: {
+    readonly environmentId: string;
+    readonly projectId: ProjectId;
+    readonly threadId: string;
+  };
+}
+
+export interface FeatureProviderDispatch {
+  readonly claim: FeatureProviderClaim;
+  readonly modelSelection: ModelSelection;
+  /** The revision the user consented to with this exact instance and model. */
+  readonly revision: string | undefined;
+  readonly prompt: string;
+  readonly outputSchema: Schema.Codec<unknown, unknown>;
+  /** Fails when the task claim or the plugin's admission changed since the call began. */
+  readonly assertCurrent: () => Effect.Effect<void, FeatureGenerationError>;
+}
+
+export class FeatureProviders extends Context.Service<
+  FeatureProviders,
+  {
+    readonly models: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<FeatureProviderSelection>, FeatureGenerationError>;
+    readonly generate: (
+      request: FeatureProviderDispatch,
+    ) => Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>;
+    readonly listDispatches: Effect.Success<typeof FeatureProviderDispatches.make>["listForTask"];
+  }
+>()("t3/textGeneration/FeatureProviders") {}
+
+/** Binds a revision to a live instance object when its provider reports no account. */
+const InstanceNonces = Context.Reference<WeakMap<ProviderInstance, string>>(
+  "t3/textGeneration/FeatureProviders/InstanceNonces",
+  { defaultValue: () => new WeakMap() },
+);
+const encodeRevisionInput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+export const make = Effect.gen(function* () {
+  const registry = yield* Registry.ProviderInstanceRegistry;
+  const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const fs = yield* FileSystem.FileSystem;
+  const signer = yield* PayloadSigner.make("feature-provider-revision-key");
+  const random = yield* SecureRandom.SecureRandom;
+  const dispatches = yield* FeatureProviderDispatches.make;
+  const liveInstanceNonces = yield* InstanceNonces;
+  const unavailable = () => new FeatureGenerationError({ code: "unavailable", retryable: true });
+  const unsupported = () => new FeatureGenerationError({ code: "unsupported", retryable: false });
+  const stale = () => new FeatureGenerationError({ code: "stale", retryable: false });
+  const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
+
+  const liveInstanceNonce = Effect.fn("FeatureProviders.liveInstanceNonce")(function* (
+    instance: ProviderInstance,
+  ) {
+    if (!liveInstanceNonces.has(instance)) {
+      const created = yield* random.uuidV4().pipe(Effect.mapError(unavailable));
+      if (!liveInstanceNonces.has(instance)) liveInstanceNonces.set(instance, created);
+    }
+    return liveInstanceNonces.get(instance)!;
+  });
+
+  const eligible = Effect.fn("FeatureProviders.eligible")(function* (
+    instance: ProviderInstance,
+    projectId: ProjectId,
+    config: Effect.Success<typeof readSettings>,
+  ) {
+    const { instanceId } = instance;
+    if (
+      !instance.enabled ||
+      !instance.textGeneration.generateFeature ||
+      !resolveProjectProviderInstanceEnabled(config, projectId, instanceId)
+    )
+      return [];
+    const snapshot = yield* instance.snapshot.getSnapshot;
+    if (
+      snapshot.instanceId !== instanceId ||
+      !snapshot.enabled ||
+      !snapshot.installed ||
+      snapshot.auth.status === "unauthenticated" ||
+      snapshot.status === "error" ||
+      snapshot.status === "disabled" ||
+      !isProviderAvailable(snapshot) ||
+      !isProviderTextGenerationCapable(snapshot)
+    )
+      return [];
+    const { auth } = snapshot;
+    const entry = config.providerInstances[instanceId];
+    // Cosmetic fields and the usage-reading answer do not change who pays or how requests route.
+    const route = entry && {
+      ...entry,
+      displayName: undefined,
+      accentColor: undefined,
+      usageAccess: undefined,
+    };
+    // Several accounts can share a workspace. Only a reported account keeps a revision valid
+    // across instance replacement or restart; otherwise it binds to this live instance.
+    const account = auth.email ?? auth.profileId;
+    const binding = [
+      "feature-provider-revision/v1",
+      instanceId,
+      instance.driverKind,
+      route,
+      auth.type,
+      auth.email,
+      auth.profileId,
+      auth.workspaceId,
+      auth.endpoint,
+      auth.subscriptionSharing,
+      account === undefined ? yield* liveInstanceNonce(instance) : null,
+    ];
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    return yield* Effect.forEach(
+      snapshot.models.filter(
+        ({ slug, supportsTextGeneration }) =>
+          supportsTextGeneration !== false &&
+          Schema.is(FeatureProviderSelection.fields.model)(slug) &&
+          !exhaustedUsageWindow(snapshot, now, slug),
+      ),
+      ({ slug }) =>
+        encodeRevisionInput([...binding, slug]).pipe(
+          Effect.flatMap(signer.sign),
+          Effect.mapError(unavailable),
+          Effect.map((revision): FeatureProviderSelection => ({
+            instanceId,
+            model: slug,
+            revision,
+          })),
+        ),
+    );
+  });
+
+  const choiceFor = Effect.fn("FeatureProviders.choiceFor")(function* (
+    instance: ProviderInstance,
+    projectId: ProjectId,
+    model: string,
+  ) {
+    const choices = yield* eligible(instance, projectId, yield* readSettings);
+    return choices.find((choice) => choice.model === model);
+  });
+
+  const generate = Effect.fn("FeatureProviders.generate")(function* (
+    request: FeatureProviderDispatch,
+  ) {
+    const { claim, modelSelection, revision, prompt, outputSchema, assertCurrent } = request;
+    const { projectId } = claim.scope;
+    const instance = yield* registry.getInstance(modelSelection.instanceId);
+    const generateFeature = instance?.textGeneration.generateFeature;
+    if (!instance || instance.instanceId !== modelSelection.instanceId || !generateFeature)
+      return yield* unsupported();
+    const choice = yield* choiceFor(instance, projectId, modelSelection.model);
+    if (!choice) return yield* unsupported();
+    if (choice.revision !== revision) return yield* stale();
+    const cwd = yield* fs
+      .makeTempDirectoryScoped({ prefix: "t3-feature-" })
+      .pipe(Effect.mapError(unavailable));
+    // Runs immediately before the paid call: the account, config, model and admission must
+    // all still match the user's consent, on the same live instance.
+    const preflight = Effect.gen(function* () {
+      if ((yield* choiceFor(instance, projectId, modelSelection.model))?.revision !== revision)
+        return yield* stale();
+      yield* assertCurrent();
+      if ((yield* registry.getInstance(modelSelection.instanceId)) !== instance)
+        return yield* unavailable();
+    });
+    return yield* dispatches.run(
+      claim,
+      choice,
+      preflight,
+      Effect.suspend(() =>
+        generateFeature({
+          cwd,
+          modelSelection: { instanceId: choice.instanceId, model: choice.model },
+          prompt,
+          outputSchema,
+          beforeDispatch: preflight.pipe(
+            Effect.mapError(
+              (cause) =>
+                new TextGenerationError({
+                  operation: "generateFeature",
+                  detail: "The provider or task admission changed before dispatch.",
+                  cause,
+                }),
+            ),
+          ),
+        }),
+      ),
+    );
+  });
+
+  return FeatureProviders.of({
+    listDispatches: dispatches.listForTask,
+    models: Effect.fn("FeatureProviders.models")(function* (projectId) {
+      const config = yield* readSettings;
+      const instances = yield* registry.listInstances;
+      return (yield* Effect.forEach(instances, (instance) =>
+        eligible(instance, projectId, config),
+      )).flat();
+    }),
+    generate: (request) =>
+      gate.execute(request.modelSelection.instanceId, Effect.scoped(generate(request))),
+  });
+});
+
+export const layer = Layer.effect(FeatureProviders, make).pipe(
+  Layer.provide(Layer.merge(ProviderInstallationGate.layer, ServerSecretStore.layer)),
+);

@@ -14,6 +14,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 
+import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -41,10 +42,19 @@ import {
 } from "../provider/Drivers/ClaudeHome.ts";
 import { claudeRouteConflict, readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import { normalizeClaudeTurnTokenUsage } from "../provider/ClaudeTurnTokenUsage.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
+// The caller owns replay and consent for a paid feature request. A dropped response
+// must not retry the request or silently turn it into a different model's work.
+const CLAUDE_FEATURE_ENV = {
+  CLAUDE_CODE_MAX_RETRIES: "0",
+  CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
+  CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0",
+  CLAUDE_CODE_NO_MODEL_FALLBACK: "1",
+};
 /** `--tools` takes bare names; patterns go in the allow list. */
 const CLAUDE_INVESTIGATION_TOOLS = "Read,Grep,Glob,Bash";
 /** In dontAsk mode every call outside this list, Bash included, is refused; investigationSettings keeps settings from adding to it. */
@@ -87,6 +97,7 @@ const ISOLATED_OPERATIONS: ReadonlySet<TextGenerationOperations.Operation> = new
   "checkFactStanding",
   "curateProjectMemory",
   "generateConversationSummary",
+  "generateFeature",
 ]);
 // Claude Code before 2.0.63 exits with this on stderr; those runs retry without the flag.
 const NO_SESSION_PERSISTENCE_REJECTED = `error: unknown option '${NO_SESSION_PERSISTENCE}'`;
@@ -124,6 +135,14 @@ const ClaudeErrorResult = Schema.Struct({
 });
 const isClaudeErrorResult = Schema.is(ClaudeErrorResult);
 const decodeJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const isClaudeResult = Schema.is(
+  Schema.Struct({
+    type: Schema.Literal("result"),
+    subtype: Schema.String,
+    is_error: Schema.optionalKey(Schema.Boolean),
+    usage: Schema.optionalKey(Schema.Unknown),
+  }),
+);
 
 // Claude reports JSON errors on stdout; stderr may contain only wrapper notices.
 function claudeErrorResults(stdout: string) {
@@ -231,6 +250,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     cwd,
     prompt,
     outputSchema: outputSchemaJson,
+    beforeDispatch,
     modelSelection,
     investigate,
     attachments,
@@ -240,10 +260,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     S["DecodingServices"] | Scope.Scope
   > {
     const isolated = ISOLATED_OPERATIONS.has(operation);
+    // A feature call runs in the host's empty directory and fails rather than save a session.
+    const feature = operation === "generateFeature";
+    const reportUsage = yield* TextGenerationOperations.ReportUsage;
     // One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
     const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
     const workingDirectory =
-      operation === "generateThreadTitle" || isolated
+      !feature && (operation === "generateThreadTitle" || isolated)
         ? yield* fileSystem.makeDirectory(titleDirectory, { recursive: true }).pipe(
             Effect.as(titleDirectory),
             Effect.mapError((cause) =>
@@ -348,8 +371,12 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
             )
           : {}),
         ...aliasOverride,
+        ...(feature ? CLAUDE_FEATURE_ENV : {}),
       },
     });
+    const commandEnvironment = feature
+      ? { ...claudeEnvironment, ...CLAUDE_FEATURE_ENV }
+      : claudeEnvironment;
     const settingsJson = yield* encodeJsonForOperation(
       operation,
       settings,
@@ -387,14 +414,23 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       withImages: boolean,
     ) {
       const streamJson = withImages && imageStdin !== undefined;
+      const streamOutput = streamJson || feature;
       const stdin = streamJson ? imageStdin : prompt;
       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+      if (feature && managedMcpConfig) {
+        return yield* new TextGenerationError({
+          operation,
+          detail:
+            "Claude Code cannot turn off the MCP servers in the managed MCP configuration, so it cannot run this feature.",
+        });
+      }
       const spawnCommand = yield* resolveSpawnCommand(
         claudeSettings.binaryPath || "claude",
         [
           "-p",
-          ...(streamJson
-            ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+          ...(streamJson ? ["--input-format", "stream-json"] : []),
+          ...(streamOutput
+            ? ["--output-format", "stream-json", "--verbose"]
             : ["--output-format", "json"]),
           "--json-schema",
           jsonSchemaStr,
@@ -425,10 +461,10 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           "--permission-mode",
           "dontAsk",
         ],
-        { env: claudeEnvironment },
+        { env: commandEnvironment },
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: claudeEnvironment,
+        env: commandEnvironment,
         cwd: workingDirectory,
         shell: spawnCommand.shell,
         stdin: {
@@ -437,6 +473,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         forceKillAfter: "1 second",
       });
 
+      if (beforeDispatch !== undefined) yield* beforeDispatch;
       const child = yield* commandSpawner
         .spawn(command)
         .pipe(
@@ -445,9 +482,33 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           ),
         );
 
+      // The result can arrive before process exit. Report its usage before a later
+      // cancellation or failure can discard the response.
+      const featureStdout = child.stdout.pipe(
+        Stream.decodeText(),
+        Stream.splitLines,
+        Stream.mapError((cause) =>
+          normalizeCliError("claude", operation, cause, "Failed to collect process output"),
+        ),
+        Stream.runFoldEffect(
+          () => "",
+          (result, line) => {
+            const event = Option.getOrUndefined(decodeJsonOption(line));
+            if (!isClaudeResult(event)) return Effect.succeed(result);
+            const success = event.subtype === "success" && event.is_error !== true;
+            const usage = normalizeClaudeTurnTokenUsage(
+              { subtype: success ? "success" : "error_during_execution", usage: event.usage },
+              false,
+              success ? "completed" : "failed",
+            );
+            return reportUsage(usage).pipe(Effect.as(line));
+          },
+        ),
+      );
+
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          readStreamAsString(operation, child.stdout),
+          feature ? featureStdout : readStreamAsString(operation, child.stdout),
           readStreamAsString(operation, child.stderr),
           child.exitCode.pipe(
             Effect.mapError((cause) =>
@@ -460,7 +521,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
 
       // stream-json prints one message per line and ends with the result message.
       return {
-        stdout: streamJson ? (stdout.trim().split("\n").at(-1) ?? "") : stdout,
+        stdout: streamJson && !feature ? (stdout.trim().split("\n").at(-1) ?? "") : stdout,
         stderr,
         exitCode,
       };
@@ -471,7 +532,16 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         Effect.filterOrElse(
           (result) =>
             result.exitCode === 0 || !result.stderr.includes(NO_SESSION_PERSISTENCE_REJECTED),
-          () => runClaudeCommand(false, withImages),
+          () =>
+            feature
+              ? Effect.fail(
+                  new TextGenerationError({
+                    operation,
+                    detail:
+                      "This Claude Code version always saves a session. Update Claude Code to 2.0.63 or later to run this feature.",
+                  }),
+                )
+              : runClaudeCommand(false, withImages),
         ),
       );
 
@@ -568,10 +638,16 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
   });
 
-  return TextGenerationOperations.fromRunner(
-    "ClaudeTextGeneration",
-    <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>
-      Effect.scoped(runClaudeJson(request)),
-    { enforcesOutputSchema: true, supportsInvestigation: true, supportsBlindEvaluation: true },
-  );
+  const generateFeature = (input: FeatureGenerationInput) =>
+    Effect.scoped(runClaudeJson({ ...input, operation: "generateFeature" }));
+
+  return {
+    ...TextGenerationOperations.fromRunner(
+      "ClaudeTextGeneration",
+      <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>
+        Effect.scoped(runClaudeJson(request)),
+      { enforcesOutputSchema: true, supportsInvestigation: true, supportsBlindEvaluation: true },
+    ),
+    generateFeature,
+  };
 });

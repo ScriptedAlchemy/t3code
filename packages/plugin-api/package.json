@@ -55,6 +55,10 @@
       "types": "./src/feature.ts",
       "import": "./src/feature.ts"
     },
+    "./feature-generation": {
+      "types": "./src/featureGeneration.ts",
+      "import": "./src/featureGeneration.ts"
+    },
     "./feature-finalization": {
       "types": "./src/featureFinalization.ts",
       "import": "./src/featureFinalization.ts"

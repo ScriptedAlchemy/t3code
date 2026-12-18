@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -7,6 +8,7 @@ import {
   type ModelSelection,
   TextGenerationError,
   type TextGenerationOperation,
+  type TurnTokenUsage,
 } from "@t3tools/contracts";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
@@ -44,12 +46,72 @@ export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: 
 const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
   'Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
 
-export type Operation = TextGenerationOperation;
+export type Operation = TextGenerationOperation | "generateFeature";
+
+/** Each report replaces this invocation's usage snapshot, including on cancellation. */
+export const ReportUsage = Context.Reference<
+  (usage: TurnTokenUsage) => Effect.Effect<void, TextGenerationError>
+>("@t3tools/provider-core/textGenerationOperations/ReportUsage", {
+  defaultValue: () => () => Effect.void,
+});
+
+const tokenCount = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+
+// Some CLIs emit an all-zero placeholder when the backend omits usage.
+export function featureUsage(
+  counts: {
+    readonly inputTokens?: unknown;
+    readonly outputTokens?: unknown;
+    readonly cachedInputTokens?: unknown;
+    readonly cacheCreationTokens?: unknown;
+    readonly reasoningTokens?: unknown;
+  },
+  completed: boolean,
+): TurnTokenUsage {
+  const scope = { usageScope: "main_agent", hasSubagents: false } as const;
+  const inputTokens = tokenCount(counts.inputTokens);
+  const outputTokens = tokenCount(counts.outputTokens);
+  const cachedInputTokens = tokenCount(counts.cachedInputTokens);
+  const cacheCreationTokens = tokenCount(counts.cacheCreationTokens);
+  const reasoningTokens = tokenCount(counts.reasoningTokens);
+  const validCache =
+    inputTokens === undefined ||
+    (cachedInputTokens ?? 0) + (cacheCreationTokens ?? 0) <= inputTokens;
+  const validReasoning = outputTokens === undefined || (reasoningTokens ?? 0) <= outputTokens;
+  const fields = {
+    ...scope,
+    ...(validCache && cachedInputTokens !== undefined && { cachedInputTokens }),
+    ...(validCache && cacheCreationTokens !== undefined && { cacheCreationTokens }),
+    ...(validReasoning && reasoningTokens !== undefined && { reasoningTokens }),
+  };
+  if (
+    !inputTokens &&
+    !outputTokens &&
+    !fields.cachedInputTokens &&
+    !fields.cacheCreationTokens &&
+    !fields.reasoningTokens
+  )
+    return { ...scope, usageStatus: "unavailable" };
+  if (
+    completed &&
+    inputTokens !== undefined &&
+    outputTokens !== undefined &&
+    validCache &&
+    validReasoning &&
+    Object.values(counts).every((value) => value === undefined || tokenCount(value) !== undefined)
+  ) {
+    return { ...fields, usageStatus: "complete", inputTokens, outputTokens };
+  }
+  return { ...fields, usageStatus: "partial", inputTokens, outputTokens };
+}
 
 export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
   readonly cwd: string;
   readonly prompt: string;
+  readonly maxOutputTokens?: number;
+  readonly beforeDispatch?: Effect.Effect<void, TextGenerationError>;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;

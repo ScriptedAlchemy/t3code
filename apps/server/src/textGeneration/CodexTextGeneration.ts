@@ -27,6 +27,7 @@ import {
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
 import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/CodexProvider.ts";
+import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -121,6 +122,22 @@ const mergeRoutingConfig = (base: TomlTable, override: TomlTable): TomlTable => 
   return result;
 };
 
+const decodeCodexTurn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      type: Schema.Literals(["turn.completed", "turn.failed", "error"]),
+      message: Schema.optionalKey(Schema.String),
+      usage: Schema.optionalKey(
+        Schema.Struct({
+          input_tokens: Schema.optionalKey(Schema.Unknown),
+          cached_input_tokens: Schema.optionalKey(Schema.Unknown),
+          output_tokens: Schema.optionalKey(Schema.Unknown),
+          reasoning_output_tokens: Schema.optionalKey(Schema.Unknown),
+        }),
+      ),
+    }),
+  ),
+);
 const CodexMcpServers = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean })),
 );
@@ -153,6 +170,7 @@ const CODEX_THREAD_SOURCE = {
   generateModelEvaluation: "model_evaluation",
   checkFactStanding: "fact_standing",
   curateProjectMemory: "project_memory_curation",
+  generateFeature: "feature_generation",
 } as const satisfies Record<TextGenerationOperations.Operation, string>;
 // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
 const codexThreadSourceArgs = (
@@ -478,6 +496,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     cwd,
     prompt,
     outputSchema: outputSchemaJson,
+    beforeDispatch,
     modelSelection,
     attachments,
     investigate,
@@ -486,6 +505,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     TextGenerationError,
     S["DecodingServices"]
   > {
+    const feature = operation === "generateFeature";
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -527,6 +547,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
       const model =
         preparedModelIds !== undefined ||
+        feature ||
         operation === "generateModelEvaluation" ||
         operation === "generateConversationSummary" ||
         operation === "curateProjectMemory"
@@ -563,6 +584,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       };
       const originalHome = env.CODEX_HOME ?? path.join(yield* HostProcess.HomeDirectory, ".codex");
       const isolatedConfiguration =
+        feature ||
         operation === "generateModelEvaluation" ||
         operation === "generateConversationSummary" ||
         operation === "generateKnowledgeCandidates" ||
@@ -679,6 +701,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         forceKillAfter: "1 second",
       });
 
+      if (beforeDispatch !== undefined) yield* beforeDispatch;
       const child = yield* commandSpawner
         .spawn(command)
         .pipe(
@@ -687,9 +710,55 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ),
         );
 
+      // One ephemeral exec produces one terminal turn. Report its usage as soon as it arrives,
+      // before process exit or the output file can fail or be cancelled.
+      const reportUsage = yield* TextGenerationOperations.ReportUsage;
+      const featureStdout = child.stdout.pipe(
+        Stream.decodeText(),
+        Stream.splitLines,
+        Stream.mapError((cause) =>
+          normalizeCliError("codex", operation, cause, "Failed to read Codex events"),
+        ),
+        Stream.runFoldEffect(
+          () => ({ lines: [] as Array<string>, reported: false }),
+          (state, line) => {
+            state.lines.push(line);
+            const turn = Option.getOrUndefined(decodeCodexTurn(line));
+            if (state.reported || !turn) return Effect.succeed(state);
+            if (turn.type === "error") {
+              // A reconnect resends the paid request; the caller owns any replay.
+              return turn.message?.startsWith("Reconnecting")
+                ? Effect.fail(
+                    new TextGenerationError({
+                      operation,
+                      detail:
+                        "Codex lost the response. Stopped before reconnecting. Usage is uncertain.",
+                    }),
+                  )
+                : Effect.succeed(state);
+            }
+            const usage = TextGenerationOperations.featureUsage(
+              {
+                inputTokens: turn.usage?.input_tokens,
+                cachedInputTokens: turn.usage?.cached_input_tokens,
+                outputTokens: turn.usage?.output_tokens,
+                reasoningTokens: turn.usage?.reasoning_output_tokens,
+              },
+              turn.type === "turn.completed",
+            );
+            return reportUsage(usage).pipe(Effect.as({ ...state, reported: true }));
+          },
+        ),
+        Effect.flatMap(({ lines, reported }) =>
+          (reported
+            ? Effect.void
+            : reportUsage(TextGenerationOperations.featureUsage({}, false))
+          ).pipe(Effect.as(lines.join("\n"))),
+        ),
+      );
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          readStreamAsString(operation, child.stdout),
+          feature ? featureStdout : readStreamAsString(operation, child.stdout),
           readStreamAsString(operation, child.stderr),
           child.exitCode.pipe(
             Effect.mapError((cause) =>
@@ -796,9 +865,15 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     }).pipe(Effect.ensuring(cleanup));
   });
 
-  return TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson, {
-    supportsInvestigation: true,
-    supportsBlindEvaluation: true,
-    enforcesOutputSchema: true,
-  });
+  const generateFeature = (input: FeatureGenerationInput) =>
+    runCodexJson({ ...input, operation: "generateFeature" });
+
+  return {
+    ...TextGenerationOperations.fromRunner("CodexTextGeneration", runCodexJson, {
+      supportsInvestigation: true,
+      supportsBlindEvaluation: true,
+      enforcesOutputSchema: true,
+    }),
+    generateFeature,
+  };
 });
