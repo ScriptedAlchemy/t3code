@@ -55,6 +55,7 @@ import * as ServerConfig from "./config.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import { InstalledFeatures } from "./plugins/FeatureRuntime.ts";
 import { ProviderPluginSource } from "./plugins/ProviderPluginSource.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
@@ -507,12 +508,46 @@ it.layer(
         const selectionPath = "/federation/provider-plugins.json";
         const defaults = yield* makeStaticRequest(staticDir);
         expect((yield* defaults(selectionPath)).status).toBe(204);
+        const featurePath = "/federation/feature-plugins.json";
+        expect((yield* defaults(featurePath)).status).toBe(204);
         expect((yield* defaults("/federation/missing")).status).toBe(404);
         const root = "/federation/installed/" + "a".repeat(64);
         const web = root + "/web/remoteEntry.js";
         const node = root + "/node/remoteEntry.js";
         const selection = { format: 1, plugins: [] } as const;
+        const featureWeb = "/federation/installed/" + "b".repeat(64) + "/web/mf-manifest.json";
         const request = yield* makeStaticRequest(staticDir).pipe(
+          Effect.provideService(InstalledFeatures, {
+            selection: {
+              format: 1,
+              plugins: [
+                {
+                  enabled: true,
+                  release: {
+                    pluginId: "example/context",
+                    releaseId: "one",
+                    format: 1,
+                    hostApiVersion: "1",
+                    effectVersion: "4",
+                    reactVersion: "19",
+                    contributions: [{ kind: "toolbar", localId: "append", order: 0 }],
+                    operations: [
+                      { localId: "query", version: "1", scope: "thread", access: "read" },
+                    ],
+                    artifacts: {
+                      web: { entry: featureWeb, expose: "./ui" },
+                      node: { entry: "node/mf-manifest.json", expose: "./feature" },
+                    },
+                  },
+                },
+              ],
+            },
+            unavailable: [],
+            webFiles: new Map([[featureWeb, new TextEncoder().encode("feature")]]),
+            nodeFiles: new Map([
+              [featureWeb.replace("/web/", "/node/"), new TextEncoder().encode("private")],
+            ]),
+          }),
           Effect.provideService(ProviderPluginSource, {
             selection,
             installation: {
@@ -523,6 +558,14 @@ it.layer(
             },
           }),
         );
+        const features = yield* request(featurePath);
+        expect(features.headers["cache-control"]).toBe("no-store");
+        expect(yield* features.json).toMatchObject({
+          plugins: [{ release: { artifacts: { web: { entry: featureWeb } } } }],
+        });
+        expect(yield* (yield* request(featurePath)).text).not.toContain("node");
+        expect(yield* (yield* request(featureWeb)).text).toBe("feature");
+        expect((yield* request(featureWeb.replace("/web/", "/node/"))).status).toBe(404);
         const response = yield* request(selectionPath);
         expect(response.headers["cache-control"]).toBe("no-store");
         expect(yield* response.json).toEqual(selection);

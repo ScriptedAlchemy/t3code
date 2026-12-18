@@ -10,6 +10,9 @@ import {
 } from "@t3tools/contracts";
 import {
   BrowserProviderSelection,
+  BrowserFeatureSelection,
+  FEATURE_SELECTION_PATH,
+  projectBrowserFeatures,
   projectBrowserSelection,
 } from "@t3tools/plugin-api/browser-selection";
 import { WEB_INSTALLED_PREFIX, WEB_SELECTION_PATH } from "@t3tools/plugin-api/installation";
@@ -92,6 +95,7 @@ import {
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
+import { InstalledFeatures } from "./plugins/FeatureRuntime.ts";
 import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import { requestUrl } from "./requestUrl.ts";
 
@@ -988,6 +992,7 @@ const SPA_FRAME_HEADERS = {
   "X-Frame-Options": "DENY",
 };
 
+const encodeFeatureSelection = Schema.encodeEffect(Schema.fromJsonString(BrowserFeatureSelection));
 const encodeProviderSelection = Schema.encodeEffect(
   Schema.fromJsonString(BrowserProviderSelection),
 );
@@ -996,7 +1001,8 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
   function* (
     immutableBuildAssets: ReadonlySet<string>,
     provider: ProviderPluginSource.ProviderPluginSource["Service"],
-    selectionBytes: Uint8Array | undefined,
+    selections: ReadonlyMap<string, Uint8Array | undefined>,
+    featureFiles: ReadonlyMap<string, Uint8Array> | undefined,
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
@@ -1013,13 +1019,14 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       if (rawPath !== pathname) return HttpServerResponse.empty({ status: 404 });
       const method = request.method === "HEAD" ? "HEAD" : "GET";
       const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-      if (pathname === WEB_SELECTION_PATH) {
+      if (selections.has(pathname)) {
+        const selectionBytes = selections.get(pathname);
         return selectionBytes
           ? bytesOrHeadResponse(selectionBytes, headers, method, "application/json")
           : HttpServerResponse.empty({ status: 204, headers });
       }
       if (pathname.startsWith(WEB_INSTALLED_PREFIX)) {
-        const bytes = provider.installation?.webFiles.get(pathname);
+        const bytes = provider.installation?.webFiles.get(pathname) ?? featureFiles?.get(pathname);
         if (bytes) {
           return bytesOrHeadResponse(
             bytes,
@@ -1186,6 +1193,20 @@ export const layerStaticAndDevRoute = Layer.unwrap(
     const selectionBytes = selection
       ? new TextEncoder().encode(yield* encodeProviderSelection(projectBrowserSelection(selection)))
       : undefined;
-    return HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets, provider, selectionBytes));
+    const features = yield* InstalledFeatures;
+    const featureBytes = features
+      ? new TextEncoder().encode(
+          yield* encodeFeatureSelection(projectBrowserFeatures(features.selection)),
+        )
+      : undefined;
+    const selections = new Map([
+      [WEB_SELECTION_PATH, selectionBytes],
+      [FEATURE_SELECTION_PATH, featureBytes],
+    ]);
+    return HttpRouter.add(
+      "GET",
+      "*",
+      handleStaticAndDevRequest(assets, provider, selections, features?.webFiles),
+    );
   }),
 );

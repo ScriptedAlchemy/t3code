@@ -1,4 +1,10 @@
 import * as Schema from "effect/Schema";
+import {
+  type FeaturePluginSelection,
+  FeaturePluginRelease,
+  toFeatureUiRelease,
+} from "./featureRelease.ts";
+import { UiPluginRelease } from "./uiMetadata.ts";
 
 import {
   BrowserProviderRelease,
@@ -51,4 +57,30 @@ export function remoteWebOrigins(selection: BrowserProviderSelection): ReadonlyA
     if (entry) origins.add(new URL(entry).origin);
   }
   return [...origins];
+}
+
+export const FEATURE_SELECTION_PATH = "/federation/feature-plugins.json";
+
+export const BrowserFeatureSelection = Schema.Struct({
+  format: Schema.Literal(1),
+  plugins: Schema.Array(
+    Schema.Struct({
+      enabled: Schema.Boolean,
+      release: Schema.Struct({
+        ...UiPluginRelease.fields,
+        effectVersion: FeaturePluginRelease.fields.effectVersion,
+      }),
+    }),
+  ),
+});
+export type BrowserFeatureSelection = typeof BrowserFeatureSelection.Type;
+
+export function projectBrowserFeatures(selection: FeaturePluginSelection): BrowserFeatureSelection {
+  return {
+    format: 1,
+    plugins: selection.plugins.map(({ enabled, release }) => ({
+      enabled,
+      release: { ...toFeatureUiRelease(release), effectVersion: release.effectVersion },
+    })),
+  };
 }
