@@ -58,6 +58,36 @@ describe("feature UI startup", () => {
     }
   });
 
+  it("keeps inspectable releases out of the web loader while composing supported plugins", async () => {
+    const unsupported = {
+      ...feature,
+      format: 29,
+      pluginId: "example/unsupported",
+      contributions: [
+        { localId: "context", kind: "composer.context.codec", order: 0, schemaVersion: 1 },
+      ],
+    } satisfies FeaturePluginRelease;
+    const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
+    const loaded = await initializeFederatedFeaturePlugins(
+      select(ui),
+      { format: 1, plugins: [...select(unsupported).plugins, ...select(feature).plugins] },
+      loader,
+    );
+    try {
+      expect(loader.mock.calls.map(([release]) => release.pluginId)).toEqual([
+        ui.pluginId,
+        feature.pluginId,
+      ]);
+      expect(
+        getUiComposition()
+          .getSnapshot()
+          .toolbar.map((entry) => entry.id),
+      ).toEqual(["example/ui/action", "example/feature/action"]);
+    } finally {
+      loaded.dispose();
+    }
+  });
+
   it("rejects overlapping plugin ownership before evaluating any remote", () => {
     const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
     expect(() =>

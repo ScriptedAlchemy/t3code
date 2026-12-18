@@ -710,6 +710,64 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("keeps inspectable releases out of Node loading and state ownership", () =>
+    Effect.gen(function* () {
+      const stateStore = yield* FeatureStateStore.FeatureStateStore;
+      const unsupported = {
+        ...release,
+        format: 29,
+        pluginId: "example/unsupported",
+        operations: [
+          { localId: "project-context", version: "1", scope: "project", access: "read" },
+        ],
+        state: {
+          scope: "environment",
+          namespace: "example.unsupported",
+          schemaVersion: 1,
+          minimumReaderVersion: 1,
+          migrations: [{ id: "initial", checksum: "a".repeat(64), fromVersion: 0, toVersion: 1 }],
+        },
+      } satisfies FeaturePluginRelease;
+      const loads: string[] = [];
+      const runtime = yield* build(
+        fixture({
+          stateStore,
+          selected: {
+            format: 1,
+            plugins: [
+              { enabled: true, release: unsupported },
+              { enabled: true, release },
+            ],
+          },
+          load: (selected) => {
+            loads.push(selected.pluginId);
+            return Promise.resolve({
+              featurePlugin: {
+                pluginId: selected.pluginId,
+                releaseId: selected.releaseId,
+                hostApiVersion: selected.hostApiVersion,
+                target: "node",
+                activate: Effect.succeed([readContext]),
+              },
+            });
+          },
+        }),
+      );
+      expect(loads).toEqual([release.pluginId]);
+      expect(runtime.catalog).toMatchObject([
+        { pluginId: unsupported.pluginId, available: false, operations: [] },
+        { pluginId: release.pluginId, available: true },
+      ]);
+      yield* stateStore.reserve({
+        format: 1,
+        plugins: [{ enabled: true, release: { ...release, format: 2, state: unsupported.state } }],
+      });
+      expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
+        title: "Canonical thread",
+      });
+    }).pipe(Effect.provide(stateStorageLayer()), Effect.scoped),
+  );
+
   it.effect("rejects duplicate ownership before any artifact is loaded", () =>
     Effect.gen(function* () {
       let loads = 0;

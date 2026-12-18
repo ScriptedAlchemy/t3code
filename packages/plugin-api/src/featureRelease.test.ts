@@ -158,6 +158,8 @@ describe("paired feature release admission", () => {
     { operations: [release.operations[0], release.operations[0]] },
     { operations: [{ ...release.operations[0], access: "write" }] },
     { operations: [{ ...release.operations[0], scope: "environment" }] },
+    { operations: [{ ...release.operations[0], scope: "project" }] },
+    { projectWorkers: [{ localId: "index", version: 1 }] },
     { operations: [{ ...release.operations[0], localId: "../summary" }] },
     { operations: [{ ...release.operations[0], version: "" }] },
     { contributions: [release.contributions[0], release.contributions[0]] },
