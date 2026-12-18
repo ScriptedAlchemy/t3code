@@ -11280,6 +11280,7 @@
   "7ffdc90d566b326e": "Tu mensaje cambió, así que no se envió.",
   "58d838478a049933": "Ya se está respondiendo a una aprobación, así que tu mensaje no se envió.",
   "1d68310f4882ee9a": "Llegó otra aprobación, así que tu mensaje no se envió.",
+  "1529529c40ee0010": "Una extensión del editor no pudo validar este mensaje.",
   "553b48357ec73911": [
     [
       "count",

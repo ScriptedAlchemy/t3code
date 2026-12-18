@@ -11320,6 +11320,7 @@
   "7ffdc90d566b326e": "Sua mensagem mudou, então não foi enviada.",
   "58d838478a049933": "Uma aprovação já está sendo respondida, então sua mensagem não foi enviada.",
   "1d68310f4882ee9a": "Chegou outra aprovação, então sua mensagem não foi enviada.",
+  "1529529c40ee0010": "Uma extensão do editor não conseguiu validar esta mensagem.",
   "553b48357ec73911": [
     [
       "count",

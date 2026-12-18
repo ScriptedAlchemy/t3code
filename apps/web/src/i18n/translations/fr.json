@@ -11357,6 +11357,7 @@
   "7ffdc90d566b326e": "Votre message a changé, il n’a donc pas été envoyé.",
   "58d838478a049933": "Une réponse à une approbation est déjà en cours, votre message n’a donc pas été envoyé.",
   "1d68310f4882ee9a": "Une autre approbation est arrivée, votre message n’a donc pas été envoyé.",
+  "1529529c40ee0010": "Une extension de l’éditeur n’a pas pu valider ce message.",
   "553b48357ec73911": [
     [
       "count",

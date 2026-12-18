@@ -137,7 +137,7 @@ The generated selection contains two entries:
 
 | Plugin and release                     | Contribution                                     | Node entry                               | Browser entry                          |
 | -------------------------------------- | ------------------------------------------------ | ---------------------------------------- | -------------------------------------- |
-| `t3/builtin` / `grok-build-v1`         | Existing `grok`, exposed as `./plugin`           | `http://127.0.0.1:3101/mf-manifest.json` | `/federation/grok/mf-manifest.json`    |
+| `t3/builtin` / `grok-build-v1`         | Grok Build (`cursor`), exposed as `./plugin`     | `http://127.0.0.1:3101/mf-manifest.json` | `/federation/grok/mf-manifest.json`    |
 | `t3/reference-provider` / `fixture-v1` | New `federationFixture`, exposed as `./provider` | `http://127.0.0.1:3102/mf-manifest.json` | `/federation/fixture/mf-manifest.json` |
 
 The loader validates each contribution against its release descriptor. A plugin cannot claim a built-in driver slot unless it uses the reserved built-in owner, and a different plugin cannot take an already owned provider ID.
@@ -168,7 +168,7 @@ For the environment-based pilot, restart the server and rebuild the browser or r
 
 [The workflow](../../.github/workflows/federated-provider-pilot.yml) runs on relevant PRs targeting `main`, `original-base` and `codex/federated-provider-pilot`, including changes to the public API, fixture, registries, handshake, and packaged checks.
 
-The first job typechecks affected packages, builds and stages both producers, and runs focused compatibility, ownership, server registry, usage, client registry, and bootstrap tests. Its real Chromium checks load manifests, entries, and chunks through the normal browser loader. The fixture check proves the provider is absent before loading, registers its new ID, and gives the host a schema it can decode. The Grok check continues to cover replacing an existing contribution.
+The first job typechecks affected packages, builds and stages the provider and UI artifacts, and runs focused compatibility, ownership, server registry, usage, client registry, and bootstrap tests. Its real Chromium checks load manifests, entries, and chunks through the normal browser loader. The fixture check proves the provider is absent before loading, registers its new ID, and gives the host a schema it can decode. The Grok check continues to cover replacing an existing contribution.
 
 The standalone fixture checker serves the actual Node build on an owned ephemeral port and calls the production generic loader:
 
@@ -199,7 +199,7 @@ Ordinary web tests do not require a federation build. The explicit configuration
 
 ### Packaged desktop evidence
 
-The packaged workflow builds both the pilot and stock Linux app. The pilot selects both browser releases at build time. It uses the actual application archive and native dependencies, and runs four isolated launches:
+The packaged workflow builds both the pilot and stock Linux app. The pilot selects both provider releases and the composer UI fixtures at build time. It uses the actual application archive and native dependencies, and runs four isolated launches:
 
 1. Grok available on both sides.
 2. Grok's Node manifest missing while the fixture remains available.
@@ -217,6 +217,79 @@ node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --installed-pro
 node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --remote-provider-fixture
 ```
 
+## Composer UI composition
+
+Web and desktop builds can load two optional composer fixtures independently of provider selection. They use the public `@t3tools/plugin-api/ui` interface and require only browser artifacts. Build and stage them from the same revision as the host.
+
+```sh
+vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
+node scripts/stage-composer-federation.ts
+export T3CODE_UI_PLUGINS="$(node scripts/composer-plugin-smoke-selection.ts)"
+vp run dev --home-dir /tmp/t3-composer-plugin-pilot
+```
+
+Use a fresh temporary home. The selection enables the layout's `frame` decorator and `compact` replacement, plus a toolbar action and a validator from a second plugin. Choose **Insert fixture draft** in an editable composer. Add `[fixture-block]` to reject a send, then remove it to allow the message. Add `[fixture-crash]` to trigger a render failure in the decorator. The editor, attachments, send controls, toolbar action and validator stay available.
+
+Only trusted plugins should run here. The browser checks the declared UI API and React versions before loading a remote. Each remote consumes the host’s React, JSX runtime and composer controller. Replacements must declare both auxiliary controls and toolbar slots. If a view is missing or incompatible, the composer uses the remaining contributions and falls back to its built-in footer. The host retains the editor, Send, Stop, and authorization checks.
+
+The synchronous `composer.intent.validate` hook checks new drafts before dispatch, including drafts submitted to the queue and dictation that finishes after navigation. A missing required validator, an exception, or an asynchronous result blocks the send and keeps the draft. Pending answers, Resume with an empty draft, and dispatch of previously queued work stay under host control.
+
+To return to the stock composer, unset `T3CODE_UI_PLUGINS` and rebuild the browser or restart the development server. The provider installer and installed release selection are independent of this build setting. Native mobile clients do not load browser UI plugins.
+
+After staging, run the browser check separately from ordinary tests.
+
+```sh
+cd apps/web
+vp test run --config test/composer-ui.vite.config.ts
+```
+
+The Chromium check uses the real browser loader and verifies that a corrected draft dispatches once. The packaged Linux job adds `--composer-plugins` to its available Grok launch to check the independent JavaScript and CSS requests, desktop script policy, keyboard and button validation, and draft and attachment retention after a view fails.
+
+## Scoped feature queries
+
+The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
+
+Build the two containers and stage the browser files from the repository root.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:federation
+node scripts/stage-feature-federation.ts
+```
+
+Serve the Node artifact in a separate terminal.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context serve:federation
+```
+
+Select the paired release before launching the web app and server with a fresh home directory.
+
+```sh
+export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts)"
+vp run dev --home-dir /tmp/t3-feature-plugin-pilot
+```
+
+Open a saved thread and choose **Insert thread context**. The action appends the project and thread titles to the draft. It needs no model or provider credentials. Unset `T3CODE_FEATURE_PLUGINS` and restart both processes to disable it. Production web selections take effect at build time.
+
+Each call requires `orchestration:read` on the connected environment. The server checks that the environment matches, the project and thread still exist, and the thread belongs to that project. The client checks the release, operation version and activation generation advertised by that session. Editing the draft, navigating away, losing permission or replacing the session cancels outstanding work.
+
+To check the unavailable state, change the server selection's Node entry to `http://127.0.0.1:3103/missing.json` and restart only the server. To check a release mismatch, select `thread-context-v2` with expose `./feature-v2` on the server while the browser still uses `thread-context-v1`. In both cases the action stays disabled and the draft remains intact.
+
+Both artifacts run as trusted code. Acquire resources inside activation or invocation scopes so the host can finalize them on failure, deadline or shutdown.
+
+The Node check loads the feature and provider fixture together. The browser checks use the staged feature and both staged composer examples.
+
+```sh
+vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
+node scripts/stage-composer-federation.ts
+node apps/server/scripts/check-feature-federation.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
+vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+```
+
+The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
+
 ## Remaining limits
 
-The browser contribution supplies provider metadata and settings schemas. Remote React views, component composition and typed application hooks remain separate work. T3 keeps old local artifacts on disk. It does not provide publisher signatures, code isolation, or a marketplace.
+The installer covers pinned providers. Composer and feature plugins still require explicit selections. Feature operations support individual thread reads. Persistent plugin state, mutations, streams, native UI composition, signatures and code isolation are outside this pilot.
