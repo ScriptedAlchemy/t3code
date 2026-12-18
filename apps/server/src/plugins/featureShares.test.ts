@@ -9,6 +9,7 @@ import {
   featureHostCompatibility,
   featureNodeShareKeys,
   featureShareConfig,
+  makeFeatureProducerShares,
 } from "@t3tools/plugin-api/feature-sharing";
 import * as EffectModules from "effect";
 import * as Schema from "effect/Schema";
@@ -32,6 +33,24 @@ describe("feature Effect federation", () => {
       });
     }
     expect(featureShareConfig("effect-other").requiredVersion).toBe(false);
+  });
+
+  it("preserves exact manifest metadata for prefix requests without resolving a directory", () => {
+    const shares = makeFeatureProducerShares(["effect", "effect/"], EffectModules, (key) => {
+      expect(key.endsWith("/")).toBe(false);
+      return `/resolved/${key}`;
+    });
+    for (const key of Object.keys(featureNodeShares).filter(
+      (name) => name === "effect" || name.startsWith("effect/"),
+    )) {
+      expect(shares[key]).toEqual({ ...featureShareConfig(key), shareKey: key, import: false });
+      expect(shares[`/resolved/${key}`]).toBe(shares[key]);
+    }
+    expect(shares["effect/"]?.shareKey).toBe("effect/");
+    expect(shares["effect/pipe"]).toBeUndefined();
+    expect(
+      makeFeatureProducerShares(["effect"], EffectModules, (key) => key)["effect/Schema"],
+    ).toBeUndefined();
   });
 
   it("shares the host service identities and keeps task capabilities off the client", () => {

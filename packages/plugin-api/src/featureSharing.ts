@@ -63,6 +63,29 @@ export const featureShareConfig = (key: string) => ({
         : (false as const),
 });
 
+// Federation 2.9.4 expands prefix requests during compilation, but its manifest
+// reads singleton and requiredVersion by exact name. Resolve aliases in the producer.
+export function makeFeatureProducerShares(
+  keys: ReadonlyArray<string>,
+  root: typeof import("effect"),
+  resolve: (request: string) => string,
+) {
+  const requests = new Set(keys);
+  if (requests.has("effect/")) {
+    for (const key of Object.keys(featureEffectModules(root))) {
+      if (key.startsWith("effect/")) requests.add(key);
+    }
+  }
+  return Object.fromEntries(
+    [...requests].flatMap((key) => {
+      const config = { ...featureShareConfig(key), shareKey: key, import: false as const };
+      const entries = [[key, config] as const];
+      if (!key.endsWith("/")) entries.push([resolve(key), config]);
+      return entries;
+    }),
+  );
+}
+
 export const featureHostShareConfig = (key: string) => ({
   ...featureShareConfig(key),
   ...(key === "effect" || key.startsWith("effect/") ? { eager: true } : {}),

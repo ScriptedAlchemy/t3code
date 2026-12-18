@@ -5,22 +5,16 @@ import { defineConfig } from "@rslib/core";
 import {
   featureClientShareKeys,
   featureNodeShareKeys,
-  featureShareConfig,
+  makeFeatureProducerShares,
 } from "@t3tools/plugin-api/feature-sharing";
+import * as EffectModules from "effect";
 
 export default defineConfig(({ envMode }) => {
   const node = envMode === "node";
   const target = node ? "node" : "web";
   const keys = node ? featureNodeShareKeys : featureClientShareKeys;
-  const shared = Object.fromEntries(
-    keys.flatMap((key) => {
-      const config = { ...featureShareConfig(key), shareKey: key, import: false as const };
-      if (key.endsWith("/")) return [[key, config]];
-      return [
-        [key, config],
-        [NodeURL.fileURLToPath(import.meta.resolve(key)), config],
-      ];
-    }),
+  const shared = makeFeatureProducerShares(keys, EffectModules, (key) =>
+    NodeURL.fileURLToPath(import.meta.resolve(key)),
   );
   return {
     source: { entry: {} },

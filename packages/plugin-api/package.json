@@ -15,6 +15,10 @@
       "types": "./src/browserSelection.ts",
       "import": "./src/browserSelection.ts"
     },
+    "./artifacts": {
+      "types": "./src/artifacts.ts",
+      "import": "./src/artifacts.ts"
+    },
     "./installation": {
       "types": "./src/installation.ts",
       "import": "./src/installation.ts"
