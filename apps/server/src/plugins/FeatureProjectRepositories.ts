@@ -208,7 +208,8 @@ const make = Effect.gen(function* () {
     const task = shared
       ? null
       : yield* taskFolders.findContaining(cwd).pipe(Effect.mapError(asUnavailable));
-    if (task === null) return { workspaceRoot, cwd, shared, task, taskRoot: null, taskCwd: null };
+    if (task === null)
+      return { workspaceRoot, cwd, shared, task, taskRoot: null, taskCwd: null, foreign: false };
     if (task.projectId !== project.projectId || path.resolve(task.projectRoot) !== workspaceRoot) {
       return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
     }
@@ -217,7 +218,21 @@ const make = Effect.gen(function* () {
     if (!isWithinRoot(path, taskCwd, taskRoot)) {
       return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
     }
-    return { workspaceRoot, cwd, shared, task, taskRoot, taskCwd };
+    // Containment alone is not ownership: a stray checkout nested in another task's folder
+    // must not inherit that task's repositories.
+    const owned =
+      cwd === path.resolve(task.root) ||
+      cwd === path.resolve(task.projectPath) ||
+      task.repositories.some(({ worktreePath }) => cwd === path.resolve(worktreePath));
+    return {
+      workspaceRoot,
+      cwd,
+      shared,
+      task: owned ? task : null,
+      taskRoot,
+      taskCwd,
+      foreign: !owned,
+    };
   });
 
   const checkoutPath = (
@@ -225,6 +240,7 @@ const make = Effect.gen(function* () {
     context: Effect.Success<ReturnType<typeof checkoutContext>>,
   ) => {
     const { task, cwd } = context;
+    if (context.foreign) return undefined;
     if (task === null) {
       if (entry.primary) return cwd;
       return context.shared ? entry.original : undefined;
