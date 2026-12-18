@@ -103,6 +103,9 @@ const decodeChanges = Schema.decodeEffect(FeatureEvidenceChanges);
 const decodeLinkedPullRequestQuery = Schema.decodeUnknownEffect(FeatureLinkedPullRequestQuery);
 const decodeLinkedPullRequest = Schema.decodeUnknownEffect(FeatureLinkedPullRequest);
 const isEvidenceError = Schema.is(FeatureEvidenceError);
+const mapEvidenceError = Effect.mapError((cause: unknown) =>
+  isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
+);
 // Older project cursors may have acknowledged moves whose previous owners were pruned.
 const PROJECT_CURSOR_METADATA_VERSION = `${OrchestrationEventStore.THREAD_METADATA_VERSION}:1`;
 const ProjectCursor = Schema.fromJsonString(
@@ -749,9 +752,7 @@ const make = Effect.gen(function* () {
         .pipe(
           NodeSqliteClient.readOnly,
           Effect.tap(() => current),
-          Effect.mapError((cause) =>
-            isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
-          ),
+          mapEvidenceError,
           Effect.map(freezeDecodedInput),
         );
 
@@ -1109,61 +1110,52 @@ const make = Effect.gen(function* () {
         const project = yield* projects.get(projectId);
         if (Option.isNone(project))
           return yield* new FeatureEvidenceError({ reason: "invalid-scope" });
-      }).pipe(
-        Effect.mapError((cause) =>
-          isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
-        ),
-      );
+      }).pipe(mapEvidenceError);
       return FeatureProjectEvidence.of({
-        awaitChange: Effect.fn("FeatureProjectEvidence.awaitChange")(
-          function* (input) {
-            const cursor = yield* decodeProjectCursorText(input).pipe(
-              Effect.flatMap(decodeProjectCursor),
-              asInvalidEvidence("invalid-input"),
-            );
-            if (
-              cursor.environmentId !== environmentId ||
-              cursor.projectId !== projectId ||
-              cursor.workerId !== workerId ||
-              cursor.throughSequence !== null ||
-              (version === "1" && cursor.evidenceVersion !== undefined)
-            )
-              return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-            yield* current;
-            if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
-              return yield* new FeatureEvidenceError({ reason: "stale" });
-            const { prunedThrough, coveredAfter } = cursor;
-            const execution =
-              version === "2" &&
-              cursor.evidenceVersion === "2" &&
-              prunedThrough !== undefined &&
-              coveredAfter !== undefined
-                ? { prunedThrough, coveredAfter }
-                : undefined;
-            if (version === "2" && execution === undefined)
-              return yield* new FeatureEvidenceError({ reason: "stale" });
-            const change = yield* events
-              .awaitProjectChange({
-                projectId,
-                afterSequence: cursor.afterSequence,
-                ...(execution === undefined ? {} : { execution }),
-              })
-              .pipe(
-                Effect.raceFirst(
-                  awaitClosed.pipe(
-                    Effect.andThen(Effect.fail(new FeatureEvidenceError({ reason: "stale" }))),
-                  ),
+        awaitChange: Effect.fn("FeatureProjectEvidence.awaitChange")(function* (input) {
+          const cursor = yield* decodeProjectCursorText(input).pipe(
+            Effect.flatMap(decodeProjectCursor),
+            asInvalidEvidence("invalid-input"),
+          );
+          if (
+            cursor.environmentId !== environmentId ||
+            cursor.projectId !== projectId ||
+            cursor.workerId !== workerId ||
+            cursor.throughSequence !== null ||
+            (version === "1" && cursor.evidenceVersion !== undefined)
+          )
+            return yield* new FeatureEvidenceError({ reason: "invalid-input" });
+          yield* current;
+          if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
+            return yield* new FeatureEvidenceError({ reason: "stale" });
+          const { prunedThrough, coveredAfter } = cursor;
+          const execution =
+            version === "2" &&
+            cursor.evidenceVersion === "2" &&
+            prunedThrough !== undefined &&
+            coveredAfter !== undefined
+              ? { prunedThrough, coveredAfter }
+              : undefined;
+          if (version === "2" && execution === undefined)
+            return yield* new FeatureEvidenceError({ reason: "stale" });
+          const change = yield* events
+            .awaitProjectChange({
+              projectId,
+              afterSequence: cursor.afterSequence,
+              ...(execution === undefined ? {} : { execution }),
+            })
+            .pipe(
+              Effect.raceFirst(
+                awaitClosed.pipe(
+                  Effect.andThen(Effect.fail(new FeatureEvidenceError({ reason: "stale" }))),
                 ),
-              );
-            if (change === "stale") return yield* new FeatureEvidenceError({ reason: "stale" });
-            if (change === "ahead")
-              return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-            yield* current;
-          },
-          Effect.mapError((cause) =>
-            isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
-          ),
-        ),
+              ),
+            );
+          if (change === "stale") return yield* new FeatureEvidenceError({ reason: "stale" });
+          if (change === "ahead")
+            return yield* new FeatureEvidenceError({ reason: "invalid-input" });
+          yield* current;
+        }, mapEvidenceError),
         thread: Effect.fn("FeatureProjectEvidence.thread")(function* (input) {
           const threadId = yield* decodeThreadId(input).pipe(asInvalidEvidence("invalid-input"));
           yield* current;
@@ -1257,9 +1249,7 @@ const make = Effect.gen(function* () {
             .pipe(
               NodeSqliteClient.readOnly,
               Effect.tap(() => current),
-              Effect.mapError((cause) =>
-                isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
-              ),
+              mapEvidenceError,
               Effect.map(freezeDecodedInput),
             );
         }),
