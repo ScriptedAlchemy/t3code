@@ -4,7 +4,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { canonicalizeJson } from "@t3tools/contracts";
-import { decodeFeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import {
+  decodeInstalledFeatureSelection,
+  PackableFeatureSelection,
+} from "@t3tools/plugin-api/feature-release";
 import {
   verifyFeatureArtifact,
   WEB_INSTALLED_PREFIX,
@@ -12,6 +15,7 @@ import {
   MAX_METADATA_BYTES,
   MAX_INSTALLATION_BYTES,
 } from "@t3tools/plugin-api/installation";
+import effectPackageJson from "effect/package.json" with { type: "json" };
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,9 +25,15 @@ import * as Schema from "effect/Schema";
 import { Argument, Command } from "effect/cli";
 import * as Digest from "effect/crypto/Digest";
 
-const targets = { node: "node/mf-manifest.json", web: "web/mf-manifest.json" };
+const nodeManifest = "node/mf-manifest.json";
+const webManifest = "web/mf-manifest.json";
 const encoder = new TextEncoder();
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeSourceSelection = Schema.decodeUnknownSync(
+  Schema.fromJsonString(PackableFeatureSelection),
+  {
+    onExcessProperty: "error",
+  },
+);
 
 class PackFeaturePluginError extends Schema.TaggedError<PackFeaturePluginError>()(
   "PackFeaturePluginError",
@@ -43,11 +53,21 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
   const output = path.resolve(outputDirectory);
   const input = yield* readPluginFile(selectionPath, MAX_METADATA_BYTES);
   const selection = yield* Effect.try({
-    try: () =>
-      decodeFeaturePluginSelection(
-        decodeJson(new TextDecoder("utf-8", { fatal: true }).decode(input)),
-        { onExcessProperty: "error" },
-      ),
+    try: () => {
+      const selection = decodeSourceSelection(
+        new TextDecoder("utf-8", { fatal: true }).decode(input),
+      );
+      return decodeInstalledFeatureSelection({
+        ...selection,
+        plugins: selection.plugins.map(({ enabled, release }) => ({
+          enabled,
+          release:
+            "effectVersion" in release
+              ? release
+              : { ...release, effectVersion: effectPackageJson.version },
+        })),
+      });
+    },
     catch: (cause) =>
       new PackFeaturePluginError({ message: "Invalid feature plugin selection.", cause }),
   });
@@ -61,18 +81,19 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
   if ((yield* fs.lstat(source)).type !== "Directory") {
     return yield* new PackFeaturePluginError({ message: "Expected a federation build directory." });
   }
+  const descriptor = selected.release;
+  const paired = "operations" in descriptor;
+  const targets = paired ? { node: nodeManifest, web: webManifest } : { web: webManifest };
+  const pending = Object.keys(targets);
   const sourceTargets = yield* fs.readDirectoryEntries(source);
   if (
-    sourceTargets.length !== 2 ||
-    sourceTargets.some(
-      ({ name, type }) => type !== "Directory" || (name !== "node" && name !== "web"),
-    )
+    sourceTargets.length !== pending.length ||
+    sourceTargets.some(({ name, type }) => type !== "Directory" || !pending.includes(name))
   ) {
     return yield* new PackFeaturePluginError({
-      message: "Expected only node and web target directories.",
+      message: `Expected only ${pending.join(" and ")} target directories.`,
     });
   }
-  const pending = ["node", "web"];
   const files = new Map<string, Uint8Array>();
   let remaining = MAX_INSTALLATION_BYTES;
   while (pending.length > 0) {
@@ -94,7 +115,7 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
       }
     }
   }
-  const { pluginId, releaseId } = selected.release;
+  const { pluginId, releaseId } = descriptor;
   const identity = { pluginId, releaseId };
   const paths = [...files.keys()].sort();
   const inventoryFiles = yield* Effect.forEach(paths, (path) => {
@@ -117,16 +138,16 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
     }),
   );
   const inventorySha256 = yield* sha256(inventory);
-  const release = {
-    ...selected.release,
-    artifacts: {
-      node: { ...selected.release.artifacts.node, entry: targets.node },
-      web: {
-        ...selected.release.artifacts.web,
-        entry: `${WEB_INSTALLED_PREFIX}${inventorySha256}/${targets.web}`,
-      },
-    },
+  const web = {
+    ...descriptor.artifacts.web,
+    entry: `${WEB_INSTALLED_PREFIX}${inventorySha256}/${webManifest}`,
   };
+  const release = paired
+    ? {
+        ...descriptor,
+        artifacts: { node: { ...descriptor.artifacts.node, entry: nodeManifest }, web },
+      }
+    : { ...descriptor, artifacts: { web } };
   const descriptorSha256 = yield* sha256(encoder.encode(canonicalizeJson(release)));
   const lock = encoder.encode(
     canonicalizeJson({
@@ -182,7 +203,9 @@ const command = Command.make(
       Argument.withDescription("Feature plugin selection with one enabled release."),
     ),
     filesDirectory: Argument.String("files-directory").pipe(
-      Argument.withDescription("Federation build directory containing node/ and web/."),
+      Argument.withDescription(
+        "Federation build directory containing web/ and, for paired releases, node/.",
+      ),
     ),
     outputDirectory: Argument.String("new-output-directory").pipe(
       Argument.withDescription("New distribution directory in an existing parent directory."),
@@ -190,7 +213,7 @@ const command = Command.make(
   },
   ({ selection, filesDirectory, outputDirectory }) =>
     packFeaturePlugin(selection, filesDirectory, outputDirectory).pipe(Effect.flatMap(Console.log)),
-).pipe(Command.withDescription("Package a built node and web federation pair for T3."));
+).pipe(Command.withDescription("Package a built federation feature for T3."));
 
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(

@@ -8,7 +8,7 @@ import {
   verifyFeatureArtifact,
   verifyFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
-import { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import { InstalledFeatureSelection } from "@t3tools/plugin-api/feature-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema";
 
 import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
 
-const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(FeaturePluginSelection));
+const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(InstalledFeatureSelection));
 
 type Verified = Effect.Success<ReturnType<typeof verifyFeatureInstallation>>;
 

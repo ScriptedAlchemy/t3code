@@ -13,6 +13,7 @@ import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
+  projectServerFeatures,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
@@ -441,15 +442,17 @@ export const layer = Layer.unwrap(
     const environment = yield* HostProcess.Environment;
     const configured = environment.T3CODE_FEATURE_PLUGINS?.trim();
     const installation = yield* InstalledFeatures;
+    const installedSelection = installation && projectServerFeatures(installation.selection);
     const selection = configured
       ? yield* decodeSelectionJson(configured).pipe(
           Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
         )
-      : installation?.nodeFiles.size
-        ? yield* serveInstalledNode(installation).pipe(
-            Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
-          )
-        : installation?.selection;
+      : installation?.nodeFiles.size && installedSelection
+        ? yield* serveInstalledNode({
+            selection: installedSelection,
+            nodeFiles: installation.nodeFiles,
+          }).pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })))
+        : installedSelection;
     if (selection === undefined) return layerEmpty;
     const providerCatalog = yield* ProviderDriverCatalog.ProviderDriverCatalog;
     return layerFromSelection(selection, loadRemote, providerCatalog.providerPlugins ?? []).pipe(

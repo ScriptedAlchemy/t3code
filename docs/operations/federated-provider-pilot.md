@@ -245,6 +245,12 @@ vp test run --config test/composer-ui.vite.config.ts
 
 The Chromium check uses the real browser loader and verifies that a corrected draft dispatches once. The packaged Linux job adds `--composer-plugins` to its available Grok launch to check the independent JavaScript and CSS requests, desktop script policy, keyboard and button validation, and draft and attachment retention after a view fails.
 
+## Install a browser-only plugin
+
+The feature installer also accepts one browser-only release. The [PR Lens instructions](../../packages/plugin-pr-lens/README.md#install-on-a-stock-host) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.
+
+Browser-only and paired releases share one active selection and one rollback history. Use the build-time UI selection to combine plugins or choose a composer replacement.
+
 ## Scoped feature queries
 
 The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
@@ -326,4 +332,4 @@ Disabling a feature, removing it or losing its artifact preserves the document a
 
 ## Remaining limits
 
-The installer supports providers and paired local features. Standalone composer plugins still require explicit selections. Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.
+Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.

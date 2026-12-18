@@ -2,9 +2,27 @@
 
 PR Lens is a trusted web and Electron review layout. It uses the existing **Pull requests** page and the live Code tab. The host knows only the `pull-request.code-view` contribution and its [public types](../pr-review-plugin-api/index.d.ts).
 
-## Build and select
+## Install on a stock host
 
-For an independent build, copy this directory and its sibling `pr-review-plugin-api` into an empty parent directory, without `dist` or `node_modules`. From the copied `plugin-pr-lens` directory run
+PR Lens runs in the browser. You can install it on a self-hosted server or desktop without rebuilding T3. Installing PR Lens replaces the current feature selection, including any paired feature. Provider plugins stay active.
+
+Run these commands from the repository root on the machine that runs T3. For a package built by someone else, obtain the lock digest separately from a trusted publisher.
+
+```sh
+work=$(mktemp -d)
+vp run --filter @t3tools/plugin-pr-lens build:federation
+pin=$(node scripts/pack-feature-plugin.ts packages/plugin-pr-lens/examples/selection.json packages/plugin-pr-lens/dist/federation "$work/pr-lens")
+t3 plugins feature install "$work/pr-lens" --lock-sha256 "$pin"
+t3 plugins feature status
+```
+
+After installation you can remove the temporary package. Leave `T3CODE_FEATURE_PLUGINS` unset. Restart the server and reload the browser, or fully quit and reopen the desktop app.
+
+Use `t3 plugins feature rollback` to restore the previous selection or `t3 plugins feature disable` to turn off PR Lens. Restart again after either change.
+
+## Select at build time
+
+Use this option to ship PR Lens alongside other UI plugins in a custom build. For an independent build, copy this directory and its sibling `pr-review-plugin-api` into an empty parent directory, without `dist` or `node_modules`. Run these commands in the copied `plugin-pr-lens` directory.
 
 ```sh
 pnpm install

@@ -1,10 +1,9 @@
 import * as Schema from "effect/Schema";
 import {
-  type FeaturePluginSelection,
-  FeaturePluginRelease,
+  BrowserFeatureRelease,
+  type InstalledFeatureSelection,
   toFeatureUiRelease,
 } from "./featureRelease.ts";
-import { UiPluginRelease } from "./uiMetadata.ts";
 
 import {
   BrowserProviderRelease,
@@ -66,16 +65,15 @@ export const BrowserFeatureSelection = Schema.Struct({
   plugins: Schema.Array(
     Schema.Struct({
       enabled: Schema.Boolean,
-      release: Schema.Struct({
-        ...UiPluginRelease.fields,
-        effectVersion: FeaturePluginRelease.fields.effectVersion,
-      }),
+      release: BrowserFeatureRelease,
     }),
   ),
 });
 export type BrowserFeatureSelection = typeof BrowserFeatureSelection.Type;
 
-export function projectBrowserFeatures(selection: FeaturePluginSelection): BrowserFeatureSelection {
+export function projectBrowserFeatures(
+  selection: InstalledFeatureSelection,
+): BrowserFeatureSelection {
   return {
     format: 1,
     plugins: selection.plugins.map(({ enabled, release }) => ({
