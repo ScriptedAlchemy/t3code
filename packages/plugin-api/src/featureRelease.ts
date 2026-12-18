@@ -25,10 +25,9 @@ import {
 } from "./featureReleaseDeclarations.ts";
 import {
   FeatureProjectWorkerDeclaration,
-  FeatureResourceDeclaration,
-  assertFeatureResourcePaths,
   validateFeatureProjectWorkerDeclaration,
-} from "./featureReleaseResources.ts";
+} from "./featureProjectWorkers.ts";
+import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
 import {
   FeatureUiContributionDeclaration,
   validateFeatureUiContributions,
