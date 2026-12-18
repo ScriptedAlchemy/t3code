@@ -1,5 +1,5 @@
-import * as NodeOS from "node:os";
-
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { canonicalizeJson, ProviderInstallPointer } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,8 +12,9 @@ export const WEB_SELECTION_PATH = "/federation/provider-plugins.json";
 export const WEB_INSTALLED_PREFIX = "/federation/installed/";
 
 const MAX_METADATA_BYTES = 8 * 1024 * 1024;
+const MAX_ACTIVATION_BYTES = 2 * MAX_METADATA_BYTES + 1024;
 const MAX_INSTALLATION_BYTES = 64 * 1024 * 1024;
-const Sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+const Sha256 = ProviderInstallPointer.fields.lockSha256;
 const ArtifactPath = Schema.String.check(
   Schema.isMaxLength(512),
   Schema.isPattern(/^[a-zA-Z0-9_@.+/-]+$/),
@@ -36,7 +37,7 @@ const Inventory = Schema.Struct({
         Schema.isGreaterThanOrEqualTo(0),
         Schema.isLessThanOrEqualTo(MAX_INSTALLATION_BYTES),
       ),
-      mode: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0o777 })),
+      mode: Schema.Literals([0o444, 0o555]),
     }),
   ).check(Schema.isMaxLength(16_384)),
 });
@@ -49,13 +50,6 @@ const Lock = Schema.Struct({
   ).check(Schema.isMaxLength(128)),
 });
 
-const Pointer = Schema.Struct({
-  format: Schema.Literal(1),
-  lockSha256: Sha256,
-  environment: Schema.Struct({ T3CODE_PROVIDER_PLUGINS: Schema.String }),
-});
-export type ProviderInstallPointer = typeof Pointer.Type;
-
 const Activation = Schema.Struct({
   format: Schema.Literal(1),
   active: Schema.Unknown,
@@ -64,7 +58,7 @@ const Activation = Schema.Struct({
 
 const decodeInventory = Schema.decodeUnknownSync(Inventory);
 const decodeLock = Schema.decodeUnknownSync(Lock);
-const decodePointer = Schema.decodeUnknownSync(Pointer);
+const decodePointer = Schema.decodeUnknownSync(ProviderInstallPointer);
 const decodeActivation = Schema.decodeUnknownSync(Activation);
 const decodeSelection = Schema.decodeEffect(Schema.fromJsonString(ProviderPluginSelection));
 const strict = { onExcessProperty: "error" } as const;
@@ -95,30 +89,10 @@ export interface ProviderInstallation {
   readonly unavailable: ReadonlyArray<{ readonly pluginId: string; readonly reason: string }>;
 }
 
-// oxlint-disable-next-line t3code/no-global-process-runtime -- The shared desktop/server reader has no HostProcess dependency.
-const hostPlatform = NodeOS.platform();
-// oxlint-disable-next-line t3code/no-global-process-runtime -- The installed binary must match the architecture executing it.
-const hostArchitecture = NodeOS.arch();
-
 const decodeMetadata = <A>(problem: string, parse: () => A) =>
   Effect.try({ try: parse, catch: (cause) => new ProviderInstallationError({ problem, cause }) });
 
 const parseJson = (bytes: Uint8Array): unknown => JSON.parse(decoder.decode(bytes));
-
-function canonicalJson(value: unknown): string {
-  const canonical = (input: unknown): unknown => {
-    if (Array.isArray(input)) return input.map(canonical);
-    if (input !== null && typeof input === "object") {
-      return Object.fromEntries(
-        Object.entries(input)
-          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-          .map(([key, nested]) => [key, canonical(nested)]),
-      );
-    }
-    return input;
-  };
-  return JSON.stringify(canonical(value));
-}
 
 function assertArtifactPath(value: string) {
   if (
@@ -147,11 +121,12 @@ const readRegular = Effect.fn("ProviderInstallation.readRegular")(function* (
   }
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const file = yield* fs.open(filename, { noFollow: hostPlatform !== "win32" });
+      const file = yield* fs.open(filename, { noFollow: !(yield* HostProcess.isWindows) });
       const info = yield* file.stat;
       if (
         info.type !== "File" ||
         info.size !== found.size ||
+        (info.nlink._tag === "Some" && info.nlink.value !== 1n) ||
         info.dev !== found.dev ||
         (info.ino._tag === "Some" &&
           found.ino._tag === "Some" &&
@@ -274,9 +249,17 @@ export const verifyProviderArtifact = Effect.fn("ProviderInstallation.verifyArti
       problem: "Inventory SHA-256 differs from the lock.",
     });
   }
+  const platform = yield* HostProcess.Platform;
+  const architecture = yield* HostProcess.Architecture;
   const inventory = yield* Effect.try({
     try: () => {
       const result = decodeInventory(parseJson(inventoryBytes), strict);
+      if (
+        !result.platforms.some((item) => item === platform) ||
+        !result.architectures.some((item) => item === architecture)
+      ) {
+        throw new Error("Provider does not support this platform or architecture.");
+      }
       validateInventory(result, release, inventorySha256, remainingBytes - inventoryBytes.length);
       return result;
     },
@@ -354,8 +337,6 @@ function validateInventory(
   if (
     inventory.pluginId !== release.pluginId ||
     inventory.releaseId !== release.releaseId ||
-    !inventory.platforms.some((item) => item === hostPlatform) ||
-    !inventory.architectures.some((item) => item === hostArchitecture) ||
     inventory.targets.node !== release.artifacts.node.entry ||
     release.artifacts.web.entry !== `${WEB_INSTALLED_PREFIX}${digest}/${inventory.targets.web}`
   ) {
@@ -389,7 +370,7 @@ export const providerInstallationRoot = Effect.fn("ProviderInstallation.root")(f
 });
 
 export const readProviderActivation = Effect.fn("ProviderInstallation.readActivation")(
-  function* (root: string) {
+  function* (root: string, options?: { readonly recoverMalformed: boolean }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const info = yield* fs.lstat(root).pipe(
@@ -404,18 +385,19 @@ export const readProviderActivation = Effect.fn("ProviderInstallation.readActiva
         problem: "Invalid provider installation directory.",
       });
     }
-    const bytes = yield* readRegular(path.join(root, "activation.json"), MAX_METADATA_BYTES).pipe(
+    const bytes = yield* readRegular(path.join(root, "activation.json"), MAX_ACTIVATION_BYTES).pipe(
       Effect.catchIf(
         (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
         () => Effect.undefined,
       ),
     );
-    return (
-      bytes &&
-      (yield* decodeMetadata("Invalid provider activation.", () =>
-        decodeActivation(parseJson(bytes), strict),
-      ))
+    if (!bytes) return undefined;
+    const decoded = decodeMetadata("Invalid provider activation.", () =>
+      decodeActivation(parseJson(bytes), strict),
     );
+    return yield* options?.recoverMalformed
+      ? decoded.pipe(Effect.orElseSucceed(() => undefined))
+      : decoded;
   },
   Effect.mapError(
     (cause) =>
@@ -482,6 +464,7 @@ export const verifyProviderInstallation = Effect.fn("ProviderInstallation.verify
     const locked = new Map(lock.plugins.map((entry) => [entry.pluginId, entry]));
     if (
       locked.size !== lock.plugins.length ||
+      locked.size !== selection.plugins.length ||
       new Set(selection.plugins.map(({ release }) => release.pluginId)).size !==
         selection.plugins.length
     ) {
@@ -500,7 +483,7 @@ export const verifyProviderInstallation = Effect.fn("ProviderInstallation.verify
       const entry = locked.get(release.pluginId);
       const descriptorSha256 = yield* digest.digestHex(
         Digest.sha256,
-        encoder.encode(canonicalJson(release)),
+        encoder.encode(canonicalizeJson(release)),
       );
       if (
         !entry ||
@@ -574,11 +557,23 @@ export const verifyProviderInstallation = Effect.fn("ProviderInstallation.verify
   ),
 );
 
-export const readProviderInstallation = Effect.fn("ProviderInstallation.read")(function* (
+export const readProviderPin = Effect.fn("ProviderInstallation.readPin")(function* (
   stateDir: string,
 ) {
+  const activation = yield* readProviderActivation(yield* providerInstallationRoot(stateDir));
+  if (!activation) return "none" as const;
+  return yield* decodeMetadata("Invalid provider activation pointer.", () =>
+    decodePointer(activation.active, strict),
+  );
+});
+
+export const readProviderInstallation = Effect.fn("ProviderInstallation.read")(function* (
+  stateDir: string,
+  pin?: ProviderInstallPointer | "none",
+) {
+  const pointer = pin === undefined ? yield* readProviderPin(stateDir) : pin;
+  if (pointer === "none") return undefined;
   const root = yield* providerInstallationRoot(stateDir);
-  const activation = yield* readProviderActivation(root);
-  if (activation === undefined) return undefined;
-  return (yield* verifyProviderInstallation(root, activation.active)).installation;
+  yield* requireDirectory(root);
+  return (yield* verifyProviderInstallation(root, pointer)).installation;
 });

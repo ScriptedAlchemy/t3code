@@ -1,3 +1,4 @@
+import type { ProviderInstallPointer } from "@t3tools/contracts";
 import {
   ProviderInstallationError,
   isProviderInstallationError,
@@ -6,7 +7,6 @@ import {
   readProviderDistribution,
   verifyProviderArtifact,
   verifyProviderInstallation,
-  type ProviderInstallPointer,
 } from "@t3tools/plugin-api/installation";
 import {
   ProviderPluginSelection,
@@ -143,7 +143,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
       "install",
       Effect.gen(function* () {
         yield* requireComplete(distribution);
-        const activation = yield* readProviderActivation(root);
+        const activation = yield* readProviderActivation(root, { recoverMalformed: true });
         const installedDir = path.join(root, "installed");
         const locksDir = path.join(root, "locks");
         yield* ensureDirectory(installedDir);
@@ -151,10 +151,14 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
 
         for (const artifact of distribution.artifacts) {
           const destination = path.join(installedDir, artifact.digest);
-          if (yield* fs.exists(destination)) {
-            yield* verifyProviderArtifact(destination, artifact.release, artifact.digest);
+          const exists = yield* fs.exists(destination);
+          if (
+            exists &&
+            (yield* verifyProviderArtifact(destination, artifact.release, artifact.digest).pipe(
+              Effect.isSuccess,
+            ))
+          )
             continue;
-          }
           yield* Effect.scoped(
             Effect.gen(function* () {
               const stage = yield* fs.makeTempDirectoryScoped({
@@ -170,25 +174,30 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
                 yield* fs.writeFile(file, bytes, { mode: 0o444 });
               }
               yield* verifyProviderArtifact(stage, artifact.release, artifact.digest);
+              if (exists) {
+                const quarantine = yield* fs.makeTempDirectory({
+                  directory: installedDir,
+                  prefix: ".damaged-",
+                });
+                yield* fs.rename(destination, path.join(quarantine, artifact.digest));
+              }
               yield* fs.rename(stage, destination);
             }),
           );
         }
 
         const lockPath = path.join(locksDir, `${distribution.pointer.lockSha256}.json`);
-        if (!(yield* fs.exists(lockPath))) {
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              const stage = yield* fs.makeTempDirectoryScoped({
-                directory: locksDir,
-                prefix: ".lock-",
-              });
-              const lockFile = path.join(stage, "lock.json");
-              yield* fs.writeFile(lockFile, distribution.lockBytes, { mode: 0o600 });
-              yield* fs.rename(lockFile, lockPath);
-            }),
-          );
-        }
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const stage = yield* fs.makeTempDirectoryScoped({
+              directory: locksDir,
+              prefix: ".lock-",
+            });
+            const lockFile = path.join(stage, "lock.json");
+            yield* fs.writeFile(lockFile, distribution.lockBytes, { mode: 0o600 });
+            yield* fs.rename(lockFile, lockPath);
+          }),
+        );
 
         const current = activation?.active;
         const pointer = distribution.pointer;

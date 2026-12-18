@@ -12,7 +12,10 @@ import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";
 import { chromium, type Browser, type Response as BrowserResponse } from "playwright-core";
 
-import { serveFixtureArtifacts } from "../examples/provider-fixture/scripts/artifacts.ts";
+import {
+  serveFixtureArtifacts,
+  stageFixtureDistribution,
+} from "../examples/provider-fixture/scripts/artifacts.ts";
 import { packagedProviderSelection } from "./provider-plugin-smoke-selection.ts";
 
 import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
@@ -33,6 +36,7 @@ const { values } = NodeUtil.parseArgs({
     "artifacts-dir": { type: "string" },
     "federated-grok": { type: "boolean", default: false },
     "grok-server-unavailable": { type: "boolean", default: false },
+    "installed-provider-fixture": { type: "boolean", default: false },
     "federated-provider-fixture": { type: "boolean", default: false },
     "provider-release-mismatch": { type: "boolean", default: false },
   },
@@ -40,9 +44,10 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch]]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture]",
   );
-const checksFixture = values["federated-provider-fixture"];
+const installedFixture = values["installed-provider-fixture"];
+const checksFixture = installedFixture || values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
 if (checksFederation && values.app) {
   throw new Error("The federation check requires a packaged executable without --app.");
@@ -50,10 +55,13 @@ if (checksFederation && values.app) {
 if (values["grok-server-unavailable"] && !values["federated-grok"]) {
   throw new Error("--grok-server-unavailable requires --federated-grok.");
 }
-if (values["provider-release-mismatch"] && !checksFixture) {
+if (values["provider-release-mismatch"] && !values["federated-provider-fixture"]) {
   throw new Error("--provider-release-mismatch requires --federated-provider-fixture.");
 }
-if (values["federated-grok"] && checksFixture) {
+if (
+  (values["federated-grok"] && checksFixture) ||
+  (installedFixture && values["federated-provider-fixture"])
+) {
   throw new Error("Select one provider scenario per packaged launch.");
 }
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
@@ -126,7 +134,28 @@ let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 const rendererErrors: string[] = [];
 try {
-  if (checksFederation) fixtureArtifacts = await serveFixtureArtifacts(3102);
+  let installedEntry: string | undefined;
+  if (installedFixture) {
+    step = "installing the fixture in the isolated T3 home";
+    const distribution = await stageFixtureDistribution(NodePath.join(home, "store"), "fixture-v2");
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      [
+        NodePath.join(import.meta.dirname, "../apps/server/src/bin.ts"),
+        "plugins",
+        "install",
+        distribution.store,
+        "--lock-sha256",
+        distribution.lockSha256,
+        "--base-dir",
+        t3Home,
+      ],
+      { stdio: "inherit", env: { ...process.env, T3CODE_HOME: t3Home } },
+    );
+    installedEntry = distribution.release.artifacts.web.entry;
+  } else if (checksFederation) {
+    fixtureArtifacts = await serveFixtureArtifacts(3102);
+  }
   if (values["server-entry"]) {
     step = "building and querying the packaged code index";
     await Effect.runPromise(
@@ -141,35 +170,41 @@ try {
     );
   }
   step = "launching the app";
+  const isolatedHome = installedFixture
+    ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
+    : { args: [], env: {} };
   child = NodeChildProcess.spawn(
     executable,
     [
       ...(values.app ? [NodePath.resolve(values.app)] : []),
       // Linux CI runners do not allow the Chromium sandbox's user namespaces.
       "--no-sandbox",
+      ...isolatedHome.args,
       "--remote-debugging-port=0",
     ],
     {
       stdio: ["ignore", "inherit", "pipe"],
-      // HOME stays real: on macOS a fake HOME has no login keychain, and safeStorage blocks the
-      // main process on a keychain dialog. macOS keeps its Electron profile in the runner's HOME.
       env: {
         ...process.env,
+        ELECTRON_RUN_AS_NODE: undefined,
+        ...isolatedHome.env,
         XDG_CONFIG_HOME: NodePath.join(home, ".config"),
         XDG_DATA_HOME: NodePath.join(home, ".local/share"),
         T3CODE_HOME: t3Home,
         T3CODE_TELEMETRY_ENABLED: "false",
         T3CODE_DISABLE_AUTO_UPDATE: "true",
-        ...(checksFederation
-          ? {
-              T3CODE_PROVIDER_PLUGINS: JSON.stringify(
-                packagedProviderSelection({
-                  grokUnavailable: values["grok-server-unavailable"],
-                  fixtureMismatch: values["provider-release-mismatch"],
-                }),
-              ),
-            }
-          : {}),
+        ...(installedFixture
+          ? { T3CODE_PROVIDER_PLUGINS: undefined }
+          : checksFederation
+            ? {
+                T3CODE_PROVIDER_PLUGINS: JSON.stringify(
+                  packagedProviderSelection({
+                    grokUnavailable: values["grok-server-unavailable"],
+                    fixtureMismatch: values["provider-release-mismatch"],
+                  }),
+                ),
+              }
+            : {}),
       },
     },
   );
@@ -207,8 +242,11 @@ try {
         : !values["grok-server-unavailable"];
       // The mismatch case deliberately runs valid server v2 while the browser has valid v1.
       const expectedServerAvailable = checksFixture || !values["grok-server-unavailable"];
-      const artifactBase = `t3code://app/federation/${providerName}/`;
-      const manifestUrl = `${artifactBase}mf-manifest.json`;
+      const manifestUrl = new URL(
+        installedEntry ?? `/federation/${providerName}/mf-manifest.json`,
+        "t3code://app/",
+      ).href;
+      const artifactBase = new URL(".", manifestUrl).href;
       const responses = new Map<string, BrowserResponse>();
       const failedRequests: string[] = [];
       // Attach before a fresh document starts; the initial window may load before CDP connects.
@@ -253,7 +291,7 @@ try {
         metaData: { remoteEntry: { path: string; name: string } };
         exposes: Array<{ path: string; assets: { js: { sync: string[] } } }>;
       };
-      const expose = checksFixture ? "./provider" : "./plugin";
+      const expose = installedFixture ? "./provider-v2" : checksFixture ? "./provider" : "./plugin";
       const provider = manifest.exposes.find((item) => item.path === expose);
       if (!provider?.assets.js.sync.length) {
         throw new Error(`The packaged ${providerName} manifest has no exposed plugin chunks.`);
@@ -380,15 +418,17 @@ try {
       );
       const successfulLoads = releaseLoads.filter((span) => span.exit._tag === "Success").length;
       const failedLoads = releaseLoads.filter((span) => span.exit._tag === "Failure").length;
+      const expectedLoads = installedFixture ? 1 : 2;
       const expectedOutcome =
-        releaseLoads.length === 2 &&
-        successfulLoads === (expectedServerAvailable ? 2 : 1) &&
+        releaseLoads.length === expectedLoads &&
+        successfulLoads === (expectedServerAvailable ? expectedLoads : 1) &&
         failedLoads === (expectedServerAvailable ? 0 : 1) &&
         (expectedServerAvailable
           ? creations.length > 0 && creations.every((span) => span.exit._tag === "Success")
           : creations.length === 0) &&
-        otherCreations.length > 0 &&
-        otherCreations.every((span) => span.exit._tag === "Success");
+        (installedFixture ||
+          (otherCreations.length > 0 &&
+            otherCreations.every((span) => span.exit._tag === "Success")));
       const serverTrace = [...releaseLoads, ...creations, ...otherCreations, ...remoteDefects].map(
         ({ name, exit }) => ({ name, exit }),
       );

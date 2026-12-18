@@ -1,6 +1,6 @@
 # Federated provider plugins
 
-Leave `T3CODE_PROVIDER_PLUGINS` unset to use the built-in providers. Staging a plugin alone does not enable it. The default production build omits both staged browser artifacts.
+A stock installation starts with built-in providers. Use `t3 plugins` to install a trusted release for one T3 home. The environment-based pilot below is still available for development.
 
 - **Grok Build** (`cursor`) is the real provider in [packages/provider-cursor](../../packages/provider-cursor). It can replace its built-in implementation and keep the same accounts.
 - **Federation fixture** is an opt-in example in [examples/provider-fixture](../../examples/provider-fixture). It exercises provider registration and saved settings without a model service or chat sessions.
@@ -53,14 +53,32 @@ Each release declares its plugin ID, release ID, host API version, exact Effect 
 
 In Settings → Providers → Add provider, expand the provider list and choose **Federation fixture**. It has an Endpoint, Model, and Account note form supplied by the remote client schema. Save an account with a recognizable name and configuration. The fixture publishes its configured model and resolves the host's `ProviderHost` service; it is a conformance provider without chat sessions or text generation. Grok Build still requires its usual sign-in for an actual conversation. Historical Grok ACP threads remain readable; this release does not reactivate the retired driver.
 
+## Install a trusted release
+
+Use the CLI on the machine that runs T3 Code. A plugin runs as trusted code in the server and browser. Obtain the expected SHA-256 of `lock.json` separately from a trusted publisher. A matching digest verifies the files against that pin. It does not authenticate the publisher.
+
+The distribution directory contains `selection.json`, `lock.json` and `installed/<inventory-sha256>/` with an inventory and both Node and web files. Keep credentials out of the distribution. The app serves the browser selection and web files to anyone who can load the app.
+
+```sh
+t3 plugins install /path/to/plugin-artifacts --lock-sha256 "$TRUSTED_LOCK_SHA256"
+t3 plugins status
+```
+
+Use `--base-dir <home>` on each command to target a specific T3 home. Quit and reopen desktop, or restart the server and reload its web app. The normal build reads the installed selection at startup. No secondary artifact server or rebuild is needed. Install the same release on each desktop that needs its controls. A paired device cannot choose which code runs on another client. The hosted web app and mobile clients do not load locally installed browser code.
+
+Run `install` with the next distribution and pin to upgrade. It replaces the entire selection in one step. A failed verification leaves the old selection in place. The following commands also take effect on restart.
+
+- `t3 plugins disable` disables the whole selection and preserves provider ownership and account settings.
+- `t3 plugins rollback` swaps the current selection with the previous one. This also reverses a disable.
+- `t3 plugins status` checks the files selected on disk. A running process may still have the previous release loaded. Reinstall from a trusted store with the expected pin to repair damaged files or an unreadable selection.
+
+An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when empty. Unset it to return to the installed selection. A browser build made with a nonempty pilot selection keeps using that selection. Use the stock build for installation checks.
+
 ## Route one account through an external plugin
 
-Use a format 2 release that declares provider preparations. Format 1 driver releases still work. The plugin runs as trusted code on the server.
+Install a format 2 release that declares provider preparations and configure its profiles on the server as directed by the plugin. Format 1 driver releases still work.
 
-1. Serve the complete Node artifact directory over HTTPS or loopback HTTP. If the archive uses a relative `artifacts.node.entry`, set that entry in the selection to the absolute manifest URL. Keep the archive unchanged.
-2. Stage the matching browser subtree at `artifacts.web.entry` on the application origin. For a packaged release with a `public/federation/installed` directory, copy its contents to `apps/web/public/federation/installed` before building. Keep only the releases you plan to serve there.
-3. Set `T3CODE_PROVIDER_PLUGINS` to the same JSON selection for the server and web build. Keep credentials out of the selection. Configure profiles on the server as directed by the plugin, then restart the server and rebuild or restart the web client.
-4. Open **Settings → Providers** and choose a profile under **Provider preparation** on one account. For CPA, use an unmanaged Codex or Claude Code account without manual routing overrides. Check the endpoint number, model count and provider status. The catalog uses the endpoint's exact IDs. A successful catalog read does not verify generation.
+Open **Settings → Providers** and choose a profile under **Provider preparation** on one account. For CPA, use an unmanaged Codex or Claude Code account without manual routing overrides. Check the endpoint number, model count and provider status. The catalog uses the endpoint's exact IDs. A successful catalog read does not verify generation.
 
 Accounts that used the retired CLI proxy stay unavailable until you choose a profile or **Direct**. T3 does not send old credentials to the plugin. **Direct** restores the account's saved launch settings, including any manual overrides. Picker preferences follow the account across profiles for matching model IDs. Missing profiles never fall back to Direct. Restart after changing profile names. Disable and re-enable an account to refresh its startup catalog.
 
@@ -72,7 +90,7 @@ An incompatible account stays visible with its existing instance ID, display nam
 
 To exercise the unavailable interval, set the fixture selection's `enabled` field to `false`, stop its artifact server, or change its Node manifest entry to a nonexistent path, then restart. Save an unrelated setting while it is unavailable. Restore the descriptor and artifact, rebuild or restart the browser as appropriate, and restart the server. The saved account and model should become usable again with their original values. To exercise the handshake, leave the browser build on `fixture-v1` and select server `releaseId: "fixture-v2"` with Node `expose: "./provider-v2"`. The separately exposed second Node release must load successfully, while the browser retains the account and prevents editing it.
 
-There is no hot replacement. A new selection requires a server restart and a corresponding browser build or development-server restart. Each load has a deadline, and an artifact that misses that deadline cannot later publish a contribution. Module evaluation itself is not rolled back; plugins are trusted code and must acquire resources through the provider instance scope.
+For the environment-based pilot, restart the server and rebuild the browser or restart its development server after changing the selection. Each load has a deadline, and an artifact that misses that deadline cannot later publish a contribution. Module evaluation itself is not rolled back; plugins are trusted code and must acquire resources through the provider instance scope.
 
 ## Automated verification
 
@@ -86,7 +104,7 @@ The standalone fixture checker serves the actual Node build on an owned ephemera
 node apps/server/scripts/check-provider-federation.ts
 ```
 
-It creates an account through the real persisted settings service, then starts fresh settings and registry scopes against the same on-disk home in five states: selected, disabled, missing, valid Node release v2, and restored v1. Each phase verifies the saved instance ID and complete configuration, including an environment value, while unrelated settings are written. Available phases construct the independently loaded driver, read the configured model, and verify that its maintenance path came from the supplied host `ProviderHost` service. The v2 phase also proves that the second Node expose is valid before the packaged browser mismatch check uses it. The checker needs no provider account, CLI, or model API.
+It creates an account through the real persisted settings service, then starts fresh settings and registry scopes against the same on-disk home in five states: selected, disabled, missing, valid Node release v2, and restored v1. Each phase verifies the saved instance ID and complete configuration, including an environment value, while unrelated settings are written. Available phases construct the independently loaded driver, read the configured model, and verify that its maintenance path came from the supplied host `ProviderHost` service. The v2 phase also proves that the second Node expose is valid before the packaged browser mismatch check uses it. The checker also launches fresh processes against an installed fixture. It verifies pin rejection, upgrade, repeat installation, rollback, disable, and recovery after damage to a browser file or the activation record. It needs no provider account or model API.
 
 The existing Grok Build artifact checker remains available while the Grok artifact server is running:
 
@@ -120,6 +138,12 @@ Every launch opens a copied historical thread database, confirms the seeded thre
 
 Screenshots of the saved account and the available Add flow, plus JSON asset, settings, and server-trace evidence, are uploaded as `federated-provider-packaged-linux`. The smoke modes are `--federated-grok`, `--federated-grok --grok-server-unavailable`, `--federated-provider-fixture`, and `--federated-provider-fixture --provider-release-mismatch`. The smoke helper owns the fixture artifact server on port `3102`; keep the Grok server on port `3101` running separately.
 
+To test a stock package built without a pilot selection, run the following after building the fixture. The check installs fixture v2 into a temporary T3 home, opens the packaged app and checks both the saved account and Add provider.
+
+```sh
+node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --installed-provider-fixture
+```
+
 ## Remaining limits
 
-These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The browser contribution supplies provider metadata and settings schemas; remote React views, component composition, and typed application hooks remain separate work. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+The browser contribution supplies provider metadata and settings schemas. Remote React views, component composition and typed application hooks remain separate work. Updates require an explicit install. T3 keeps old artifacts on disk and does not provide publisher signatures, code isolation or a marketplace.

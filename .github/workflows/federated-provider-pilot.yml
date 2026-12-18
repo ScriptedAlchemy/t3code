@@ -19,6 +19,11 @@ on:
       - apps/server/vite.config.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
+      - apps/server/src/binCli.ts
+      - apps/server/src/cli/plugins.ts
+      - apps/server/src/cli/policy.ts
+      - apps/server/src/http.ts
+      - apps/server/src/http.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/provider/**
       - apps/server/src/usage/**
@@ -130,6 +135,7 @@ jobs:
           src/provider/ProviderDriverCatalog.test.ts
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
+          src/http.test.ts
           src/provider/ProviderInstanceRegistryHydration.test.ts
           src/provider/providerInstallation.test.ts
           src/usage/UsageService.test.ts

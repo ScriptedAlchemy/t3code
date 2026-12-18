@@ -9,6 +9,13 @@ export const SERVER_EXIT_CODE_MANAGED_POLICY = 77;
 // The bundled server rejected the database's migration history. Retrying the same build cannot help.
 export const SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE = 76;
 
+export const ProviderInstallPointer = Schema.Struct({
+  format: Schema.Literal(1),
+  lockSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  environment: Schema.Struct({ T3CODE_PROVIDER_PLUGINS: Schema.String }),
+});
+export type ProviderInstallPointer = typeof ProviderInstallPointer.Type;
+
 export const DesktopBackendBootstrap = Schema.Struct({
   mode: Schema.Literal("desktop"),
   noBrowser: Schema.Boolean,
@@ -17,6 +24,9 @@ export const DesktopBackendBootstrap = Schema.Struct({
   t3Home: Schema.optional(Schema.String),
   host: Schema.String,
   desktopBootstrapToken: Schema.String,
+  providerActivation: Schema.optionalKey(
+    Schema.Union([Schema.Literal("none"), ProviderInstallPointer]),
+  ),
   // Derives rotating tokens instead of trusting desktopBootstrapToken indefinitely; see @t3tools/shared/desktopBootstrapToken.
   desktopBootstrapSecret: Schema.optionalKey(Schema.String),
   // Fresh per launch. A backend without a control channel proves it holds this before it counts as ready; see @t3tools/shared/desktopReadinessProof.

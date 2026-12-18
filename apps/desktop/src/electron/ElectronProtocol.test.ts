@@ -87,11 +87,51 @@ describe("ElectronProtocol", () => {
       const script = yield* request("/app.js?v=1");
       assert.equal(yield* Effect.promise(() => script.text()), "export default 1;");
       assert.include(script.headers.get("content-type") ?? "", "javascript");
+      assert.equal((yield* request("/federation/provider-plugins.json")).status, 204);
 
       assert.equal((yield* request("/missing.js")).status, 404);
       assert.equal((yield* request("/%2e%2e%2fsecret.txt")).status, 404);
       assert.equal((yield* request("/%invalid")).status, 400);
       assert.equal((yield* request("/", { method: "POST" })).status, 405);
+      assert.equal(netFetchMock.mock.calls.length, 0);
+    }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
+  );
+
+  it.effect("serves only the installed web files on the bundled app origin", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(`${directory}/index.html`, "<html>app</html>");
+      const root = `/federation/installed/${"a".repeat(64)}`;
+      const entry = `${root}/web/remoteEntry.js`;
+      const code = "export default 1;";
+      const selection = { format: 1 as const, plugins: [] };
+      let handler: (request: Request) => Promise<Response>;
+      handleMock.mockImplementation((_scheme, nextHandler) => {
+        handler = nextHandler;
+      });
+      const protocol = yield* ElectronProtocol.ElectronProtocol;
+      yield* protocol.registerDesktopProtocol({
+        scheme: "t3code",
+        custom: () => undefined,
+        assetDirectory: directory,
+        providers: { selection, webFiles: new Map([[entry, new TextEncoder().encode(code)]]) },
+        clerkFrontendApiHostname: undefined,
+      });
+      const request = (path: string, init?: RequestInit) =>
+        Effect.promise(() => handler(new Request(`t3code://app${path}`, init)));
+      const catalog = yield* request("/federation/provider-plugins.json");
+      assert.equal(catalog.headers.get("cache-control"), "no-store");
+      assert.deepStrictEqual(yield* Effect.promise(() => catalog.json()), selection);
+      const script = yield* request(entry);
+      assert.include(script.headers.get("content-type") ?? "", "javascript");
+      assert.equal(yield* Effect.promise(() => script.text()), code);
+      assert.equal((yield* request(entry, { method: "HEAD" })).body, null);
+      assert.equal((yield* request(`${root}/node/remoteEntry.js`)).status, 404);
+      assert.equal(
+        (yield* request(`${root}/web/unknown`, { headers: { accept: "text/html" } })).status,
+        404,
+      );
       assert.equal(netFetchMock.mock.calls.length, 0);
     }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
   );

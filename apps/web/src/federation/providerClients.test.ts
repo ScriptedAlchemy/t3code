@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { initializeFederatedProviderClients, providerBrowserEntry } from "./providerClients";
+import { isInstalledProviderEntry } from "./host";
 
 const fixtureDriver = ProviderDriverKind.make("independentFixture");
 const release: ProviderPluginRelease = {
@@ -348,4 +349,14 @@ it("refuses a plain HTTP artifact resolved from a page served on a LAN address",
   expect(() =>
     providerBrowserEntry("/plugins/mf-manifest.json", "http://192.168.1.20:3773/settings"),
   ).toThrow();
+});
+
+it("loads installed providers on a LAN only from the client's own verified web subtree", () => {
+  const origin = "http://192.168.1.20:3773";
+  const root = `/federation/installed/${"a".repeat(64)}`;
+  const entry = `${root}/web/mf-manifest.json`;
+  expect(providerBrowserEntry(entry, `${origin}/settings`)).toBe(origin + entry);
+  expect(isInstalledProviderEntry(`https://other.example${entry}`)).toBe(false);
+  expect(isInstalledProviderEntry(`${root}/web/../node/mf-manifest.json`)).toBe(false);
+  expect(isInstalledProviderEntry(`${root}/web/%2e%2e/node/mf-manifest.json`)).toBe(false);
 });

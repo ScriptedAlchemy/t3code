@@ -1,3 +1,4 @@
+import type { ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -55,11 +56,21 @@ export class ElectronProtocolUnregistrationError extends Schema.TaggedError<Elec
   }
 }
 
+interface DesktopAssets {
+  readonly assetDirectory: string;
+  readonly providers?:
+    | {
+        readonly selection: ProviderPluginSelection;
+        readonly webFiles: ReadonlyMap<string, Uint8Array>;
+      }
+    | undefined;
+}
+
 export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
   readonly clerkFrontendApiHostname: string | undefined;
   readonly custom: () => CustomFrontendSource | undefined;
-} & ({ readonly assetDirectory: string } | { readonly targetOrigin: URL });
+} & (DesktopAssets | { readonly targetOrigin: URL });
 
 export class ElectronProtocol extends Context.Service<
   ElectronProtocol,
@@ -147,7 +158,7 @@ export const layerSchemePrivileges = Layer.effectDiscard(registerDesktopSchemePr
 
 const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   request: Request,
-  assetDirectory: string,
+  { assetDirectory, providers }: DesktopAssets,
   local: boolean,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -159,13 +170,33 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   }
   const pathname = Option.getOrNull(Option.liftThrowable(decodeURIComponent)(url.pathname));
   if (pathname === null || pathname.includes("\0")) return new Response(null, { status: 400 });
+  if (!local && pathname === "/federation/provider-plugins.json") {
+    const headers = { "content-type": "application/json", "cache-control": "no-store" };
+    if (!providers) return new Response(null, { status: 204, headers });
+    return request.method === "HEAD"
+      ? new Response(null, { headers })
+      : Response.json(providers.selection, { headers });
+  }
+  if (providers && pathname.startsWith("/federation/installed/")) {
+    const bytes = providers.webFiles.get(pathname);
+    if (!bytes) return new Response(null, { status: 404 });
+    return new Response(request.method === "HEAD" ? null : new Uint8Array(bytes), {
+      headers: {
+        "content-type": Option.getOrElse(Mime.getType(pathname), () => "application/octet-stream"),
+        "x-content-type-options": "nosniff",
+        "cache-control": "public, max-age=31536000, immutable",
+      },
+    });
+  }
   const root = path.resolve(assetDirectory);
   const assetPath = path.resolve(root, `.${pathname}`);
   if (assetPath !== root && !assetPath.startsWith(root + path.sep)) {
     return new Response(null, { status: 404 });
   }
   // Only app routes fall back to index.html; bundled chunks can skip stat and rely on readFile.
-  const mayFallbackToIndex = path.extname(assetPath) === "" || isDocumentRequest(request);
+  const mayFallbackToIndex =
+    !pathname.startsWith("/federation/") &&
+    (path.extname(assetPath) === "" || isDocumentRequest(request));
   let filePath = assetPath;
   if (mayFallbackToIndex) {
     const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));
@@ -220,7 +251,7 @@ export const make = Effect.gen(function* () {
               const source = custom ?? input;
               const response = await runPromise(
                 "assetDirectory" in source
-                  ? serveDesktopAsset(request, source.assetDirectory, !!custom)
+                  ? serveDesktopAsset(request, source, !!custom)
                   : proxyRequest(request, source, DESKTOP_HOST).pipe(
                       Effect.catchTags({
                         ElectronProtocolFetchError: (error) =>

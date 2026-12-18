@@ -24,7 +24,7 @@ import type {
 } from "@t3tools/provider-core/client";
 
 import { decodePreparationOptions, isProviderClientDefinition } from "./clientDefinition";
-import { loadHostRemote, resolveHostRemoteEntry } from "./host";
+import { isInstalledProviderEntry, loadHostRemote, resolveHostRemoteEntry } from "./host";
 
 type RemoteLoader = (release: ProviderPluginRelease, index: number) => Promise<unknown>;
 
@@ -37,6 +37,15 @@ const loadRemoteProvider: RemoteLoader = (release) =>
     entry: release.artifacts.web.entry,
     expose: release.artifacts.web.expose,
   });
+
+export function initializeInstalledProviderClients(input: unknown) {
+  return initializeFederatedProviderClients(input, (release, index) => {
+    if (!isInstalledProviderEntry(release.artifacts.web.entry)) {
+      throw new Error("Expected a verified browser artifact from the installed provider.");
+    }
+    return loadRemoteProvider(release, index);
+  });
+}
 
 function preparationOptions(release: ProviderPluginRelease, plugin: ClientProviderPlugin) {
   const options = new Map<ProviderDriverKind, ProviderPreparationOption>();
