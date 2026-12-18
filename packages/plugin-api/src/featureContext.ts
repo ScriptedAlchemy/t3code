@@ -109,7 +109,9 @@ export const FeatureContextNativeSession = Schema.Struct({
 export type FeatureContextNativeSession = typeof FeatureContextNativeSession.Type;
 
 export const FeatureContextDeliveryQuery = Schema.Struct({
-  messageId: Schema.optionalKey(MessageId),
+  messageId: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(4_096)).pipe(Schema.decodeTo(MessageId)),
+  ),
   source: Schema.optionalKey(
     Schema.Struct({
       sourceId: SourceIdentifier,
@@ -143,9 +145,9 @@ export const FeatureContextDeliveryObservation = Schema.Struct({
 export type FeatureContextDeliveryObservation = typeof FeatureContextDeliveryObservation.Type;
 
 export const FeatureContextDeliveryPage = Schema.Struct({
-  items: Schema.Array(FeatureContextDeliveryObservation),
+  items: Schema.Array(FeatureContextDeliveryObservation).check(Schema.isMaxLength(100)),
   watermark: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  nextCursor: Schema.NullOr(Schema.String),
+  nextCursor: Schema.NullOr(FeatureContextDeliveryQuery.fields.cursor.schema),
   coverage: Schema.Literals(["complete", "unknown", "expired"]),
 });
 export type FeatureContextDeliveryPage = typeof FeatureContextDeliveryPage.Type;
@@ -156,8 +158,8 @@ export const FeatureContextObservationQuery = Schema.Struct({
 });
 export type FeatureContextObservationQuery = typeof FeatureContextObservationQuery.Type;
 export const FeatureContextObservationPage = Schema.Struct({
-  items: Schema.Array(FeatureContextDeliveryObservation),
-  cursor: Schema.String,
+  items: Schema.Array(FeatureContextDeliveryObservation).check(Schema.isMaxLength(100)),
+  cursor: FeatureContextObservationQuery.fields.cursor.schema,
   watermark: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   hasMore: Schema.Boolean,
   resync: Schema.optionalKey(Schema.Literals(["expired", "invalid-cursor"])),
