@@ -1,0 +1,250 @@
+import { describe, expect, it } from "@effect/vitest";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
+import type * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import { makeWorkerQueryChannel, type WorkerQuery } from "./workerQueryChannel.ts";
+
+type Json = Parameters<WorkerQuery>[2];
+type Request = {
+  id: number;
+  worktreePath: string | null;
+  repositoryRoot?: string;
+  input: Json;
+};
+
+const makeWorker = Effect.fnUntraced(function* ({
+  idleTimeout,
+  limit = 1024,
+}: { idleTimeout?: "1 minute"; limit?: number } = {}) {
+  const owner = yield* Scope.fork(yield* Effect.scope);
+  const startCount = yield* Queue.unbounded<{
+    resourceId: string;
+    frames: Queue.Queue<Json, FeatureResourceError | Cause.Done>;
+    stopped: Deferred.Deferred<void>;
+  }>();
+  const requests = yield* Queue.unbounded<string>();
+  let launches = 0;
+  const query = makeWorkerQueryChannel({
+    owner,
+    ...(idleTimeout === undefined ? {} : { idleTimeout }),
+    limitFor: (id) => (id === "query" || id === "other" ? limit : undefined),
+    start: (resourceId, lines) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const frames = yield* Queue.unbounded<Json, FeatureResourceError | Cause.Done>();
+          const stopped = yield* Deferred.make<void>();
+          yield* Effect.addFinalizer(() => Deferred.succeed(stopped, undefined));
+          yield* Stream.runForEach(lines, (line) => Queue.offer(requests, line)).pipe(
+            Effect.forkScoped,
+          );
+          launches++;
+          yield* Queue.offer(startCount, { resourceId, frames, stopped });
+          return Stream.fromQueue(frames);
+        }),
+      ),
+  });
+  const takeRequest = Queue.take(requests).pipe(
+    Effect.map((line) => {
+      expect(line.endsWith("\n")).toBe(true);
+      return JSON.parse(line) as Request;
+    }),
+  );
+  return {
+    owner,
+    query,
+    started: Queue.take(startCount),
+    takeRequest,
+    requests,
+    launches: () => launches,
+  };
+});
+
+const expectError = Effect.fnUntraced(function* <A>(
+  effect: Effect.Effect<A, FeatureResourceError>,
+  code: FeatureResourceError["code"],
+) {
+  const error = yield* Effect.flip(effect);
+  expect(error).toBeInstanceOf(FeatureResourceError);
+  expect(error.code).toBe(code);
+});
+
+const answer = Effect.fnUntraced(function* (
+  worker: Effect.Success<ReturnType<typeof makeWorker>>,
+  resourceId = "query",
+) {
+  const caller = yield* worker.query(resourceId, null, null).pipe(Effect.forkChild);
+  const session = yield* worker.started;
+  const request = yield* worker.takeRequest;
+  yield* Queue.offer(session.frames, { id: request.id, value: "fresh" });
+  expect(yield* Fiber.join(caller)).toBe("fresh");
+  return { session, request };
+});
+
+describe("workerQueryChannel", () => {
+  it.effect("serializes requests and sends each root on the same worker", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const first = yield* worker
+        .query("query", "/checkout/one", "first", "/repos/one")
+        .pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const firstRequest = yield* worker.takeRequest;
+      const second = yield* worker
+        .query("query", null, "second", "/repos/two")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      expect(yield* Queue.size(worker.requests)).toBe(0);
+      expect(firstRequest).toEqual({
+        id: 1,
+        worktreePath: "/checkout/one",
+        repositoryRoot: "/repos/one",
+        input: "first",
+      });
+      yield* Queue.offer(session.frames, { id: firstRequest.id, value: "first reply" });
+      expect(yield* Fiber.join(first)).toBe("first reply");
+      const secondRequest = yield* worker.takeRequest;
+      expect(secondRequest).toEqual({
+        id: 2,
+        worktreePath: null,
+        repositoryRoot: "/repos/two",
+        input: "second",
+      });
+      yield* Queue.offer(session.frames, { id: secondRequest.id, value: null });
+      expect(yield* Fiber.join(second)).toBeNull();
+      expect(worker.launches()).toBe(1);
+    }),
+  );
+
+  it.effect("validates JSON and the UTF-8 line budget before launching", () =>
+    Effect.gen(function* () {
+      const limit = new TextEncoder().encode(
+        JSON.stringify({ id: 1, worktreePath: null, input: "é" }) + "\n",
+      ).byteLength;
+      const worker = yield* makeWorker({ limit });
+      yield* expectError(worker.query("unknown", null, null), "unavailable");
+      yield* expectError(worker.query("query", null, Number.NaN), "invalid-input");
+      yield* expectError(worker.query("query", null, "éé"), "invalid-input");
+      yield* expectError(worker.query("query", null, "é", "/root"), "invalid-input");
+      expect(worker.launches()).toBe(0);
+      const caller = yield* worker.query("query", null, "é").pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const request = yield* worker.takeRequest;
+      expect(request).toEqual({ id: 4, worktreePath: null, input: "é" });
+      yield* Queue.offer(session.frames, { id: request.id, value: true });
+      expect(yield* Fiber.join(caller)).toBe(true);
+    }),
+  );
+
+  it.effect("rejects mismatched and malformed replies and relaunches after each", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const badFrames = [
+        (id: number) => ({ id: id + 1, value: "misrouted" }),
+        (id: number) => ({ id }),
+        (id: number) => ({ id, value: "unexpected field", extra: true }),
+      ];
+      for (const frame of badFrames) {
+        const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+        const session = yield* worker.started;
+        const request = yield* worker.takeRequest;
+        yield* Queue.offer(session.frames, frame(request.id));
+        yield* expectError(Fiber.join(caller), "invalid-output");
+        expect(yield* Deferred.isDone(session.stopped)).toBe(true);
+      }
+      yield* answer(worker);
+      expect(worker.launches()).toBe(4);
+    }),
+  );
+
+  it.effect("closes a worker that sends a reply while no request is pending", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const { session, request } = yield* answer(worker);
+      yield* Queue.offer(session.frames, { id: request.id, value: "late" });
+      yield* Deferred.await(session.stopped);
+      const relaunched = yield* answer(worker);
+      expect(relaunched.request.id).toBeGreaterThan(request.id);
+      expect(worker.launches()).toBe(2);
+    }),
+  );
+
+  it.effect("interrupts the worker on caller cancellation before admitting another query", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const request = yield* worker.takeRequest;
+      yield* Fiber.interrupt(caller);
+      expect(yield* Deferred.isDone(session.stopped)).toBe(true);
+      yield* Queue.offer(session.frames, { id: request.id + 1, value: "late" });
+      const relaunched = yield* answer(worker);
+      expect(relaunched.request.id).toBe(request.id + 1);
+    }),
+  );
+
+  it.effect("preserves worker failures and reports a clean exit while pending as process", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const failed = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const failedSession = yield* worker.started;
+      yield* worker.takeRequest;
+      yield* Queue.fail(failedSession.frames, new FeatureResourceError({ code: "output-limit" }));
+      yield* expectError(Fiber.join(failed), "output-limit");
+
+      const exited = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const exitedSession = yield* worker.started;
+      yield* worker.takeRequest;
+      yield* Queue.end(exitedSession.frames);
+      yield* expectError(Fiber.join(exited), "process");
+      yield* answer(worker);
+      expect(worker.launches()).toBe(3);
+    }),
+  );
+
+  it.effect("keeps a valid reply when the worker immediately exits", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const session = yield* worker.started;
+      const request = yield* worker.takeRequest;
+      yield* Queue.offer(session.frames, { id: request.id, value: "last reply" });
+      yield* Queue.end(session.frames);
+      expect(yield* Fiber.join(caller)).toBe("last reply");
+    }),
+  );
+
+  it.effect("replaces the session on resource change and closes it with the owner", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const first = yield* answer(worker);
+      const second = yield* answer(worker, "other");
+      expect(yield* Deferred.isDone(first.session.stopped)).toBe(true);
+      expect(second.session.resourceId).toBe("other");
+      const pending = yield* worker.query("other", null, null).pipe(Effect.forkChild);
+      yield* worker.takeRequest;
+      yield* Scope.close(worker.owner, Exit.void);
+      expect(yield* Deferred.isDone(second.session.stopped)).toBe(true);
+      yield* expectError(Fiber.join(pending), "process");
+      yield* expectError(worker.query("other", null, null), "unavailable");
+      expect(worker.launches()).toBe(2);
+    }),
+  );
+
+  it.effect("closes an idle session using the clock and relaunches", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker({ idleTimeout: "1 minute" });
+      const first = yield* answer(worker);
+      yield* TestClock.adjust("1 minute");
+      yield* Deferred.await(first.session.stopped);
+      yield* answer(worker);
+      expect(worker.launches()).toBe(2);
+    }),
+  );
+});

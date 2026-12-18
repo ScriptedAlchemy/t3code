@@ -55,7 +55,10 @@ export const makeWorkerQueryChannel = ({
   idleTimeout = "2 minutes",
 }: {
   readonly owner: Scope.Scope;
-  readonly start: (resourceId: string, lines: Stream.Stream<string>) => Stream.Stream<Json, FeatureResourceError>;
+  readonly start: (
+    resourceId: string,
+    lines: Stream.Stream<string>,
+  ) => Stream.Stream<Json, FeatureResourceError>;
   readonly limitFor: (resourceId: string) => number | undefined;
   readonly idleTimeout?: Duration.Input;
 }): WorkerQuery => {
@@ -89,76 +92,77 @@ export const makeWorkerQueryChannel = ({
     return { resourceId, lines, fiber, state };
   });
 
-  return Effect.fn("WorkerQueryChannel.query")(
-    function* (resourceId, worktreePath, input, repositoryRoot) {
-      const limit = limitFor(resourceId);
-      if (limit === undefined || owner.state._tag === "Closed") {
-        return yield* new FeatureResourceError({ code: "unavailable" });
-      }
-      const id = ++nextId;
-      const line = yield* Effect.try({
-        try: () =>
-          encodeRequest({
-            id,
-            worktreePath,
-            ...(repositoryRoot === undefined ? {} : { repositoryRoot }),
-            input,
-          }) + "
-",
-        catch: () => new FeatureResourceError({ code: "invalid-input" }),
-      });
-      if (encoder.encode(line).byteLength > limit) {
-        return yield* new FeatureResourceError({ code: "invalid-input" });
-      }
-      return yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          if (session && (session.state.closing || session.fiber.pollUnsafe())) {
-            yield* Fiber.await(session.fiber);
-            session = undefined;
-          }
-          if (session && session.resourceId !== resourceId) {
-            yield* Fiber.interrupt(session.fiber);
-            session = undefined;
-          }
-          const current = (session ??= yield* launch(resourceId));
-          return yield* restore(
-            Effect.suspend(() => {
-              const reply = Deferred.makeUnsafe<Json>();
-              const awaitExit = Fiber.await(current.fiber).pipe(
-                Effect.flatMap((exit) =>
-                  Deferred.poll(reply).pipe(
-                    Effect.flatMap(
-                      Option.getOrElse(() =>
-                        Effect.fail(
+  return Effect.fn("WorkerQueryChannel.query")(function* (
+    resourceId,
+    worktreePath,
+    input,
+    repositoryRoot,
+  ) {
+    const limit = limitFor(resourceId);
+    if (limit === undefined || owner.state._tag === "Closed") {
+      return yield* new FeatureResourceError({ code: "unavailable" });
+    }
+    const id = ++nextId;
+    const line = yield* Effect.try({
+      try: () =>
+        encodeRequest({
+          id,
+          worktreePath,
+          ...(repositoryRoot === undefined ? {} : { repositoryRoot }),
+          input,
+        }) + "\n",
+      catch: () => new FeatureResourceError({ code: "invalid-input" }),
+    });
+    if (encoder.encode(line).byteLength > limit) {
+      return yield* new FeatureResourceError({ code: "invalid-input" });
+    }
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        if (session && (session.state.closing || session.fiber.pollUnsafe())) {
+          yield* Fiber.await(session.fiber);
+          session = undefined;
+        }
+        if (session && session.resourceId !== resourceId) {
+          yield* Fiber.interrupt(session.fiber);
+          session = undefined;
+        }
+        const current = (session ??= yield* launch(resourceId));
+        return yield* restore(
+          Effect.suspend(() => {
+            const reply = Deferred.makeUnsafe<Json>();
+            const awaitExit = Fiber.await(current.fiber).pipe(
+              Effect.flatMap((exit) =>
+                Deferred.poll(reply).pipe(
+                  Effect.flatMap((received) =>
+                    Option.isSome(received)
+                      ? received.value
+                      : Effect.fail(
                           Option.getOrElse(
                             Exit.findErrorOption(exit),
                             () => new FeatureResourceError({ code: "process" }),
                           ),
                         ),
-                      ),
-                    ),
                   ),
                 ),
+              ),
+            );
+            if (current.state.closing || current.fiber.pollUnsafe()) return awaitExit;
+            current.state.pending = { id, reply };
+            if (!Queue.offerUnsafe(current.lines, line)) {
+              return Fiber.interrupt(current.fiber).pipe(
+                Effect.andThen(new FeatureResourceError({ code: "invalid-output" })),
               );
-              if (current.state.closing || current.fiber.pollUnsafe()) return awaitExit;
-              current.state.pending = { id, reply };
-              if (!Queue.offerUnsafe(current.lines, line)) {
-                return Fiber.interrupt(current.fiber).pipe(
-                  Effect.andThen(new FeatureResourceError({ code: "invalid-output" })),
-                );
-              }
-              return Effect.raceFirst(Deferred.await(reply), awaitExit);
-            }),
-          ).pipe(
-            Effect.onInterrupt(() => {
-              current.state.closing = true;
-              current.state.pending = undefined;
-              return Fiber.interrupt(current.fiber);
-            }),
-          );
-        }),
-      );
-    },
-    serial.withPermits(1),
-  );
+            }
+            return Effect.raceFirst(Deferred.await(reply), awaitExit);
+          }),
+        ).pipe(
+          Effect.onInterrupt(() => {
+            current.state.closing = true;
+            current.state.pending = undefined;
+            return Fiber.interrupt(current.fiber);
+          }),
+        );
+      }),
+    );
+  }, serial.withPermits(1));
 };
