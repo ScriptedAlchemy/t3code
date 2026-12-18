@@ -100,9 +100,9 @@ interface VerifiedRelease {
   readonly files: ReadonlyMap<string, Uint8Array>;
 }
 
-type LocalRelease = Pick<ProviderPluginRelease, "pluginId" | "releaseId" | "artifacts">;
+export type LocalRelease = Pick<ProviderPluginRelease, "pluginId" | "releaseId" | "artifacts">;
 type PluginKind = "provider" | "feature";
-interface LocalSelection<Release extends LocalRelease> {
+export interface LocalSelection<Release extends LocalRelease> {
   readonly format: 1;
   readonly plugins: ReadonlyArray<{ readonly enabled: boolean; readonly release: Release }>;
 }

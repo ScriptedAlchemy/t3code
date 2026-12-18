@@ -23,6 +23,10 @@ import {
   type FeatureOperationHandler,
 } from "@t3tools/plugin-api/feature-server";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
+import {
+  readFeatureInstallation,
+  type FeatureInstallation,
+} from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -36,6 +40,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
+import * as ServerConfig from "../config.ts";
+import { serveInstalledNode } from "./installedNodeArtifacts.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -406,15 +412,46 @@ export const layerEmpty = Layer.succeed(FeatureRuntime, {
   ),
 });
 
+export class InstalledFeatures extends Context.Reference<FeatureInstallation | undefined>(
+  "t3/plugins/InstalledFeatures",
+  { defaultValue: () => undefined },
+) {}
+
+export const layerInstalled = Layer.effect(
+  InstalledFeatures,
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const installed = yield* readFeatureInstallation(stateDir).pipe(
+      Effect.catch(() =>
+        Effect.logWarning("Cannot read installed features. Run t3 plugins feature status.").pipe(
+          Effect.as(undefined),
+        ),
+      ),
+    );
+    for (const unavailable of installed?.unavailable ?? []) {
+      yield* Effect.logWarning("Selected feature plugin is unavailable.", unavailable);
+    }
+    return installed;
+  }),
+);
+
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
     const configured = environment.T3CODE_FEATURE_PLUGINS?.trim();
-    if (!configured) return layerEmpty;
+    const installation = yield* InstalledFeatures;
+    const selection = configured
+      ? yield* decodeSelectionJson(configured).pipe(
+          Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
+        )
+      : installation?.nodeFiles.size
+        ? yield* serveInstalledNode(installation).pipe(
+            Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
+          )
+        : installation?.selection;
+    if (selection === undefined) return layerEmpty;
     const providerCatalog = yield* ProviderDriverCatalog.ProviderDriverCatalog;
-    const selection = yield* decodeSelectionJson(configured).pipe(
-      Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
-    );
     return layerFromSelection(selection, loadRemote, providerCatalog.providerPlugins ?? []).pipe(
       Layer.provide(FeatureStateStore.layer),
     );

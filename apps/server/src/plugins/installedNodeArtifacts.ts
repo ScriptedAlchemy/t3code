@@ -5,7 +5,11 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
-import { WEB_INSTALLED_PREFIX, type ProviderInstallation } from "@t3tools/plugin-api/installation";
+import {
+  WEB_INSTALLED_PREFIX,
+  type LocalRelease,
+  type LocalSelection,
+} from "@t3tools/plugin-api/installation";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -14,10 +18,15 @@ import * as Option from "effect/Option";
 
 import { ProviderPluginError } from "./ProviderPluginError.ts";
 
-export const serveInstalledNode = Effect.fn("InstalledNodeArtifacts.serve")(function* ({
+export const serveInstalledNode = Effect.fn("InstalledNodeArtifacts.serve")(function* <
+  Release extends LocalRelease,
+>({
   nodeFiles,
   selection,
-}: ProviderInstallation) {
+}: {
+  readonly selection: LocalSelection<Release>;
+  readonly nodeFiles: ReadonlyMap<string, Uint8Array>;
+}) {
   const random = yield* SecureRandom.SecureRandom;
   const prefix = `/${Hex.encode(yield* random.randomBytes(16))}`;
   const server = yield* NodeHttpServer.make(
