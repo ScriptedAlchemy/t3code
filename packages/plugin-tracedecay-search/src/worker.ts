@@ -263,7 +263,7 @@ export function createSearchWorker(directory: string) {
       "\n";
     if (Buffer.byteLength(input) > 65_536) return yield* Effect.fail(unavailable());
 
-    const stdout = yield* Effect.callback<string, "unavailable">((resume, signal) => {
+    const stdout = yield* Effect.callback<string, "unavailable">((resume) => {
       // Effect can yield before entering the callback. Check and claim the slot in one turn.
       if (busy) return resume(Effect.fail(unavailable()));
       const closed = Promise.withResolvers<void>();
@@ -276,7 +276,6 @@ export function createSearchWorker(directory: string) {
             cwd: directory,
             env: workerEnvironment(),
             windowsHide: true,
-            signal,
             killSignal: "SIGKILL",
             timeout: 25_000,
             encoding: "buffer",
@@ -296,11 +295,14 @@ export function createSearchWorker(directory: string) {
         });
         child.stdin?.on("error", () => child.kill("SIGKILL"));
         child.stdin?.end(input);
+        return Effect.promise(() => {
+          // execFile uses killSignal for timeouts but aborting its signal can send SIGTERM.
+          child.kill("SIGKILL");
+          return closed.promise;
+        });
       } catch {
         resume(Effect.fail(unavailable()));
-        return;
       }
-      return Effect.promise(() => closed.promise);
     });
     return yield* Effect.try({ try: () => decodeReply(stdout, checkoutPath), catch: unavailable });
   });
