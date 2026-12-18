@@ -575,6 +575,10 @@
       "types": "./src/state/pendingUserInput.ts",
       "default": "./src/state/pendingUserInput.ts"
     },
+    "./state/plugin-activity": {
+      "types": "./src/state/pluginActivity.ts",
+      "default": "./src/state/pluginActivity.ts"
+    },
     "./state/thread-requests": {
       "types": "./src/state/threadRequests.ts",
       "default": "./src/state/threadRequests.ts"
