@@ -11122,6 +11122,7 @@
   "7ffdc90d566b326e": "Your message changed, so it wasn't sent.",
   "58d838478a049933": "An approval is already being answered, so your message wasn't sent.",
   "1d68310f4882ee9a": "Another approval arrived, so your message wasn't sent.",
+  "1529529c40ee0010": "A composer extension could not validate this message.",
   "553b48357ec73911": [
     [
       "count",

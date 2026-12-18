@@ -40,18 +40,23 @@ const { values } = NodeUtil.parseArgs({
     "remote-provider-fixture": { type: "boolean", default: false },
     "federated-provider-fixture": { type: "boolean", default: false },
     "provider-release-mismatch": { type: "boolean", default: false },
+    "composer-plugins": { type: "boolean", default: false },
   },
 });
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--composer-plugins]",
   );
 const installedFixture = values["installed-provider-fixture"];
 const remoteFixture = values["remote-provider-fixture"];
 const stockFixture = installedFixture || remoteFixture;
 const checksFixture = stockFixture || values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
+const checksComposer = values["composer-plugins"];
+if (checksComposer && !checksFederation) {
+  throw new Error("--composer-plugins requires a packaged provider scenario.");
+}
 if (checksFederation && values.app) {
   throw new Error("The federation check requires a packaged executable without --app.");
 }
@@ -275,14 +280,16 @@ try {
         "t3code://app/",
       ).href;
       const artifactBase = new URL(".", manifestUrl).href;
+      const isFederationAsset = (url: string) =>
+        url.startsWith(artifactBase) || url.startsWith("t3code://app/federation/");
       const responses = new Map<string, BrowserResponse>();
       const failedRequests: string[] = [];
       // Attach before a fresh document starts; the initial window may load before CDP connects.
       page.on("response", (response) => {
-        if (response.url().startsWith(artifactBase)) responses.set(response.url(), response);
+        if (isFederationAsset(response.url())) responses.set(response.url(), response);
       });
       page.on("requestfailed", (request) => {
-        if (request.url().startsWith(artifactBase)) {
+        if (isFederationAsset(request.url())) {
           failedRequests.push(`${request.url()}: ${request.failure()?.errorText}`);
         }
       });
@@ -345,6 +352,124 @@ try {
           throw new Error(`The plugin artifact escaped ${artifactBase}: ${asset}.`);
         }
         await requireResponse(asset);
+      }
+
+      if (checksComposer) {
+        step = "verifying the independent composer UI artifacts and CSS";
+        const uiAssets: string[] = [];
+        for (const name of ["composer-layout", "draft-action"]) {
+          const uiManifestUrl = `t3code://app/federation/${name}/mf-manifest.json`;
+          const uiManifest = (await (await requireResponse(uiManifestUrl)).json()) as {
+            metaData: { remoteEntry: { path: string; name: string } };
+            exposes: Array<{
+              path: string;
+              assets: { js: { sync: string[] }; css: { sync: string[] } };
+            }>;
+          };
+          const ui = uiManifest.exposes.find((entry) => entry.path === "./ui");
+          NodeAssert.ok(ui?.assets.js.sync.length, `${name} must expose real UI chunks.`);
+          if (name === "composer-layout")
+            NodeAssert.ok(ui.assets.css.sync.length, "The layout must deliver its own CSS.");
+          const emitted = [
+            uiManifest.metaData.remoteEntry.path + uiManifest.metaData.remoteEntry.name,
+            ...ui.assets.js.sync,
+            ...ui.assets.css.sync,
+          ].map((asset) => new URL(asset, uiManifestUrl).href);
+          for (const asset of emitted) {
+            NodeAssert.ok(asset.startsWith(`t3code://app/federation/${name}/`));
+            await requireResponse(asset);
+          }
+          uiAssets.push(uiManifestUrl, ...emitted);
+        }
+        const editor = page.getByTestId("composer-editor");
+        const layout = page.getByTestId("federated-composer-layout");
+        const compact = page.getByTestId("federated-composer-compact");
+        const action = page.getByRole("button", { name: "Insert fixture draft", exact: true });
+        const submit = page.getByRole("button", { name: "Submit message", exact: true });
+        await layout.waitFor({ state: "visible" });
+        await compact.waitFor({ state: "visible" });
+        NodeAssert.equal(
+          await layout.evaluate((element) =>
+            getComputedStyle(element).getPropertyValue("--t3-composer-layout-loaded").trim(),
+          ),
+          "1",
+        );
+        NodeFS.mkdirSync(artifactsDir, { recursive: true });
+        await page.screenshot({ path: NodePath.join(artifactsDir, "composer-before.png") });
+        step = "editing the real host draft through the federated action";
+        await action.click();
+        await page
+          .getByTestId("federated-composer-summary")
+          .filter({ hasText: "22 characters" })
+          .waitFor();
+        NodeAssert.ok((await editor.textContent())?.includes("Federated draft action"));
+
+        step = "retaining an attachment and rejecting a plugin validation marker";
+        await editor.click();
+        await editor.evaluate((element) => {
+          const bytes = Uint8Array.from(
+            atob(
+              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+            ),
+            (char) => char.charCodeAt(0),
+          );
+          const clipboardData = new DataTransfer();
+          clipboardData.items.add(new File([bytes], "retained.png", { type: "image/png" }));
+          element.dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+          );
+        });
+        const image = page.getByRole("img", { name: "retained.png", exact: true });
+        await image.waitFor({ state: "visible" });
+        await editor.press("End");
+        await page.keyboard.insertText(" [fixture-block]");
+        await submit.click();
+        const rejection = page.getByText(
+          "Remove [fixture-block] before sending this fixture draft.",
+          { exact: true },
+        );
+        await rejection.waitFor({ state: "visible" });
+        await editor.press("End");
+        await page.keyboard.insertText(" keyboard");
+        await rejection.waitFor({ state: "hidden" });
+        await editor.press("Enter");
+        await rejection.waitFor({ state: "visible" });
+        NodeAssert.ok((await editor.textContent())?.includes("[fixture-block]"));
+        await page.screenshot({ path: NodePath.join(artifactsDir, "composer-composed.png") });
+
+        step = "recovering a failed remote view without losing the draft or attachment";
+        const retainedDraft = await editor.textContent();
+        await editor.press("End");
+        await page.keyboard.insertText(" [fixture-crash]");
+        await layout.waitFor({ state: "detached" });
+        await compact.waitFor({ state: "visible" });
+        await image.waitFor({ state: "visible" });
+        await action.waitFor({ state: "visible" });
+        NodeAssert.ok((await editor.textContent())?.includes(retainedDraft ?? ""));
+        await submit.click();
+        await rejection.waitFor({ state: "visible" });
+        await page.screenshot({ path: NodePath.join(artifactsDir, "composer-recovered.png") });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "composer-plugins.json"),
+          JSON.stringify(
+            {
+              assets: uiAssets,
+              scriptPolicy,
+              independentRemotes: 2,
+              sharedHostDraft: true,
+              typedValidation: ["button", "keyboard", "after-view-failure"],
+              retainedAttachment: "retained.png",
+              retainedDraft,
+              primaryControlsRetained: await submit.isVisible(),
+              expectedOutcome: true,
+            },
+            null,
+            2,
+          ),
+        );
+        console.log(
+          "Packaged composer UI check passed: independent layout/action artifacts, CSS, validation, and retained draft/attachment verified.",
+        );
       }
 
       step = "opening the saved provider account through desktop hash history";

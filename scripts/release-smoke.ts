@@ -41,6 +41,8 @@ const workspaceFiles = [
   "packages/ssh/package.json",
   "packages/tailscale/package.json",
   "packages/plugin-api/package.json",
+  "packages/plugin-composer-layout/package.json",
+  "packages/plugin-draft-action/package.json",
   "packages/provider-core/package.json",
   "packages/provider-testing/package.json",
   "packages/provider-pi/package.json",

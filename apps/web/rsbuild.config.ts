@@ -4,7 +4,7 @@ import { pluginReact } from "@rsbuild/plugin-react";
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
 import { providerClientShareKeys, providerShareConfig } from "@t3tools/plugin-api/sharing";
-import react from "react/package.json" with { type: "json" };
+import { uiClientShareKeys, uiShareConfig } from "@t3tools/plugin-api/ui-sharing";
 import reactDom from "react-dom/package.json" with { type: "json" };
 
 import {
@@ -29,18 +29,19 @@ const buildSourceMap = disabled(sourcemapEnv)
   ? false
   : ({ js: sourcemapEnv === "hidden" ? "hidden-source-map" : "source-map" } as const);
 
-const singleton = (version: string) => ({
-  singleton: true,
-  strictVersion: true,
-  requiredVersion: version,
-  version,
-});
-
 const hostShared = {
-  react: singleton(react.version),
-  "react/jsx-runtime": singleton(react.version),
-  "react/jsx-dev-runtime": singleton(react.version),
-  "react-dom": singleton(reactDom.version),
+  "react-dom": {
+    singleton: true,
+    strictVersion: true,
+    requiredVersion: reactDom.version,
+    version: reactDom.version,
+  },
+  ...Object.fromEntries(
+    uiClientShareKeys.map((key) => {
+      const config = uiShareConfig(key);
+      return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
+    }),
+  ),
   ...Object.fromEntries(
     providerClientShareKeys.map((key) => {
       const config = providerShareConfig(key);

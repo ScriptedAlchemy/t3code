@@ -192,6 +192,16 @@
       "entry": ["src/federation/{client,server}.ts!"],
       "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
     },
+    "packages/plugin-composer-layout": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
+    "packages/plugin-draft-action": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
     "examples/provider-fixture": {
       "includeEntryExports": true,
       // These module envelopes are consumed from independently built federation artifacts.

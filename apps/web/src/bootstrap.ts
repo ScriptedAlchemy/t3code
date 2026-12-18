@@ -43,7 +43,14 @@ async function prepareProviders() {
 
 // Shared dev chunks need the React refresh preamble first. Catch failures before React mounts.
 export const boot = prepareProviders()
-  .then(() => import(/* webpackChunkName: "app-main" */ "./main"))
+  .then(async () => {
+    const uiPlugins = import.meta.env.VITE_T3CODE_UI_PLUGINS?.trim();
+    if (uiPlugins) {
+      const { initializeFederatedUiPlugins } = await import("./federation/uiPlugins");
+      await initializeFederatedUiPlugins(uiPlugins);
+    }
+    return import(/* webpackChunkName: "app-main" */ "./main");
+  })
   .then(({ startup }) => startup)
   .catch((error: unknown) => {
     if (!reloadOnChunkLoadError(error)) showBootError(error);
