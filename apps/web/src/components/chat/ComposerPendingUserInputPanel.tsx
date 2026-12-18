@@ -22,7 +22,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Kbd } from "../ui/kbd";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { isEditableFocused } from "~/lib/editableFocus";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { ComposerBanner } from "./ComposerBanner";
 import ChatMarkdown from "../ChatMarkdown";
@@ -196,6 +196,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (event.defaultPrevented) return;
       const target = event.target;
       if (isInSideChatPane(target)) return;
+      // A digit typed inside another runtime request answers that request, not this one.
+      const request = isElementOfAnyWindow(target)
+        ? target.closest("[data-runtime-request-id]")
+        : null;
+      if (request && request.getAttribute("data-runtime-request-id") !== prompt.requestId) return;
       // Focus starts in the answer box, where a bare digit types, so a modifier selects there.
       let digit: number;
       if (isComposerEditorElement(target)) {
@@ -224,7 +229,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     };
     ownerDocument.addEventListener("keydown", handler);
     return () => ownerDocument.removeEventListener("keydown", handler);
-  }, [activeQuestion, shortcutOptionCount, ownerDocument]);
+  }, [activeQuestion, shortcutOptionCount, ownerDocument, prompt.requestId]);
 
   if (!activeQuestion) {
     return null;
@@ -245,6 +250,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     <Collapsible
       dir={promptDirection}
       open={!isCollapsed}
+      data-operator-activity="request"
+      data-runtime-request-id={prompt.requestId}
+      tabIndex={-1}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) setCollapsedQuestionId(null);
+      }}
       data-pending-user-input-options={shortcutOptionCount > 0 ? shortcutOptionCount : undefined}
       onOpenChange={(open) => {
         setCollapsedQuestionId(open ? null : activeQuestion.id);
