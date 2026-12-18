@@ -132,6 +132,10 @@ const make = Effect.gen(function* () {
   const register = Effect.fn("FeatureProjectWorkers.register")(function* (
     input: ProjectWorkersRegistration,
   ) {
+    // Project evidence, storage and services will bind to registrations once their hosts exist. Until then a
+    // worker that declares evidence cannot run, rather than running without it.
+    if (input.workers.some((worker) => worker.declaration.evidence !== undefined))
+      return yield* new ProjectWorkersError({ reason: "unavailable" });
     const owner = yield* Effect.scope;
     const parent = yield* Scope.fork(owner, "sequential");
     let live = true;
@@ -171,10 +175,6 @@ const make = Effect.gen(function* () {
       yield* Scope.close(entry.scope, Exit.void);
     });
 
-    // Project evidence, storage and services bind here once their hosts exist. Until then a
-    // worker that declares evidence cannot run, rather than running without it.
-    if (input.workers.some((worker) => worker.declaration.evidence !== undefined))
-      return yield* new ProjectWorkersError({ reason: "unavailable" });
     const prepared = new Map<string, WorkerResources.PreparedWorkerResources>();
     yield* Effect.gen(function* () {
       for (const worker of input.workers) {
