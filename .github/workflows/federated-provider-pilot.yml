@@ -36,6 +36,12 @@ on:
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
+      - apps/server/src/persistence/Migrations.ts
+      - apps/server/src/persistence/FederationMigrations.ts
+      - apps/server/src/persistence/FederationMigrations/**
+      - apps/server/src/persistence/Sqlite.ts
+      - apps/server/src/persistence/databaseMigrationHead.ts
+      - apps/server/src/cloud/servicePreflight.ts
       - apps/server/src/provider/**
       - apps/server/src/usage/**
       - apps/server/src/server.ts
@@ -90,6 +96,7 @@ on:
       - packages/effect-acp/**
       - packages/contracts/**
       - packages/shared/src/HostProcess.ts
+      - packages/shared/src/nodeSqliteClient.ts
       - scripts/package.json
       - scripts/tsconfig.json
       - scripts/lib/**
@@ -176,6 +183,7 @@ jobs:
           src/feedback/FeedbackReport.test.ts
           src/http.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureStateStore.test.ts
           src/plugins/nodeArtifact.test.ts
           src/ws.test.ts
           src/provider/ProviderInstanceRegistryHydration.test.ts
@@ -243,7 +251,7 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
 
-      - name: Load the real feature Node artifact and verify its activation lifetime
+      - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
 
