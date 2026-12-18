@@ -76,6 +76,7 @@ import {
 } from "./persistence.ts";
 import * as HolographicMemory from "./HolographicMemory.ts";
 import { projectMemorySearchTokens } from "./holographicScoring.ts";
+import { selectedRecallPlan } from "./recallPlan.ts";
 import {
   rankRecallCandidates,
   recallTerms,
@@ -341,6 +342,7 @@ const make = Effect.gen(function* () {
   );
   const store = yield* makeStore;
   const holographic = yield* HolographicMemory.HolographicMemory;
+  const planRecall = yield* selectedRecallPlan;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadSearch.ThreadSearch;
@@ -1577,7 +1579,10 @@ const make = Effect.gen(function* () {
           docs: (term) => counted.docs.get(term) ?? 0,
           tokenize,
         };
-        const ranked = rankRecallCandidates(input.query, active, stats);
+        const ranked =
+          planRecall === undefined
+            ? rankRecallCandidates(input.query, active, stats)
+            : yield* planRecall(input.query, active, stats);
         const top = ranked.slice(0, 5).map((match) => ({ factId: match.fact.id }));
         const selections = [];
         const sourcesByKey = new Map<string, ProjectKnowledgeSource>();
