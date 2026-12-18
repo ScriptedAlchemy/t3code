@@ -155,7 +155,6 @@ function layerPool(
           ),
           Layer.orDie,
         ),
-        FileSystem.layerNoop(options.fileSystem ?? { exists: () => Effect.succeed(true) }),
         Path.layer,
         options.backend?.layer ??
           Layer.succeed(
@@ -244,6 +243,9 @@ function layerPool(
           syncAppearance: Effect.void,
         } satisfies DesktopWindow.DesktopWindow["Service"]),
       ),
+    ),
+    Layer.provide(
+      FileSystem.layerNoop(options.fileSystem ?? { exists: () => Effect.succeed(true) }),
     ),
   );
 }

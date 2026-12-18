@@ -130,15 +130,31 @@ const runFeature = Effect.fn("plugins.feature.run")(function* (
   configuredBaseDir: Option.Option<string>,
   use: (
     installer: FeatureInstaller,
-  ) => Effect.Effect<FeatureStatus | undefined, ProviderInstallationError>,
+  ) => Effect.Effect<FeatureStatus | string | undefined, ProviderInstallationError>,
 ) {
   const stateDir = yield* resolveStateDir(configuredBaseDir);
   const result = yield* Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
     Effect.provide(FeaturePluginInstaller.layer(stateDir)),
     Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
   );
-  yield* Console.log(formatFeatureStatus(result));
+  yield* Console.log(typeof result === "string" ? result : formatFeatureStatus(result));
 });
+
+const featureStage = Command.make("stage", {
+  directory: Argument.String("directory"),
+  manifestSha256: Flag.String("manifest-sha256").pipe(
+    Flag.withSchema(LocalProviderInstallPointer.fields.lockSha256),
+    Flag.withDescription("Expected SHA-256 of federation-artifacts.json."),
+  ),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Verify and stage the local companion for this host without changing activation.",
+  ),
+  Command.withHandler(({ directory, manifestSha256, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.stage(directory, manifestSha256)),
+  ),
+);
 
 const featureInstall = Command.make("install", {
   directory: Argument.String("directory").pipe(
@@ -174,7 +190,13 @@ const featureRollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
 
 const feature = Command.make("feature").pipe(
   Command.withDescription("Install and manage locally trusted feature plugins."),
-  Command.withSubcommands([featureInstall, featureStatus, featureDisable, featureRollback]),
+  Command.withSubcommands([
+    featureStage,
+    featureInstall,
+    featureStatus,
+    featureDisable,
+    featureRollback,
+  ]),
 );
 
 export const pluginsCommand = Command.make("plugins").pipe(

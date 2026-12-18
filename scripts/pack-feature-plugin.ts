@@ -4,7 +4,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { canonicalizeJson } from "@t3tools/contracts";
-import { decodeFeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import {
+  decodeFeaturePluginSelection,
+  isHostedFeatureRelease,
+} from "@t3tools/plugin-api/feature-release";
 import {
   verifyFeatureArtifact,
   WEB_INSTALLED_PREFIX,
@@ -55,6 +58,12 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
   if (selection.plugins.length !== 1 || !selected?.enabled) {
     return yield* new PackFeaturePluginError({
       message: "Select exactly one enabled feature release.",
+    });
+  }
+
+  if (!isHostedFeatureRelease(selected.release)) {
+    return yield* new PackFeaturePluginError({
+      message: "This packer requires a hosted Node and web feature release.",
     });
   }
 

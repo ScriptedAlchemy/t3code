@@ -35,7 +35,7 @@ const MAX_ACTIVATION_BYTES = 2 * MAX_METADATA_BYTES + 1024;
 export const MAX_INSTALLATION_BYTES = 64 * 1024 * 1024;
 const MAX_SELECTED_PLUGINS = 128;
 const Sha256 = LocalProviderInstallPointer.fields.lockSha256;
-const ArtifactPath = Schema.String.check(
+export const ArtifactPath = Schema.String.check(
   Schema.isMaxLength(512),
   Schema.isPattern(/^[a-zA-Z0-9_@.+/-]+$/),
 );
@@ -126,9 +126,9 @@ export type FeatureInstallation = Effect.Success<
 const decodeMetadata = <A>(problem: string, parse: () => A) =>
   Effect.try({ try: parse, catch: (cause) => new ProviderInstallationError({ problem, cause }) });
 
-const parseJson = (bytes: Uint8Array): unknown => JSON.parse(decoder.decode(bytes));
+export const parseJson = (bytes: Uint8Array): unknown => JSON.parse(decoder.decode(bytes));
 
-function assertArtifactPath(value: string) {
+export function assertArtifactPath(value: string) {
   if (
     !/^[a-zA-Z0-9_@.+/-]{1,512}$/.test(value) ||
     value
@@ -184,7 +184,7 @@ export const readPluginFile = Effect.fn("PluginInstallation.readFile")(function*
   );
 });
 
-const requireDirectory = Effect.fn("ProviderInstallation.requireDirectory")(function* (
+export const requireDirectory = Effect.fn("ProviderInstallation.requireDirectory")(function* (
   directory: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -199,7 +199,7 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function validateManifest(
+export function validateManifest(
   bytes: Uint8Array,
   manifest: string,
   expose: string,
@@ -262,6 +262,55 @@ function validateManifest(
   }
 }
 
+export const readArtifactFiles = Effect.fn("PluginInstallation.readArtifactFiles")(function* (
+  fileRoot: string,
+  declared: ReadonlyArray<{
+    readonly path: string;
+    readonly sha256: string;
+    readonly size: number;
+  }>,
+  directories: ReadonlySet<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const expected = new Map(declared.map((file) => [file.path, file]));
+  const files = new Map<string, Uint8Array>();
+  const pending = [""];
+  while (pending.length) {
+    const relative = pending.pop()!;
+    const parent = path.join(fileRoot, relative);
+    if (relative) yield* requireDirectory(parent);
+    for (const entry of yield* fs.readDirectoryEntries(parent)) {
+      const name = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.type === "Directory" && directories.has(name)) {
+        pending.push(name);
+        continue;
+      }
+      const file = expected.get(name);
+      if (entry.type !== "File" || !file) {
+        return yield* new ProviderInstallationError({
+          problem: "Artifact contains an undeclared entry.",
+        });
+      }
+      const bytes = yield* readPluginFile(path.join(parent, entry.name), file.size);
+      if (
+        bytes.length !== file.size ||
+        (yield* digest.digestHex(Digest.sha256, bytes)) !== file.sha256
+      ) {
+        return yield* new ProviderInstallationError({
+          problem: "Artifact file size or SHA-256 differs from inventory.",
+        });
+      }
+      files.set(name, bytes);
+    }
+  }
+  if (files.size !== expected.size) {
+    return yield* new ProviderInstallationError({ problem: "Artifact is missing declared files." });
+  }
+  return files;
+});
+
 const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* (
   kind: PluginKind,
   directory: string,
@@ -269,7 +318,6 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
   inventorySha256: string,
   remainingBytes = MAX_INSTALLATION_BYTES,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const fileRoot = path.join(directory, "files");
@@ -310,40 +358,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
       }),
   });
 
-  const expected = new Map(inventory.files.map((file) => [file.path, file]));
-  const files = new Map<string, Uint8Array>();
-  const pending = [""];
-  while (pending.length) {
-    const relative = pending.pop()!;
-    const parent = path.join(fileRoot, relative);
-    if (relative) yield* requireDirectory(parent);
-    for (const entry of yield* fs.readDirectoryEntries(parent)) {
-      const name = relative ? `${relative}/${entry.name}` : entry.name;
-      if (entry.type === "Directory" && directories.has(name)) {
-        pending.push(name);
-        continue;
-      }
-      const file = expected.get(name);
-      if (entry.type !== "File" || !file) {
-        return yield* new ProviderInstallationError({
-          problem: "Artifact contains an undeclared entry.",
-        });
-      }
-      const bytes = yield* readPluginFile(path.join(parent, entry.name), file.size);
-      if (
-        bytes.length !== file.size ||
-        (yield* digest.digestHex(Digest.sha256, bytes)) !== file.sha256
-      ) {
-        return yield* new ProviderInstallationError({
-          problem: "Artifact file size or SHA-256 differs from inventory.",
-        });
-      }
-      files.set(name, bytes);
-    }
-  }
-  if (files.size !== expected.size) {
-    return yield* new ProviderInstallationError({ problem: "Artifact is missing declared files." });
-  }
+  const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
   yield* Effect.try({
     try: () => {
       for (const target of ["node", "web"] as const) {
@@ -395,16 +410,28 @@ function validateInventory(
       throw new Error("Manifests must be in their own target directories.");
     }
   }
+  return validateArtifactPaths(inventory.files, remainingBytes, false);
+}
+
+export function validateArtifactPaths(
+  declared: ReadonlyArray<{ readonly path: string; readonly size: number }>,
+  remainingBytes: number,
+  resources: boolean,
+) {
   const files = new Set<string>();
   const directories = new Map<string, string>();
   let size = 0;
-  for (const file of inventory.files) {
+  for (const file of declared) {
     assertArtifactPath(file.path);
     const folded = file.path.toLowerCase();
     if (
       files.has(folded) ||
       directories.has(folded) ||
-      !(file.path.startsWith("node/") || file.path.startsWith("web/"))
+      !(
+        file.path.startsWith("node/") ||
+        file.path.startsWith("web/") ||
+        (resources && file.path.startsWith("resources/"))
+      )
     ) {
       throw new Error("Artifact paths must be unique and belong to a plugin target.");
     }
