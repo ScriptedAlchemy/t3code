@@ -6,12 +6,13 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
-import { FeaturePluginRelease } from "./featureRelease.ts";
+import type { FeaturePluginRelease } from "./featureRelease.ts";
 import {
   validateFeatureStateImplementation,
   type FeatureState,
   type FeatureStateImplementation,
 } from "./featureState.ts";
+import { ProviderPluginRelease } from "./release.ts";
 
 export interface FeatureThreadContext extends PluginOperationScope {
   readonly projectTitle: string;
@@ -63,9 +64,9 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
 
 const ServerFeatureModule = Schema.Struct({
   featurePlugin: Schema.Struct({
-    pluginId: FeaturePluginRelease.fields.pluginId,
-    releaseId: FeaturePluginRelease.fields.releaseId,
-    hostApiVersion: FeaturePluginRelease.fields.hostApiVersion,
+    pluginId: ProviderPluginRelease.fields.pluginId,
+    releaseId: ProviderPluginRelease.fields.releaseId,
+    hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
     state: Schema.optionalKey(Schema.Unknown),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>

@@ -1,0 +1,167 @@
+import { PluginOperationDeclaration } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { FeatureStateMigrationDeclaration } from "./featureState.ts";
+
+export const FeatureDomainIdentifier = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isTrimmed(),
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/),
+);
+const Version = Schema.Int.check(Schema.isGreaterThan(0));
+const bounded = <S extends Schema.Top>(schema: S) =>
+  Schema.Array(schema).check(Schema.isMaxLength(32));
+
+const FeatureDomainCommandDeclaration = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  version: FeatureDomainIdentifier,
+});
+
+const FeatureDomainEventDeclaration = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  version: Version,
+});
+
+const FeatureTaskDeclaration = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  version: Version,
+  lane: Schema.Literals(["maintenance", "turn"]),
+  resourceClass: Schema.optionalKey(Schema.Literals(["general", "cpu", "network", "generation"])),
+  coalescing: Schema.optionalKey(Schema.Literals(["none", "latest"])),
+  cancellation: Schema.optionalKey(Schema.Literals(["thread", "root"])),
+  sources: Schema.optionalKey(Schema.Literal("domain-revisions")),
+  recovery: Schema.Literals(["replay-safe", "process-bound"]),
+  maxAttempts: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })),
+  timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30_000 })),
+  retryDelayMs: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 30_000 })),
+});
+
+export const FeatureDomainDeclaration = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  stateVersion: Version,
+  commands: bounded(FeatureDomainCommandDeclaration),
+  events: bounded(FeatureDomainEventDeclaration),
+  tasks: bounded(FeatureTaskDeclaration),
+  migrations: Schema.optionalKey(bounded(FeatureStateMigrationDeclaration)),
+});
+type FeatureDomainDeclaration = typeof FeatureDomainDeclaration.Type;
+
+const decodeDomainDeclaration = Schema.decodeSync(FeatureDomainDeclaration);
+
+export function validateFeatureDomainDeclaration(declaration: FeatureDomainDeclaration): void {
+  decodeDomainDeclaration(declaration);
+  for (const entries of [declaration.commands, declaration.events, declaration.tasks]) {
+    if (new Set(entries.map((entry) => entry.localId)).size !== entries.length) {
+      throw new Error("A feature domain declares a contribution more than once.");
+    }
+  }
+  if (declaration.migrations !== undefined) {
+    const ids = new Set<string>();
+    for (const [index, migration] of declaration.migrations.entries()) {
+      if (
+        migration.fromVersion !== index + 1 ||
+        migration.toVersion !== index + 2 ||
+        ids.has(migration.id)
+      )
+        throw new Error(
+          "Mutable domain migrations must be unique and contiguous from state version one.",
+        );
+      ids.add(migration.id);
+    }
+    if (declaration.migrations.length !== declaration.stateVersion - 1)
+      throw new Error("Mutable domain migration history must reach its declared state version.");
+  }
+}
+
+export const FeatureProjectCollectionDeclaration = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId,
+  schemaVersion: Schema.Int.check(Schema.isGreaterThan(0)),
+  minimumReaderVersion: Schema.Int.check(Schema.isGreaterThan(0)),
+  migrations: Schema.Array(FeatureStateMigrationDeclaration).check(Schema.isMaxLength(128)),
+});
+type FeatureProjectCollectionDeclaration = typeof FeatureProjectCollectionDeclaration.Type;
+
+export function validateFeatureProjectCollectionDeclaration(
+  declaration: FeatureProjectCollectionDeclaration,
+): void {
+  if (
+    declaration.minimumReaderVersion > declaration.schemaVersion ||
+    declaration.migrations.length !== declaration.schemaVersion - 1
+  )
+    throw new Error("Project collection migrations must reach the declared schema version.");
+  const ids = new Set<string>();
+  for (const [index, migration] of declaration.migrations.entries()) {
+    if (
+      migration.fromVersion !== index + 1 ||
+      migration.toVersion !== index + 2 ||
+      ids.has(migration.id)
+    )
+      throw new Error(
+        "Project collection migrations must be unique and contiguous from version one.",
+      );
+    ids.add(migration.id);
+  }
+}
+
+const FeatureContextPhase = Schema.Literals(["start", "steer"]);
+export const FeatureContextDeclaration = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId,
+  version: Schema.Int.check(Schema.isGreaterThan(0)),
+  order: Schema.Int.check(Schema.isBetween({ minimum: -10_000, maximum: 10_000 })),
+  policy: Schema.Literals(["optional", "required"]),
+  maxTokens: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16_000 })),
+  phases: Schema.NonEmptyArray(FeatureContextPhase).check(Schema.isMaxLength(2)),
+  sessionTransition: Schema.optionalKey(Schema.Literal("1")),
+});
+
+export const FeatureEvidenceDeclaration = Schema.Struct({
+  openIssues: Schema.optionalKey(Schema.Literal(true)),
+  version: Schema.Literals(["1", "2", "3"]),
+});
+
+const Identifier = PluginOperationDeclaration.fields.version;
+
+const FeatureServiceToken = Schema.Struct({
+  id: Identifier,
+  version: Identifier,
+  scope: Schema.Literals(["environment", "project", "thread"]),
+  target: Schema.Literals(["node", "web", "native"]),
+});
+type FeatureServiceToken = typeof FeatureServiceToken.Type;
+
+export const NATIVE_SERVICE_TARGET_REFUSAL =
+  "Native-target services require a NativePluginRelease with the installed services.scoped.v1 capability." as const;
+
+export const FeatureProvidedService = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId,
+  token: FeatureServiceToken,
+});
+
+export const FeatureServiceDependency = Schema.Struct({
+  ...FeatureProvidedService.fields,
+  providers: Schema.NonEmptyArray(Identifier).check(Schema.isMaxLength(16)),
+});
+
+export function featureServiceKey(token: FeatureServiceToken): string {
+  return JSON.stringify([token.id, token.version, token.scope, token.target]);
+}
+
+const FeatureFinalizationPhase = Schema.Literals(["terminal", "checkpoint-ready"]);
+const FeatureFinalizationStatus = Schema.Literals([
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
+
+export const FeatureFinalizationDeclaration = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  version: Schema.Int.check(Schema.isGreaterThan(0)),
+  phase: FeatureFinalizationPhase,
+  domainId: FeatureDomainIdentifier,
+  taskId: FeatureDomainIdentifier,
+  taskVersion: Schema.Int.check(Schema.isGreaterThan(0)),
+  statuses: Schema.NonEmptyArray(FeatureFinalizationStatus).check(Schema.isMaxLength(4)),
+  includeResultText: Schema.optionalKey(Schema.Literal(false)),
+});
