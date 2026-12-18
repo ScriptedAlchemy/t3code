@@ -995,6 +995,75 @@ describe("domain command transactions", () => {
   );
 
   it.effect(
+    "settles a task against one unchanged record and refuses a replaced or missing row",
+    () =>
+      Effect.gen(function* () {
+        yield* seedThreads;
+        const store = yield* FeatureProjectStorageStore.FeatureProjectStorageStore;
+        const binding = store.bind({
+          pluginId,
+          environmentId,
+          isCurrent: () => true,
+          collections: [
+            {
+              declaration: {
+                localId: "runs",
+                schemaVersion: 1,
+                minimumReaderVersion: 1,
+                migrations: [],
+              },
+              schema: Counter,
+              migrations: [],
+            },
+          ],
+        });
+        const sql = yield* SqlClient.SqlClient;
+        const prepare = (
+          id: string,
+          expectedRevision: number,
+          key: string,
+          count: number,
+          previous?: number,
+        ) =>
+          binding.compileWrites(
+            [
+              {
+                collectionId: "runs",
+                mutationId: id,
+                expectedRevision,
+                changes: [{ type: "put", key, value: { count } }],
+                ...(previous !== undefined && {
+                  expectedRecord: { key, schemaVersion: 1, value: { count: previous } },
+                }),
+              },
+            ],
+            { scope, commandId: id, source: { type: "task", taskId: id }, isCurrent: () => true },
+          );
+        yield* sql.withTransaction(prepare("reserve", 0, "first", 1));
+        const publish = prepare("publish", 1, "first", 2, 1);
+        yield* sql.withTransaction(prepare("other", 1, "second", 1));
+        yield* sql.withTransaction(publish);
+        yield* sql.withTransaction(publish);
+        for (const refused of [
+          prepare("replaced", 1, "first", 3, 1),
+          prepare("missing", 1, "absent", 3, 1),
+          prepare("wrong", 3, "first", 3, 1),
+          prepare("future", 4, "first", 3, 2),
+          prepare("collection", 1, "first", 3),
+        ]) {
+          const failure = yield* sql.withTransaction(refused).pipe(Effect.flip);
+          expect(failure).toMatchObject({ reason: "conflict" });
+        }
+        expect(yield* sql`SELECT revision FROM plugin_project_collections`).toEqual([
+          { revision: 3 },
+        ]);
+        expect(
+          yield* sql`SELECT value_json FROM plugin_project_records WHERE record_key = 'first'`,
+        ).toEqual([{ value_json: '{"count":2}' }]);
+      }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect(
     "commits project collections with the domain receipt and rolls every write back on a later conflict",
     () =>
       Effect.gen(function* () {

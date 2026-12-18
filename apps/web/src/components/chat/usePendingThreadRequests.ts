@@ -293,6 +293,7 @@ export function usePendingThreadRequests(input: {
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<ChatComposerHandle | null>;
   readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
+  readonly captureOperatorApproval?: () => (() => void) | undefined;
 }) {
   const m = useMessages();
   const {
@@ -305,6 +306,7 @@ export function usePendingThreadRequests(input: {
     promptRef,
     composerRef,
     setThreadError,
+    captureOperatorApproval,
   } = input;
   const respondToThreadApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
     reportFailure: false,
@@ -424,6 +426,18 @@ export function usePendingThreadRequests(input: {
     return result;
   };
   const onRespondToApprovalStable = useStableCallback(onRespondToApproval);
+  const onRespondToApprovalFromControl = useStableCallback(
+    async (requestId: RuntimeRequestId, decision: ProviderApprovalDecision, isTrusted: boolean) => {
+      const confirmOperatorApproval =
+        isTrusted &&
+        (decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways")
+          ? captureOperatorApproval?.()
+          : undefined;
+      const result = await onRespondToApproval(requestId, decision);
+      if (result?._tag === "Success") confirmOperatorApproval?.();
+      return result;
+    },
+  );
 
   const onRespondToUserInput = async (
     requestId: RuntimeRequestId,
@@ -781,6 +795,7 @@ export function usePendingThreadRequests(input: {
     activePendingIsResponding,
     respondingRequestIds,
     onRespondToApproval: onRespondToApprovalStable,
+    onRespondToApprovalFromControl,
     onDismissUserInput: onDismissUserInputStable,
     onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
     onChangeActivePendingUserInputCustomAnswer,

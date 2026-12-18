@@ -446,6 +446,184 @@ describe("coordinated plugin context", () => {
       }).pipe(Effect.scoped),
   );
   it.effect.each(["required", "optional"] as const)(
+    "fences %s context that reads a checkout using a saved evidence revision",
+    (policy) =>
+      Effect.gen(function* () {
+        const savedRevision = "core:2:1";
+        let revision = savedRevision;
+        let revalidations = 0;
+        const { coordinator, store } = yield* harness(
+          [
+            source({
+              pluginId: "example/checkout",
+              policy,
+              evidenceVersion: "3",
+              evidence: () => ({
+                ...unavailableEvidence("unavailable"),
+                readCheckoutIdentity: () =>
+                  Effect.succeed({ digest: "a".repeat(64), binding: "b".repeat(64) }),
+              }),
+              collect: () =>
+                Effect.gen(function* () {
+                  const evidence = yield* FeatureEvidence;
+                  yield* evidence.readCheckoutIdentity!(savedRevision);
+                  return [
+                    {
+                      ...item("checkout", "Saved checkout context."),
+                      sourceRevision: savedRevision,
+                    },
+                  ];
+                }),
+            }),
+            source({
+              pluginId: "example/later",
+              order: 1,
+              revalidate: () =>
+                Effect.sync(() => {
+                  if (++revalidations === 2) revision = "core:2:2";
+                  return true;
+                }),
+            }),
+          ],
+          {
+            wrapStore: (store) => ({
+              ...store,
+              checkSources: (sources) =>
+                Effect.succeed(sources.filter((source) => source.revision !== revision)),
+            }),
+          },
+        );
+        const sent: string[] = [];
+        const result = yield* coordinator
+          .deliver(
+            input(),
+            (context) =>
+              Effect.sync(() => {
+                sent.push(context);
+              }),
+            classifyFailure,
+          )
+          .pipe(Effect.result);
+        const receipts = yield* store.read(scope);
+        if (policy === "required") {
+          expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "stale" } });
+          expect(sent).toEqual([]);
+          expect(receipts.map(({ status }) => status)).toEqual(["unsent"]);
+        } else {
+          expect(Result.isSuccess(result)).toBe(true);
+          expect(sent).toEqual([
+            "[Plugin context: example/later/context/policy]\nUse approved policy.",
+          ]);
+          expect(
+            receipts
+              .find(({ status }) => status === "accepted")
+              ?.plan.map(({ pluginId }) => pluginId),
+          ).toEqual(["example/later"]);
+        }
+      }).pipe(Effect.scoped),
+  );
+  it.effect.each(
+    (["required", "optional"] as const).flatMap((policy) =>
+      (["before", "after"] as const).map((when) => ({ policy, when })),
+    ),
+  )(
+    "withholds $policy context erased $when reservation even without a revision change",
+    ({ policy, when }) =>
+      Effect.gen(function* () {
+        const erased = "example/erased";
+        const current = "example/current";
+        const citation = item("policy", "Withdrawn policy.");
+        const { coordinator, store } = yield* harness(
+          [
+            source({ pluginId: erased, policy, items: [citation] }),
+            // The same source ID in a different plugin must remain eligible.
+            source({ pluginId: current, order: 1 }),
+          ],
+          {
+            wrapStore: (journal) => ({
+              ...journal,
+              begin: (request, plan) => {
+                const erase = journal.eraseSource(scope, erased, citation.sourceId);
+                const reserve = journal.begin(request, plan);
+                return when === "before"
+                  ? erase.pipe(Effect.andThen(reserve))
+                  : reserve.pipe(Effect.tap(() => erase));
+              },
+            }),
+          },
+        );
+        const sent: string[] = [];
+        const result = yield* coordinator
+          .deliver(input(), (text) => Effect.sync(() => sent.push(text)), classifyFailure)
+          .pipe(Effect.result);
+        const receipts = yield* store.read(scope);
+        const unsent = receipts.filter(({ status }) => status === "unsent");
+        expect(unsent).toHaveLength(when === "before" ? 0 : 1);
+        if (when === "after") {
+          expect(unsent[0]?.plan.find(({ pluginId }) => pluginId === erased)?.items).toEqual([
+            { ...citation, text: "" },
+          ]);
+        }
+        if (policy === "required") {
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { reason: "stale" },
+          });
+          expect(sent).toEqual([]);
+          expect(receipts).toHaveLength(unsent.length);
+        } else {
+          expect(Result.isSuccess(result)).toBe(true);
+          expect(sent).toEqual([
+            "[Plugin context: example/current/context/policy]\nUse approved policy.",
+          ]);
+          expect(receipts).toHaveLength(unsent.length + 1);
+          expect(receipts.find(({ status }) => status === "accepted")?.plan).toMatchObject([
+            { pluginId: current, items: [item("policy", "Use approved policy.")] },
+          ]);
+        }
+      }).pipe(Effect.scoped),
+  );
+  it.effect("delivers required context after successive optional invalidations", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const healthy = source({
+        pluginId: "example/healthy",
+        items: [item("healthy", "Current required context.")],
+      });
+      const optional = [1, 2, 3].map((pass) =>
+        source({
+          pluginId: `example/optional-${pass}`,
+          order: pass,
+          policy: "optional",
+          revalidate: () => Effect.sync(() => attempts < pass),
+        }),
+      );
+      const { coordinator, store } = yield* harness([healthy, ...optional]);
+      const sent = yield* coordinator.deliver(
+        input("successive-invalidations", {
+          onPrepared: () => {
+            attempts += 1;
+          },
+        }),
+        Effect.succeed,
+        classifyFailure,
+      );
+      expect(sent).toBe(
+        "[Plugin context: example/healthy/context/healthy]\nCurrent required context.",
+      );
+      const receipts = yield* store.read(scope);
+      expect(receipts.map(({ status }) => status).sort()).toEqual([
+        "accepted",
+        "unsent",
+        "unsent",
+        "unsent",
+      ]);
+      expect(
+        receipts.find(({ status }) => status === "accepted")?.plan.map(({ pluginId }) => pluginId),
+      ).toEqual(["example/healthy"]);
+    }).pipe(Effect.scoped),
+  );
+  it.effect.each(["required", "optional"] as const)(
     "drops a %s PR-only contribution when a later contributor replaces the local link",
     (policy) =>
       Effect.gen(function* () {
@@ -465,7 +643,12 @@ describe("coordinated plugin context", () => {
                     const observer = yield* Effect.serviceOption(LinkedPullRequestObservation);
                     if (observer._tag === "Some")
                       observer.value.record({ scope, linkKey, revision: linkRevision });
-                    return { linkKey, revision: "core:9", part: "checks" as const, value: null };
+                    return {
+                      linkKey,
+                      revision: linkRevision,
+                      part: "checks" as const,
+                      value: null,
+                    };
                   }),
               }),
               collect: () =>
@@ -749,6 +932,47 @@ describe("coordinated plugin context", () => {
             .filter((entry) => entry.items.length > 0)
             .map((entry) => entry.pluginId),
         ).toEqual(["example/alpha", "example/beta"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["optional", "required"] as const)(
+    "checks the remaining budget after reserving %s context",
+    (policy) =>
+      Effect.gen(function* () {
+        const { coordinator, store } = yield* harness([
+          source({ pluginId: "example/policy", items: [item("rule", "Required rule.")] }),
+          source({ pluginId: "example/extra", policy, items: [item("extra", "é".repeat(100))] }),
+        ]);
+        let available = 1_024;
+        const sent: string[] = [];
+        const result = yield* coordinator
+          .deliver(
+            input("shrink", {
+              budgetBytes: Effect.sync(() => available),
+              onPrepared: () => {
+                available = 100;
+              },
+            }),
+            (text) => Effect.sync(() => sent.push(text)),
+            classifyFailure,
+          )
+          .pipe(Effect.result);
+        const receipts = yield* store.read(scope);
+        if (policy === "required") {
+          expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "budget" } });
+          expect(sent).toEqual([]);
+          expect(receipts).toMatchObject([{ status: "unsent" }]);
+        } else {
+          expect(Result.isSuccess(result)).toBe(true);
+          expect(sent).toHaveLength(1);
+          expect(sent[0]).toContain("Required rule.");
+          expect(sent[0]).not.toContain("example/extra");
+          expect(receipts.map(({ status }) => status).sort()).toEqual(["accepted", "unsent"]);
+          const accepted = receipts.find(({ status }) => status === "accepted");
+          expect(
+            accepted?.plan.filter(({ items }) => items.length).map(({ pluginId }) => pluginId),
+          ).toEqual(["example/policy"]);
+        }
       }).pipe(Effect.scoped),
   );
 
@@ -1418,18 +1642,39 @@ describe("coordinated plugin context", () => {
   );
 });
 
-it.effect.each(["ready", "missing", "unloaded"] as const)(
+it.effect.each(["ready", "missing", "unloaded", "budget-exhausted"] as const)(
   "checks the selected policy when delivering context at provider start: %s",
   (change) =>
     Effect.gen(function* () {
       const captured = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      let exhausted = false;
       const layer = ProviderReplayHarness.layerWithRegistry(
         { name: "context-provider-start" },
         ProviderAdapterRegistry.layerSingle(
           makeCapturingCodexAdapter(captured, { response: "ok", modelSelection }),
         ),
-        { runEffectWorker: false },
+        {
+          runEffectWorker: false,
+          wrapProjectionStore: (store) => ({
+            ...store,
+            getThreadRecords: (id, fields, filter) =>
+              store.getThreadRecords(id, fields, filter).pipe(
+                Effect.map((records) => {
+                  if (!exhausted || !("providerThreads" in records)) return records;
+                  const providers = records.providerThreads;
+                  if (!Array.isArray(providers)) return records;
+                  return {
+                    ...records,
+                    providerThreads: providers.map((provider) => ({
+                      ...provider,
+                      contextUsage: { usedTokens: 31_500, maxTokens: 32_000 },
+                    })),
+                  };
+                }),
+              ),
+          }),
+        },
       ).pipe(Layer.provideMerge(Layer.merge(ContextRegistry.layer, ThreadPolicyRegistry.layer)));
       yield* Effect.gen(function* () {
         const registry = yield* ContextRegistry.ContextRegistry;
@@ -1440,6 +1685,7 @@ it.effect.each(["ready", "missing", "unloaded"] as const)(
           collect: () =>
             Effect.sync(() => {
               if (change === "unloaded") live = false;
+              exhausted = change === "budget-exhausted";
               return [item("policy", "Use approved policy.")];
             }),
         });
@@ -1504,6 +1750,7 @@ it.effect.each(["ready", "missing", "unloaded"] as const)(
         if (change === "missing") live = false;
         yield* worker.drain();
         const turns = yield* Ref.get(captured);
+        if (change === "budget-exhausted") expect(exhausted).toBe(true);
         if (change !== "ready") {
           expect(turns).toHaveLength(0);
           const projection = yield* orchestrator.getThreadProjection(scope.threadId);

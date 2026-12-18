@@ -16,7 +16,11 @@ import { useDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
-import { FILE_LINK_REVEAL_UNSAFE_CSS, isScopedSelectAllEvent } from "./fileSurfaceChrome";
+import {
+  FILE_LINK_REVEAL_ATTRIBUTE,
+  FILE_LINK_REVEAL_UNSAFE_CSS,
+  isScopedSelectAllEvent,
+} from "./fileSurfaceChrome";
 import {
   type FileSelectionPlacement,
   FileSelectionToolbar,
@@ -68,6 +72,7 @@ interface ReadOnlySourcePreviewProps {
   readonly cacheKey?: string;
   readonly onPostRender?: FileOptions<unknown, undefined>["onPostRender"];
   readonly onSelectionChange?: ((text: string | null) => void) | undefined;
+  readonly onReveal?: (visible: boolean) => void;
   readonly initialLine?: number | undefined;
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
   readonly wordWrap?: boolean;
@@ -95,12 +100,12 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
 
-  const revealedLine = useRef<number | null>(null);
   const { text, onPostRender, onQuoteSelection, onSelectionChange } = props;
   const reportSelection = useStableCallback((selectedText: string | null) =>
     onSelectionChange?.(selectedText),
   );
   const wrapper = useRef<HTMLDivElement>(null);
+  const revealRequest = useRef<{ line: number; onReveal: typeof props.onReveal } | null>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const [selection] = useState(() => new SourceSelection());
   // CodeView only re-renders a reused item when its version changes; bump it as streaming or
@@ -174,17 +179,37 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
     phase: PostRenderPhase,
   ) => {
     if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, text);
-    const line = props.initialLine;
+    const { initialLine: line, onReveal } = props;
+    if (onReveal && line !== undefined && phase !== "unmount") {
+      node.shadowRoot
+        ?.querySelector(`[data-line="${line}"]`)
+        ?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
+    }
     if (
       phase !== "unmount" &&
       line !== undefined &&
       Number.isInteger(line) &&
       line > 0 &&
-      revealedLine.current !== line &&
+      (revealRequest.current?.line !== line || revealRequest.current.onReveal !== onReveal) &&
       instance instanceof VirtualizedFile
     ) {
-      revealedLine.current = line;
-      instance.scrollToLine(line, "center", () => undefined);
+      const request = { line, onReveal };
+      revealRequest.current = request;
+      if (!onReveal) instance.scrollToLine(line, "center", () => undefined);
+      else
+        node.ownerDocument.defaultView?.requestAnimationFrame(() => {
+          if (!node.isConnected || revealRequest.current !== request) return;
+          instance.scrollToLine(line, "center", (result) => {
+            if (revealRequest.current !== request) return;
+            const row = node.shadowRoot?.querySelector(`[data-line="${line}"]`);
+            if (result !== "settled" || !row?.isConnected) return onReveal(false);
+            row.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
+            onReveal(true);
+          });
+        });
+    } else if (phase !== "unmount" && line === undefined) {
+      revealRequest.current = null;
+      if (node.isConnected) onReveal?.(true);
     }
     if (onPostRender && "file" in instance) return onPostRender(node, instance, phase);
   };

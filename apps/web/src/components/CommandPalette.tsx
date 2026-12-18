@@ -312,7 +312,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useUiCommandRuntime } from "../federation/uiCommands";
-import { getUiComposition } from "../federation/uiComposition";
+import { getUiComposition, useUiComposition } from "../federation/uiComposition";
 import { validatePluginPageSearch } from "./plugins/pluginPageNavigation";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
@@ -636,7 +636,7 @@ function OpenCommandPaletteDialog(props: {
     defaultProjectRef ??
       (primaryEnvironmentId ? { environmentId: primaryEnvironmentId } : undefined),
   );
-  const workspacePanels = useWorkspacePanels(getUiComposition());
+  const workspacePanels = useWorkspacePanels(useUiComposition());
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery, pluginCommandScope);
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();

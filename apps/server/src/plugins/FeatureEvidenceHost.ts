@@ -31,7 +31,9 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -54,6 +56,9 @@ import {
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 
 const Cursor = Schema.fromJsonString(
@@ -65,7 +70,7 @@ const Cursor = Schema.fromJsonString(
     activeOnly: FeatureEvidenceQuery.fields.activeOnly,
     turnItemFilter: FeatureEvidenceQuery.fields.turnItemFilter,
     messageMetadata: FeatureEvidenceQuery.fields.messageMetadata,
-    afterId: Schema.String.check(Schema.isMaxLength(512)),
+    afterId: FeatureEvidenceRecordQuery.fields.id,
   }),
 );
 const decodeCursor = Schema.decodeUnknownEffect(Cursor);
@@ -122,6 +127,9 @@ const kindsWithoutRun = new Set(["thread", "runtime-request", "provider-thread"]
 const kindsWithoutActiveStatus = new Set(["thread", "message", "turn-item"]);
 
 const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+const repositoryIdPattern = /^[a-f0-9]{64}\.[a-f0-9]{64}$/;
+const encodeRepositoryKey = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
+type RepositoryBinding = NonNullable<FeatureEvidenceWorkspace["repositories"]>[number];
 const checkoutUnavailable = () => new FeatureEvidenceError({ reason: "unavailable" });
 const realPath = (path: string) =>
   Effect.tryPromise({ try: () => NodeFSP.realpath(path), catch: checkoutUnavailable });
@@ -177,6 +185,11 @@ export class EvidenceChangeObservation extends Context.Service<
 export class FeatureEvidenceHost extends Context.Service<
   FeatureEvidenceHost,
   {
+    readonly repositories: (input: {
+      readonly scope: PluginOperationScope;
+      readonly repositoryId?: string;
+      readonly threadCheckoutOnly: boolean;
+    }) => Effect.Effect<ReadonlyArray<RepositoryBinding>, FeatureEvidenceError>;
     readonly bind: (input: {
       readonly scope: PluginOperationScope;
       readonly version?: "1" | "2" | "3";
@@ -201,6 +214,10 @@ const make = Effect.gen(function* () {
   const environmentId = yield* identity.getEnvironmentId;
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const paths = yield* Path.Path;
+  const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+  const taskFolders = Option.getOrUndefined(
+    yield* Effect.serviceOption(TaskFolderStore.TaskFolderStore),
+  );
   const platform = yield* HostProcess.Platform;
   const vcs = yield* Effect.serviceOption(VcsProcess.VcsProcess);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
@@ -238,6 +255,7 @@ const make = Effect.gen(function* () {
           "--path-format=absolute",
           "--show-toplevel",
           "--git-common-dir",
+          "--absolute-git-dir",
         ],
         env: {
           GIT_CONFIG_NOSYSTEM: "1",
@@ -249,19 +267,142 @@ const make = Effect.gen(function* () {
         outputMode: "error",
       })
       .pipe(Effect.mapError(checkoutUnavailable));
-    const [top, common, ...rest] = result.stdout.replace(/\n$/, "").split("\n");
+    const [top, common, gitDirectory, ...rest] = result.stdout.replace(/\n$/, "").split("\n");
     if (
       !top ||
       !common ||
+      !gitDirectory ||
       rest.length > 0 ||
       result.stdoutInvalidUtf8 ||
       !paths.isAbsolute(top) ||
       !paths.isAbsolute(common) ||
+      !paths.isAbsolute(gitDirectory) ||
       (yield* realPath(top)) !== root.path
     )
       return yield* checkoutUnavailable();
-    return { root, common: yield* directory(common) };
+    return { root, common: yield* directory(common), gitDirectory };
   });
+
+  const repositories: FeatureEvidenceHost["Service"]["repositories"] = Effect.fn(
+    "FeatureEvidenceHost.repositories",
+  )(function* ({ scope, repositoryId, threadCheckoutOnly }) {
+    if (
+      repositoryId !== undefined &&
+      (typeof repositoryId !== "string" || !repositoryIdPattern.test(repositoryId))
+    )
+      return [];
+    if (!git || !fileSystem || !taskFolders || scope.environmentId !== environmentId)
+      return yield* checkoutUnavailable();
+    const project = yield* projects.get(scope.projectId);
+    const thread = yield* projections.getThreadShell(scope.threadId);
+    if (
+      Option.isNone(project) ||
+      project.value.deletedAt !== null ||
+      project.value.archivedAt !== null ||
+      thread === null ||
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      thread.projectId !== scope.projectId
+    )
+      return yield* checkoutUnavailable();
+
+    const registeredRoot = project.value.workspaceRoot;
+    const threadRoot = thread.worktreePath ?? registeredRoot;
+    if (!paths.isAbsolute(registeredRoot) || !paths.isAbsolute(threadRoot))
+      return yield* checkoutUnavailable();
+    const workspaceRoot = paths.resolve(registeredRoot);
+    const cwd = paths.resolve(threadRoot);
+    const task = thread.worktreePath === null ? null : yield* taskFolders.findContaining(cwd);
+    if (
+      task !== null &&
+      (task.projectId !== scope.projectId || paths.resolve(task.projectRoot) !== workspaceRoot)
+    )
+      return yield* checkoutUnavailable();
+    const taskRoot = task === null ? null : yield* realPath(task.root);
+    if (taskRoot !== null && !isWithinRoot(paths, yield* realPath(cwd), taskRoot))
+      return yield* checkoutUnavailable();
+    // The task record owns the mapping. A missing checkout leaves a gap even if its source exists.
+    const primary =
+      task === null || task.projectIsWorktree
+        ? [
+            {
+              original: workspaceRoot,
+              checkout: task?.projectPath ?? cwd,
+              name: project.value.title,
+            },
+          ]
+        : [];
+    const hasMappedCheckout =
+      task?.repositories.some(({ worktreePath }) => paths.resolve(worktreePath) === cwd) ?? false;
+    const tracked =
+      (threadCheckoutOnly && !hasMappedCheckout) || (thread.worktreePath !== null && task === null)
+        ? []
+        : yield* projectFolders(project.value).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, paths),
+          );
+    const siblings = tracked.flatMap(({ name, path }) => {
+      if (!paths.isAbsolute(path)) return [];
+      const original = paths.resolve(path);
+      const matches = task?.repositories.filter(
+        ({ repositoryPath }) => paths.resolve(repositoryPath) === original,
+      );
+      if (matches !== undefined && matches.length !== 1) return [];
+      return [{ original, checkout: matches?.[0]?.worktreePath ?? original, name }];
+    });
+    const candidates = yield* Effect.forEach(
+      [...primary, ...siblings],
+      Effect.fnUntraced(
+        function* ({ original, checkout, name }) {
+          if (threadCheckoutOnly && paths.resolve(checkout) !== cwd) return undefined;
+          if (!paths.isAbsolute(original) || !paths.isAbsolute(checkout)) return undefined;
+          const key = sha256(
+            yield* encodeRepositoryKey([
+              scope.environmentId,
+              scope.projectId,
+              scope.threadId,
+              project.value.createdAt,
+              DateTime.formatIso(thread.createdAt),
+              workspaceRoot,
+              cwd,
+              task?.root ?? "",
+              original,
+              checkout,
+            ]),
+          );
+          if (repositoryId !== undefined && !repositoryId.startsWith(`${key}.`)) return undefined;
+          const source = yield* resolveCheckout(original);
+          const target = checkout === original ? source : yield* resolveCheckout(checkout);
+          if (
+            source.common.path !== target.common.path ||
+            source.common.identity !== target.common.identity ||
+            (taskRoot !== null && !isWithinRoot(paths, target.root.path, taskRoot)) ||
+            target.root.path.length > 8_192
+          )
+            return undefined;
+          const gitDirectory = yield* directory(target.gitDirectory);
+          const binding = yield* encodeCheckoutBinding([source.root, target.root, source.common]);
+          const fingerprint = yield* encodeRepositoryKey([
+            binding,
+            gitDirectory.path,
+            gitDirectory.identity,
+          ]);
+          const id = `${key}.${sha256(fingerprint)}`;
+          return repositoryId === undefined || repositoryId === id
+            ? { id, name, root: target.root.path }
+            : undefined;
+        },
+        Effect.orElseSucceed(() => undefined),
+      ),
+      { concurrency: 4 },
+    );
+    const seen = new Set<string>();
+    return candidates.filter((entry): entry is RepositoryBinding => {
+      if (entry === undefined || seen.has(entry.root)) return false;
+      seen.add(entry.root);
+      return true;
+    });
+  }, Effect.mapError(checkoutUnavailable));
 
   const readMessageMetadata = Effect.fn("FeatureEvidenceHost.readMessageMetadata")(
     function* (input: {
@@ -273,7 +414,7 @@ const make = Effect.gen(function* () {
       // Limit extracted provenance values to the evidence record identifier budget.
       const field = (path: string) => sql`CASE
         WHEN json_type(message.payload_json, ${path}) = 'text'
-          AND length(json_extract(message.payload_json, ${path})) <= 512
+          AND length(json_extract(message.payload_json, ${path})) <= 2048
         THEN json_extract(message.payload_json, ${path}) END`;
       const rows = yield* sql<{
         id: string;
@@ -420,7 +561,16 @@ const make = Effect.gen(function* () {
         );
 
     return FeatureEvidence.of({
-      readWorkspace: read(true, decodeWorkspace),
+      readWorkspace: read(true, (snapshot) =>
+        Effect.gen(function* () {
+          if (version === "1") return yield* decodeWorkspace(snapshot);
+          const linkedPullRequestRevision = OrchestrationEventStore.evidenceRevision(
+            yield* events.linkedPullRequestRevision(scope),
+            "linked-pr",
+          );
+          return yield* decodeWorkspace({ ...snapshot, linkedPullRequestRevision });
+        }),
+      ),
       readCheckoutIdentity: Effect.fn("FeatureEvidence.readCheckoutIdentity")(function* (input) {
         const revision = yield* decodeRevision(input).pipe(asInvalidEvidence("invalid-input"));
         const checkedWorkspace = read(false, (snapshot) => {
@@ -493,6 +643,15 @@ const make = Effect.gen(function* () {
             };
           }),
         );
+        // A contributor can recover provider errors into context based on this local link.
+        const observer = yield* Effect.serviceOption(LinkedPullRequestObservation);
+        if (Option.isSome(observer)) {
+          observer.value.record({
+            scope,
+            linkKey: source.linkKey,
+            revision: OrchestrationEventStore.evidenceRevision(source.revision, "linked-pr"),
+          });
+        }
         if (Option.isNone(pullRequests))
           return yield* new FeatureEvidenceError({ reason: "unavailable" });
         const reference = { ...source.linkKey, projectId: scope.projectId, allowStale: false };
@@ -572,20 +731,12 @@ const make = Effect.gen(function* () {
             )
               return yield* new FeatureEvidenceError({ reason: "internal" });
             return yield* decodeLinkedPullRequest({
-              revision: snapshot.revision,
+              revision: OrchestrationEventStore.evidenceRevision(revision, "linked-pr"),
               linkKey: source.linkKey,
               ...value,
             });
           }),
         );
-        const observer = yield* Effect.serviceOption(LinkedPullRequestObservation);
-        if (Option.isSome(observer)) {
-          observer.value.record({
-            scope,
-            linkKey: observed.linkKey,
-            revision: OrchestrationEventStore.evidenceRevision(source.revision, "linked-pr"),
-          });
-        }
         return observed;
       }),
       query: Effect.fn("FeatureEvidence.query")(function* (input) {
@@ -747,6 +898,7 @@ const make = Effect.gen(function* () {
     });
   };
   return FeatureEvidenceHost.of({
+    repositories,
     bind,
     bindProject: ({
       projectId,

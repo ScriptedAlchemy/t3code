@@ -7,6 +7,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
+import { jsx } from "react/jsx-runtime";
 
 import type {
   ActivityController,
@@ -16,8 +17,46 @@ import type {
 } from "./activity.ts";
 import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "./uiRegistry.ts";
 
+export type WorkspaceSourceLocation = ActivityScope &
+  (
+    | {
+        readonly kind: "workspace";
+        /** SHA-256 of the canonical checkout root, as returned by readCheckoutIdentity. */
+        readonly checkoutDigest: string;
+        readonly path: string;
+        readonly line?: number;
+        readonly sha256?: string;
+      }
+    | {
+        /** A changed path on a linked PR. Base is the patch's merge base, with its original path. */
+        readonly kind: "review";
+        readonly host: string;
+        readonly repository: string;
+        readonly number: number;
+        readonly side: "base" | "head";
+        /** Full commit ID for the requested side. */
+        readonly commit: string;
+        readonly path: string;
+        readonly line?: number;
+        /** SHA-256 of the original UTF-8 blob bytes. */
+        readonly sha256: string;
+      }
+  );
+
+export type WorkspaceSourceResult =
+  | WorkspaceActionResult
+  | { readonly status: "refused"; readonly reason: "source-changed" };
+
+export type OpenWorkspaceSource = (
+  source: WorkspaceSourceLocation,
+) => Promise<WorkspaceSourceResult>;
+
 export type WorkspaceActionResult =
-  | { readonly status: "completed" }
+  | {
+      readonly status: "completed";
+      /** False when a request opened in another window and the caller stayed mounted. */
+      readonly returnFocus?: false;
+    }
   | {
       readonly status: "refused";
       readonly reason:
@@ -80,6 +119,31 @@ export interface WorkspaceLabels {
 }
 
 export interface WorkspacePanelProps {
+  /** Local focus in this thread. Composing means recent editor input. Absent when inactive or unavailable. */
+  readonly operatorPresence?: "focused" | "composing" | undefined;
+  /** Local activity in this workspace. Action kinds expire after a successful user action. */
+  readonly operatorActivity?: {
+    readonly kind:
+      | "focused"
+      | "composing"
+      | "sent"
+      | "subagent"
+      | "pr"
+      | "issue"
+      | "file"
+      | "diff"
+      | "terminal"
+      | "preview"
+      | "history"
+      | "request"
+      | "approved"
+      | "repository"
+      | "plan"
+      | "device";
+    readonly targetThreadId?: string;
+    readonly number?: number;
+    readonly path?: string;
+  };
   readonly scope: ActivityScope;
   readonly activity: ActivityController;
   readonly parts: {
@@ -89,7 +153,12 @@ export interface WorkspacePanelProps {
   readonly actions: {
     readonly attachObservation: (observation: WorkspaceObservation) => WorkspaceActionResult;
     readonly canOpenResource?: (resource: WorkspaceResource) => boolean;
-    readonly openResource: (resource: WorkspaceResource) => WorkspaceActionResult;
+    readonly openSource?: OpenWorkspaceSource;
+    readonly openResource: (
+      resource: WorkspaceResource,
+    ) =>
+      | WorkspaceActionResult
+      | { readonly status: "pending"; readonly result: Promise<WorkspaceSourceResult> };
   };
   readonly labels: WorkspaceLabels;
 }
@@ -107,6 +176,7 @@ export function scopeWorkspacePanelProps(
       .workspacePanels.some(
         (candidate) => candidate.id === entry.id && candidate.instanceId === entry.instanceId,
       );
+  const openSource = props.actions.openSource;
   let source = props.activity.getSnapshot();
   let enabled = current();
   const unavailable = (value: ActivitySnapshot): ActivitySnapshot =>
@@ -117,8 +187,10 @@ export function scopeWorkspacePanelProps(
       entries: Object.freeze([]),
     });
   let snapshot = enabled ? source : unavailable(source);
-  return Object.freeze({
-    ...props,
+  const scoped: WorkspacePanelProps = {
+    scope: props.scope,
+    parts: props.parts,
+    labels: props.labels,
     activity: Object.freeze({
       getSnapshot: () => {
         const next = props.activity.getSnapshot();
@@ -131,12 +203,17 @@ export function scopeWorkspacePanelProps(
         return snapshot;
       },
       subscribe: (listener: () => void) => {
+        if (!current()) return () => {};
         const stopActivity = props.activity.subscribe(listener);
-        const stopRegistry = registry.subscribe(listener);
-        return () => {
+        const stopRegistry = registry.subscribe(() => {
+          if (!current()) unsubscribe();
+          listener();
+        });
+        function unsubscribe() {
           stopActivity();
           stopRegistry();
-        };
+        }
+        return unsubscribe;
       },
     }),
     actions: Object.freeze({
@@ -144,10 +221,27 @@ export function scopeWorkspacePanelProps(
         current() ? props.actions.attachObservation(observation) : inactive,
       canOpenResource: (resource: WorkspaceResource) =>
         current() && (props.actions.canOpenResource?.(resource) ?? true),
+      ...(openSource && {
+        openSource: (location: WorkspaceSourceLocation) =>
+          current() ? openSource(location) : Promise.resolve(inactive),
+      }),
       openResource: (resource: WorkspaceResource) =>
         current() ? props.actions.openResource(resource) : inactive,
     }),
-  });
+  };
+  if ("operatorPresence" in props) {
+    Object.defineProperty(scoped, "operatorPresence", {
+      enumerable: true,
+      get: () => (current() ? props.operatorPresence : undefined),
+    });
+  }
+  if ("operatorActivity" in props) {
+    Object.defineProperty(scoped, "operatorActivity", {
+      enumerable: true,
+      get: () => (current() ? props.operatorActivity : undefined),
+    });
+  }
+  return Object.freeze(scoped);
 }
 
 export function useWorkspacePanels(registry: ComposerUiRegistry) {
@@ -188,7 +282,8 @@ function WorkspacePanelInstance(props: {
     () => scopeWorkspacePanelProps(props.panelProps, props.registry, props.entry),
     [props.panelProps, props.registry, props.entry],
   );
-  return createElement(props.entry.Component, scoped);
+  // createElement copies the presence getter into an irrevocable value.
+  return jsx(props.entry.Component, scoped);
 }
 
 export function WorkspacePanelSurface(props: {

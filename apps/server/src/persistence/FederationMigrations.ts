@@ -148,6 +148,12 @@ export const federationEntries = [
     () => import("./FederationMigrations/153_FeatureProviderDispatches.ts"),
     ["t3_feature_provider_dispatches"],
   ],
+  [
+    155,
+    "RestoreProviderMetadataRevisions",
+    () => import("./FederationMigrations/155_RestoreProviderMetadataRevisions.ts"),
+    [],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

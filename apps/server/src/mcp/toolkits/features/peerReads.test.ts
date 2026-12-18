@@ -96,7 +96,13 @@ const read = defineFeatureOperation({
   access: "read",
   version: "1",
   input: Schema.Struct({}),
-  output: Schema.Struct({ count: Schema.Int, revision: Schema.Int, coverage: Schema.String }),
+  output: Schema.Struct({
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    count: Schema.Int,
+    revision: Schema.Int,
+    coverage: Schema.String,
+  }),
   error: Schema.Never,
 });
 const compare = defineFeatureOperation({
@@ -145,10 +151,12 @@ const fixture = (
     const started = yield* Deferred.make<void>();
     const resume = yield* Deferred.make<void>();
     const interrupted = yield* Deferred.make<void>();
+    const epoch = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
     const state = {
       source: hereThread,
       remote: thereThread,
       linked: true,
+      linkedAt: epoch,
       refused: false,
       retained: undefined as FeatureInvocation["Service"] | undefined,
       target,
@@ -197,6 +205,8 @@ const fixture = (
               );
             }
             return {
+              environmentId: context.environmentId,
+              threadId: context.threadId,
               count: context.threadTitle === "Remote" ? 7 : 1,
               revision: 3,
               coverage: "complete",
@@ -351,13 +361,11 @@ const fixture = (
           );
         }),
     });
-    const epoch = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
     const link = {
       environmentId: there.environmentId,
       label: there.label,
       urls: ["https://there.invalid"],
       access: "read-only" as const,
-      linkedAt: epoch,
       expiresAt: DateTime.add(epoch, { years: 20 }),
       lastReachedAt: null,
       lastError: null,
@@ -369,7 +377,9 @@ const fixture = (
       names: Effect.sync(() => (state.linked ? [link] : [])),
       get: (id) =>
         Effect.sync(() =>
-          state.linked && id === there.environmentId ? Option.some(link) : Option.none(),
+          state.linked && id === there.environmentId
+            ? Option.some({ ...link, linkedAt: state.linkedAt })
+            : Option.none(),
         ),
     });
     const threads = Layer.succeed(ThreadManagement.ThreadManagementService, {
@@ -420,7 +430,13 @@ it.effect("reads the opted-in operation there even when the project and thread I
     const result = yield* run();
     expect(decode(textOf(result)).value).toEqual({
       peers: [{ environmentId: there.environmentId, label: there.label }],
-      value: { count: 7, revision: 3, coverage: "complete" },
+      value: {
+        environmentId: there.environmentId,
+        threadId: thereThread.id,
+        count: 7,
+        revision: 3,
+        coverage: "complete",
+      },
     });
     const retained = state.retained!;
     const stale = yield* retained.readPeer!(target).pipe(
@@ -512,6 +528,8 @@ it.effect("reads the opted-in operation there through a direct linked call", () 
     const result = yield* direct();
     expect(result.isError, textOf(result)).not.toBe(true);
     expect(decode(textOf(result)).value).toEqual({
+      environmentId: there.environmentId,
+      threadId: thereThread.id,
       count: 7,
       revision: 3,
       coverage: "complete",
@@ -547,19 +565,23 @@ it.effect("does not lend an active invocation's methods to a concurrent caller",
   }),
 );
 
-it.effect.each(["caller", "remote", "link"])("drops a late result after losing the %s", (change) =>
-  Effect.gen(function* () {
-    const test = yield* fixture({ pause: true });
-    const fiber = yield* Effect.forkChild(test.run());
-    yield* Deferred.await(test.started);
-    if (change === "caller")
-      test.state.source = { ...hereThread, activeRunId: RunId.make("new-run") };
-    if (change === "remote")
-      test.state.remote = { ...thereThread, deletedAt: DateTime.makeUnsafe(0) };
-    if (change === "link") test.state.linked = false;
-    yield* Deferred.succeed(test.resume, undefined);
-    expect((yield* Fiber.join(fiber)).isError).toBe(true);
-  }),
+it.effect.each(["caller", "remote", "link", "re-paired link"])(
+  "drops a late result after losing the %s",
+  (change) =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ pause: true });
+      const fiber = yield* Effect.forkChild(test.run());
+      yield* Deferred.await(test.started);
+      if (change === "caller")
+        test.state.source = { ...hereThread, activeRunId: RunId.make("new-run") };
+      if (change === "remote")
+        test.state.remote = { ...thereThread, deletedAt: DateTime.makeUnsafe(0) };
+      if (change === "link") test.state.linked = false;
+      if (change === "re-paired link")
+        test.state.linkedAt = DateTime.add(test.state.linkedAt, { seconds: 1 });
+      yield* Deferred.succeed(test.resume, undefined);
+      expect((yield* Fiber.join(fiber)).isError).toBe(true);
+    }),
 );
 
 it.effect.each(["cancel", "deadline", "unload"])("interrupts a pending read on %s", (end) =>

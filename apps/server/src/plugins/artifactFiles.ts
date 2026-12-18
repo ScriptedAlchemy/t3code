@@ -38,14 +38,23 @@ export interface ArtifactRelease {
 }
 
 async function readRegular(file: string, limit: number): Promise<Buffer> {
-  const handle = await NodeFSP.open(file, NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW);
+  const handle = await NodeFSP.open(
+    file,
+    NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
+  );
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit || (stat.mode & 0o6000) !== 0)
       throw new Error("Invalid artifact file.");
-    const bytes = await handle.readFile();
-    if (bytes.length > limit) throw new Error("Artifact file exceeds its size limit.");
-    return bytes;
+    const bytes = Buffer.allocUnsafe(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length !== stat.size) throw new Error("Artifact file changed while reading.");
+    return bytes.subarray(0, length);
   } finally {
     await handle.close();
   }
@@ -332,6 +341,7 @@ export class ArtifactFiles {
         throw new Error("Invalid artifact lease directory.");
       const lease = NodePath.join(leases, this.#nonce);
       if (!this.#leases.has(lease)) {
+        await this.#retainLiveLeases(leases);
         await NodeFSP.writeFile(lease, JSON.stringify({ pid: process.pid }), {
           flag: "wx",
           mode: 0o600,
@@ -460,6 +470,34 @@ export class ArtifactFiles {
     }
   }
 
+  async #retainLiveLeases(directory: string): Promise<boolean> {
+    let live = false;
+    for (const name of await NodeFSP.readdir(directory)) {
+      const file = NodePath.join(directory, name);
+      let pid: unknown;
+      try {
+        ({ pid } = JSON.parse((await readRegular(file, 512)).toString("utf8")) as {
+          pid?: unknown;
+        });
+      } catch (error) {
+        if (!isMissing(error)) live = true;
+        continue;
+      }
+      if (!Number.isSafeInteger(pid) || Number(pid) <= 0) {
+        live = true;
+        continue;
+      }
+      try {
+        process.kill(Number(pid), 0);
+        live = true;
+      } catch (error) {
+        if (hasCode(error, "ESRCH")) await NodeFSP.rm(file, { force: true });
+        else live = true;
+      }
+    }
+    return live;
+  }
+
   async collect(): Promise<ReadonlyArray<string>> {
     return this.#exclusive(async () => {
       const protectedDigests = new Set(this.#lock.plugins.map((entry) => entry.inventorySha256));
@@ -477,26 +515,7 @@ export class ArtifactFiles {
         )
           continue;
         const leases = NodePath.join(this.#root, "leases", entry.name);
-        let live = false;
-        const leaseNames = (await existingDirectory(leases)) ? await NodeFSP.readdir(leases) : [];
-        for (const lease of leaseNames) {
-          const file = NodePath.join(leases, lease);
-          const value = JSON.parse((await readRegular(file, 512)).toString("utf8")) as {
-            pid?: unknown;
-          };
-          if (!Number.isSafeInteger(value.pid) || Number(value.pid) <= 0) {
-            live = true;
-            continue;
-          }
-          try {
-            process.kill(Number(value.pid), 0);
-            live = true;
-          } catch (error) {
-            if (hasCode(error, "ESRCH")) await NodeFSP.unlink(file);
-            else live = true;
-          }
-        }
-        if (live) continue;
+        if ((await existingDirectory(leases)) && (await this.#retainLiveLeases(leases))) continue;
         await NodeFSP.rm(NodePath.join(parent, entry.name), { recursive: true });
         removed.push(entry.name);
       }

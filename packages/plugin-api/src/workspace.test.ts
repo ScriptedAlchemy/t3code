@@ -5,7 +5,6 @@ import { createComposerUiRegistry } from "./uiRegistry.ts";
 import type { UiPluginRelease } from "./uiRelease.ts";
 import {
   scopeWorkspacePanelProps,
-  type WorkspaceActionResult,
   type WorkspaceLabels,
   type WorkspacePanelProps,
 } from "./workspace.ts";
@@ -87,7 +86,7 @@ describe("workspace contribution lifetimes", () => {
       };
       const request = { ...scope, kind: "runtime-request" as const, requestId: "pending-request" };
       let retained: WorkspacePanelProps;
-      const cleanupResults: WorkspaceActionResult[] = [];
+      const cleanupResults: ReturnType<WorkspacePanelProps["actions"]["openResource"]>[] = [];
       const cleanupStatuses: string[] = [];
       let replacementInstance: number | undefined;
       const unregister = registry.register(release, {
@@ -192,6 +191,7 @@ describe("workspace contribution lifetimes", () => {
     expect(scoped.activity.getSnapshot()).toBe(scoped.activity.getSnapshot());
     registry.register(release, module);
     expect(registry.getSnapshot().workspacePanels[0]!.instanceId).not.toBe(first.instanceId);
+    expect(notified).toHaveBeenCalledTimes(1);
     expect(scoped.actions.attachObservation(observation)).toEqual({
       status: "refused",
       reason: "inactive",

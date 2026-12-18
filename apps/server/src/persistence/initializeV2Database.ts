@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Migrator from "effect/sql/Migrator";
 
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { checkDatabaseFile } from "./Migrations.ts";
@@ -13,7 +14,8 @@ export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportEr
   { sourcePath: Schema.String, destinationPath: Schema.String, cause: Schema.Defect() },
 ) {
   override get message() {
-    return `Could not copy the V1 database at ${this.sourcePath} to ${this.destinationPath}. The V1 database has not been migrated.`;
+    const details = this.cause instanceof Migrator.MigrationError ? ` ${this.cause.message}` : "";
+    return `Could not copy the V1 database at ${this.sourcePath} to ${this.destinationPath}. The V1 database has not been migrated.${details}`;
   }
 }
 

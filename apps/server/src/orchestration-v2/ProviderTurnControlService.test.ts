@@ -140,6 +140,8 @@ it.layer(replay)("context steering", (it) => {
   it.effect.each([
     "ready",
     "required-source",
+    "full-turn",
+    "budget-exhausted",
     "project-moved",
     "thread-deleted",
     "message-edited",
@@ -198,9 +200,13 @@ it.layer(replay)("context steering", (it) => {
           }),
       });
 
+      const fullTurn = {
+        ...projection.providerTurns[0]!,
+        tokenUsage: { usedTokens: 31_500, maxTokens: 32_000, updatedAt: DateTime.formatIso(now) },
+      };
       let current: ProjectionStore.ProjectionProviderControlContext = {
         providerThread,
-        providerTurn: projection.providerTurns[0],
+        providerTurn: change === "full-turn" ? fullTurn : projection.providerTurns[0],
         attempt: projection.attempts[0],
         message: {
           id: messageId,
@@ -279,6 +285,9 @@ it.layer(replay)("context steering", (it) => {
               case "scope-read-failed":
                 failScopeRead = true;
                 break;
+              case "budget-exhausted":
+                current = { ...current, providerTurn: fullTurn };
+                break;
               case "policy-unloaded":
                 policyLive = false;
                 break;
@@ -292,6 +301,10 @@ it.layer(replay)("context steering", (it) => {
               !(yield* input.isCurrent)
             )
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+            const available =
+              typeof input.budgetBytes === "number" ? input.budgetBytes : yield* input.budgetBytes;
+            if (available === 0)
+              return yield* new ContextCoordinator.ContextPreparationError({ reason: "budget" });
             if (change === "required-source")
               return yield* new ContextCoordinator.ContextPreparationError({
                 reason: "unavailable",

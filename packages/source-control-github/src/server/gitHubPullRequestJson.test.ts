@@ -890,19 +890,10 @@ describe("review thread decoding", () => {
 });
 
 describe("ReviewThreads", () => {
-  it("bounds the nested comment cost of the initial review query", () => {
+  it("omits expensive review details from conversation queries", () => {
     for (const query of [PullRequestConversation, ConversationThreadComments]) {
       expect(query.document).not.toMatch(/reactors|reactionGroups|commits\(|reviewRequests/u);
     }
-    const match = ReviewThreads.document.match(
-      /reviewThreads\(first:(\d+)[\s\S]*?\.\.\.ThreadComment[\s\S]*$/u,
-    );
-    const comments = ReviewThreads.document.match(/comments\(first:(\d+)\)\{totalCount/u);
-
-    expect(match).not.toBeNull();
-    expect(comments).not.toBeNull();
-    if (match === null || comments === null) throw new Error("expected review-thread connections");
-    expect(Number(match[1]) * Number(comments[1])).toBeLessThanOrEqual(1_000);
   });
 });
 

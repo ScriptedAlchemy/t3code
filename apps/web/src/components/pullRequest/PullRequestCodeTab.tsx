@@ -14,9 +14,11 @@ import {
   resolvePullRequestAnchorRange,
 } from "@t3tools/shared/pullRequestAnchor";
 import type {
+  PullRequestCodePathOptions,
   PullRequestCodePosition,
   PullRequestCodeRevealResult,
   PullRequestCodeViewProps,
+  PullRequestFeatureContext,
 } from "@t3tools/plugin-api/ui";
 import type { RegisteredPullRequestCodeView } from "@t3tools/plugin-api/ui-registry";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -90,6 +92,10 @@ import {
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { getUiComposition } from "~/federation/uiComposition";
+import {
+  HostFeatureClientProvider,
+  useHostFeatureReadOperations,
+} from "~/federation/featureClient";
 import { DEFAULT_LOCALE } from "~/i18n/locales";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -99,6 +105,7 @@ import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
 import {
   pullRequestFindingKey,
+  pullRequestFeatureScope,
   type PullRequestChatSubject,
   type PullRequestFinding,
 } from "./pullRequestDetail.logic";
@@ -133,6 +140,7 @@ import {
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
+import { useThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -172,7 +180,7 @@ import {
   toViewerSide,
 } from "./PullRequestReviewAnnotation";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
-import { getFileViewedRange, isLineInFileDiff } from "./pullRequestDiff.logic";
+import { fileChangedRanges, getFileViewedRange, isLineInFileDiff } from "./pullRequestDiff.logic";
 import { PullRequestDiffStat, PullRequestMetaLine } from "./pullRequestPresentation";
 import { PullRequestDiffUnavailableState } from "./PullRequestDiffUnavailableState";
 import { useReviewRevisionFile } from "./useReviewRevisionFile";
@@ -455,15 +463,22 @@ function buildFileDiffFoldKey(fileDiff: FileDiffMetadata): string {
 }
 
 /**
- * Finds the loaded file a review layout names by path. A renamed file answers to its current
- * path or, failing that, its old one; the current path always wins, so a path that is one
- * file's old name and another's current name resolves to the file it names now. Two files
- * sharing an old path are ambiguous, so nothing is guessed.
+ * Legacy callers name current paths first. Revision-aware callers select the path's side
+ * independently of line trust, so reused names cannot redirect a base source to a head file.
  */
 function findRevealedFile(
   files: ReadonlyArray<FileDiffMetadata>,
   path: string,
+  pathSide?: PullRequestCodePathOptions["pathSide"],
 ): { readonly file: FileDiffMetadata; readonly byOldPath: boolean } | undefined {
+  if (pathSide !== undefined) {
+    const matches = files.filter((file) =>
+      pathSide === "left"
+        ? file.type !== "new" && resolveFileDiffPreviousPath(file) === path
+        : file.type !== "deleted" && resolveFileDiffPath(file) === path,
+    );
+    return matches.length === 1 ? { file: matches[0]!, byOldPath: pathSide === "left" } : undefined;
+  }
   const current = files.find((file) => resolveFileDiffPath(file) === path);
   if (current !== undefined) return { file: current, byOldPath: false };
   const renamed = files.filter((file) => resolveFileDiffPreviousPath(file) === path);
@@ -488,16 +503,19 @@ function ActiveReviewLayout({
   canReadRevisionFile,
   onRevealFile,
   onRevealLocation,
+  threadRef,
   ...props
 }: Omit<PullRequestCodeViewProps, "revealLocation" | "readRevisionFile" | "environmentId"> & {
   readonly environmentId: EnvironmentId;
   readonly reference: PullRequestRef;
   readonly canReadRevisionFile: boolean;
   readonly layout: RegisteredPullRequestCodeView;
+  readonly threadRef: ScopedThreadRef | null;
   readonly onRevealLocation: (
     path: string,
     position: PullRequestCodePosition | undefined,
     signal: AbortSignal,
+    options?: PullRequestCodePathOptions,
   ) => Promise<PullRequestCodeRevealResult>;
 }) {
   const active = useRef(false);
@@ -516,8 +534,8 @@ function ActiveReviewLayout({
       latestReveal.current?.abort();
     };
   }, []);
-  const reveal = useStableCallback<PullRequestCodeViewArgs, void>((path, position) => {
-    if (active.current) onRevealFile(path, position);
+  const reveal = useStableCallback<PullRequestCodeViewArgs, void>((path, position, options) => {
+    if (active.current) onRevealFile(path, position, options);
   });
   const prepareAgentRequest = useStableCallback((prompt: string) => {
     if (active.current) props.prepareAgentRequest?.(prompt);
@@ -525,16 +543,19 @@ function ActiveReviewLayout({
   const revealLocation = useStableCallback<
     PullRequestCodeViewArgs,
     Promise<PullRequestCodeRevealResult>
-  >((path, position) => {
+  >((path, position, options) => {
     if (!active.current) return Promise.resolve({ status: "stale" });
     latestReveal.current?.abort();
     const request = new AbortController();
     latestReveal.current = request;
-    return onRevealLocation(path, position, request.signal);
+    return onRevealLocation(path, position, request.signal, options);
   });
   return (
-    <layout.Component
+    <ReviewFeatureLayout
       {...props}
+      layout={layout}
+      reference={reference}
+      threadRef={threadRef}
       prepareAgentRequest={props.prepareAgentRequest ? prepareAgentRequest : undefined}
       readRevisionFile={readRevisionFile}
       onRevealFile={reveal}
@@ -543,12 +564,60 @@ function ActiveReviewLayout({
   );
 }
 
+function ReviewFeatureLayout({
+  layout,
+  reference,
+  threadRef,
+  ...props
+}: PullRequestCodeViewProps & {
+  readonly layout: RegisteredPullRequestCodeView;
+  readonly reference: PullRequestRef;
+  readonly threadRef: ScopedThreadRef | null;
+}) {
+  const linked = threadRef?.environmentId === props.environmentId ? threadRef : null;
+  const thread = useThreadShell(linked);
+  const host = reference.host ?? (URL.canParse(props.url) ? new URL(props.url).host : null);
+  const scope =
+    host === null
+      ? null
+      : pullRequestFeatureScope(props.environmentId, { ...reference, host }, linked, thread);
+  if (scope === null) {
+    return (
+      <HostFeatureClientProvider scope={{}} readOnly>
+        <layout.Component {...props} featureContext={undefined} />
+      </HostFeatureClientProvider>
+    );
+  }
+  return (
+    <HostFeatureClientProvider
+      key={JSON.stringify([scope.environmentId, scope.projectId, scope.threadId])}
+      scope={scope}
+      readOnly
+    >
+      <ConnectedReviewFeatureLayout {...props} layout={layout} scope={scope} />
+    </HostFeatureClientProvider>
+  );
+}
+
+function ConnectedReviewFeatureLayout({
+  layout,
+  scope,
+  ...props
+}: PullRequestCodeViewProps & {
+  readonly layout: RegisteredPullRequestCodeView;
+  readonly scope: PullRequestFeatureContext["scope"];
+}) {
+  const operations = useHostFeatureReadOperations(scope);
+  return <layout.Component {...props} featureContext={{ scope, operations }} />;
+}
+
 type PullRequestCodeViewArgs = Parameters<PullRequestCodeViewProps["onRevealFile"]>;
 
 interface LayoutRevealRequest {
   readonly scope: string;
   readonly path: string;
   readonly position: PullRequestCodePosition | undefined;
+  readonly pathSide: PullRequestCodePathOptions["pathSide"] | undefined;
   readonly signal: AbortSignal;
   readonly settle: (status: PullRequestCodeRevealResult["status"]) => void;
 }
@@ -1282,10 +1351,17 @@ function PullRequestCodeTab({
     path: string,
     position: PullRequestCodePosition | undefined,
     signal: AbortSignal,
+    options?: PullRequestCodePathOptions,
   ): Promise<PullRequestCodeRevealResult> => {
     if (layoutScope === null || signal.aborted) return Promise.resolve({ status: "stale" });
     if (typeof path !== "string" || path.length === 0)
       return Promise.resolve({ status: "unavailable" });
+    if (
+      options !== undefined &&
+      (options === null || (options.pathSide !== "left" && options.pathSide !== "right"))
+    ) {
+      return Promise.resolve({ status: "unavailable" });
+    }
     if (
       position !== undefined &&
       (position === null ||
@@ -1302,7 +1378,14 @@ function PullRequestCodeTab({
       };
       const abort = () => settle("stale");
       signal.addEventListener("abort", abort, { once: true });
-      setLayoutReveal({ scope: layoutScope, path, position, signal, settle });
+      setLayoutReveal({
+        scope: layoutScope,
+        path,
+        position,
+        pathSide: options?.pathSide,
+        signal,
+        settle,
+      });
     });
   };
 
@@ -2168,14 +2251,14 @@ function PullRequestCodeTab({
   }, [revealUrl, pendingLinkPath, canLoadNextSlice, items]);
   const answerLayoutReveal = useEffectEvent(() => {
     if (layoutReveal === null) return;
-    const { path, position, signal, scope, settle } = layoutReveal;
+    const { path, position, pathSide, signal, scope, settle } = layoutReveal;
     const finish = (status: PullRequestCodeRevealResult["status"]) => {
       settle(status);
       setLayoutReveal((current) => (current === layoutReveal ? null : current));
     };
     if (signal.aborted || scope !== layoutScope) return finish("stale");
 
-    const found = findRevealedFile(loadedFiles, path);
+    const found = findRevealedFile(loadedFiles, path, pathSide);
     if (found === undefined) {
       if (diffQuery.isPending) return;
       if (
@@ -2196,8 +2279,9 @@ function PullRequestCodeTab({
     const currentPath = resolveFileDiffPath(file);
 
     if (position !== undefined) {
-      // An old path has no right side: the file it named no longer exists at the head.
-      if (byOldPath && position.side === "right") return finish("invalid-line");
+      // Legacy old-path calls cannot name head lines. An explicit path side identifies the file.
+      if (pathSide === undefined && byOldPath && position.side === "right")
+        return finish("invalid-line");
       const withheld = withheldResults[withheldPaths.indexOf(currentPath)];
       if (withheld?.waiting) return;
       if (file.hunks.length === 0) {
@@ -2214,6 +2298,7 @@ function PullRequestCodeTab({
     }
 
     setRevealedByLayout({ scope, path: currentPath });
+    if (position === undefined) setSelectedLines(null);
     revealDiff(
       file,
       position && {
@@ -2251,6 +2336,7 @@ function PullRequestCodeTab({
         <Suspense fallback={hostDiff}>
           <ActiveReviewLayout
             reference={reference}
+            threadRef={threadRef}
             prepareAgentRequest={commit === null ? prepareAgentRequest : undefined}
             baseBranch={detail.baseBranch}
             canReadRevisionFile={detail.capabilities.revisionFileRead === true}
@@ -2267,6 +2353,10 @@ function PullRequestCodeTab({
               const { additions, deletions } = fileStats(fileKey, fileDiff, path);
               return {
                 path,
+                pathSide: fileDiff.type === "deleted" ? "left" : "right",
+                previousPath:
+                  fileDiff.type === "new" ? null : resolveFileDiffPreviousPath(fileDiff),
+                changedRanges: fileChangedRanges(fileDiff),
                 additions,
                 deletions,
                 viewed: filesViewed.knownViewed(path),
@@ -2274,12 +2364,16 @@ function PullRequestCodeTab({
                   threadsByPath.get(path)?.filter((thread) => !thread.isResolved).length ?? 0,
               };
             })}
-            onRevealFile={(path, position) => {
-              if (position === undefined) return revealFile(path);
-              const found = findRevealedFile(files, path);
+            onRevealFile={(path, position, options) => {
+              if (position === undefined && options === undefined) return revealFile(path);
+              const found = findRevealedFile(files, path, options?.pathSide);
+              if (position === undefined) {
+                if (found) revealDiff(found.file);
+                return;
+              }
               if (
                 found &&
-                !(found.byOldPath && position.side === "right") &&
+                !(options === undefined && found.byOldPath && position.side === "right") &&
                 Number.isSafeInteger(position.line) &&
                 position.line > 0 &&
                 isLineInFileDiff(found.file, position.side, position.line)

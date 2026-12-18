@@ -7,12 +7,14 @@ import {
   EnvironmentId,
   EventId,
   PLUGIN_OPERATION_MAX_BYTES,
+  PluginOperationJson,
   PluginPreviewError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
   WS_METHODS,
   WsRpcGroup,
+  type OrchestrationV2AppThread,
   type PluginOperationInput,
   type PluginSubscriptionInput,
 } from "@t3tools/contracts";
@@ -52,6 +54,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -217,7 +220,6 @@ const layerRecords = (missingProject: boolean, deletedThread: boolean) =>
             },
           });
         }
-        const thread = makeThread(threadId, now, { projectId, title: "Canonical thread" });
         yield* threads.apply(threadCreatedEvent("event:thread:created", thread));
         if (deletedThread) {
           yield* threads.apply({
@@ -257,6 +259,7 @@ function fixture(
     readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
     readonly selected?: unknown;
     readonly load?: FeatureRemoteLoader;
+    readonly readThread?: (id: ThreadId) => OrchestrationV2AppThread | null;
     readonly deletedThread?: boolean;
     readonly missingProject?: boolean;
     readonly providerPlugins?: ReadonlyArray<FeaturePluginIdentity>;
@@ -309,7 +312,19 @@ function fixture(
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(environmentId),
         }),
-        layerRecords(options.missingProject ?? false, options.deletedThread ?? false),
+        Layer.provideMerge(
+          Layer.effect(
+            ProjectionStore.ProjectionStoreV2,
+            Effect.map(ProjectionStore.ProjectionStoreV2, (store) => ({
+              ...store,
+              findThread: (id) =>
+                options.readThread === undefined
+                  ? store.findThread(id)
+                  : Effect.sync(() => options.readThread!(id)),
+            })),
+          ),
+          layerRecords(options.missingProject ?? false, options.deletedThread ?? false),
+        ),
       ),
     ),
   );
@@ -563,6 +578,255 @@ describe("feature subscription authorization and lifetime", () => {
           .subscribe(subscriptionRequest(runtime), principal)
           .pipe(Stream.runDrain, Effect.flip),
       ).toMatchObject({ code: "unavailable" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+const thread = makeThread(threadId, now, { projectId, title: "Canonical thread" });
+
+describe("descendant tool reads", () => {
+  const child = (id: string, parentThreadId = threadId): OrchestrationV2AppThread => ({
+    ...thread,
+    id: ThreadId.make(id),
+    title: id,
+    worktreePath: "/workspace/" + id,
+    lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId: threadId },
+  });
+  const middle = child("middle");
+  const leaf = child("leaf", middle.id);
+  const expand = defineFeatureOperation({
+    ...definition,
+    localId: "expand",
+    input: Schema.Struct({ threadId: ThreadId, toolId: Schema.String, input: PluginOperationJson }),
+    output: PluginOperationJson,
+  });
+  const target = { threadId: leaf.id, toolId: "context", input: { echo: "nested" } };
+  const contextTool = {
+    localId: "context",
+    title: "Read context",
+    description: "Read thread context.",
+    access: "read",
+    operationId: definition.localId,
+  } as const;
+  const selected: FeaturePluginRelease = {
+    ...release,
+    format: 6,
+    operations: [expand, definition],
+    tools: [
+      { ...contextTool, localId: "expand", operationId: expand.localId, linkedEnvironments: true },
+      { ...contextTool, descendantRead: true },
+      { ...contextTool, localId: "private" },
+    ],
+  };
+  const setup = Effect.fnUntraced(function* (pause: Effect.Effect<void> = Effect.void) {
+    const nodes = new Map([thread, middle, leaf].map((node) => [node.id, node]));
+    const state = {
+      parent: undefined as FeatureInvocation["Service"] | undefined,
+      reads: 0,
+    };
+    const activate = Effect.succeed([
+      implementFeatureOperation(expand, (input) =>
+        Effect.gen(function* () {
+          const invocation = yield* FeatureInvocation;
+          state.parent = invocation;
+          if (!invocation.readDescendantTool) return "absent";
+          return yield* invocation.readDescendantTool(input);
+        }),
+      ),
+      implementFeatureOperation(definition, (input) =>
+        Effect.gen(function* () {
+          state.reads++;
+          const invocation = yield* FeatureInvocation;
+          const context = yield* invocation.readThreadContext;
+          const service = yield* FeatureServiceInvocation;
+          const checkout = yield* Effect.serviceOption(McpInvocationContext.FeatureCheckoutRead);
+          if (
+            invocation.readDescendantTool ||
+            invocation.readPeer ||
+            invocation.listPeers ||
+            Option.isSome(checkout) ||
+            service.scope.type !== "thread" ||
+            service.scope.threadId !== context.threadId ||
+            invocation.scope.threadId !== context.threadId
+          )
+            return yield* Effect.die("Unexpected child capabilities or scope");
+          yield* pause;
+          return {
+            title: context.threadTitle,
+            project: context.projectTitle,
+            echo: input.echo,
+            sessionId: invocation.principal.sessionId,
+          };
+        }),
+      ),
+    ]);
+    const other: FeaturePluginRelease = {
+      ...selected,
+      pluginId: "example/other",
+      contributions: [],
+      tools: [{ ...contextTool, localId: "foreign", descendantRead: true }],
+    };
+    const runtime = yield* build(
+      fixture({
+        selected: {
+          format: 1,
+          plugins: [selected, other].map((release) => ({ release, enabled: true })),
+        },
+        readThread: (id) => nodes.get(id) ?? null,
+        load: (release) =>
+          Promise.resolve({ featurePlugin: { ...release, target: "node", activate } }),
+      }),
+    );
+    const operation = request(runtime, { operationId: expand.localId, input: target });
+    const tool = {
+      name: runtime.tools.find((entry) => entry.declaration.localId === "expand")!.name,
+      threadId,
+      environmentId,
+      requestId: operation.requestId,
+      input: target,
+    };
+    return { runtime, nodes, operation, tool, state };
+  });
+
+  it.effect("uses the target's scope for local reads and confines the callback to its caller", () =>
+    Effect.gen(function* () {
+      const { runtime, operation, tool, state, nodes } = yield* setup();
+      const expected = {
+        title: leaf.title,
+        project: "Canonical project",
+        sessionId: principal.sessionId,
+        echo: "nested",
+      };
+      expect(
+        (yield* runtime
+          .invoke(operation, principal)
+          .pipe(
+            Effect.provideService(McpInvocationContext.FeatureCheckoutRead, () =>
+              Effect.succeed(true),
+            ),
+          )).value,
+      ).toEqual(expected);
+      const parent = state.parent!;
+      expect(
+        (yield* parent.readDescendantTool!(target).pipe(
+          Effect.provideService(FeatureInvocation, parent),
+          Effect.flip,
+        )).reason,
+      ).toBe("unavailable");
+      expect((yield* runtime.invokeTool(tool, principal)).value).toEqual(expected);
+      expect(
+        (yield* runtime.invokeTool(
+          {
+            ...tool,
+            peer: {
+              mode: "outgoing",
+              projectId,
+              reads: {
+                listPeers: () => Effect.die("Unexpected peer list"),
+                readPeer: () => Effect.die("Unexpected peer read"),
+              },
+            },
+          },
+          principal,
+        )).value,
+      ).toEqual(expected);
+      expect(
+        (yield* runtime.invokeTool({ ...tool, peer: { mode: "incoming" } }, principal)).value,
+      ).toBe("absent");
+      nodes.set(threadId, { ...thread, worktreePath: "/workspace/other-checkout" });
+      expect(
+        yield* runtime
+          .invokeTool({ ...tool, requireProjectRoot: true }, principal)
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid-scope" });
+      expect(state.reads).toBe(3);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("admits only opted-in bindings along a live same-project delegation chain", () =>
+    Effect.gen(function* () {
+      const { runtime, operation, nodes, state } = yield* setup();
+      const denied = (input: PluginOperationInput["input"], caller = threadId) =>
+        runtime
+          .invoke(
+            { ...operation, input, scope: { environmentId, projectId, threadId: caller } },
+            principal,
+          )
+          .pipe(
+            Effect.flip,
+            Effect.map((error) => error.code),
+          );
+      expect(runtime.tools.some((tool) => tool.declaration.localId === "foreign")).toBe(true);
+      for (const toolId of ["private", "foreign", definition.localId, "missing"])
+        expect(yield* denied({ ...target, toolId })).toBe("unavailable");
+      expect(yield* denied({ ...target, input: {} })).toBe("unavailable");
+      expect(yield* denied(target, leaf.id)).toBe("unavailable");
+      const sibling = child("sibling");
+      nodes.set(sibling.id, sibling);
+      expect(yield* denied(target, sibling.id)).toBe("unavailable");
+      for (const patch of [
+        { archivedAt: now },
+        { deletedAt: now },
+        { projectId: otherProjectId },
+        { lineage: { ...middle.lineage, relationshipToParent: "fork" } },
+        { lineage: { ...middle.lineage, parentThreadId: leaf.id } },
+        { lineage: { ...middle.lineage, rootThreadId: sibling.id } },
+      ] as const) {
+        nodes.set(middle.id, { ...middle, ...patch });
+        expect(yield* denied(target)).toBe("unavailable");
+      }
+      nodes.delete(middle.id);
+      expect(yield* denied(target)).toBe("unavailable");
+      expect(state.reads).toBe(0);
+      let parent = thread;
+      for (let depth = 1; depth <= 17; depth++) {
+        parent = child("child-" + depth, parent.id);
+        nodes.set(parent.id, parent);
+        const input = { ...target, threadId: parent.id };
+        if (depth === 16)
+          expect((yield* runtime.invoke({ ...operation, input }, principal)).value).toMatchObject({
+            title: parent.title,
+          });
+        if (depth === 17) expect(yield* denied(input)).toBe("unavailable");
+      }
+      expect(state.reads).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["ancestor", "permission", "checkout"] as const)(
+    "discards an in-flight descendant result after a change in %s",
+    (change) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const { runtime, operation, nodes } = yield* setup(
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+        );
+        const caller = { ...principal, scopes: [...principal.scopes] };
+        const read = yield* runtime.invoke(operation, caller).pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(started);
+        if (change === "ancestor") nodes.set(middle.id, { ...middle, archivedAt: now });
+        if (change === "permission") caller.scopes.length = 0;
+        if (change === "checkout") nodes.set(leaf.id, { ...leaf, worktreePath: "/other" });
+        yield* Deferred.succeed(resume, undefined);
+        expect((yield* Fiber.join(read)).code).toBe("unavailable");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("interrupts a pending descendant read when its parent is cancelled", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const cancelled = yield* Deferred.make<void>();
+      const { runtime, operation } = yield* setup(
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+        ),
+      );
+      const parent = yield* runtime.invoke(operation, principal).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* Fiber.interrupt(parent);
+      expect(yield* Deferred.isDone(cancelled)).toBe(true);
     }).pipe(Effect.scoped),
   );
 });
@@ -1452,8 +1716,12 @@ describe("feature activation and operations", () => {
       const resume = yield* Deferred.make<void>();
       const host = yield* Scope.make();
       yield* Effect.addFinalizer(() => Scope.close(host, Exit.void));
+      let reconciliations = 0;
       const finalizations = FinalizationContributions.FinalizationContributions.of({
-        reconcile: () => Effect.void,
+        reconcile: () =>
+          Effect.sync(() => {
+            reconciliations++;
+          }),
         install: () =>
           Effect.gen(function* () {
             expect(registry.entries()).toEqual([]);
@@ -1494,6 +1762,19 @@ describe("feature activation and operations", () => {
         ).pipe(Scope.provide(host)),
       );
       yield* Deferred.await(entered);
+      const remove = () =>
+        build(
+          fixture({
+            domainRegistry: registry,
+            taskRegistry,
+            finalizations,
+            selected: { format: 1, plugins: [] },
+          }),
+        ).pipe(Effect.scoped);
+      if (outcome === "success") {
+        expect((yield* remove().pipe(Effect.result))._tag).toBe("Failure");
+        expect(reconciliations).toBe(1);
+      }
       expect(registry.entries()).toEqual([]);
       expect(tasks.available()).toEqual([]);
       for (const domain of domains) {
@@ -1531,6 +1812,8 @@ describe("feature activation and operations", () => {
       yield* Scope.close(host, Exit.void);
       expect(registry.entries()).toEqual([]);
       expect(tasks.available()).toEqual([]);
+      expect((yield* remove()).catalog).toEqual([]);
+      expect(reconciliations).toBe(2);
       const recoveryScope = yield* Scope.fork(yield* Effect.scope, "sequential");
       for (const domain of domains) {
         yield* tasks.register(

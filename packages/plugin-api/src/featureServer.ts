@@ -70,6 +70,18 @@ export class FeatureInvocation extends Context.Service<
   {
     readonly scope: PluginOperationScope;
     readonly principal: { readonly sessionId: string };
+    /** Active local delegation links, independent of display history and without message bodies. */
+    readonly readDelegationLinks?: Effect.Effect<
+      {
+        readonly links: ReadonlyArray<{
+          readonly threadId: PluginOperationScope["threadId"];
+          readonly parentThreadId: PluginOperationScope["threadId"];
+          readonly depth: number;
+        }>;
+        readonly partial: boolean;
+      },
+      FeatureDomainReadError
+    >;
     readonly listPeers?: () => Effect.Effect<
       ReadonlyArray<{ readonly environmentId: string; readonly label: string }>,
       FeatureDomainReadError
@@ -80,16 +92,23 @@ export class FeatureInvocation extends Context.Service<
       readonly toolId: string;
       readonly input: typeof PluginOperationJson.Type;
     }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
+    /** Run an opted-in JSON read from this release in a local subagent's own scope. */
+    readonly readDescendantTool?: (request: {
+      readonly threadId: PluginOperationScope["threadId"];
+      readonly toolId: string;
+      readonly input: typeof PluginOperationJson.Type;
+    }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
     /** Project-enabled generation choices for a feature with generation tasks. No provider call. */
     readonly generationModels?: Effect.Effect<
       ReadonlyArray<FeatureProviderSelection>,
       FeatureDomainReadError
     >;
-    /** Runs a read on this activation's project worker, in the admitted thread's checkout. */
+    /** Runs a read in the thread's checkout or an authorized repository from its evidence. */
     readonly queryProjectWorker?: (
       workerId: string,
       resourceId: string,
       input: typeof PluginOperationJson.Type,
+      repositoryId?: string,
     ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
     readonly readThreadContext: Effect.Effect<FeatureThreadContext>;
     readonly readDomainSnapshot: (

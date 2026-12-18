@@ -824,7 +824,10 @@ const FilePath = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(MAX
 
 export const PULL_REQUEST_REVISION_FILE_MAX_BYTES = 256 * 1024;
 
+const ReviewSide = Schema.Literals(["base", "head"]);
 export const PullRequestRevisionFileInput = Schema.Struct({
+  /** Require the exact side of the current PR comparison, excluding other listed commits. */
+  side: Schema.optional(ReviewSide),
   ...PullRequestRef.fields,
   commit: Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i)),
   path: FilePath.check(
@@ -842,6 +845,14 @@ export type PullRequestRevisionFileInput = typeof PullRequestRevisionFileInput.T
 export const PullRequestRevisionFileResult = Schema.Union([
   Schema.Struct({
     text: Schema.String.check(Schema.isMaxLength(PULL_REQUEST_REVISION_FILE_MAX_BYTES)),
+    /** Absent on legacy reads, including servers that ignored the requested side. */
+    reviewed: Schema.optional(
+      Schema.Struct({
+        side: ReviewSide,
+        commit: PullRequestRevisionFileInput.fields.commit,
+        path: PullRequestRevisionFileInput.fields.path,
+      }),
+    ),
   }),
   Schema.Struct({
     status: Schema.Literals(["unavailable", "too-large"]),

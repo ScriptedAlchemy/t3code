@@ -781,11 +781,11 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 );
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
-  description: "Push current branch or `head` (other worktree). Open and link PR or reuse it.",
+  description: "Push current branch or head. Link a new or existing PR.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     workspaceFolder: Schema.optional(TrimmedNonEmptyString).annotate({
-      description: "Exact Git folder name or absolute path.",
+      description: "Exact Git folder name or absolute path with head checked out.",
     }),
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,

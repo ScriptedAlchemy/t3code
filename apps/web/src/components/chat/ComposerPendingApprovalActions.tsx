@@ -26,6 +26,7 @@ interface ComposerPendingApprovalActionsProps {
   onRespondToApproval: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
+    isTrusted: boolean,
   ) => Promise<unknown>;
 }
 
@@ -77,9 +78,9 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         const buttonProps = {
           disabled: disabled || isResponding || !canRespond,
           "aria-description": option.warning,
-          onClick: () => {
+          onClick: (event: React.MouseEvent) => {
             if (!disabled && !isResponding && canRespond) {
-              void onRespondToApproval(requestId, option.decision);
+              void onRespondToApproval(requestId, option.decision, event.isTrusted);
             }
           },
         };
@@ -122,9 +123,9 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                   key={option.decision}
                   disabled={disabled || isResponding || !canRespond}
                   aria-description={option.warning}
-                  onClick={() => {
+                  onClick={(event) => {
                     if (!disabled && !isResponding && canRespond)
-                      void onRespondToApproval(requestId, option.decision);
+                      void onRespondToApproval(requestId, option.decision, event.isTrusted);
                   }}
                 >
                   {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}

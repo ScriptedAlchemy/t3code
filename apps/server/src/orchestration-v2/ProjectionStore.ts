@@ -819,6 +819,20 @@ export interface ProjectionStoreV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /** Only edges confirmed by both the local task and its active child. */
+  readonly readDelegationLinks: (input: {
+    readonly threadId: ThreadId;
+    readonly rootThreadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly maxDepth: number;
+  }) => Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly parentThreadId: ThreadId;
+      readonly depth: number;
+    }>,
+    ProjectionStoreV2Error
+  >;
   /** The thread that delegated this app-owned task. */
   readonly findAppOwnedTaskThreadId: (
     taskId: NodeId,
@@ -1675,6 +1689,18 @@ export function applyToProjection(
         messages: upsertById(base.messages, event.payload),
       };
     case "turn-item.updated":
+      if (
+        event.payload.type === "compaction" &&
+        base.turnItems.some(
+          (item) =>
+            item.type === "compaction" &&
+            item.id === event.payload.id &&
+            item.threadId === event.payload.threadId &&
+            item.runId === event.payload.runId &&
+            DateTime.isLessThan(event.payload.updatedAt, item.updatedAt),
+        )
+      )
+        return base;
       return withLocalVisibleTurnItems({
         ...base,
         turnItems: upsertById(base.turnItems, event.payload),
@@ -1881,9 +1907,18 @@ export const encodeSubagentPayload = Schema.encodeEffect(
 const encodeProviderSessionPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ProviderSessionJsonSchema),
 );
-export const encodeProviderThreadPayload = Schema.encodeEffect(
+const encodeProviderThreadJson = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
+// Direct projection writes and replay must agree on the defaults added by event decoding.
+export const encodeProviderThreadPayload = (thread: OrchestrationV2ProviderThread) =>
+  encodeProviderThreadJson({
+    ...thread,
+    pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
+    contextUsage: thread.contextUsage ?? null,
+    nativeMetadata: thread.nativeMetadata ?? null,
+    goal: thread.goal ?? null,
+  });
 const encodeProviderTurnPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
 );
@@ -3163,13 +3198,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const clearProviderSelection = (
       event: OrchestrationV2DomainEvent,
-      candidates: Statement.Fragment,
+      providers: Statement.Fragment,
+      currentOwner: ThreadId | null,
     ) => {
-      const selected = sql`SELECT target.thread_id FROM (${candidates}) AS candidate
-        JOIN orchestration_v2_projection_threads AS target
-          ON target.thread_id = candidate.thread_id
-          AND target.active_provider_thread_id = candidate.provider_thread_id`;
+      const selected = sql`SELECT thread_id FROM orchestration_v2_projection_threads
+        WHERE thread_id IS NOT ${currentOwner} AND active_provider_thread_id IN (${providers})`;
       return [
+        invalidateExecutionEvidence(event.id, selected),
         invalidateThreadMetadata(event, selected),
         sql`UPDATE orchestration_v2_projection_threads
           SET active_provider_thread_id = NULL,
@@ -3317,8 +3352,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.model-selection-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
+              const { activeProviderThreadId, id } = event.payload;
+              // A thread snapshot can trail a provider event written on a different stream.
+              if (activeProviderThreadId !== null && writes.length > 0)
+                yield* sql.batch(writes.splice(0));
+              const staleSelection =
+                activeProviderThreadId === null
+                  ? undefined
+                  : (yield* sql<{ active_provider_thread_id: ProviderThreadId | null }>`
+                    SELECT CASE WHEN current.active_provider_thread_id IS NOT selected.provider_thread_id
+                      THEN current.active_provider_thread_id END AS active_provider_thread_id
+                    FROM orchestration_v2_projection_provider_threads AS selected
+                    LEFT JOIN orchestration_v2_projection_threads AS current ON current.thread_id = ${id}
+                    WHERE selected.provider_thread_id = ${activeProviderThreadId}
+                      AND selected.thread_id IS NOT ${id}
+                  `)[0];
               const thread = {
                 ...event.payload,
+                activeProviderThreadId:
+                  staleSelection === undefined
+                    ? activeProviderThreadId
+                    : staleSelection.active_provider_thread_id,
                 policyBinding: threadPolicyBindingOf(event.payload),
               };
               const payloadJson = yield* encodeThreadPayload(thread);
@@ -3380,7 +3434,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.providerInstanceId},
                 ${event.payload.runtimeMode},
                 ${event.payload.interactionMode},
-                ${event.payload.activeProviderThreadId},
+                ${thread.activeProviderThreadId},
                 ${stringField(payload, "createdAt")},
                 ${stringField(payload, "updatedAt")},
                 ${nullableStringField(payload, "archivedAt")},
@@ -3622,9 +3676,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               writes.push(
                 ...clearProviderSelection(
                   event,
-                  sql`WITH moved AS (${movedProviders})
-                    SELECT provider_thread_id, thread_id FROM moved
-                    UNION ALL SELECT provider_thread_id, ${event.payload.threadId} FROM moved`,
+                  sql`SELECT provider_thread_id FROM (${movedProviders})`,
+                  null,
                 ),
               );
               writes.push(sql`UPDATE orchestration_v2_projection_provider_threads
@@ -3849,10 +3902,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               writes.push(
                 ...clearProviderSelection(
                   event,
-                  sql`SELECT provider_thread_id, evidence_owner_thread_id AS thread_id
-                    FROM orchestration_v2_projection_provider_threads
-                    WHERE provider_thread_id = ${event.payload.id}
-                      AND evidence_owner_thread_id IS NOT ${event.payload.appThreadId}`,
+                  // A node-only provider can arrive before the node that establishes its owner.
+                  sql`SELECT ${event.payload.id}
+                    WHERE ${event.payload.ownerNodeId} IS NULL OR ${evidenceOwner} IS NOT NULL
+                      OR EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads
+                        WHERE provider_thread_id = ${event.payload.id}
+                          AND evidence_owner_thread_id IS NOT NULL)`,
+                  event.payload.appThreadId,
                 ),
               );
               const payloadJson = yield* encodeProviderThreadPayload(
@@ -4218,6 +4274,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
+              WHERE excluded.type <> 'compaction' OR orchestration_v2_projection_turn_items.type <> 'compaction'
+                OR orchestration_v2_projection_turn_items.thread_id IS NOT excluded.thread_id
+                OR orchestration_v2_projection_turn_items.run_id IS NOT excluded.run_id
+                OR orchestration_v2_projection_turn_items.updated_at <= excluded.updated_at
             `;
               if (isOrchestrationV2WorkActive(event.payload.status) && canRepeatPayload(payload)) {
                 // As for messages, changes() must see the guarded upsert immediately before it.
@@ -9657,6 +9717,44 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
+    // Use the parent task index and each child's primary key. The extra row signals
+    // truncation. No task prompts, results or full thread payloads cross the SQL boundary.
+    const readDelegationLinks: ProjectionStoreV2Shape["readDelegationLinks"] = ({
+      threadId,
+      rootThreadId,
+      projectId,
+      maxDepth,
+    }) =>
+      sql<{
+        thread_id: string;
+        parent_id: string;
+        depth: number;
+      }>`WITH RECURSIVE family(thread_id, parent_id, depth) AS (
+          SELECT ${threadId}, NULL, 0
+          UNION
+          SELECT t.thread_id, f.thread_id, f.depth + 1
+          FROM family f
+          JOIN orchestration_v2_projection_subagents s ON s.thread_id = f.thread_id
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = s.child_thread_id
+          WHERE s.origin = 'app_owned' AND f.depth < ${maxDepth}
+            AND t.project_id = ${projectId} AND t.deleted_at IS NULL AND t.archived_at IS NULL
+            AND json_extract(t.payload_json, '$.lineage.rootThreadId') = ${rootThreadId}
+            AND json_extract(t.payload_json, '$.lineage.parentThreadId') = f.thread_id
+            AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            AND COALESCE(json_extract(t.payload_json, '$.lineage.sideChat'), 0) = 0
+            AND COALESCE(json_extract(t.payload_json, '$.forkedFrom.type'), '') != 'run'
+            AND t.thread_id != ${threadId}
+          LIMIT 1026
+        ) SELECT thread_id, parent_id, depth FROM family WHERE depth > 0 ORDER BY depth, thread_id`.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            threadId: ThreadId.make(row.thread_id),
+            parentThreadId: ThreadId.make(row.parent_id),
+            depth: row.depth,
+          })),
+        ),
+        Effect.mapError(controlReadError(threadId)),
+      );
     // Subagents and side chats share their parent's root, so the root index bounds the read.
     const listLiveNestedThreads: ProjectionStoreV2Shape["listLiveNestedThreads"] = (threadId) =>
       sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`SELECT
@@ -14146,6 +14244,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
+      readDelegationLinks: readOnReader(readDelegationLinks),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),

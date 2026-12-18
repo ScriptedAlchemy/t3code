@@ -92,6 +92,12 @@ export const ServerSelfUpdateCapability = Schema.Literals([
 export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
+  projectCode: Schema.optionalKey(Schema.Boolean),
+  projectCodeFreshness: Schema.optionalKey(Schema.Boolean),
+  projectCodeTests: Schema.optionalKey(Schema.Boolean),
+  projectCodeAffected: Schema.optionalKey(Schema.Boolean),
+  projectCodePath: Schema.optionalKey(Schema.Boolean),
+  projectCodeFileHistory: Schema.optionalKey(Schema.Boolean),
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
   /** A DPoP session from a pairing link renews at /oauth/token; pair with a bearer where absent. */

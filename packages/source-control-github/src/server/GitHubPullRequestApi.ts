@@ -11,6 +11,7 @@ import {
   type GitHubStackBranchedError,
   type GitHubStackTooTallError,
 } from "./githubStackLink.ts";
+import * as Digest from "effect/crypto/Digest";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -515,6 +516,11 @@ const FILES_VIEWED_PER_REQUEST = 100;
 const NODE_ID_CACHE_CAPACITY = 128;
 
 const REVIEW_THREAD_PAGES = 10;
+// GitHub prices nested comment and reaction connections from the requested page size.
+const REVIEW_THREADS_FIRST_PAGE_SIZE = 25;
+const REVIEW_THREADS_PAGE_SIZE = 100;
+const REVIEW_THREADS_LIMIT = 1_000;
+
 const CHECK_CONTEXT_PAGES = 10;
 
 function trackCursors(start: string | null = null) {
@@ -762,6 +768,7 @@ export class GitHubPullRequestApi extends Context.Service<
     >;
 
     readonly getPullRequestRevisionFile: (input: {
+      readonly side?: "base" | "head";
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
@@ -1179,12 +1186,30 @@ const isGitHubObjectId = Schema.is(GitHubObjectId);
 const decodeRevisionComparison = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
+      merge_base_commit: Schema.optional(
+        Schema.Struct({
+          sha: GitHubObjectId,
+          commit: Schema.optional(Schema.Struct({ tree: Schema.Struct({ sha: GitHubObjectId }) })),
+        }),
+      ),
       files: Schema.Array(
         Schema.Struct({
           filename: Schema.String,
+          previous_filename: Schema.optional(Schema.String),
           status: Schema.String,
           sha: Schema.String,
         }),
+      ),
+    }),
+  ),
+);
+const decodeRevisionTree = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      sha: GitHubObjectId,
+      truncated: Schema.Literal(false),
+      tree: Schema.Array(
+        Schema.Struct({ path: Schema.String, type: Schema.String, sha: GitHubObjectId }),
       ),
     }),
   ),
@@ -1235,6 +1260,7 @@ interface RestReadInput<A> {
 /** @public */
 export const make = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
+  const digest = yield* Digest.Digest;
   const appAccess = yield* GitHubAppAccess.GitHubAppAccess;
   const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
   const httpClient = yield* HttpClient.HttpClient;
@@ -1751,43 +1777,115 @@ export const make = Effect.gen(function* () {
       };
       const root = `repos/${owner}/${name}`;
       const refsResponse = yield* api.rest({ ...request, path: `${root}/pulls/${input.number}` });
-      const refs = refsResponse.truncated ? Option.none() : decodeRevisionRefs(refsResponse.body);
+      const refs =
+        refsResponse.truncated || refsResponse.invalidUtf8
+          ? Option.none()
+          : decodeRevisionRefs(refsResponse.body);
       const base = Option.getOrUndefined(Option.map(refs, (value) => value.base?.sha));
       if (base === undefined || !isGitHubObjectId(base)) {
+        return yield* new GitHubRevisionFileUnavailableError({ reason: "comparison-unavailable" });
+      }
+
+      const head = Option.getOrUndefined(Option.map(refs, (value) => value.head?.sha));
+      const target = input.side === undefined ? input.commit : head;
+      if (
+        !target ||
+        !isGitHubObjectId(target) ||
+        (input.side === "head" && target.toLowerCase() !== input.commit.toLowerCase())
+      ) {
         return yield* new GitHubRevisionFileUnavailableError({ reason: "comparison-unavailable" });
       }
 
       // GitHub returns changed files only on the first page of a comparison.
       const comparison = yield* api.rest({
         ...request,
-        path: `${root}/compare/${base}...${input.commit}?per_page=1&page=1`,
+        path: `${root}/compare/${base}...${target}?per_page=1&page=1`,
         maxResponseBytes: DIFF_MAX_OUTPUT_BYTES,
       });
-      const decoded = comparison.truncated
-        ? Option.none()
-        : decodeRevisionComparison(comparison.body);
+      const decoded =
+        comparison.truncated || comparison.invalidUtf8
+          ? Option.none()
+          : decodeRevisionComparison(comparison.body);
       if (Option.isNone(decoded)) {
         return yield* new GitHubRevisionFileUnavailableError({ reason: "comparison-unavailable" });
       }
-      const file = decoded.value.files.find(
-        (file) => file.filename === input.path && revisionBlobStatuses.has(file.status),
-      );
-      if (file === undefined) return null;
-      if (!isGitHubObjectId(file.sha)) {
-        return yield* new GitHubRevisionFileUnavailableError({ reason: "comparison-unavailable" });
+      let blob: string;
+      if (input.side === "base") {
+        const mergeBase = decoded.value.merge_base_commit;
+        if (!mergeBase?.commit || mergeBase.sha.toLowerCase() !== input.commit.toLowerCase()) {
+          return yield* new GitHubRevisionFileUnavailableError({
+            reason: "comparison-unavailable",
+          });
+        }
+        const changed = decoded.value.files.some((file) =>
+          file.status === "renamed"
+            ? file.previous_filename === input.path
+            : (file.status === "modified" ||
+                file.status === "changed" ||
+                file.status === "removed") &&
+              file.filename === input.path,
+        );
+        if (!changed) return null;
+
+        // Compare reports the new blob for a rename or edit. Walk the immutable old tree
+        // by object ID so a symlink cannot redirect a read to a different path.
+        let oid = mergeBase.commit.tree.sha;
+        const parts = input.path.split("/");
+        for (const [index, part] of parts.entries()) {
+          const response = yield* api.rest({
+            ...request,
+            path: `${root}/git/trees/${oid}`,
+            maxResponseBytes: DIFF_MAX_OUTPUT_BYTES,
+          });
+          const tree =
+            response.truncated || response.invalidUtf8
+              ? Option.none()
+              : decodeRevisionTree(response.body);
+          if (Option.isNone(tree) || tree.value.sha !== oid) {
+            return yield* new GitHubRevisionFileUnavailableError({
+              reason: "comparison-unavailable",
+            });
+          }
+          const entry = tree.value.tree.find((entry) => entry.path === part);
+          if (entry?.type !== (index === parts.length - 1 ? "blob" : "tree")) return null;
+          oid = entry.sha;
+        }
+        blob = oid;
+      } else {
+        const file = decoded.value.files.find(
+          (file) => file.filename === input.path && revisionBlobStatuses.has(file.status),
+        );
+        if (file === undefined) return null;
+        if (!isGitHubObjectId(file.sha)) {
+          return yield* new GitHubRevisionFileUnavailableError({
+            reason: "comparison-unavailable",
+          });
+        }
+        blob = file.sha;
       }
 
       // The contents API can follow symlinks. Read the changed object's bytes directly.
       const contents = yield* api.rest({
         ...request,
         accept: "application/vnd.github.raw+json",
-        path: `${root}/git/blobs/${file.sha}`,
+        path: `${root}/git/blobs/${blob}`,
         maxResponseBytes: PULL_REQUEST_REVISION_FILE_MAX_BYTES,
       });
       if (contents.truncated || contents.invalidUtf8 || contents.body.includes("\0")) {
         return yield* new GitHubRevisionFileUnavailableError({
           reason: contents.truncated ? "oversized" : "binary",
         });
+      }
+      if (input.side !== undefined) {
+        const actual = yield* digest.digestHex(
+          Digest.sha1,
+          new TextEncoder().encode(`blob ${Buffer.byteLength(contents.body)}\0${contents.body}`),
+        );
+        if (actual !== blob.toLowerCase()) {
+          return yield* new GitHubRevisionFileUnavailableError({
+            reason: "comparison-unavailable",
+          });
+        }
       }
       return contents.body;
     });
@@ -2860,7 +2958,13 @@ export const make = Effect.gen(function* () {
           input,
           50,
           (requestedReviewers) =>
-            client.ReviewThreads({ owner, name, number: input.number, requestedReviewers }),
+            client.ReviewThreads({
+              owner,
+              name,
+              number: input.number,
+              requestedReviewers,
+              threadPageSize: REVIEW_THREADS_FIRST_PAGE_SIZE,
+            }),
         ).pipe(graphql(target), Effect.map(toReviewThreadPage), Effect.flatMap(found(target)));
         const entries: GitHubReviewThreadEntry[] = [...first.threads];
         const avatarsByLogin = new Map(first.avatarsByLogin);
@@ -2869,14 +2973,15 @@ export const make = Effect.gen(function* () {
         const dismissalsByReviewId = new Map(first.dismissalsByReviewId);
         const dismissalCursor = first.nextDismissalCursor;
         let cursor = first.nextCursor;
-        let page = 1;
+        let remaining = REVIEW_THREADS_LIMIT - REVIEW_THREADS_FIRST_PAGE_SIZE;
         // Later pages carry the threads alone; the PR-wide fields above come from the first.
-        while (cursor !== null && page < REVIEW_THREAD_PAGES) {
+        while (cursor !== null && remaining > 0) {
+          const threadPageSize = Math.min(remaining, REVIEW_THREADS_PAGE_SIZE);
           const later: Pick<
             GitHubReviewThreadPage,
             "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"
           > = yield* client
-            .ReviewThreadPages({ owner, name, number: input.number, after: cursor })
+            .ReviewThreadPages({ owner, name, number: input.number, after: cursor, threadPageSize })
             .pipe(
               graphql(target),
               Effect.map(toLaterReviewThreadPage),
@@ -2887,7 +2992,7 @@ export const make = Effect.gen(function* () {
           for (const [login, avatarUrl] of later.avatarsByLogin)
             avatarsByLogin.set(login, avatarUrl);
           cursor = later.nextCursor;
-          page += 1;
+          remaining -= threadPageSize;
         }
 
         if (dismissalCursor !== null) {

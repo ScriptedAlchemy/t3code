@@ -68,7 +68,7 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
-  it("admits linked environments only for tools backed by a thread read operation", () => {
+  it("admits peer and descendant reads only for JSON tools backed by thread reads", () => {
     const tool = {
       localId: "summary",
       operationId: "summary",
@@ -94,6 +94,13 @@ describe("paired feature release admission", () => {
     );
     expect(() => decode({ ...linked, resultMedia: "preview-observation" })).toThrow();
     expect(() => decode({ ...linked, linkedEnvironments: false })).toThrow();
+    const descendant = { ...tool, descendantRead: true } as const;
+    expect(decode(descendant)).toEqual([descendant]);
+    expect(decode({ ...linked, descendantRead: true })).toEqual([
+      { ...linked, descendantRead: true },
+    ]);
+    expect(() => decode({ ...tool, descendantRead: false })).toThrow();
+    expect(() => decode({ ...descendant, resultMedia: "preview-observation" })).toThrow();
 
     const command = {
       localId: "record",
@@ -108,6 +115,7 @@ describe("paired feature release admission", () => {
     const decodeTool = Schema.decodeUnknownSync(FeatureToolDeclaration);
     expect(decodeTool(command)).toEqual(command);
     expect(() => decodeTool({ ...command, linkedEnvironments: true })).toThrow();
+    expect(() => decodeTool({ ...command, descendantRead: true })).toThrow();
   });
 
   it("requires format 22 for canonical host evidence while retaining older manifests", () => {

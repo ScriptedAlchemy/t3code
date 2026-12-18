@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -29,7 +30,9 @@ import type {
 import { materializeReplayTranscriptWorkspace } from "@t3tools/provider-testing/replayTranscript";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -39,6 +42,8 @@ import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/Cod
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { findReplayFixture, runReplayFixture } from "../../testkit/ProviderReplayFixtures.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
@@ -57,16 +62,17 @@ const stores = Layer.mergeAll(
   ProjectStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   OrchestrationEventStore.layer,
-).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-const layer = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
-  Layer.provideMerge(stores),
+);
+const evidenceLayers = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
   Layer.provide(SecureRandom.layerWebCrypto),
   Layer.provide(
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(scope.environmentId),
     }),
   ),
+  Layer.provideMerge(stores),
 );
+const layer = evidenceLayers.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const commit = Effect.fn("ExecutionEvidenceTest.commit")(function* (
   changes: ReadonlyArray<OrchestrationV2DomainEvent>,
@@ -691,12 +697,248 @@ describe("execution evidence", () => {
         },
       ]);
       const restored = yield* older.readWorkspace;
+      expect(yield* pointers).toEqual([{ indexed: null, serialized: null }]);
+      yield* send("direct-attachment", { ...provider, appThreadId: scope.threadId });
       expect(yield* pointers).toEqual([{ indexed: provider.id, serialized: provider.id }]);
       yield* send("transfer", { ...provider, appThreadId: other });
       expect(yield* pointers).toEqual([{ indexed: null, serialized: null }]);
       expect((yield* older.readWorkspace).revision).not.toBe(restored.revision);
       expect((yield* current.query({ kind: "provider-thread", limit: 1 })).items).toEqual([]);
+
+      const replacement = providerThread(
+        ProviderThreadId.make("replacement"),
+        scope.threadId,
+        null,
+      );
+      yield* send("replacement", replacement);
+      yield* commit([
+        {
+          id: EventId.make("stale-selection"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "thread.metadata-updated",
+          payload: { ...selected, title: "Updated title" },
+        },
+      ]);
+      expect(yield* pointers).toEqual([{ indexed: replacement.id, serialized: replacement.id }]);
+      const workspace = yield* older.readWorkspace;
+      expect(workspace.threadTitle).toBe("Updated title");
+      expect(
+        JSON.parse(yield* readJson(older, "thread", scope.threadId, workspace.revision)),
+      ).toMatchObject({ activeProviderThreadId: replacement.id });
+
+      const arriving = { ...provider, id: ProviderThreadId.make("provider-after-node") };
+      yield* commit([
+        {
+          id: EventId.make("select-before-provider-arrives"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "thread.metadata-updated",
+          payload: { ...selected, activeProviderThreadId: arriving.id },
+        },
+      ]);
+      expect(yield* pointers).toEqual([{ indexed: arriving.id, serialized: arriving.id }]);
+      yield* send("provider-after-node", arriving);
+      expect(yield* pointers).toEqual([{ indexed: null, serialized: null }]);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each(["early selection", "established provider"] as const)(
+    "keeps cross-project revisions and delivery current after rollback and replay with %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        const earlySelection = scenario === "early selection";
+        const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          prefix: "provider-transfer-",
+        });
+        const filename = (yield* Path.Path).join(directory, "state.sqlite");
+        const persisted = evidenceLayers.pipe(
+          Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
+          Layer.provide(NodeServices.layer),
+        );
+        const withReplay = ProjectionReplay.layer.pipe(
+          Layer.provide(EventStore.layerFromOrchestrationEventStore),
+          Layer.provideMerge(persisted),
+        );
+        const destination = {
+          ...scope,
+          projectId: ProjectId.make("transfer-destination-project"),
+          threadId: ThreadId.make("transfer-destination-thread"),
+        };
+        const foreign = {
+          projectId: ProjectId.make("transfer-source-project"),
+          threadId: ThreadId.make("transfer-source-thread"),
+        };
+        const original = providerThread(
+          ProviderThreadId.make("transfer-provider"),
+          scope.threadId,
+          null,
+        );
+        const changes = (id: string, appThreadId: ThreadId | null) => ({
+          id: EventId.make(id),
+          threadId: foreign.threadId,
+          occurredAt: now,
+          type: "provider-thread.updated" as const,
+          payload: { ...original, appThreadId },
+        });
+        const readers = Effect.gen(function* () {
+          const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+          return [scope, destination].map((owner) => ({
+            scope: owner,
+            older: host.bind({ scope: owner, version: "2", isCurrent: Effect.succeed(true) }),
+            current: host.bind({ scope: owner, version: "3", isCurrent: Effect.succeed(true) }),
+            feeds: (["1", "2"] as const).map((version) =>
+              host.bindProject({
+                projectId: owner.projectId,
+                workerId: "transfer",
+                version,
+                isCurrent: Effect.succeed(true),
+              }),
+            ),
+          }));
+        });
+        const snapshot = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const owners = yield* readers;
+          return yield* Effect.forEach(owners, (owner) =>
+            Effect.gen(function* () {
+              const older = yield* owner.older.readWorkspace;
+              const current = yield* owner.current.readWorkspace;
+              const input = {
+                kind: "provider-thread",
+                id: original.id,
+                offset: 0,
+                limit: 256,
+              } as const;
+              expect(
+                (yield* owner.older
+                  .readRecord({ ...input, revision: older.revision })
+                  .pipe(Effect.flip)).reason,
+              ).toBe("undeclared");
+              const indexed = yield* sql`SELECT active_provider_thread_id AS selected
+            FROM orchestration_v2_projection_threads WHERE thread_id = ${owner.scope.threadId}`;
+              const json = yield* readJson(
+                owner.older,
+                "thread",
+                owner.scope.threadId,
+                older.revision,
+              );
+              expect(indexed).toEqual([{ selected: JSON.parse(json).activeProviderThreadId }]);
+              const providers = yield* owner.current.query({
+                kind: "provider-thread",
+                limit: 10,
+              });
+              return {
+                older,
+                current,
+                json,
+                providers: yield* Effect.forEach(providers.items, (item) =>
+                  readJson(owner.current, "provider-thread", item.id, current.revision).pipe(
+                    Effect.map((json) => ({ ...item, json })),
+                  ),
+                ),
+              };
+            }),
+          );
+        });
+
+        const transferred = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+          for (const owner of [scope, destination, foreign]) {
+            yield* createProject(owner.projectId);
+            yield* commit([
+              {
+                id: EventId.make(`create-${owner.threadId}`),
+                threadId: owner.threadId,
+                occurredAt: now,
+                type: "thread.created",
+                payload: {
+                  ...thread(owner.threadId),
+                  projectId: owner.projectId,
+                  activeProviderThreadId: earlySelection && owner === scope ? original.id : null,
+                },
+              },
+            ]);
+          }
+          if (!earlySelection) yield* commit([changes("attach", scope.threadId)]);
+          const owners = yield* readers;
+          const checkpoints = yield* Effect.forEach(owners, ({ feeds }) =>
+            Effect.forEach(feeds, (feed) => feed.readChanges({ limit: 1 })),
+          );
+          const before = yield* snapshot;
+          expect(JSON.parse(before[0]!.json).activeProviderThreadId).toBe(original.id);
+          yield* commit([changes("transfer", destination.threadId)]);
+          const after = yield* snapshot;
+          expect(after.map(({ providers }) => providers.map(({ id }) => id))).toEqual([
+            [],
+            [original.id],
+          ]);
+          expect(after.map(({ json }) => JSON.parse(json).activeProviderThreadId)).toEqual([
+            null,
+            original.id,
+          ]);
+          for (const [index, owner] of owners.entries()) {
+            const previous = [
+              { evidenceVersion: "2" as const, revision: before[index]!.older.revision },
+              { evidenceVersion: "3" as const, revision: before[index]!.current.revision },
+            ].map((revision) => ({
+              pluginId: "example/execution",
+              scope: owner.scope,
+              ...revision,
+            }));
+            const fresh = [
+              { ...previous[0]!, revision: after[index]!.older.revision },
+              { ...previous[1]!, revision: after[index]!.current.revision },
+            ];
+            expect(yield* deliveries.checkSources([...previous, ...fresh])).toEqual(previous);
+            for (const [feedIndex, feed] of owner.feeds.entries()) {
+              const start = checkpoints[index]![feedIndex]!;
+              const rows = [];
+              let page = yield* feed.readChanges({ cursor: start.cursor, limit: 1 });
+              const watermark = page.watermark;
+              rows.push(...page.items);
+              while (page.completeness === "more") {
+                page = yield* feed.readChanges({ cursor: page.cursor, limit: 1 });
+                expect(page.watermark).toBe(watermark);
+                rows.push(...page.items);
+              }
+              expect(page.completeness).toBe("complete");
+              expect(rows).toMatchObject([
+                {
+                  threadId: owner.scope.threadId,
+                  eventType:
+                    feedIndex === 0 ? "thread.invalidated" : "execution-evidence.invalidated",
+                  membership: "present",
+                },
+              ]);
+            }
+          }
+
+          const rolledBack = changes("rolled-back-detach", null);
+          const outcome = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* events.appendAgentEvents({ events: [rolledBack] });
+                yield* projections.apply(rolledBack);
+                return yield* Effect.fail("rollback");
+              }),
+            )
+            .pipe(Effect.flip);
+          expect(outcome).toBe("rollback");
+          expect(yield* snapshot).toEqual(after);
+          return after;
+        }).pipe(Effect.provide(persisted));
+
+        yield* Effect.gen(function* () {
+          expect(yield* snapshot).toEqual(transferred);
+          const replay = yield* ProjectionReplay.ProjectionReplay;
+          expect((yield* replay.rebuild).valid).toBe(true);
+          expect(yield* snapshot).toEqual(transferred);
+        }).pipe(Effect.provide(withReplay));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("invalidates departed execution owners and catches up coalesced pages", () =>

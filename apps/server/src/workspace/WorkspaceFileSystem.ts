@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -334,7 +335,12 @@ export const make = Effect.gen(function* () {
           () => Effect.succeed(null),
         ),
       );
-      return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
+      return {
+        relativePath: requestedPath,
+        realTargetPath,
+        outsideRoot: false,
+        realWorkspaceRoot: null,
+      };
     }
 
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
@@ -362,7 +368,12 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (realWorkspaceRoot === null) {
-      return { relativePath: target.relativePath, realTargetPath: null, outsideRoot: false };
+      return {
+        relativePath: target.relativePath,
+        realTargetPath: null,
+        outsideRoot: false,
+        realWorkspaceRoot: null,
+      };
     }
     const resolved = yield* Effect.tryPromise({
       try: async () => {
@@ -418,6 +429,7 @@ export const make = Effect.gen(function* () {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
       outsideRoot,
+      realWorkspaceRoot,
     };
   });
 
@@ -528,6 +540,19 @@ export const make = Effect.gen(function* () {
             contents,
             byteLength: truncated ? stat.size : offset,
             truncated,
+            ...(input.includeSourceIdentity &&
+            !truncated &&
+            !target.outsideRoot &&
+            target.realWorkspaceRoot
+              ? {
+                  sourceIdentity: {
+                    checkoutDigest: NodeCrypto.createHash("sha256")
+                      .update(target.realWorkspaceRoot)
+                      .digest("hex"),
+                    sha256: NodeCrypto.createHash("sha256").update(fileBytes).digest("hex"),
+                  },
+                }
+              : {}),
             ...(target.outsideRoot ? { readOnly: true } : {}),
           };
         }),

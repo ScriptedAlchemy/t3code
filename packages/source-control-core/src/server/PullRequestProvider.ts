@@ -557,6 +557,16 @@ export interface PullRequestProviderApi {
     },
   ) => Effect.Effect<ProviderDiffFileContents, PullRequestProviderError>;
 
+  /** Verify the exact PR comparison side, commit and changed path before reading the blob. */
+  readonly getReviewedFile?: (
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly side: "base" | "head";
+      readonly commit: string;
+      readonly path: string;
+    },
+  ) => Effect.Effect<PullRequestRevisionFileResult, PullRequestProviderError>;
+
   /** Read a changed new-side file at a verified PR commit. */
   readonly getRevisionFile?: (
     input: ProviderRepositoryRef & {

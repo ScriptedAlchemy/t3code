@@ -628,6 +628,8 @@ function PullRequestBadge({
     props: {
       render: element,
       "aria-label": presentation.label,
+      "data-operator-activity": opensList ? undefined : "pr",
+      "data-operator-number": opensList ? undefined : number,
       onPointerEnter: preloadTarget,
       onFocus: preloadTarget,
       onPointerDown: (event: MouseEvent<HTMLElement>) => event.stopPropagation(),
@@ -979,6 +981,8 @@ function ThreadPullRequestMiniListItem({
     <li>
       {onOpenPullRequest ? (
         <a
+          data-operator-activity="pr"
+          data-operator-number={number}
           href={url}
           target="_blank"
           rel="noopener noreferrer"

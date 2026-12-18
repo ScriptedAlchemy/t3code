@@ -1,4 +1,10 @@
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO, and reads spy on native realpath.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+
 import * as NodePath from "@effect/platform-node/NodePath";
+import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -35,12 +41,13 @@ const layerTest = WorkspaceFileSystem.layer.pipe(
   Layer.provide(layerKnownWorkspacesTest),
   Layer.provideMerge(WorkspaceEntries.layer),
   Layer.provideMerge(WorkspacePaths.layer),
+  Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(
     ServerConfig.ServerConfig.layerTest(process.cwd(), {
       prefix: "t3-workspace-files-test-",
     }),
   ),
-  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformCrypto.layer)),
 );
 
 const makeTempDir = Effect.gen(function* () {
@@ -151,6 +158,16 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const bomContents = "\uFEFFexport const answer = 42;\n";
         yield* writeTextFile(cwd, "bom.ts", bomContents);
         const bomRead = yield* workspaceFileSystem.readFile({ cwd, relativePath: "bom.ts" });
+        const identity = yield* workspaceFileSystem.readFile({
+          cwd,
+          relativePath: "bom.ts",
+          includeSourceIdentity: true,
+        });
+        const realRoot = yield* Effect.promise(() => NodeFSP.realpath(cwd));
+        expect(identity.sourceIdentity).toEqual({
+          checkoutDigest: NodeCrypto.createHash("sha256").update(realRoot).digest("hex"),
+          sha256: NodeCrypto.createHash("sha256").update(bomContents).digest("hex"),
+        });
         yield* workspaceFileSystem.writeFile({
           cwd,
           relativePath: "bom.ts",
@@ -167,6 +184,85 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(read.contents).toBe("whitespace file");
           expect(read.relativePath).toBe(relativePath);
         }
+      }),
+    );
+
+    it.effect("binds source identity to the physical worktree and its current file bytes", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const vcs = yield* VcsProcess.VcsProcess;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* makeTempDir;
+        const main = path.join(fixture, "main");
+        const linked = path.join(fixture, "linked");
+        const relativePath = "src/workshop.ts";
+        const original = "export const answer = 42;\n";
+        const edited = "export const answer = 43;\n";
+        yield* fs.makeDirectory(main);
+        const git = (cwd: string, ...args: string[]) =>
+          vcs
+            .run({
+              operation: "test.workspaceSource",
+              command: "git",
+              args: [
+                ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+                "-c",
+                `core.hooksPath=${path.join(fixture, "hooks")}`,
+                "-c",
+                "core.autocrlf=false",
+                ...args,
+              ],
+              cwd,
+            })
+            .pipe(Effect.map(({ stdout }) => stdout.trim()));
+        yield* git(main, "init", "-q", "--template=");
+        yield* writeTextFile(main, relativePath, original);
+        yield* git(main, "add", relativePath);
+        const tree = yield* git(main, "write-tree");
+        const revision = yield* git(
+          main,
+          "-c",
+          "user.name=Workspace fixture",
+          "-c",
+          "user.email=workspace@example.test",
+          "commit-tree",
+          tree,
+          "-m",
+          "Source fixture",
+        );
+        yield* git(main, "update-ref", "HEAD", revision);
+        yield* git(main, "worktree", "add", "--detach", linked, revision);
+        const read = (cwd: string) =>
+          service.readFile({ cwd, relativePath, includeSourceIdentity: true, allowMissing: true });
+        const mainFile = yield* read(main);
+        const linkedFile = yield* read(linked);
+        const originalDigest = NodeCrypto.createHash("sha256").update(original).digest("hex");
+        expect(mainFile.sourceIdentity?.sha256).toBe(originalDigest);
+        expect(linkedFile.sourceIdentity?.sha256).toBe(originalDigest);
+        expect(mainFile.sourceIdentity?.checkoutDigest).not.toBe(
+          linkedFile.sourceIdentity?.checkoutDigest,
+        );
+
+        yield* writeTextFile(linked, relativePath, edited);
+        expect(yield* git(linked, "rev-parse", "HEAD")).toBe(revision);
+        expect(yield* read(linked)).toMatchObject({
+          contents: edited,
+          sourceIdentity: {
+            checkoutDigest: linkedFile.sourceIdentity!.checkoutDigest,
+            sha256: NodeCrypto.createHash("sha256").update(edited).digest("hex"),
+          },
+        });
+        expect(yield* read(main)).toEqual(mainFile);
+
+        const linkedPath = path.join(linked, relativePath);
+        const renamedPath = path.join(linked, "src", "renamed.ts");
+        yield* fs.rename(linkedPath, renamedPath);
+        expect(yield* read(linked)).toMatchObject({ relativePath, exists: false });
+        yield* fs.rename(renamedPath, linkedPath);
+        yield* fs.remove(linkedPath);
+        expect(yield* read(linked)).toMatchObject({ relativePath, exists: false });
+        expect(yield* read(main)).toEqual(mainFile);
       }),
     );
 

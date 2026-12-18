@@ -29,6 +29,7 @@ export * from "./model.ts";
 export * from "./keybindings.ts";
 export * from "./server.ts";
 export * from "./plugins.ts";
+export * from "./legacyProjectReads.ts";
 export * from "./settings.ts";
 export * from "./managedPolicy.ts";
 export * from "./agentTools.ts";

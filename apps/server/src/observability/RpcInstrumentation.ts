@@ -12,6 +12,10 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 // Trace queries and dashboards depend on these labels, including deviations from method prefixes.
 const RPC_AGGREGATES = {
+  [WS_METHODS.projectCodeQuery]: "projectCode",
+  [WS_METHODS.projectCodeFileHistory]: "projectCode",
+  [WS_METHODS.projectKnowledgeSearch]: "projectKnowledge",
+  [WS_METHODS.projectKnowledgeReadSource]: "projectKnowledge",
   [WS_METHODS.pluginsInvoke]: "plugins",
   [WS_METHODS.pluginsSubscribe]: "plugins",
   [WS_METHODS.pluginsCommand]: "plugins",

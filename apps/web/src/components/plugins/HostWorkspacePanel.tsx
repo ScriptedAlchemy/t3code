@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
 import {
   AuthFilesystemReadScope,
@@ -35,7 +39,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { isWebUrl } from "~/browser/webUrl";
 import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
 import { HostFeatureClientProvider } from "~/federation/featureClient";
-import { getUiComposition, readProjectWorkerExecutionEvidence } from "~/federation/uiComposition";
+import {
+  getUiComposition,
+  readProjectWorkerExecutionEvidence,
+  useUiComposition,
+} from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { randomUUID } from "~/lib/utils";
@@ -48,7 +56,6 @@ import { readProject } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import {
-  environmentSession,
   readEnvironmentScope,
   readPreparedConnection,
   useEnvironmentScope,
@@ -59,11 +66,14 @@ import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
+import { createWorkspaceSourceAction } from "./workspaceSource";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
 import {
   focusRuntimeRequest,
+  readRuntimeRequestSession,
   revealProjectRuntimeRequest,
   workspaceRuntimeRequestGeneration,
   type RuntimeRequestResource,
@@ -129,9 +139,18 @@ function WorkspacePanelInstance(props: {
   const scope = props.scope;
   const { environmentId } = props.threadRef;
   const projectEvidence = readProjectWorkerExecutionEvidence(props.entry.instanceId);
-  const projectGeneration = useAtomValue(
-    serverEnvironment.configValueAtom(projectEvidence === undefined ? null : environmentId),
+  const featureGeneration = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
     (config) => workspaceRuntimeRequestGeneration(config, scope, props.entry),
+  );
+  const projectGeneration = projectEvidence === undefined ? null : featureGeneration;
+  const operatorPresence = useOperatorPresenceSnapshot(
+    view,
+    props.threadRef,
+    props.projectId,
+    connection !== null && canReadScreens && canOperate && activity.actors.length > 0
+      ? featureGeneration
+      : null,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the external controller and capture owner for this scope, connection generation and plugin registration
   useLayoutEffect(() => {
@@ -152,10 +171,12 @@ function WorkspacePanelInstance(props: {
     if (resource.environmentId !== scope.environmentId) return false;
     return activityState.sourceThreadIds.includes(resource.threadId);
   };
+  const registry = getUiComposition();
   const hostIsCurrent = () =>
     connection !== null &&
     readPreparedConnection(environmentId) === connection &&
-    getUiComposition()
+    getUiComposition() === registry &&
+    registry
       .getSnapshot()
       .workspacePanels.some((panel) => panel.instanceId === props.entry.instanceId);
   const isCurrent = () => captures.isActive() && hostIsCurrent();
@@ -197,23 +218,62 @@ function WorkspacePanelInstance(props: {
       root.deletedAt === null
     );
   };
+  const router = useRouter();
+  const sourceActions = createWorkspaceSourceAction({
+    environmentId,
+    projectId: props.projectId,
+    entry: props.entry,
+    hostIsCurrent,
+    originIsCurrent: captures.isActive,
+    allowed: (target) => projectRootIsLive() && activitySources().includes(target.threadId),
+    navigation: () => navigation,
+    parent: props.threadRef,
+    view,
+    destination: (target) => {
+      if (target.threadId === props.threadRef.threadId) return;
+      const panels = useRightPanelStore.getState();
+      const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
+      const location = router.history.location;
+      const revision = panels.getUserActionRevision(props.threadRef) + 1;
+      return {
+        reveal: () => panels.openThread(props.threadRef, target.threadId, origin?.id),
+        isCurrent: () => {
+          const active = selectActiveRightPanelSurface(
+            useRightPanelStore.getState().byThreadKey,
+            props.threadRef,
+          );
+          return (
+            router.history.location === location &&
+            panels.getUserActionRevision(props.threadRef) === revision &&
+            active?.kind === "thread" &&
+            active.threadId === target.threadId
+          );
+        },
+        onUnavailable: () => {
+          if (origin) panels.activateSurface(props.threadRef, origin.id);
+          toastManager.add({ type: "error", title: gt`Unavailable` });
+        },
+      };
+    },
+  });
   const revealRequest = (
     target: ScopedThreadRef,
     request: NonNullable<ReturnType<typeof resolveWorkspaceRuntimeRequest>>,
     projectIsCurrent?: () => boolean,
   ) => {
-    const destination = { ...target, requestId: request.id };
     const panels = useRightPanelStore.getState();
     const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
     const ownThread = target.threadId === props.threadRef.threadId;
     const popout = threadPopoutWindow(target);
+    const destinationWindow = ownThread ? view : (popout ?? window);
     const inPanel = !ownThread && !popout && view === window;
-    focusRuntimeRequest({
+    return focusRuntimeRequest({
       target,
       request,
-      area: inPanel ? "panel" : request.kind === "user_input" ? "composer" : "conversation",
-      document: (popout ?? (ownThread ? view : window)).document,
-      reveal: () => {
+      otherWindow: destinationWindow !== view,
+      inPanel,
+      document: destinationWindow.document,
+      open: () => {
         if (ownThread) panels.close(props.threadRef);
         else if (popout) revealThreadPopout(target);
         else if (inPanel) panels.openThread(props.threadRef, target.threadId, origin?.id);
@@ -228,7 +288,7 @@ function WorkspacePanelInstance(props: {
         readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
         (projectIsCurrent?.() ?? true) &&
         resolveRequest(
-          { kind: "runtime-request", ...destination },
+          { kind: "runtime-request", ...target, requestId: request.id },
           projectIsCurrent ? [target.threadId] : activitySources(),
         ) !== null,
       onUnavailable: () => {
@@ -237,7 +297,9 @@ function WorkspacePanelInstance(props: {
       },
     });
   };
-  const openRuntimeRequest = (resource: RuntimeRequestResource): WorkspaceActionResult => {
+  const openRuntimeRequest = (
+    resource: RuntimeRequestResource,
+  ): ReturnType<WorkspacePanelProps["actions"]["openResource"]> => {
     navigation.current?.abort();
     const { environmentId: requestedEnvironmentId, threadId, requestId } = resource;
     if (requestedEnvironmentId !== environmentId)
@@ -250,10 +312,7 @@ function WorkspacePanelInstance(props: {
     const destination = { kind: "runtime-request", ...target, requestId } as const;
     const inActivity = activitySources().includes(threadId);
     const request = inActivity ? resolveRequest(destination) : null;
-    if (request !== null) {
-      revealRequest(target, request);
-      return { status: "completed" };
-    }
+    if (request !== null) return { status: "pending", result: revealRequest(target, request) };
     if (projectEvidence === undefined || !canLoadProjectRequest(target, inActivity)) {
       return {
         status: "refused",
@@ -266,50 +325,44 @@ function WorkspacePanelInstance(props: {
         scope,
         props.entry,
       );
-    const readSession = () =>
-      Option.getOrNull(
-        AsyncResult.getOrElse(
-          appAtomRegistry.get(environmentSession.transportSessionAtom(environmentId)),
-          () => Option.none(),
-        ),
-      );
     const generation = readGeneration();
-    const session = readSession();
+    const session = readRuntimeRequestSession(environmentId);
     if (generation === null || session === null || !projectRootIsLive())
       return { status: "refused", reason: "unavailable" };
 
     const controller = new AbortController();
     navigation.current = controller;
     const projectIsCurrent = () =>
-      readSession() === session && readGeneration() === generation && projectRootIsLive();
+      readRuntimeRequestSession(environmentId) === session &&
+      readGeneration() === generation &&
+      projectRootIsLive();
     const navigationIsCurrent = () =>
       !controller.signal.aborted &&
       isCurrent() &&
       readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
       projectIsCurrent();
-    void revealProjectRuntimeRequest({
+    let focused: Promise<WorkspaceActionResult> | undefined;
+    const result = revealProjectRuntimeRequest({
       scope,
       resource: destination,
       root: props.threadRef,
       target,
-      panel: props.entry,
+      entry: props.entry,
       session,
       generation,
       isCurrent: navigationIsCurrent,
-      reveal: (request) =>
-        revealRequest(
-          target,
-          request,
-          () => projectIsCurrent() && readThread(target)?.thread.projectId === scope.projectId,
-        ),
+      reveal: (request, stillPending) => {
+        focused = revealRequest(target, request, () => projectIsCurrent() && stillPending());
+      },
       signal: controller.signal,
-    }).then((exit) => {
+    }).then((exit): WorkspaceActionResult | Promise<WorkspaceActionResult> => {
       if (navigation.current === controller) navigation.current = null;
-      if ((exit._tag === "Failure" || !exit.value) && navigationIsCurrent()) {
-        toastManager.add({ type: "error", title: gt`Unavailable` });
-      }
+      if (exit._tag === "Success" && exit.value && focused) return focused;
+      if (!navigationIsCurrent()) return { status: "refused", reason: "inactive" };
+      toastManager.add({ type: "error", title: gt`Unavailable` });
+      return { status: "refused", reason: "unavailable" };
     });
-    return { status: "completed" };
+    return { status: "pending", result };
   };
   const attachObservation = useStableCallback(
     (observation: WorkspaceObservation): WorkspaceActionResult => {
@@ -413,7 +466,12 @@ function WorkspacePanelInstance(props: {
     if (!connection || !resourceAllowed(resource)) return false;
     switch (resource.kind) {
       case "file":
-        return canReadFiles;
+        return (
+          canReadFiles &&
+          canReadScreens &&
+          isCurrent() &&
+          activitySources().includes(resource.threadId)
+        );
       case "preview":
         return (
           canControlPreview &&
@@ -466,93 +524,112 @@ function WorkspacePanelInstance(props: {
         return false;
     }
   };
-  const openResource = useStableCallback((resource: WorkspaceResource): WorkspaceActionResult => {
-    if (!isCurrent()) return { status: "refused", reason: "inactive" };
-    if (resource.kind === "runtime-request") return openRuntimeRequest(resource);
-    if (!resourceAllowed(resource)) return { status: "refused", reason: "scope-mismatch" };
-    if (!canOpenResource(resource)) return { status: "refused", reason: "unavailable" };
-    const panels = useRightPanelStore.getState();
-    const sourceRef = scopeThreadRef(
-      resource.environmentId as EnvironmentId,
-      resource.threadId as ThreadId,
-    );
-    const sourceStatus = appAtomRegistry.get(environmentThreadDetails.statusAtom(sourceRef));
-    if (sourceStatus === "deleted") return { status: "refused", reason: "unavailable" };
-    // Ordinary file/browser tabs resolve their workspace from the owning ChatView.
-    if (
-      resource.threadId !== scope.threadId &&
-      resource.kind !== "thread" &&
-      resource.kind !== "url" &&
-      resource.kind !== "pull-request"
-    ) {
-      panels.openThread(props.threadRef, sourceRef.threadId);
-      return { status: "completed" };
-    }
-    switch (resource.kind) {
-      case "file":
-        if (!readEnvironmentScope(sourceRef.environmentId, AuthFilesystemReadScope))
-          return { status: "refused", reason: "permission-denied" };
-        panels.openFile(sourceRef, resource.path, resource.line);
-        return { status: "completed" };
-      case "preview": {
-        if (!readEnvironmentScope(sourceRef.environmentId, AuthPreviewOperateScope))
-          return { status: "refused", reason: "permission-denied" };
-        if (!readThreadPreviewState(sourceRef).sessions[resource.tabId])
-          return { status: "refused", reason: "unavailable" };
-        panels.openBrowser(sourceRef, resource.tabId);
+  const openResource = useStableCallback(
+    (resource: WorkspaceResource): ReturnType<WorkspacePanelProps["actions"]["openResource"]> => {
+      if (!isCurrent()) return { status: "refused", reason: "inactive" };
+      if (resource.kind === "runtime-request") return openRuntimeRequest(resource);
+      if (!resourceAllowed(resource)) return { status: "refused", reason: "scope-mismatch" };
+      if (!canOpenResource(resource)) return { status: "refused", reason: "unavailable" };
+      const panels = useRightPanelStore.getState();
+      const sourceRef = scopeThreadRef(
+        resource.environmentId as EnvironmentId,
+        resource.threadId as ThreadId,
+      );
+      const sourceStatus = appAtomRegistry.get(environmentThreadDetails.statusAtom(sourceRef));
+      if (sourceStatus === "deleted") return { status: "refused", reason: "unavailable" };
+      if (resource.kind === "file" && resource.threadId !== scope.threadId) {
+        const result = sourceActions.openActivityFile(resource);
+        return { status: "pending", result };
+      }
+      if (
+        resource.threadId !== scope.threadId &&
+        resource.kind !== "thread" &&
+        resource.kind !== "url" &&
+        resource.kind !== "pull-request"
+      ) {
+        panels.openThread(props.threadRef, sourceRef.threadId);
         return { status: "completed" };
       }
-      case "device": {
-        if (!readEnvironmentScope(sourceRef.environmentId, AuthOrchestrationOperateScope))
-          return { status: "refused", reason: "permission-denied" };
-        const state = AsyncResult.getOrElse(
-          appAtomRegistry.get(
-            deviceEnvironment.state({ environmentId: sourceRef.environmentId, input: {} }),
-          ),
-          () => null,
-        );
-        if (
-          !state?.sessions.some(
-            (session) =>
-              session.threadId === sourceRef.threadId &&
-              session.hostId === resource.hostId &&
-              session.deviceId === resource.deviceId,
+      switch (resource.kind) {
+        case "file":
+          if (!readEnvironmentScope(sourceRef.environmentId, AuthFilesystemReadScope))
+            return { status: "refused", reason: "permission-denied" };
+          panels.openFile(sourceRef, resource.path, resource.line);
+          return { status: "completed" };
+        case "preview": {
+          if (!readEnvironmentScope(sourceRef.environmentId, AuthPreviewOperateScope))
+            return { status: "refused", reason: "permission-denied" };
+          if (!readThreadPreviewState(sourceRef).sessions[resource.tabId])
+            return { status: "refused", reason: "unavailable" };
+          panels.openBrowser(sourceRef, resource.tabId);
+          return { status: "completed" };
+        }
+        case "device": {
+          if (!readEnvironmentScope(sourceRef.environmentId, AuthOrchestrationOperateScope))
+            return { status: "refused", reason: "permission-denied" };
+          const state = AsyncResult.getOrElse(
+            appAtomRegistry.get(
+              deviceEnvironment.state({ environmentId: sourceRef.environmentId, input: {} }),
+            ),
+            () => null,
+          );
+          if (
+            !state?.sessions.some(
+              (session) =>
+                session.threadId === sourceRef.threadId &&
+                session.hostId === resource.hostId &&
+                session.deviceId === resource.deviceId,
+            )
           )
-        )
+            return { status: "refused", reason: "unavailable" };
+          panels.openDevice(sourceRef, resource);
+          return { status: "completed" };
+        }
+        case "thread":
+          if (!resourceAllowed({ ...resource, threadId: resource.targetThreadId }))
+            return { status: "refused", reason: "scope-mismatch" };
+          panels.openThread(props.threadRef, resource.targetThreadId as ThreadId);
+          return { status: "completed" };
+        case "pull-request":
+          if (
+            appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(sourceRef))?.projection
+              .thread.projectId !== resource.projectId
+          )
+            return { status: "refused", reason: "scope-mismatch" };
+          panels.openPullRequest(props.threadRef, resource);
+          return { status: "completed" };
+        case "url":
+          if (!isWebUrl(resource.url)) return { status: "refused", reason: "unavailable" };
+          void ensureLocalApi()
+            .shell.openExternal(resource.url)
+            .catch(() => undefined);
+          return { status: "completed" };
+        case "diff":
+        case "command":
+        case "activity":
           return { status: "refused", reason: "unavailable" };
-        panels.openDevice(sourceRef, resource);
-        return { status: "completed" };
       }
-      case "thread":
-        if (!resourceAllowed({ ...resource, threadId: resource.targetThreadId }))
-          return { status: "refused", reason: "scope-mismatch" };
-        panels.openThread(props.threadRef, resource.targetThreadId as ThreadId);
-        return { status: "completed" };
-      case "pull-request":
-        if (
-          appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(sourceRef))?.projection
-            .thread.projectId !== resource.projectId
-        )
-          return { status: "refused", reason: "scope-mismatch" };
-        panels.openPullRequest(props.threadRef, resource);
-        return { status: "completed" };
-      case "url":
-        if (!isWebUrl(resource.url)) return { status: "refused", reason: "unavailable" };
-        void ensureLocalApi()
-          .shell.openExternal(resource.url)
-          .catch(() => undefined);
-        return { status: "completed" };
-      case "diff":
-      case "command":
-      case "activity":
-        return { status: "refused", reason: "unavailable" };
-    }
-  });
+    },
+  );
+  const signalsAreCurrent = () =>
+    isCurrent() &&
+    readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
+    readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+    workspaceRuntimeRequestGeneration(
+      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+      scope,
+      props.entry,
+    ) === featureGeneration;
   const panelProps: WorkspacePanelProps = {
     scope,
     activity: owner.controller,
     parts: { ResourceView: WorkspaceResourceView, ActionButton: WorkspaceActionButton },
-    actions: { attachObservation, openResource, canOpenResource },
+    actions: {
+      attachObservation,
+      openResource,
+      canOpenResource,
+      openSource: sourceActions.openSource,
+    },
     labels: {
       agents: gt`Agents`,
       activity: gt`Activity`,
@@ -577,6 +654,31 @@ function WorkspacePanelInstance(props: {
       newActivity: gt`New activity`,
     },
   };
+  // Retained panel props must stop exposing signals as soon as the owner changes.
+  Object.defineProperties(panelProps, {
+    operatorPresence: {
+      enumerable: true,
+      get: () =>
+        operatorPresence.read() === operatorPresence.value && signalsAreCurrent()
+          ? operatorPresence.value
+          : undefined,
+    },
+    operatorActivity: {
+      enumerable: true,
+      get: () => {
+        const activity = operatorPresence.activity;
+        if (!activity || operatorPresence.readActivity() !== activity || !signalsAreCurrent())
+          return undefined;
+        if (
+          activity.path === undefined ||
+          (canReadFiles && readEnvironmentScope(environmentId, AuthFilesystemReadScope))
+        )
+          return activity;
+        const { path: _path, ...visible } = activity;
+        return visible;
+      },
+    },
+  });
   return (
     <WorkspaceHostContext
       value={{
@@ -590,12 +692,19 @@ function WorkspacePanelInstance(props: {
       }}
     >
       <HostFeatureClientProvider scope={scope}>
-        <WorkspacePanelSurface
-          registry={getUiComposition()}
-          contributionId={props.entry.id}
-          panelProps={panelProps}
-          fallback={<PanelUnavailable />}
-        />
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+          data-operator-activity="focused"
+          data-operator-owner-thread-key={scopedThreadKey(props.threadRef)}
+          data-operator-owner-project-id={props.projectId}
+        >
+          <WorkspacePanelSurface
+            registry={getUiComposition()}
+            contributionId={props.entry.id}
+            panelProps={panelProps}
+            fallback={<PanelUnavailable />}
+          />
+        </div>
       </HostFeatureClientProvider>
     </WorkspaceHostContext>
   );
@@ -607,7 +716,7 @@ export function HostWorkspacePanel(props: {
   readonly projectId: ProjectId;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
 }) {
-  const panels = useWorkspacePanels(getUiComposition());
+  const panels = useWorkspacePanels(useUiComposition());
   const entry = panels.find((candidate) => candidate.id === props.contributionId);
   const connection = Option.getOrNull(usePreparedConnection(props.threadRef.environmentId));
   const [generation, setGeneration] = useState({ connection, revision: 0 });

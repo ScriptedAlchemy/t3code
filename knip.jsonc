@@ -33,6 +33,11 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        "pack-feature-sdk.ts",
+        "export-feature-sdk.ts",
+        "check-feature-sdk-archive.ts",
+        "fixtures/feature-sdk-consumer/{build,isolate,rslib.config}.mjs",
+        "fixtures/feature-sdk-consumer/src/feature.ts",
         "fixtures/expo-federation/{host,remote}/{index,metro.config}.js",
         "fixtures/expo-federation/remote/{Panel,label}.js",
         // The Follow pilot's opt-in selection is invoked directly from the runbook.
@@ -120,6 +125,7 @@
         "rsbuild/hmrSocketUrl.ts!",
         "src/epubPreviewMain.tsx!",
         "test/fixtures/**/*.mjs",
+        "test/pr-lens-installed.mjs",
         "test/federation.vite.config.ts",
         "test/composer-ui.vite.config.ts",
         "test/host-context-ui.vite.config.ts",

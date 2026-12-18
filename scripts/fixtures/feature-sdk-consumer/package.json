@@ -1,0 +1,5 @@
+{
+  "name": "feature-sdk-consumer",
+  "private": true,
+  "type": "module"
+}

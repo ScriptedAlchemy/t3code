@@ -130,7 +130,9 @@ const layerStores = Layer.mergeAll(
 
 // Reuse these layer objects for admission, command execution, and task dispatch.
 export const layerFeatureDomainRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
-export const layerFeatureEvidence = FeatureEvidenceHost.layer.pipe(Layer.provide(layerStores));
+export const layerFeatureEvidence = FeatureEvidenceHost.layer.pipe(
+  Layer.provide(Layer.merge(layerStores, TaskFolderStore.layer)),
+);
 export const layerFeatureProjectWorkers = FeatureProjectWorkers.layer.pipe(
   Layer.provide(layerStores),
   Layer.provide(FeatureWorkerResources.layer.pipe(Layer.provide(ProcessRunner.streamLayer))),

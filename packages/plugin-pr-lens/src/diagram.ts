@@ -1,7 +1,7 @@
 import { render, renderFlow, type Box, type RenderAtlas } from "@coldtea/pr-lens-renderer";
 import type { GraphDoc, Lens } from "@coldtea/pr-lens-schema";
 
-import { sourceAnchors, type Anchor } from "./graph.ts";
+import { anchorPathSide, sourceAnchors, type Anchor } from "./graph.ts";
 
 /** One clickable shape on a diagram: where it landed and every source location it cites. */
 export interface DiagramTarget {
@@ -15,6 +15,7 @@ export interface Diagram {
   readonly src: string;
   readonly width: number;
   readonly height: number;
+  readonly anchors: readonly Anchor[];
   /** Shapes the renderer placed that cite at least one file, in document order. */
   readonly targets: readonly DiagramTarget[];
 }
@@ -25,6 +26,7 @@ interface Placed {
   readonly key: string;
   readonly label: string;
   readonly box: Box | undefined;
+  readonly rendered: boolean;
   /** A document holding only this source, so its anchors come from the same rule as the list. */
   readonly doc: GraphDoc;
 }
@@ -43,12 +45,14 @@ function placedSources(doc: GraphDoc, lens: Lens, atlas: RenderAtlas): readonly 
         key: `node:${node.id}`,
         label: node.label,
         box: atlas.nodes[node.id],
+        rendered: atlas.nodes[node.id] !== undefined,
         doc: { ...doc, nodes: [node], edges: [] },
       })),
       ...doc.edges.map((edge) => ({
         key: `edge:${edge.id}`,
         label: edge.label ?? edge.id,
         box: atlas.routes[edge.id]?.label,
+        rendered: atlas.routes[edge.id] !== undefined,
         doc: { ...doc, nodes: [], edges: [edge] },
       })),
     ];
@@ -59,6 +63,7 @@ function placedSources(doc: GraphDoc, lens: Lens, atlas: RenderAtlas): readonly 
         key: `message:${flow.id}:${message.id}`,
         label: message.label,
         box: atlas.messages[flow.id]?.[message.id],
+        rendered: atlas.messages[flow.id]?.[message.id] !== undefined,
         doc: { ...doc, flows: [{ ...flow, messages: [message] }] },
       })),
     );
@@ -68,6 +73,7 @@ function placedSources(doc: GraphDoc, lens: Lens, atlas: RenderAtlas): readonly 
     key: `table:${table.id}`,
     label: table.label,
     box: atlas.tables[table.id],
+    rendered: atlas.tables[table.id] !== undefined,
     doc: { ...doc, dataModel: { ...doc.dataModel!, tables: [table] } },
   }));
 }
@@ -107,16 +113,23 @@ export function renderDiagramTargets(
         ...(stage?.kind === "view" ? { view: stage.view } : {}),
       });
   const targets: DiagramTarget[] = [];
+  const anchors = new Map<string, Anchor>();
   for (const placed of placedSources(staticDoc, lens, atlas)) {
+    if (!placed.rendered) continue;
+    const source = sourceAnchors(placed.doc, lens);
+    for (const anchor of source) {
+      const key = JSON.stringify([anchor.path, anchorPathSide(anchor), anchor.position?.line]);
+      if (!anchors.has(key)) anchors.set(key, anchor);
+    }
     if (placed.box === undefined || !onCanvas(placed.box, width, height)) continue;
-    const anchors = sourceAnchors(placed.doc, lens);
-    if (anchors.length === 0) continue;
-    targets.push({ key: placed.key, label: placed.label, box: placed.box, anchors });
+    if (source.length === 0) continue;
+    targets.push({ key: placed.key, label: placed.label, box: placed.box, anchors: source });
   }
   return {
     src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.toWellFormed())}`,
     width,
     height,
+    anchors: [...anchors.values()],
     targets,
   };
 }

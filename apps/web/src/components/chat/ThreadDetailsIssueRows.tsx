@@ -55,6 +55,8 @@ function LinkedIssueRow({
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;
   const anchorProps = {
+    "data-operator-activity": "issue",
+    "data-operator-number": /^#([1-9]\d*)$/.exec(detail?.displayKey ?? link.displayKey)?.[1],
     href: link.url,
     target: "_blank",
     rel: "noopener noreferrer",

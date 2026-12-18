@@ -250,6 +250,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     <Collapsible
       dir={promptDirection}
       open={!isCollapsed}
+      data-operator-activity="request"
       data-runtime-request-id={prompt.requestId}
       tabIndex={-1}
       onFocus={(event) => {

@@ -1,3 +1,6 @@
+import * as NodeUtil from "node:util";
+import * as NodeZlib from "node:zlib";
+
 import { PluginOperationJson } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
@@ -39,6 +42,7 @@ type Query = (
   resourceId: string,
   worktreePath: string | null,
   input: Json,
+  repositoryRoot?: string,
 ) => Effect.Effect<Json, FeatureResourceError>;
 
 export interface PreparedWorkerResources {
@@ -61,6 +65,7 @@ export class FeatureWorkerResources extends Context.Service<
 const resourceFailure = (code: FeatureResourceError["code"]) => () =>
   new FeatureResourceError({ code });
 
+const decompressGzip = NodeUtil.promisify(NodeZlib.gunzip);
 const decodeInput = Schema.decodeUnknownEffect(PluginOperationJson);
 const encodeInput = Schema.encodeEffect(Schema.fromJsonString(PluginOperationJson));
 const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -179,13 +184,19 @@ function queryChannel(
     return session;
   });
 
-  return Effect.fn("FeatureWorkerResources.query")(function* (resourceId, worktreePath, input) {
+  return Effect.fn("FeatureWorkerResources.query")(function* (
+    resourceId,
+    worktreePath,
+    input,
+    repositoryRoot,
+  ) {
     const limit = limitFor(resourceId);
     if (limit === undefined) return yield* new FeatureResourceError({ code: "unavailable" });
     const id = ++nextId;
     const line = yield* encodeEnvelope({
       id,
       worktreePath,
+      ...(repositoryRoot === undefined ? {} : { repositoryRoot }),
       input: yield* decodeInput(input).pipe(Effect.mapError(resourceFailure("invalid-input"))),
     }).pipe(Effect.mapError(resourceFailure("invalid-input")));
     if (new TextEncoder().encode(line).length > limit)
@@ -301,9 +312,28 @@ const make = Effect.gen(function* () {
             return yield* new FeatureResourceError({ code: "integrity" });
           return buffer;
         }).pipe(Effect.scoped);
-        const target = path.join(staged, "resources", entry.path);
+        const expansion = entry.gzip;
+        const contents =
+          expansion === undefined
+            ? bytes
+            : yield* Effect.tryPromise({
+                try: () => decompressGzip(bytes, { maxOutputLength: expansion.size }),
+                catch: resourceFailure("integrity"),
+              });
+        if (expansion !== undefined) {
+          if (contents.length !== expansion.size)
+            return yield* new FeatureResourceError({ code: "integrity" });
+          const checksum = Hex.encode(yield* digest.digest(Digest.sha256, contents));
+          if (checksum !== expansion.sha256)
+            return yield* new FeatureResourceError({ code: "integrity" });
+        }
+        const target = path.join(
+          staged,
+          "resources",
+          expansion === undefined ? entry.path : entry.path.slice(0, -3),
+        );
         yield* fs.makeDirectory(path.dirname(target), { recursive: true });
-        yield* fs.writeFile(target, bytes, {
+        yield* fs.writeFile(target, contents, {
           mode: entry.kind === "native-worker" ? 0o500 : 0o400,
         });
         resources.set(entry.localId, { declaration: entry, path: target });

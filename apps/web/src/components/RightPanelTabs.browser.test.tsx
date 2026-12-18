@@ -1,6 +1,7 @@
 import "~/index.css";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -9,6 +10,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render } from "../../test/render";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
+import { operatorActivityScope } from "./plugins/operatorActivity";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
@@ -102,6 +104,56 @@ function panel(
   };
   return <RightPanelTabs {...props} />;
 }
+
+it("reports tab activity only for the owning project, environment and thread", async () => {
+  const thread = scopeThreadRef(EnvironmentId.make("environment-local"), ThreadId.make("thread"));
+  const projectId = ProjectId.make("project");
+  const pr: RightPanelSurface = {
+    id: "pull-request:project:owner%2Frepo:42",
+    kind: "pull-request",
+    projectId,
+    repository: "owner/repo",
+    number: 42,
+  };
+  const issue: RightPanelSurface = {
+    id: "issue:project:github:owner%2Frepo:7",
+    kind: "issue",
+    projectId,
+    tracker: "github",
+    scope: "owner/repo",
+    key: "7",
+  };
+  const file: RightPanelSurface = {
+    id: "file:src/index.ts",
+    kind: "file",
+    relativePath: "src/index.ts",
+    revealLine: null,
+    revealRequestId: 1,
+  };
+  await using screen = await render(
+    <RightPanelTabs
+      {...(panel(pr).props as RightPanelTabsProps)}
+      open
+      selectionScope={scopedThreadKey(thread)}
+      operatorOwnerProjectId={projectId}
+      surfaces={[pr, issue, file]}
+    />,
+  );
+  const prTab = screen.getByRole("button", { name: "#42", exact: true }).element();
+  const issueTab = screen.getByRole("button", { name: "#7", exact: true }).element();
+  const fileTab = screen.getByRole("button", { name: "index.ts", exact: true }).element();
+  const scope = operatorActivityScope(thread, projectId);
+  expect(scope.viewActivity(prTab)).toEqual({ kind: "pr", number: 42 });
+  expect(scope.viewActivity(issueTab)).toEqual({ kind: "issue", number: 7 });
+  expect(scope.viewActivity(fileTab)).toEqual({ kind: "file" });
+  expect(
+    operatorActivityScope(thread, ProjectId.make("other")).viewActivity(prTab),
+  ).toBeUndefined();
+  const sibling = scopeThreadRef(thread.environmentId, ThreadId.make("sibling"));
+  expect(operatorActivityScope(sibling, projectId).viewActivity(prTab)).toBeUndefined();
+  const remote = scopeThreadRef(EnvironmentId.make("remote"), thread.threadId);
+  expect(operatorActivityScope(remote, projectId).viewActivity(prTab)).toBeUndefined();
+});
 
 // Chromium focuses on an uncancelled mousedown and runs history back/forward on an
 // uncancelled button 3/4 mouseup.

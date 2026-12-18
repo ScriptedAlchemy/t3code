@@ -34,10 +34,12 @@ export {
 export { matchesUiCommandShortcut } from "./uiCommandMetadata.ts";
 import type { PullRequestCodeViewPlugin } from "@t3tools/pr-review-plugin-api";
 export type {
+  PullRequestCodePathOptions,
   PullRequestCodePosition,
   PullRequestCodeRevealResult,
   PullRequestCodeViewProps,
   PullRequestRevisionFile,
+  PullRequestFeatureContext,
 } from "@t3tools/pr-review-plugin-api";
 import {
   Component,
@@ -60,7 +62,11 @@ import {
   type ComposerLayoutSlot,
   type PluginSettingField,
 } from "./uiMetadata.ts";
-import type { WorkspaceActionResult, WorkspacePanelProps } from "./workspace.ts";
+import type {
+  OpenWorkspaceSource,
+  WorkspaceActionResult,
+  WorkspacePanelProps,
+} from "./workspace.ts";
 import type { WorkspaceResource } from "./activity.ts";
 import type { UiViewContribution } from "./uiViews.ts";
 export {
@@ -74,6 +80,9 @@ export {
 export {
   WorkspacePanelSurface,
   useWorkspacePanels,
+  type OpenWorkspaceSource,
+  type WorkspaceSourceLocation,
+  type WorkspaceSourceResult,
   type WorkspaceActionResult,
   type WorkspaceObservation,
   type WorkspaceResourceViewProps,
@@ -253,9 +262,12 @@ export interface PluginPageProps {
   readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
   /** Present for project pages whose active release can read project execution evidence. */
   readonly actions?: {
+    readonly openSource?: OpenWorkspaceSource;
     /** Opens the canonical pending request after current host scope and permission checks. */
     readonly openRuntimeRequest: (
-      resource: Extract<WorkspaceResource, { kind: "runtime-request" }>,
+      resource: Extract<WorkspaceResource, { kind: "runtime-request" }> & {
+        readonly projectId?: string;
+      },
     ) => Promise<WorkspaceActionResult>;
   };
 }

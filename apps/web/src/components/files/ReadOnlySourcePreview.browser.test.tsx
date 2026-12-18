@@ -119,6 +119,33 @@ describe("ReadOnlySourcePreview", () => {
     );
   });
 
+  it("acknowledges the highlighted line for each source open at the same line", async () => {
+    await getSyntaxHighlighterPromise("text");
+    const first = vi.fn();
+    const second = vi.fn();
+    const preview = (contents: string, onReveal: (visible: boolean) => void) => (
+      <div className="flex h-100 flex-col">
+        <ReadOnlySourcePreview
+          name="notes.txt"
+          text={contents}
+          initialLine={82}
+          onReveal={onReveal}
+        />
+      </div>
+    );
+    await using screen = await render(preview(text, first));
+    await vi.waitFor(() => expect(first).toHaveBeenCalledWith(true));
+
+    await screen.rerender(preview(text.replace("line 82\n", "new text at 82\n"), second));
+    await vi.waitFor(() => {
+      const row = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector('[data-file-link-reveal][data-line="82"]');
+      expect(row?.textContent).toBe("new text at 82");
+      expect(second).toHaveBeenCalledWith(true);
+    });
+  });
+
   it("copies the whole file after Select All, wherever the preview is scrolled", async () => {
     // File paints nothing until the shared highlighter has loaded; once it has, mount renders synchronously.
     await getSyntaxHighlighterPromise("text");

@@ -46,6 +46,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as LegacyProjectReads from "../project/LegacyProjectReads.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
@@ -274,6 +275,71 @@ describe("scope-bound canonical feature evidence", () => {
     ),
   );
 
+  it.effect(
+    "rechecks the sender and project of a legacy citation and excludes deleted checkpoint owners",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        const sql = yield* SqlClient.SqlClient;
+        const sent = {
+          ...message("cited", "same words"),
+          role: "user",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make("sender"),
+        } as const;
+        const update = (payload: OrchestrationV2ConversationMessage) =>
+          commit([
+            {
+              id: EventId.make(`updated:${payload.senderThreadId}`),
+              threadId: scope.threadId,
+              occurredAt: now,
+              type: "message.updated",
+              payload,
+            },
+          ]);
+        yield* update(sent);
+        const input = { projectId: scope.projectId, threadId: scope.threadId, messageId: sent.id };
+        const original = yield* LegacyProjectReads.readSource(input);
+        if (original.state !== "available") throw new Error("Missing citation");
+        expect(original.provenance?.senderThreadId).toBe(sent.senderThreadId);
+        yield* update({ ...sent, senderThreadId: ThreadId.make("other") });
+        expect(
+          yield* LegacyProjectReads.readSource({ ...input, digest: original.source.digest }),
+        ).toEqual({ state: "unavailable", reason: "changed" });
+        const other = ProjectId.make("other");
+        yield* createProject(other, "/workspace/other");
+        expect(yield* LegacyProjectReads.readSource({ ...input, projectId: other })).toEqual({
+          state: "unavailable",
+          reason: "wrong_project",
+        });
+        const read = LegacyProjectReads.fileHistory({
+          projectId: scope.projectId,
+          path: "./file.ts",
+        });
+        yield* sql`INSERT INTO orchestration_v2_projection_checkpoints
+        (checkpoint_id, thread_id, scope_id, node_id, ordinal_within_scope, status, captured_at, payload_json)
+        VALUES ('c1', ${scope.threadId}, 'scope', 'node', 1, 'ready', '2026-12-01T00:00:00Z',
+          '{"files":[{"path":"file.ts","additions":4}]}'),
+          ('c2', ${scope.threadId}, 'scope', 'node', 2, 'ready', '2026-12-02T00:00:00Z',
+          '{"files":[{"path":"file.ts","deletions":4,"kind":"deleted"}]}')`;
+        expect((yield* read).entries).toMatchObject([
+          {
+            threadId: scope.threadId,
+            checkpoints: 2,
+            additions: 4,
+            deletions: 4,
+            lastKind: "deleted",
+          },
+        ]);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${DateTime.formatIso(now)} WHERE thread_id = ${scope.threadId}`;
+        expect((yield* read).entries).toEqual([]);
+        expect(yield* LegacyProjectReads.readSource(input)).toEqual({
+          state: "unavailable",
+          reason: "deleted",
+        });
+      }).pipe(Effect.provide(Layer.merge(layer, NodeCrypto.layerDigest))),
+  );
+
   it.effect("pages revision-bound message provenance without transferring private fields", () =>
     Effect.gen(function* () {
       yield* seed;
@@ -444,6 +510,38 @@ describe("scope-bound canonical feature evidence", () => {
       expect(
         (yield* evidence.query({ ...query, revision: refreshed.revision })).items[0]?.message,
       ).toMatchObject({ senderThreadId: correctedSender });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("round-trips nested provider IDs through provenance, cursors and record reads", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      // Escaping the nested ID makes the JSON cursor longer than the ID itself.
+      const nested = "a:" + '"'.repeat(2_046);
+      yield* commit(
+        [nested, "b"].map((id, index) => ({
+          id: EventId.make(`updated:nested:${index}`),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "message.updated",
+          payload: message(id, "private body"),
+        })),
+      );
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const evidence = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
+      const { revision } = yield* evidence.readWorkspace;
+      const query = { kind: "message", messageMetadata: true, revision, limit: 1 } as const;
+      const first = yield* evidence.query(query);
+      expect(first.items[0]?.id).toBe(nested);
+      expect(first.nextCursor!.length).toBeGreaterThan(4_096);
+      const page = yield* evidence.query({ ...query, cursor: first.nextCursor! });
+      expect(page.items.map((item) => item.id)).toEqual(["b"]);
+      expect(page.nextCursor).toBeNull();
+      const record = { kind: "message", id: nested, revision, offset: 0, limit: 8_192 } as const;
+      expect((yield* evidence.readRecord(record)).completeness).toBe("complete");
+      expect(
+        (yield* evidence.readRecord({ ...record, id: nested + "x" }).pipe(Effect.flip)).reason,
+      ).toBe("invalid-input");
     }).pipe(Effect.provide(layer)),
   );
 
@@ -1129,6 +1227,17 @@ describe("scope-bound canonical feature evidence", () => {
         ["94-start", { type: "compaction", driver: null, status: "running", completedAt: null }],
         ["95-failure", { type: "compaction", driver: null, status: "failed" }],
         ["96-complete", { type: "compaction", driver: null, afterTokenCount: 105 }],
+        [
+          "96-late-start",
+          {
+            id: TurnItemId.make("96-complete"),
+            type: "compaction",
+            driver: null,
+            updatedAt: DateTime.subtract(now, { seconds: 1 }),
+            status: "running",
+            completedAt: null,
+          },
+        ],
         ["97-cancel", { type: "compaction", driver: null, status: "interrupted" }],
         ["98-other", { type: "compaction", driver: null, runId: otherRunId }],
         ["99-foreign", { type: "compaction", driver: null, threadId: foreignThreadId }],

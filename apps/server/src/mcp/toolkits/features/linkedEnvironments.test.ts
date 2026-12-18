@@ -19,8 +19,10 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -154,12 +156,14 @@ const buildRuntime = (
   shell: typeof hereThread,
   tools: ReadonlyArray<FeatureToolDeclaration>,
   reads: Array<ReadResult>,
+  beforeRead = Effect.void,
 ) => {
   const selected = release(tools);
   const handler = implementFeatureOperation(operation, ({ count }) =>
     Effect.gen(function* () {
       const { principal, readThreadContext } = yield* FeatureInvocation;
       const { environmentId, threadId, threadTitle } = yield* readThreadContext;
+      yield* beforeRead;
       const result = {
         environmentId,
         threadId,
@@ -274,10 +278,12 @@ const remoteUrl = "https://feature-host-b.invalid";
 const fixture = (
   remoteTools: ReadonlyArray<FeatureToolDeclaration>,
   denied?: "origin" | "destination",
+  beforeRemoteRead?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const reads: Array<ReadResult> = [];
     const received: Array<unknown> = [];
+    const toolSessions: Array<string | undefined> = [];
     const dispatches: Array<Dispatch> = [];
     const settingsContext = yield* Layer.build(
       ServerSettings.layerTest(
@@ -294,9 +300,13 @@ const fixture = (
       caller: hereThread,
     };
     const remoteLifetime = yield* Effect.scope.pipe(Effect.flatMap((scope) => Scope.fork(scope)));
-    const remoteHost = yield* buildRuntime(there, thereThread, remoteTools, reads).pipe(
-      Scope.provide(remoteLifetime),
-    );
+    const remoteHost = yield* buildRuntime(
+      there,
+      thereThread,
+      remoteTools,
+      reads,
+      beforeRemoteRead,
+    ).pipe(Scope.provide(remoteLifetime));
     const template = remoteHost.runtime.tools[0];
     const remote = yield* Effect.acquireRelease(
       Effect.sync(() =>
@@ -342,7 +352,10 @@ const fixture = (
         if (request.body._tag !== "Uint8Array") throw new Error("Expected an MCP JSON request");
         const body = new TextDecoder().decode(request.body.body);
         const rpc = JSON.parse(body) as { method: string; params: unknown };
-        if (rpc.method === "tools/call") received.push(rpc.params);
+        if (rpc.method === "tools/call") {
+          received.push(rpc.params);
+          toolSessions.push(request.headers["mcp-session-id"]);
+        }
         const response = await remote.handler(
           new Request(request.url, {
             method: request.method,
@@ -434,7 +447,16 @@ const fixture = (
         success: Schema.Unknown,
         limits: { runtimeMode: "full-access", interactionMode: "default" },
       });
-    return { call, callPeer, reads, received, dispatches, switchboard, remoteLifetime };
+    return {
+      call,
+      callPeer,
+      reads,
+      received,
+      toolSessions,
+      dispatches,
+      switchboard,
+      remoteLifetime,
+    };
   });
 
 const linkedArgs = {
@@ -573,6 +595,30 @@ it.effect.each([
   }),
 );
 
+it.effect("checks remote revocation at admission for each request on a reused session", () =>
+  Effect.gen(function* () {
+    const admitted = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const test = yield* fixture(
+      [linkedTool],
+      undefined,
+      Deferred.succeed(admitted, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+    );
+    const pending = yield* Effect.forkChild(test.call(linkedArgs));
+    yield* Deferred.await(admitted);
+    test.switchboard.revoked = true;
+    yield* Deferred.succeed(resume, undefined);
+    expect(resultValue(textOf(yield* Fiber.join(pending))).value.environmentId).toBe(
+      there.environmentId,
+    );
+    expect(failCode(textOf(yield* test.call(linkedArgs))).code).toBe("capability_denied");
+    const [session] = test.toolSessions;
+    expect(session).toBeTruthy();
+    expect(test.toolSessions).toEqual([session, session]);
+    expect(test.reads).toHaveLength(1);
+  }),
+);
+
 it.effect("limits an incoming full-access link to opted-in reads", () =>
   Effect.gen(function* () {
     const test = yield* fixture([linkedTool, localTool, mediaTool]);
@@ -604,6 +650,23 @@ it.effect("limits an incoming full-access link to opted-in reads", () =>
     ).toMatchObject({
       value: { environmentId: there.environmentId, threadId: thereThread.id },
     });
+    const { environmentId: _destination, ...withoutDestination } = forwarded.arguments;
+    const unspecified = yield* test
+      .callPeer(toolName(pluginId, linkedTool.localId), withoutDestination)
+      .pipe(Effect.result);
+    expect(unspecified).toMatchObject({ _tag: "Failure", failure: { code: "invalid_request" } });
+    const { threadId: _threadId, ...withoutThread } = forwarded.arguments;
+    const missingThread = yield* test
+      .callPeer(toolName(pluginId, linkedTool.localId), withoutThread)
+      .pipe(Effect.result);
+    expect(missingThread).toMatchObject({ _tag: "Failure", failure: { code: "invalid_request" } });
+    const secondHop = yield* test
+      .callPeer(toolName(pluginId, linkedTool.localId), {
+        ...forwarded.arguments,
+        environmentId: here.environmentId,
+      })
+      .pipe(Effect.result);
+    expect(secondHop).toMatchObject({ _tag: "Failure", failure: { code: "capability_denied" } });
     for (const tool of [localTool, mediaTool, commandTool]) {
       const denied = yield* test
         .callPeer(toolName(pluginId, tool.localId), {

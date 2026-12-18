@@ -17,6 +17,9 @@ import * as Schema from "effect/Schema";
 
 const position = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const identifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(512));
+// Turn item IDs can nest provider, run and thread IDs. The cursor also embeds the last ID.
+const recordId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2_048));
+const cursor = Schema.String.check(Schema.isMaxLength(8_192));
 const revision = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128));
 const limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 
@@ -72,7 +75,7 @@ export const FeatureEvidenceQuery = Schema.Struct({
   /** Version 3, message only. Requires the evidence revision. Sender IDs describe provenance. */
   messageMetadata: Schema.optionalKey(Schema.Literal(true)),
   revision: Schema.optionalKey(revision),
-  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
+  cursor: Schema.optionalKey(cursor),
   limit,
 });
 export type FeatureEvidenceQuery = typeof FeatureEvidenceQuery.Type;
@@ -98,7 +101,7 @@ export const FeatureEvidencePage = Schema.Struct({
   watermark: position,
   items: Schema.Array(
     Schema.Struct({
-      id: identifier,
+      id: recordId,
       runId: Schema.NullOr(RunId),
       characters: position,
       message: Schema.optionalKey(messageMetadata),
@@ -107,14 +110,14 @@ export const FeatureEvidencePage = Schema.Struct({
       turnItemUpdatedAt: Schema.optionalKey(IsoDateTime),
     }),
   ).check(Schema.isMaxLength(100)),
-  nextCursor: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4_096))),
+  nextCursor: Schema.NullOr(cursor),
   completeness: Schema.Literals(["complete", "more"]),
 });
 export type FeatureEvidencePage = typeof FeatureEvidencePage.Type;
 
 export const FeatureEvidenceRecordQuery = Schema.Struct({
   kind: FeatureEvidenceKind,
-  id: identifier,
+  id: recordId,
   revision,
   offset: position,
   limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8_192 })),
@@ -134,12 +137,24 @@ export type FeatureEvidenceRecord = typeof FeatureEvidenceRecord.Type;
 export const FeatureEvidenceWorkspace = Schema.Struct({
   scope: PluginOperationScope,
   revision,
+  /** Local PR link revision at the same snapshot, independent of message traffic (v2+). */
+  linkedPullRequestRevision: Schema.optionalKey(revision),
   watermark: position,
   projectTitle: Schema.String.check(Schema.isMaxLength(2_048)),
   threadTitle: Schema.String.check(Schema.isMaxLength(2_048)),
   workspaceRoot: Schema.String.check(Schema.isMaxLength(8_192)),
   cwd: Schema.String.check(Schema.isMaxLength(8_192)),
   worktreePath: Schema.NullOr(Schema.String.check(Schema.isMaxLength(8_192))),
+  /** Git checkouts authorized for an invocation's repository-bound worker queries. */
+  repositories: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: identifier,
+        name: Schema.String,
+        root: Schema.String.check(Schema.isMaxLength(8_192)),
+      }),
+    ),
+  ),
   branch: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1_024))),
   projectDeleted: Schema.Boolean,
   threadDeleted: Schema.Boolean,
@@ -170,7 +185,7 @@ export const FeatureEvidenceChanges = Schema.Struct({
       sequence: position,
       subject: Schema.Literals(["thread", "project"]),
       eventType: Schema.String.check(Schema.isMaxLength(128)),
-      entityId: Schema.NullOr(identifier),
+      entityId: Schema.NullOr(recordId),
     }),
   ).check(Schema.isMaxLength(100)),
   nextSequence: position,
@@ -212,6 +227,11 @@ export class FeatureEvidence extends Context.Service<
   {
     /** Revision covers persisted project/thread state, not uncommitted filesystem contents. */
     readonly readWorkspace: Effect.Effect<FeatureEvidenceWorkspace, FeatureEvidenceError>;
+    /** Resolve registered checkouts only for operations that need repository bindings. */
+    readonly readWorkspaceWithRepositories?: Effect.Effect<
+      FeatureEvidenceWorkspace,
+      FeatureEvidenceError
+    >;
     /** Resolve this workspace revision's Git checkout with no caller-supplied path. Compare
      * binding on a fresh read before use. Missing or unverified checkouts fail unavailable. */
     readonly readCheckoutIdentity?: (
@@ -243,10 +263,9 @@ export class FeatureEvidence extends Context.Service<
       query: FeatureEvidenceChangesQuery,
     ) => Effect.Effect<FeatureEvidenceChanges, FeatureEvidenceError>;
     /**
-     * Version 2: host credentials/cache read canonical links; link/membership/workspace changes fail stale.
-     * Revision is the local scope after I/O; message/run traffic does not invalidate the read.
-     * Parts are independent: retain optional observedAt/headSha, truncation and null (unavailable) checks.
-     * Neither exact base SHA nor head-pinned checks is guaranteed; resolve exact attribution through Git.
+     * V2+ uses host credentials and cache. Compare with workspace.linkedPullRequestRevision.
+     * Message traffic leaves this revision stable. Parts have independent times and truncation.
+     * Null checks are unavailable. Verify base and head in Git before attributing checks.
      */
     readonly readLinkedPullRequest: (
       query: FeatureLinkedPullRequestQuery,

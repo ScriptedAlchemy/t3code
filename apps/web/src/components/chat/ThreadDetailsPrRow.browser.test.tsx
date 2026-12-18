@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
@@ -133,6 +134,7 @@ import { act, render as renderUi } from "../../../test/render";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
+import { operatorActivityScope } from "../plugins/operatorActivity";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 
@@ -176,6 +178,34 @@ const clickButton = async (scope: ParentNode, label: string) =>
       .find((button) => button.textContent?.trim() === label)!
       .click();
   });
+
+it("identifies the pull request opened from the owning thread details popup", async () => {
+  await using screen = await setup();
+  await act(async () => {
+    await screen.rerender(
+      <div
+        data-operator-owner-thread-key={scopedThreadKey(threadRef)}
+        data-operator-owner-project-id={repositoryProject.id}
+      >
+        <ThreadDetailsPrRow
+          environmentId={threadRef.environmentId}
+          pr={null}
+          number={1}
+          status={null}
+          project={repositoryProject}
+          label="Test PR"
+          onOpen={vi.fn()}
+        />
+      </div>,
+    );
+  });
+  const row = screen.container.querySelector('[data-operator-activity="pr"]');
+  expect(operatorActivityScope(threadRef, repositoryProject.id).viewActivity(row)).toEqual({
+    kind: "pr",
+    number: 1,
+  });
+  expect(operatorActivityScope(threadRef, scratchProject.id).viewActivity(row)).toBeUndefined();
+});
 
 it("merges with the last selected merge method", async () => {
   await using screen = await setup();

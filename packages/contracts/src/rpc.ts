@@ -1,3 +1,16 @@
+import {
+  ProjectCodeQueryInput,
+  ProjectCodeQueryResult,
+  ProjectCodeError,
+  ProjectFileHistoryInput,
+  ProjectFileHistoryResult,
+  ProjectFileHistoryError,
+  ProjectKnowledgeSearchInput,
+  ProjectKnowledgeSearchResult,
+  ProjectKnowledgeReadSourceInput,
+  ProjectKnowledgeSource,
+  ProjectKnowledgeError,
+} from "./legacyProjectReads.ts";
 import { ThreadPolicyOperationError } from "./threadPolicy.ts";
 import {
   OrchestrationV2SearchThreadError,
@@ -554,6 +567,11 @@ import {
 } from "./pluginPreview.ts";
 
 export const WS_METHODS = {
+  projectCodeQuery: "projectCode.query",
+  projectCodeFileHistory: "projectCode.fileHistory",
+  projectKnowledgeSearch: "projectKnowledge.search",
+  projectKnowledgeReadSource: "projectKnowledge.readSource",
+
   pluginsPreviewWatch: "plugins.preview.watch",
   pluginsPreviewClick: "plugins.preview.click",
   pluginsPreviewStop: "plugins.preview.stop",
@@ -2838,6 +2856,27 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.projectCodeQuery, {
+    payload: ProjectCodeQueryInput,
+    success: ProjectCodeQueryResult,
+    error: Schema.Union([ProjectCodeError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.projectCodeFileHistory, {
+    payload: ProjectFileHistoryInput,
+    success: ProjectFileHistoryResult,
+    error: Schema.Union([ProjectFileHistoryError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.projectKnowledgeSearch, {
+    payload: ProjectKnowledgeSearchInput,
+    success: ProjectKnowledgeSearchResult,
+    error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.projectKnowledgeReadSource, {
+    payload: ProjectKnowledgeReadSourceInput,
+    success: ProjectKnowledgeSource,
+    error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+  }),
+
   Rpc.make(WS_METHODS.pluginsPreviewWatch, {
     payload: PluginPreviewWatchInput,
     success: PluginPreviewSnapshot,

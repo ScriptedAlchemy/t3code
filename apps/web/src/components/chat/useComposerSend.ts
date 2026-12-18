@@ -475,6 +475,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
     prepared?: PreparedComposerSubmission,
+    confirmOperatorSend?: () => void,
   ): Promise<void> => {
     e?.preventDefault();
     // What the user pressed send on; uploads below can take a while, and a redirect must not
@@ -564,6 +565,7 @@ export function useComposerSend(input: ComposerSendInput) {
           },
         },
         completed.prepared,
+        confirmOperatorSend,
       );
     }
     const intentPrompt = () => prepared?.intent.snapshot.text ?? promptAtSend;
@@ -1969,6 +1971,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        confirmOperatorSend?.();
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

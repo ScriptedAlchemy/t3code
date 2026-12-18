@@ -158,22 +158,31 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
               }),
               expectedRevision: PluginCommandInput.fields.expectedRevision,
             })
-          : Schema.Struct({
-              projectId: Schema.optionalKey(ProjectId),
-              ...(linkedEnvironments
-                ? {
-                    environmentId: OrchestratorMcpEnvironmentTarget,
-                    peerOperation: Schema.optionalKey(Schema.Literal(operation)),
-                    threadId: Schema.optionalKey(
-                      ThreadId.annotate({
-                        description:
-                          "Required with a linked environment. Use that environment's thread ID.",
-                      }),
-                    ),
-                  }
-                : { threadId: Schema.optionalKey(ThreadId) }),
-              input: Schema.toEncoded(binding.input),
-            }),
+          : linkedEnvironments
+            ? Schema.Struct({
+                projectId: Schema.optionalKey(ProjectId),
+                environmentId: OrchestratorMcpEnvironmentTarget,
+                peerOperation: Schema.optionalKey(Schema.Literal(operation)),
+                threadId: Schema.optionalKey(
+                  ThreadId.annotate({
+                    description:
+                      "Required with a linked environment. Use that environment's thread ID.",
+                  }),
+                ),
+                input: Schema.toEncoded(binding.input),
+              }).check(
+                Schema.makeFilter(
+                  ({ environmentId, peerOperation }) =>
+                    peerOperation === undefined ||
+                    environmentId !== undefined ||
+                    "A forwarded feature read requires an environmentId.",
+                ),
+              )
+            : Schema.Struct({
+                projectId: Schema.optionalKey(ProjectId),
+                threadId: Schema.optionalKey(ThreadId),
+                input: Schema.toEncoded(binding.input),
+              }),
       success:
         binding.declaration.access === "command"
           ? Schema.Struct({

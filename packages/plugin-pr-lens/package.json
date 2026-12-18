@@ -17,6 +17,7 @@
     "@coldtea/pr-lens-renderer": "0.6.3",
     "@coldtea/pr-lens-schema": "0.10.0",
     "@t3tools/plugin-api": "workspace:*",
+    "effect": "catalog:",
     "react": "catalog:"
   },
   "devDependencies": {

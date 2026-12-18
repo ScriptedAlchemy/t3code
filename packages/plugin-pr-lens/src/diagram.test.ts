@@ -51,6 +51,7 @@ it("targets an edge by its label pill, never by the box that spans the cards it 
   const unlabelled = targets(withEdgeFiles(false), "architecture");
   expect(unlabelled.targets.map((target) => target.key)).not.toContain("edge:enqueue");
   expect(unlabelled.targets).toHaveLength(3);
+  expect(unlabelled.anchors.some((anchor) => anchor.path === "src/queue.ts")).toBe(true);
 });
 
 it("splits a shape citing several files into bands that tile the shape", () => {
@@ -97,4 +98,22 @@ it("uses each lens's own atlas and skips shapes that cite no file", () => {
   expect(targets(noFiles, "architecture").targets).toEqual([]);
   expect(targets(noFiles, "data-flow").targets).toEqual([]);
   expect(targets(noFiles, "data-model").targets).toEqual([]);
+
+  const scoped = parseGraphDoc({
+    ...fixture,
+    views: [
+      {
+        id: "handler-only",
+        title: "Handler",
+        lens: "architecture",
+        scope: { kind: "selection", nodes: ["invoice-handler"] },
+      },
+    ],
+  });
+  const diagram = renderDiagramTargets(scoped, "architecture", {
+    kind: "view",
+    view: "handler-only",
+  });
+  expect(diagram.anchors.map((anchor) => anchor.path)).toEqual(["src/invoice.ts"]);
+  expect(diagram.targets.map((target) => target.key)).toEqual(["node:invoice-handler"]);
 });

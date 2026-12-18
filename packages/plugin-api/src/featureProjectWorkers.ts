@@ -30,6 +30,13 @@ export const FeatureProjectWorkerResource = Schema.Struct({
   protocol: Schema.optionalKey(Schema.Literal("query-v1")),
   path: FeatureResourceDeclaration.fields.path,
   sha256: FeatureResourceDeclaration.fields.sha256,
+  /** Stage verified gzip data under its path with the .gz suffix removed. */
+  gzip: Schema.optionalKey(
+    Schema.Struct({
+      size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 201_326_592 })),
+      sha256: FeatureResourceDeclaration.fields.sha256,
+    }),
+  ),
   size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 67_108_864 })),
   platforms: FeatureResourceDeclaration.fields.platforms,
   architectures: FeatureResourceDeclaration.fields.architectures,
@@ -161,16 +168,35 @@ export function validateFeatureProjectWorkers(
   });
 }
 
+const validResourcePath = Schema.is(FeatureResourceDeclaration.fields.path);
+const stagedPath = (resource: FeatureProjectWorkerResource): string =>
+  resource.gzip ? resource.path.slice(0, -3) : resource.path;
+const pathsOverlap = (first: string, second: string): boolean => {
+  const left = first.toLowerCase();
+  const right = second.toLowerCase();
+  return left === right || left.startsWith(right + "/") || right.startsWith(left + "/");
+};
+
 export function validateFeatureProjectWorkerDeclaration(
   input: FeatureProjectWorkerDeclaration,
 ): void {
   const declaration = decodeDeclaration(input);
   const resources = declaration.resources ?? [];
   let bytes = 0;
+  let expansions = 0;
   for (let index = 0; index < resources.length; index++) {
     const resource = resources[index]!;
     if (resource.protocol !== undefined && resource.kind === "data")
       throw new Error("Only workers can accept queries.");
+    if (resource.gzip !== undefined) {
+      if (
+        resource.kind !== "data" ||
+        !resource.path.endsWith(".gz") ||
+        !validResourcePath(stagedPath(resource))
+      )
+        throw new Error("Gzip expansion requires a data resource with a valid staged path.");
+      if (++expansions > 1) throw new Error("Only one gzip expansion is allowed per worker.");
+    }
     bytes += resource.size;
     for (const previous of resources.slice(0, index)) {
       const overlap =
@@ -181,9 +207,8 @@ export function validateFeatureProjectWorkerDeclaration(
       if (
         overlap &&
         (resource.localId === previous.localId ||
-          resource.path.toLowerCase() === previous.path.toLowerCase() ||
-          resource.path.toLowerCase().startsWith(`${previous.path.toLowerCase()}/`) ||
-          previous.path.toLowerCase().startsWith(`${resource.path.toLowerCase()}/`))
+          pathsOverlap(previous.path, resource.path) ||
+          pathsOverlap(stagedPath(previous), stagedPath(resource)))
       )
         throw new Error("Project worker resources overlap on a supported target.");
     }

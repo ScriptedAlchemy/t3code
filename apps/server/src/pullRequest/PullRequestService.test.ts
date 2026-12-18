@@ -2763,6 +2763,56 @@ it.effect("reads revision files only for full commits on the selected pull reque
   }),
 );
 
+it.effect("keeps reviewed files on the owning project and requires a side-aware provider", () =>
+  Effect.gen(function* () {
+    const projects = [
+      project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+      project({ id: "p2", title: "other", workspaceRoot: "/b", repository: "acme/other" }),
+    ];
+    const reads: string[] = [];
+    const input = {
+      projectId: "p1" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 7,
+      commit: "a".repeat(40),
+      path: "src/old.ts",
+      side: "base" as const,
+    };
+    const service = yield* makeService({
+      projects,
+      providers: [
+        fakePullRequestProvider("github", {
+          getReviewedFile: ({ cwd, side, path }) =>
+            Effect.sync(() => {
+              reads.push(`${cwd}:${side}:${path}`);
+              return { text: "before" };
+            }),
+        }),
+      ],
+    });
+    expect(yield* service.readRevisionFile(input)).toEqual({
+      text: "before",
+      reviewed: { side: "base", path: input.path, commit: input.commit },
+    });
+    for (const mismatch of [{ host: "other.example" }, { repository: "acme/other" }]) {
+      expect(yield* service.readRevisionFile({ ...input, ...mismatch })).toEqual({
+        status: "unavailable",
+      });
+    }
+    expect(reads).toEqual(["/a:base:src/old.ts"]);
+    const legacy = yield* makeService({
+      projects,
+      providers: [
+        fakePullRequestProvider("github", {
+          getRevisionFile: () => Effect.die("must not fall back to a listed commit"),
+        }),
+      ],
+    });
+    expect(yield* legacy.readRevisionFile(input)).toEqual({ status: "unavailable" });
+  }),
+);
+
 it.effect("reads the current head revision file when the commit list is truncated", () =>
   Effect.gen(function* () {
     const head = "d".repeat(40);

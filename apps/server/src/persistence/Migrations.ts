@@ -467,12 +467,34 @@ type MigrationRow = { readonly id: number; readonly name: string };
 // databases can have site-local migrations before V2, so those remain warnings.
 export function checkMigrationHistory(database: DatabaseHistory, throughId = BUILD_MIGRATION_HEAD) {
   const normalized = normalizeHistory(database);
-  if (normalized.reason !== undefined) return { reason: normalized.reason };
+  if (normalized.reason !== undefined) {
+    const mismatch = database.upstream.find(
+      ({ id, name }) =>
+        id >= FIRST_V2_MIGRATION_ID &&
+        id < 134 &&
+        manifestNames.has(id) &&
+        manifestNames.get(id) !== name,
+    );
+    return {
+      reason: mismatch
+        ? `${normalized.reason} ${mismatch.id}_${manifestNames.get(mismatch.id)} (recorded: ${mismatch.name})`
+        : normalized.reason,
+    };
+  }
   const { upstream: recorded, legacy, federationCount } = normalized;
   const unknown = recorded.findLast(
     ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
   );
   if (unknown) {
+    const mismatch = recorded.find(
+      ({ id, name }) =>
+        id >= FIRST_V2_MIGRATION_ID && manifestNames.has(id) && manifestNames.get(id) !== name,
+    );
+    if (mismatch) {
+      return {
+        reason: `Incompatible migration ${mismatch.id}_${manifestNames.get(mismatch.id)} (recorded: ${mismatch.name}). Start the build that wrote this database.`,
+      };
+    }
     return {
       reason: `This T3 Code build does not support database migration ${unknown.id}_${unknown.name}. Its latest migration is ${BUILD_MIGRATION_HEAD}. Start the build that wrote the database or update to a release that includes this migration.`,
     };

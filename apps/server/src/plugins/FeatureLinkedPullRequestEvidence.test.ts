@@ -6,7 +6,10 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  ProviderThreadId,
   PullRequestOperationError,
+  RunAttemptId,
+  RunId,
   SourceControlProviderKind,
   ThreadId,
   type OrchestrationV2AppThread,
@@ -17,12 +20,16 @@ import {
   type PullRequestRef,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import type { FeatureContextImplementation } from "@t3tools/plugin-api/feature-context";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -32,7 +39,9 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as ContextCoordinator from "./ContextCoordinator.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import * as ContextRegistry from "./ContextRegistry.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 
 const scope = {
@@ -150,6 +159,9 @@ const stores = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   OrchestrationEventStore.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const identity = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+  getEnvironmentId: Effect.succeed(scope.environmentId),
+});
 const layer = (service: Reads | null = reads) =>
   Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
     Layer.provide(
@@ -162,11 +174,26 @@ const layer = (service: Reads | null = reads) =>
     ),
     Layer.provideMerge(stores),
     Layer.provide(SecureRandom.layerWebCrypto),
-    Layer.provide(
-      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-        getEnvironmentId: Effect.succeed(scope.environmentId),
+    Layer.provide(identity),
+  );
+const coordinatorLayer = (failChecks: boolean) =>
+  ContextCoordinator.layer.pipe(
+    Layer.provideMerge(ContextRegistry.layer),
+    Layer.provideMerge(
+      layer({
+        ...reads,
+        checks: () =>
+          failChecks
+            ? Effect.fail(
+                new PullRequestOperationError({
+                  operation: "checks",
+                  detail: "fixture unavailable",
+                }),
+              )
+            : Effect.succeed(null),
       }),
     ),
+    Layer.provide(identity),
   );
 
 const commit = Effect.fn("LinkedPullRequestEvidenceTest.commit")(function* (
@@ -228,6 +255,23 @@ const changeThread = (id: string, patch: Partial<OrchestrationV2AppThread>) =>
     payload: { ...thread, ...patch },
   });
 
+const setLinks = (id: string, pullRequests: ReadonlyArray<ThreadPullRequestLink>) =>
+  commit({
+    id: EventId.make(id),
+    threadId: scope.threadId,
+    occurredAt: now,
+    type: "thread.pull-request-synced",
+    payload: { ...thread, pullRequests },
+  });
+
+const deleteThread = commit({
+  id: EventId.make("thread-deleted"),
+  threadId: scope.threadId,
+  occurredAt: now,
+  type: "thread.deleted",
+  payload: { ...thread, deletedAt: now },
+});
+
 const streamMessage = commit({
   id: EventId.make("message-updated"),
   threadId: scope.threadId,
@@ -249,6 +293,42 @@ const streamMessage = commit({
   },
 });
 
+const contributor = (
+  pluginId: string,
+  policy: "required" | "optional",
+  order: number,
+  collect: FeatureContextImplementation["collect"],
+  revalidate: FeatureContextImplementation["revalidate"],
+  host: FeatureEvidenceHost.FeatureEvidenceHost["Service"],
+): Omit<ContextRegistry.ContextRegistration, "closed"> => {
+  const declaration = {
+    localId: "context",
+    version: 1,
+    policy,
+    order,
+    maxTokens: 256,
+    phases: ["start"] as const,
+  };
+  return {
+    pluginId,
+    releaseId: "pr-evidence-fixture",
+    generation: pluginId,
+    declaration,
+    implementation: { declaration, collect, revalidate },
+    evidenceVersion: "3",
+    evidence: (scope, isCurrent) => host.bind({ scope, isCurrent, version: "3" }),
+    invocation: ({ scope }) => ({
+      scope,
+      readDomainSnapshot: () => Effect.die("Unexpected domain read"),
+      readDeliveries: Effect.die("Unexpected receipt read"),
+      readNativeSession: Effect.die("Unexpected native session read"),
+      queryDeliveries: () => Effect.die("Unexpected delivery query"),
+      readDeliveryObservations: () => Effect.die("Unexpected delivery observation"),
+    }),
+    isCurrent: () => true,
+  };
+};
+
 describe("canonical linked pull request evidence", () => {
   it.effect.each(["detail", "activity", "checks"] as const)(
     "rechecks %s against the link at delivery even when the same link returns",
@@ -265,22 +345,244 @@ describe("canonical linked pull request evidence", () => {
             record: (source) => sources.push({ ...source, pluginId }),
           }),
         );
-        expect(sources).toMatchObject([{ pluginId, scope, linkKey }]);
-        expect(observed.revision).toBe((yield* evidence.readWorkspace).revision);
+        expect(sources).toEqual([{ pluginId, scope, linkKey, revision: observed.revision }]);
         const workspace = {
           pluginId,
           scope,
           evidenceVersion: "3" as const,
-          revision: observed.revision,
+          revision: (yield* evidence.readWorkspace).revision,
         };
         expect(yield* deliveries.checkSources([...sources, workspace])).toEqual([]);
         yield* streamMessage;
         expect(yield* deliveries.checkSources([...sources, workspace])).toEqual([workspace]);
-        yield* changeThread("unlink", { pullRequests: [] });
+        yield* setLinks("unlink", []);
         expect(yield* deliveries.checkSources(sources)).toEqual(sources);
-        yield* changeThread("relink", { pullRequests: [link] });
+        yield* setLinks("relink", [link]);
         expect(yield* deliveries.checkSources(sources)).toEqual(sources);
+        const refreshed = yield* evidence.readLinkedPullRequest({ linkKey, part });
+        expect(refreshed.revision).not.toBe(observed.revision);
+        expect(
+          yield* deliveries.checkSources([
+            { pluginId, scope, linkKey, revision: refreshed.revision },
+          ]),
+        ).toEqual([]);
       }).pipe(Effect.provide(layer({ ...reads, checks: () => Effect.succeed(null) }))),
+  );
+
+  const lateChanges = [
+    "unlink",
+    "replace-link",
+    "move-project",
+    "move-worktree",
+    "delete",
+    "revoke",
+    "revoke-turn",
+    "unlink-relink",
+    "pr-only-message",
+    "mixed-message",
+    "mixed-unlink",
+    "fallback-unlink",
+    "fallback-message",
+  ] as const;
+  it.effect.each(
+    lateChanges.flatMap((change) =>
+      (["required", "optional"] as const).map((policy) => ({ change, policy })),
+    ),
+  )("dispatches $change with a $policy PR contributor", ({ change, policy }) =>
+    Effect.gen(function* () {
+      yield* seed;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const coordinator = yield* ContextCoordinator.ContextCoordinator;
+      const registry = yield* ContextRegistry.ContextRegistry;
+      const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+      const activation = yield* Scope.fork(yield* Effect.scope);
+      const paused = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let laterChecks = 0;
+      let turnCurrent = true;
+      let collectedRevision: string | undefined;
+      const first = contributor(
+        "example/pr",
+        policy,
+        0,
+        () =>
+          Effect.gen(function* () {
+            const evidence = yield* FeatureEvidence;
+            if (change.startsWith("fallback-")) {
+              const error = yield* evidence
+                .readLinkedPullRequest({ linkKey, part: "checks" })
+                .pipe(Effect.flip);
+              expect(error.reason).toBe("unavailable");
+              collectedRevision = "fallback";
+              return [
+                {
+                  localId: "pr",
+                  sourceId: "pr/7",
+                  sourceRevision: collectedRevision,
+                  text: "Linked PR context with checks unavailable",
+                },
+              ];
+            }
+            const pr = yield* evidence.readLinkedPullRequest({ linkKey, part: "detail" });
+            const activity = yield* evidence.readLinkedPullRequest({ linkKey, part: "activity" });
+            const checks = yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" });
+            expect([activity.revision, checks.revision]).toEqual([pr.revision, pr.revision]);
+            if (change.startsWith("mixed-")) yield* evidence.readWorkspace;
+            collectedRevision = pr.revision;
+            return [
+              {
+                localId: "pr",
+                sourceId: "pr/7",
+                sourceRevision: pr.revision,
+                text: "Linked PR context",
+              },
+            ];
+          }),
+        () => Effect.succeed(true),
+        host,
+      );
+      const second = contributor(
+        "example/policy",
+        "required",
+        1,
+        () =>
+          Effect.succeed([
+            {
+              localId: "policy",
+              sourceId: "policy",
+              sourceRevision: "1",
+              text: "Independent policy context",
+            },
+          ]),
+        () =>
+          Effect.gen(function* () {
+            if (++laterChecks === 2) {
+              yield* Deferred.succeed(paused, undefined);
+              yield* Deferred.await(resume);
+            }
+            return true;
+          }),
+        host,
+      );
+      yield* registry.configure({
+        format: 1,
+        plugins: [first, second].map(({ pluginId, releaseId, declaration }) => ({
+          enabled: true,
+          release: {
+            format: 6,
+            pluginId,
+            releaseId,
+            hostApiVersion: "1",
+            effectVersion: "4.1.6",
+            reactVersion: "19.2.4",
+            contexts: [declaration],
+            operations: [],
+            contributions: [],
+            artifacts: {
+              node: {
+                entry: "https://plugins.example.test/context/mf-manifest.json",
+                expose: "./context",
+              },
+            },
+          },
+        })),
+      });
+      yield* registry.register(first).pipe(Scope.provide(activation));
+      yield* registry.register(second);
+      yield* registry.finish;
+
+      const sent: string[] = [];
+      const pending = yield* coordinator
+        .deliver(
+          {
+            turn: {
+              projectId: scope.projectId,
+              threadId: scope.threadId,
+              runId: RunId.make("pr-run"),
+              attemptId: RunAttemptId.make("pr-attempt"),
+              messageId: MessageId.make("pr-message"),
+              providerThreadId: ProviderThreadId.make("pr-provider-thread"),
+              phase: "start",
+              text: "Review linked PR",
+            },
+            budgetBytes: 4096,
+            isCurrent: Effect.sync(() => turnCurrent),
+          },
+          (context) => Effect.sync(() => sent.push(context)),
+          () => "unsent",
+        )
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.await(paused);
+      switch (change) {
+        case "mixed-unlink":
+          yield* streamMessage;
+          yield* setLinks("unlink", []);
+          break;
+        case "fallback-unlink":
+        case "unlink":
+          yield* setLinks("unlink", []);
+          break;
+        case "replace-link":
+          yield* setLinks("replace", [
+            {
+              ...link,
+              repository: "example/moved",
+              url: "https://github.com/example/moved/pull/7",
+            },
+          ]);
+          break;
+        case "move-project": {
+          const projectId = ProjectId.make("moved-project");
+          yield* createProject(projectId);
+          yield* changeThread("move-project", { projectId });
+          break;
+        }
+        case "move-worktree":
+          yield* changeThread("move-worktree", { worktreePath: "/workspace/other" });
+          break;
+        case "delete":
+          yield* deleteThread;
+          break;
+        case "revoke":
+          yield* Scope.close(activation, Exit.void);
+          break;
+        case "revoke-turn":
+          turnCurrent = false;
+          break;
+        case "unlink-relink":
+          yield* setLinks("unlink", []);
+          yield* setLinks("relink", [link]);
+          break;
+        case "fallback-message":
+        case "pr-only-message":
+        case "mixed-message":
+          yield* streamMessage;
+          break;
+      }
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Fiber.join(pending);
+      const receipts = yield* deliveries.read(scope);
+      const prCurrent = change === "pr-only-message" || change === "fallback-message";
+      const rejected = change === "revoke-turn" || (!prCurrent && policy === "required");
+      if (rejected) {
+        expect(Result.isFailure(result) && result.failure).toMatchObject({
+          reason: "stale",
+          ...(change === "revoke-turn" ? {} : { pluginId: first.pluginId }),
+        });
+        expect(sent).toEqual([]);
+        expect(receipts.map(({ status }) => status)).toEqual(["unsent"]);
+      } else {
+        expect(Result.isSuccess(result)).toBe(true);
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).toContain("Independent policy context");
+        expect(sent[0]?.includes("Linked PR context")).toBe(prCurrent);
+        const plan = receipts.find(({ status }) => status === "accepted")?.plan;
+        expect(plan?.map(({ pluginId }) => pluginId)).toEqual(
+          prCurrent ? [first.pluginId, second.pluginId] : [second.pluginId],
+        );
+        if (prCurrent) expect(plan?.[0]?.items[0]?.sourceRevision).toBe(collectedRevision);
+      }
+    }).pipe(Effect.provide(coordinatorLayer(change.startsWith("fallback-"))), Effect.scoped),
   );
 
   it.effect(
@@ -301,25 +603,25 @@ describe("canonical linked pull request evidence", () => {
           isCurrent: Effect.succeed(true),
         });
         const evidence = yield* worker.thread(scope.threadId);
-        const workspace = yield* evidence.readWorkspace;
         const gotDetail = yield* evidence.readLinkedPullRequest({
           linkKey: { ...linkKey, repository: "Example/Repo" },
           part: "detail",
         });
         expect(gotDetail).toEqual({
-          revision: workspace.revision,
+          revision: expect.any(String),
           linkKey,
           part: "detail",
           value: detail,
         });
+        yield* streamMessage;
         expect(yield* evidence.readLinkedPullRequest({ linkKey, part: "activity" })).toEqual({
-          revision: workspace.revision,
+          revision: gotDetail.revision,
           linkKey,
           part: "activity",
           value: activity,
         });
         expect(yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" })).toEqual({
-          revision: workspace.revision,
+          revision: gotDetail.revision,
           linkKey,
           part: "checks",
           value: checks,
@@ -389,6 +691,29 @@ describe("canonical linked pull request evidence", () => {
       ),
     ),
   );
+
+  it.effect("keeps the head and checks base unknown when their replies omit them", () => {
+    const { headSha: _, ...withoutHead } = detail;
+    const targetSha = "b".repeat(40);
+    return Effect.gen(function* () {
+      yield* seed;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const evidence = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
+      const gotDetail = yield* evidence.readLinkedPullRequest({ linkKey, part: "detail" });
+      expect(gotDetail).toMatchObject({ part: "detail", value: withoutHead });
+      expect(gotDetail.value).not.toHaveProperty("headSha");
+      const gotChecks = yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" });
+      expect(gotChecks.part === "checks" && gotChecks.value?.revisions).toEqual({ targetSha });
+    }).pipe(
+      Effect.provide(
+        layer({
+          ...reads,
+          detail: () => Effect.succeed(withoutHead),
+          checks: () => Effect.succeed({ ...checks, revisions: { targetSha } }),
+        }),
+      ),
+    );
+  });
 
   it.effect("does not grant access to unlinked, hidden or caller-selected host references", () => {
     let calls = 0;
@@ -473,10 +798,10 @@ describe("canonical linked pull request evidence", () => {
             yield* changeThread("move", { projectId });
           } else if (mode === "worktree")
             yield* changeThread("new-worktree", { worktreePath: "/workspace/other" });
-          else if (mode === "delete") yield* changeThread("delete", { deletedAt: now });
+          else if (mode === "delete") yield* deleteThread;
           else {
-            yield* changeThread("unlink", { pullRequests: [] });
-            if (mode === "unlink-relink") yield* changeThread("relink", { pullRequests: [link] });
+            yield* setLinks("unlink", []);
+            if (mode === "unlink-relink") yield* setLinks("relink", [link]);
           }
           yield* Deferred.succeed(release, undefined);
           const outcome = yield* Fiber.join(fiber);
@@ -537,7 +862,7 @@ describe("canonical linked pull request evidence", () => {
         yield* seed;
         const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
         const evidence = host.bind({ scope, version: "2", isCurrent: Effect.succeed(true) });
-        const before = yield* evidence.readWorkspace;
+        const before = yield* evidence.readLinkedPullRequest({ linkKey, part: "detail" });
         const fiber = yield* evidence
           .readLinkedPullRequest({ linkKey, part: "checks" })
           .pipe(Effect.forkChild);
@@ -546,7 +871,12 @@ describe("canonical linked pull request evidence", () => {
         yield* Deferred.succeed(release, undefined);
         const result = yield* Fiber.join(fiber);
         expect(result.value).toEqual(checks);
-        expect(result.revision).not.toBe(before.revision);
+        expect(result.revision).toBe(before.revision);
+        expect((yield* evidence.readWorkspace).linkedPullRequestRevision).toBe(before.revision);
+        yield* setLinks("unlink-after-checks", []);
+        expect((yield* evidence.readWorkspace).linkedPullRequestRevision).not.toBe(before.revision);
+        const legacy = host.bind({ scope, version: "1", isCurrent: Effect.succeed(true) });
+        expect(yield* legacy.readWorkspace).not.toHaveProperty("linkedPullRequestRevision");
       }).pipe(
         Effect.provide(
           layer({
