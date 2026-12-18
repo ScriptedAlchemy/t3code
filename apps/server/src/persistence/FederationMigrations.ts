@@ -66,10 +66,40 @@ export const federationEntries = [
     ["plugin_project_collections", "plugin_project_records", "plugin_project_commits"],
   ],
   [
+    148,
+    "ThreadProjectEvidenceIndex",
+    () => import("./FederationMigrations/148_ThreadProjectEvidenceIndex.ts"),
+    [],
+  ],
+  [
+    149,
+    "ExecutionEvidenceIndexes",
+    () => import("./FederationMigrations/149_ExecutionEvidenceIndexes.ts"),
+    [],
+  ],
+  [
+    150,
+    "ExecutionEvidenceOwners",
+    () => import("./FederationMigrations/150_ExecutionEvidenceOwners.ts"),
+    ["orchestration_v2_execution_evidence_changes"],
+  ],
+  [
+    151,
+    "ProviderThreadMetadata",
+    () => import("./FederationMigrations/151_ProviderThreadMetadata.ts"),
+    [],
+  ],
+  [
     153,
     "FeatureProviderDispatches",
     () => import("./FederationMigrations/153_FeatureProviderDispatches.ts"),
     ["t3_feature_provider_dispatches"],
+  ],
+  [
+    155,
+    "RestoreProviderMetadataRevisions",
+    () => import("./FederationMigrations/155_RestoreProviderMetadataRevisions.ts"),
+    [],
   ],
 ] as const;
 
