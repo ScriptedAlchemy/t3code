@@ -6,6 +6,7 @@ import {
   COMPOSER_CONTEXT_KINDS,
   ComposerContextRecord,
   OrchestrationMessageContext,
+  PluginContextPrepared,
 } from "./composerContext.ts";
 
 const decodeRecord = Schema.decodeUnknownOption(ComposerContextRecord);
@@ -193,5 +194,22 @@ describe("ReviewCommentContextRecord", () => {
       filePath,
     });
     expect(Option.getOrThrow(decoded)).toMatchObject({ kind: "review-comment", filePath });
+  });
+});
+
+describe("prepared plugin context", () => {
+  it("requires a revision for every source in the immutable sent snapshot", () => {
+    const valid = Schema.is(PluginContextPrepared);
+    const source = { sourceId: "message/1", sourceRevision: "rev-1" };
+    const prepared = { releaseId: "v1", text: "Summary", sources: [source] };
+    expect(valid(prepared)).toBe(true);
+    expect(valid({ ...prepared, sources: [{ sourceId: source.sourceId }] })).toBe(false);
+    expect(
+      valid({
+        ...prepared,
+        sources: Array.from({ length: 65 }, (_, i) => ({ ...source, sourceId: String(i) })),
+      }),
+    ).toBe(false);
+    expect(valid({ ...prepared, text: "a".repeat(64_001) })).toBe(false);
   });
 });
