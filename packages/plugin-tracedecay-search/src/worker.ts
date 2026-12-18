@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Format 1 shares Effect core only. This Node remote owns the native worker and its private staging directory.
+import * as NodeBuffer from "node:buffer";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -192,6 +193,9 @@ export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
   return directory;
 });
 
+const commit = Schema.NullOr(
+  Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)),
+);
 const decode = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -201,6 +205,15 @@ const decode = Schema.decodeUnknownSync(
         checkoutPath: Schema.String,
         matches: Schema.Array(Schema.Struct({ symbol: SymbolLocation })).check(
           Schema.isMaxLength(limit),
+        ),
+        index: Schema.optionalKey(
+          Schema.Struct({
+            state: Schema.Literal("partial"),
+            indexedCommit: commit,
+            headCommit: commit,
+            changedFiles: Schema.Literal(0),
+            changedPaths: Schema.Tuple([]),
+          }),
         ),
         coverage: Schema.Struct({
           state: Schema.Literal("partial"),
@@ -215,6 +228,8 @@ const decode = Schema.decodeUnknownSync(
 export function decodeReply(stdout: string, checkoutPath: string) {
   const { value } = decode(stdout);
   if (value.checkoutPath !== checkoutPath) throw new Error("Mismatched checkout");
+  if (value.index && value.index.indexedCommit !== value.index.headCommit)
+    throw new Error("Stale search index");
   return {
     symbols: value.matches.map(({ symbol }) => symbol),
     filesIndexed: value.coverage.filesIndexed,
@@ -237,7 +252,6 @@ export function createSearchWorker(directory: string) {
   ) {
     const { workspaceRoot, worktreePath } = checkout;
     const checkoutPath = NodePath.resolve(worktreePath ?? workspaceRoot);
-    if (busy) return yield* Effect.fail(unavailable());
     const input =
       encodeFrame({ format: 1, project: { projectId, workspaceRoot } }) +
       "\n" +
@@ -250,6 +264,8 @@ export function createSearchWorker(directory: string) {
     if (Buffer.byteLength(input) > 65_536) return yield* Effect.fail(unavailable());
 
     const stdout = yield* Effect.callback<string, "unavailable">((resume, signal) => {
+      // Effect can yield before entering the callback. Check and claim the slot in one turn.
+      if (busy) return resume(Effect.fail(unavailable()));
       const closed = Promise.withResolvers<void>();
       let result: Effect.Effect<string, "unavailable"> = Effect.fail(unavailable());
       try {
@@ -263,10 +279,12 @@ export function createSearchWorker(directory: string) {
             signal,
             killSignal: "SIGKILL",
             timeout: 25_000,
+            encoding: "buffer",
             maxBuffer: 65_536,
           },
           (error, output) => {
-            if (!error) result = Effect.succeed(output);
+            if (!error && NodeBuffer.isUtf8(output))
+              result = Effect.succeed(output.toString("utf8"));
           },
         );
         busy = true;
