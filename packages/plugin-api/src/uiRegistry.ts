@@ -160,10 +160,12 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
   const listeners = new Set<() => void>();
   let disposed = false;
   let nextInstanceId = 0;
+  let revision = 0;
 
   const record = (diagnostic: UiDiagnostic) => {
     const key = `${diagnostic.stage}:${diagnostic.contributionId ?? diagnostic.pluginId}`;
     diagnostics.set(key, Object.freeze(diagnostic));
+    revision++;
   };
   const implementation = (entry: PlannedContribution) =>
     registrations.get(entry.release.pluginId)?.contributions.get(entry.declaration.localId);
@@ -272,14 +274,31 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     snapshot = buildSnapshot();
     for (const listener of listeners) listener();
   };
-  const runCleanups = (pluginId: string, cleanups: ReadonlyArray<() => void>) => {
+  // A cleanup failure belongs to the registration being cleaned up. Once a newer
+  // registration of the same plugin exists, the failure must not mark it unhealthy.
+  const runCleanups = (
+    pluginId: string,
+    owner: () => Registration | undefined,
+    cleanups: ReadonlyArray<() => void>,
+  ) => {
     for (let index = cleanups.length - 1; index >= 0; index--) {
       try {
         cleanups[index]!();
       } catch (error) {
-        record({ pluginId, stage: "cleanup", message: errorMessage(error) });
+        const current = registrations.get(pluginId);
+        if (current === undefined || current === owner())
+          record({ pluginId, stage: "cleanup", message: errorMessage(error) });
       }
     }
+  };
+  // Publish the removal before plugin cleanup runs, so capabilities retained by the
+  // removed registration already observe it as gone if cleanup calls back into them.
+  // Cleanup can then record diagnostics; publish once more only when it did.
+  const publishAround = (cleanup: () => void) => {
+    publish();
+    const before = revision;
+    cleanup();
+    if (revision !== before) publish();
   };
 
   return Object.freeze({
@@ -305,11 +324,13 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       const cleanups: Array<() => void> = [];
       let acceptingCleanups = true;
       let cleaned = false;
+      let owned: Registration | undefined;
+      const owner = () => owned;
       const cleanup = () => {
         if (cleaned) return;
         cleaned = true;
         acceptingCleanups = false;
-        runCleanups(release.pluginId, cleanups);
+        runCleanups(release.pluginId, owner, cleanups);
       };
       try {
         const plugin = validateUiPluginIdentity(module, expected);
@@ -317,7 +338,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
           if (typeof finalizer !== "function")
             throw new Error("A UI activation cleanup must be a function.");
           if (acceptingCleanups) cleanups.push(finalizer);
-          else runCleanups(release.pluginId, [finalizer]);
+          else runCleanups(release.pluginId, owner, [finalizer]);
         });
         acceptingCleanups = false;
         if (activated !== undefined) {
@@ -331,6 +352,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
           ),
           cleanup,
         };
+        owned = registration;
         registrations.set(release.pluginId, registration);
         for (const [key, diagnostic] of diagnostics)
           if (diagnostic.pluginId === release.pluginId) diagnostics.delete(key);
@@ -340,8 +362,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         return () => {
           if (registrations.get(release.pluginId) !== registration) return;
           registrations.delete(release.pluginId);
-          cleanup();
-          publish();
+          publishAround(cleanup);
         };
       } catch (error) {
         cleanup();
@@ -354,9 +375,10 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       if (!selected.has(pluginId)) throw new Error(`UI plugin '${pluginId}' is not selected.`);
       const registration = registrations.get(pluginId);
       registrations.delete(pluginId);
-      registration?.cleanup();
+      // Record the load failure before cleanup: a replacement registered from inside
+      // cleanup clears this plugin's diagnostics, so the newer load stays healthy.
       record({ pluginId, stage: "load", message: errorMessage(error) });
-      publish();
+      publishAround(() => registration?.cleanup());
     },
     reportRenderFailure: (contributionId: string, error: unknown) => {
       const entry = planned.find((candidate) => candidate.id === contributionId);
@@ -437,8 +459,9 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       disposed = true;
       const active = [...registrations.values()];
       registrations.clear();
-      for (let index = active.length - 1; index >= 0; index--) active[index]!.cleanup();
-      publish();
+      publishAround(() => {
+        for (let index = active.length - 1; index >= 0; index--) active[index]!.cleanup();
+      });
       listeners.clear();
     },
   });
