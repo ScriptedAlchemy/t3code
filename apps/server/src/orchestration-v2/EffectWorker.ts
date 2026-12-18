@@ -26,11 +26,14 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import {
+  OrchestrationEffectExecutionError,
   PluginTaskExecution,
   layerWithoutPluginTasks,
   layerPluginTaskExecution,
   type TaskCommits,
+  type TaskExecutionOptions,
 } from "./PluginTaskExecution.ts";
+import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -55,14 +58,7 @@ import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
-export class OrchestrationEffectExecutionError extends Schema.TaggedError<OrchestrationEffectExecutionError>()(
-  "OrchestrationEffectExecutionError",
-  {
-    effectId: Schema.String,
-    effectType: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {}
+export { OrchestrationEffectExecutionError } from "./PluginTaskExecution.ts";
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
 
@@ -189,13 +185,12 @@ export const layerExecutor: Layer.Layer<
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
           case "plugin.task":
-            return (
-              yield *
+            return Effect.fail(
               new OrchestrationEffectExecutionError({
                 effectId: effect.id,
                 effectType: effect.request.type,
                 cause: "Plugin tasks require the durable task worker.",
-              })
+              }),
             );
           case "provider-runtime.continue": {
             const sourceRunId = effect.request.sourceRunId;
@@ -1352,7 +1347,16 @@ export const layerWithOptions = (options: OrchestrationEffectWorkerOptions = {})
 export const layerWithTaskCommits = (
   options: OrchestrationEffectWorkerOptions,
   commits: TaskCommits,
-) => layerWorkerWithOptions(options).pipe(Layer.provide(layerPluginTaskExecution(commits)));
+  taskOptions?: TaskExecutionOptions,
+) =>
+  layerWorkerWithOptions(options).pipe(
+    Layer.provide(layerPluginTaskExecution(commits, taskOptions)),
+  );
+
+export const layerWithTasksAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
+  Layer.unwrap(
+    Effect.map(DomainCommit.DomainCommit, (commits) => layerWithTaskCommits(options, commits)),
+  );
 
 export const layer = layerWithOptions();
 

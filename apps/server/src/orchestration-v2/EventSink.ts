@@ -1363,7 +1363,13 @@ const layerBase: Layer.Layer<
             if (fence !== undefined && !(yield* effectOutbox.succeedFenced(fence))) {
               return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
             }
-            return { receipt: previous, replayed: true, events: [], outcomes: [], cancelled: [] };
+            return {
+              receipt: previous,
+              replayed: true,
+              events: [],
+              outcomes: { runs: [], scrub: false },
+              cancelled: [],
+            };
           }
           const project = yield* projectStore.get(input.write.scope.projectId);
           if (Option.isNone(project)) {
