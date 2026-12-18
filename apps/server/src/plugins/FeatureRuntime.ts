@@ -49,6 +49,10 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
+import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
+import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
+import { makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
@@ -114,7 +118,14 @@ interface Activation {
   readonly generation: string;
   readonly scope: Scope.Closeable;
   readonly operations: ReadonlyMap<string, ReturnType<typeof compileOperation>>;
+  readonly queryWorker: ProjectWorkers.QueryProjectWorker | undefined;
 }
+
+/** Verified worker resource directories by plugin, supplied from the installed artifact cache. */
+export class FeatureResourceRoots extends Context.Reference<ReadonlyMap<string, string>>(
+  "t3/plugins/FeatureRuntime/FeatureResourceRoots",
+  { defaultValue: () => new Map() },
+) {}
 
 const make = Effect.fn("FeatureRuntime.make")(function* (
   input: unknown,
@@ -130,6 +141,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const random = yield* SecureRandom.SecureRandom;
+  const projectWorkers = yield* Effect.serviceOption(ProjectWorkers.FeatureProjectWorkers);
+  const checkouts = yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity);
+  const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
+  const resourceRoots = yield* FeatureResourceRoots;
   const parentScope = yield* Effect.scope;
   const environmentId = yield* identity.getEnvironmentId;
   const activations = new Map<string, Activation>();
@@ -223,6 +238,25 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             }
           : { snapshot: yield* stateStore.prepare(release, plugin.state) };
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
+      let queryWorker: ProjectWorkers.QueryProjectWorker | undefined;
+      if (plugin.projectWorkers !== undefined) {
+        if (Option.isNone(projectWorkers))
+          return yield* new FeatureActivationError({ cause: "Project workers are unavailable." });
+        queryWorker = yield* projectWorkers.value
+          .register({
+            pluginId: release.pluginId,
+            releaseId: release.releaseId,
+            hostApiVersion: release.hostApiVersion,
+            workers: plugin.projectWorkers,
+            resourceRoot: resourceRoots.get(release.pluginId),
+            state,
+            isCurrent: () => !closed && scope.state._tag !== "Closed",
+          })
+          .pipe(
+            Scope.provide(scope),
+            Effect.mapError((cause) => new FeatureActivationError({ cause })),
+          );
+      }
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote failure is unknown until the host wraps it at this boundary.
       const handlers = yield* plugin.activate.pipe(
         Effect.provideService(FeatureState, state),
@@ -240,7 +274,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       const generation = yield* random.uuidV4();
-      return { releaseId: release.releaseId, generation, scope, operations };
+      return { releaseId: release.releaseId, generation, scope, operations, queryWorker };
     }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
     const result = yield* Effect.exit(candidate);
     if (closed) {
@@ -325,8 +359,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       if (operation.requiresCheckout && !principal.scopes.includes(AuthFilesystemReadScope))
         return yield* failure("forbidden");
       const { project, thread } = yield* resolveScope;
-      const verifyCheckout = Effect.gen(function* () {
-        if (!operation.requiresCheckout) return;
+      const sameCheckout = Effect.gen(function* () {
         const latest = yield* resolveScope;
         if (
           latest.project.createdAt !== project.createdAt ||
@@ -336,6 +369,28 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         )
           return yield* failure("invalid-scope");
       });
+      const verifyCheckout = operation.requiresCheckout ? sameCheckout : Effect.void;
+      const queryProjectWorker =
+        activation.queryWorker !== undefined &&
+        Option.isSome(checkouts) &&
+        Option.isSome(repositories) &&
+        principal.scopes.includes(AuthFilesystemReadScope) &&
+        thread.archivedAt === null &&
+        project.archivedAt === null
+          ? makeThreadWorkerQuery({
+              query: activation.queryWorker,
+              scope: request.scope,
+              workspaceRoot: project.workspaceRoot,
+              worktreePath: thread.worktreePath,
+              verifyScope: Effect.suspend(() =>
+                closed || activations.get(request.pluginId) !== activation
+                  ? Effect.fail(failure("unavailable"))
+                  : sameCheckout,
+              ),
+              checkouts: checkouts.value,
+              repositories: repositories.value,
+            })
+          : undefined;
       const decoded = yield* operation
         .decode(request.input)
         .pipe(Effect.mapError(() => failure("invalid-input")));
@@ -358,6 +413,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           scope,
           principal: Object.freeze({ sessionId: principal.sessionId }),
           readThreadContext,
+          ...(queryProjectWorker && { queryProjectWorker }),
           ...(operation.requiresCheckout
             ? {
                 checkout: Object.freeze({
