@@ -9,6 +9,12 @@ export const PROVIDER_PLUGIN_API_VERSION = "1";
 export const BUILT_IN_PROVIDER_PLUGIN_ID = "t3/builtin";
 
 const Order = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Title = Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(80));
+const Description = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isTrimmed(),
+  Schema.isMaxLength(280),
+);
 const Artifact = Schema.Struct({
   entry: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed()),
   expose: Schema.String.check(Schema.isPattern(/^\.\/[a-zA-Z0-9][a-zA-Z0-9_./-]*$/)),
@@ -32,6 +38,8 @@ const ProviderReleaseMetadata = Schema.Struct({
   releaseId: Identifier,
   hostApiVersion: Identifier,
   effectVersion: Identifier,
+  title: Schema.optionalKey(Title),
+  description: Schema.optionalKey(Description),
   providers: Schema.Array(
     Schema.Struct({
       localId: LocalId,

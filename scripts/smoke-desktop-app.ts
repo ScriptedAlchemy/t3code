@@ -480,11 +480,13 @@ try {
         step = "managing the live provider in Settings";
         await settings.getByRole("button", { name: "Plugins", exact: true }).click();
         const plugins = page.getByRole("dialog", { name: "Provider plugins", exact: true });
-        await plugins.getByText("t3/reference-provider", { exact: true }).waitFor();
+        const fixture = plugins.getByRole("listitem").filter({ hasText: "t3/reference-provider" });
+        await fixture.getByText("Reference Provider", { exact: true }).waitFor();
+        await fixture.getByText("Example federated provider", { exact: false }).waitFor();
         await plugins.getByRole("button", { name: "Disable all" }).click();
-        await plugins.getByText("Disabled", { exact: true }).waitFor();
+        await fixture.getByText("Disabled", { exact: true }).waitFor();
         await plugins.getByRole("button", { name: "Roll back" }).click();
-        await plugins.getByText("Enabled", { exact: true }).waitFor();
+        await fixture.getByText("Enabled", { exact: true }).waitFor();
         const url = plugins.getByLabel("Plugin URL");
         await url.fill(fixtureArtifacts.providerUrl);
         await plugins.getByRole("button", { name: "Add plugin" }).click();

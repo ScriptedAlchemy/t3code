@@ -573,7 +573,12 @@ it.layer(
           },
         ],
       };
+      const config = yield* ServerConfig.ServerConfig;
       const request = yield* makeStaticRequest(staticDir).pipe(
+        Effect.provideService(ServerConfig.ServerConfig, {
+          ...config,
+          devUrl: new URL("http://127.0.0.1:5733"),
+        }),
         Effect.provideService(ProviderPluginSource, {
           selection,
           installation: { selection, unavailable: [], webFiles: new Map(), nodeFiles: new Map() },
