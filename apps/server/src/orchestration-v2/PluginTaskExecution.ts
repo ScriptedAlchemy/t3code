@@ -26,6 +26,7 @@ import {
   ProjectStorageTask,
   unavailableProjectStorage,
 } from "../plugins/FeatureProjectStorageStore.ts";
+import type { FinalizationContributions } from "../plugins/FinalizationContributions.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 
@@ -62,7 +63,7 @@ export class PluginTaskExecution extends Context.Service<
       workerId: string,
     ) => Effect.Effect<"settled", OrchestrationEffectExecutionError>;
   }
->()("t3/orchestration-v2/EffectWorker/PluginTaskExecution") {}
+>()("t3/orchestration-v2/PluginTaskExecution") {}
 
 export const layerWithoutPluginTasks = Layer.succeed(PluginTaskExecution, {
   available: () => [],
@@ -93,11 +94,7 @@ export interface TaskGeneration {
 
 export interface TaskExecutionOptions {
   readonly generation?: TaskGeneration;
-  readonly admitFinalization?: (input: {
-    readonly pluginId: string;
-    readonly releaseId: string;
-    readonly taskKey: string;
-  }) => Effect.Effect<"current" | "stale" | "not-finalization", unknown>;
+  readonly admitFinalization?: FinalizationContributions["Service"]["admit"];
 }
 
 export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExecutionOptions) =>
@@ -171,6 +168,10 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                       Effect.map((live) => live && !closed && registered.isCurrent()),
                     ),
               );
+              if (!(yield* admission)) {
+                yield* outbox.cancelFenced(fence);
+                return "settled" as const;
+              }
               const preparation = yield* commits
                 .prepareTask(
                   claim,
@@ -228,7 +229,10 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                   : yield* generationPort.forTask({
                       claim,
                       isCurrent: () => !closed && registered.isCurrent(),
-                      admitted: admission.pipe(Effect.orElseSucceed(() => false)),
+                      admitted: active.pipe(
+                        Effect.flatMap((live) => (live ? admission : Effect.succeed(false))),
+                        Effect.orElseSucceed(() => false),
+                      ),
                     });
               const original = preparation.value;
               let settlement = original;

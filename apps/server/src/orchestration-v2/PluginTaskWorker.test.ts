@@ -8,6 +8,7 @@ import {
   type FeatureTaskDeclaration,
   type FeatureTaskHandler,
 } from "@t3tools/plugin-api/feature-domain";
+import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,6 +23,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import type * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as DomainRegistry from "../plugins/DomainRegistry.ts";
+import { FinalizationError } from "../plugins/FinalizationContributions.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -328,4 +330,212 @@ it.effect("recovers only replay-safe plugin tasks that still have attempts", () 
     );
     assert.equal(Option.getOrThrow(yield* outbox.get("task-replay-safe")).status, "succeeded");
   }).pipe(Effect.provide(layerOutbox)),
+);
+
+const finalizationScenarios = [
+  { key: "stale", status: "stale", outcome: "cancelled", calls: 0 },
+  {
+    key: "replacement",
+    status: "current",
+    queuedRelease: "old-release",
+    outcome: "cancelled",
+    calls: 0,
+  },
+  { key: "lookup-error", status: "error", outcome: "failed", calls: 0 },
+  { key: "current", status: "current", outcome: "succeeded", calls: 1 },
+  {
+    key: "ordinary",
+    status: "not-finalization",
+    queuedRelease: "old-release",
+    outcome: "succeeded",
+    calls: 1,
+  },
+  {
+    key: "changed-after-claim",
+    status: "current",
+    revokeBeforeHandler: true,
+    outcome: "cancelled",
+    calls: 0,
+  },
+] as const;
+
+it.effect.each(finalizationScenarios)("fences finalization admission for $key", (scenario) =>
+  Effect.gen(function* () {
+    const domains = yield* DomainRegistry.DomainRegistry;
+    const tasks = yield* TaskRegistry.TaskRegistry;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const declaration = { ...policy, maxAttempts: 1 };
+    const pending = task(scenario.key, declaration);
+    if (pending.request.type !== "plugin.task") return yield* Effect.die("Expected a task.");
+    const queuedRelease = "queuedRelease" in scenario ? scenario.queuedRelease : releaseId;
+    let status: (typeof scenario)["status"] | "stale" = scenario.status;
+    let handlerCalls = 0;
+    const registration = yield* domains.register({
+      pluginId,
+      releaseId,
+      generation,
+      domain: domain(
+        defineFeatureTask({
+          ...declaration,
+          payload: Schema.Null,
+          error: Schema.Never,
+          run: () =>
+            Effect.sync(() => {
+              handlerCalls++;
+              return plan;
+            }),
+        }),
+      ),
+    });
+    yield* tasks.register(registration);
+    yield* outbox.enqueue([
+      { ...pending, request: { ...pending.request, releaseId: queuedRelease } },
+    ]);
+    const workerLayer = EffectWorker.layerWithTaskCommits(
+      { workerId: "admission-worker" },
+      {
+        prepareTask: () =>
+          Effect.sync(() => {
+            if ("revokeBeforeHandler" in scenario) status = "stale";
+            return preparation;
+          }),
+        completeTask: ({ claim }) =>
+          outbox
+            .succeedFenced({
+              effectId: claim.taskId,
+              workerId: claim.workerId,
+              attemptCount: claim.attempt,
+            })
+            .pipe(Effect.orDie),
+      },
+      {
+        admitFinalization: (input) =>
+          Effect.suspend(() => {
+            assert.deepEqual(input, { pluginId, releaseId: queuedRelease, taskKey: scenario.key });
+            return status === "error"
+              ? Effect.fail(new FinalizationError({ operation: "admit", reason: "storage" }))
+              : Effect.succeed(status);
+          }),
+      },
+    ).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(EffectOutbox.EffectOutboxV2, outbox),
+          Layer.succeed(TaskRegistry.TaskRegistry, tasks),
+          Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+            execute: () => Effect.die("Unexpected core work."),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      assert.isTrue(yield* worker.runOnce());
+    }).pipe(Effect.provide(workerLayer));
+    assert.equal(Option.getOrThrow(yield* outbox.get(scenario.key)).status, scenario.outcome);
+    assert.equal(handlerCalls, scenario.calls);
+  }).pipe(Effect.provide(Layer.merge(layerOutbox, layerRegistries)), Effect.scoped),
+);
+
+it.effect.each(["general", "generation"] as const)(
+  "scopes %s task generation and rechecks admission",
+  (resourceClass) =>
+    Effect.gen(function* () {
+      const domains = yield* DomainRegistry.DomainRegistry;
+      const tasks = yield* TaskRegistry.TaskRegistry;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const declaration = { ...policy, resourceClass };
+      const taskId = "generation-admission";
+      let current = true;
+      let generationBindings = 0;
+      const registration = yield* domains.register({
+        pluginId,
+        releaseId,
+        generation,
+        domain: domain(
+          defineFeatureTask({
+            ...declaration,
+            payload: Schema.Null,
+            error: Schema.Never,
+            run: () =>
+              Effect.gen(function* () {
+                const generationService = yield* FeatureGeneration;
+                const models = generationService.provider!.models;
+                if (resourceClass === "generation") assert.deepEqual(yield* models, []);
+                current = false;
+                const result = yield* Effect.result(models);
+                assert.isTrue(Result.isFailure(result));
+                if (Result.isFailure(result)) {
+                  assert.equal(
+                    result.failure.code,
+                    resourceClass === "generation" ? "stale" : "unavailable",
+                  );
+                }
+                return plan;
+              }),
+          }),
+        ),
+      });
+      yield* tasks.register(registration);
+      yield* outbox.enqueue([task(taskId, declaration)]);
+      const workerLayer = EffectWorker.layerWithTaskCommits(
+        { workerId: "generation-worker" },
+        {
+          prepareTask: () => Effect.succeed(preparation),
+          completeTask: ({ claim }) =>
+            outbox
+              .succeedFenced({
+                effectId: claim.taskId,
+                workerId: claim.workerId,
+                attemptCount: claim.attempt,
+              })
+              .pipe(Effect.orDie),
+        },
+        {
+          admitFinalization: () => Effect.sync(() => (current ? "current" : "stale")),
+          generation: {
+            forTask: ({ admitted }) =>
+              Effect.sync(() => {
+                generationBindings++;
+                const unsupported = () =>
+                  Effect.fail(
+                    new FeatureGenerationError({ code: "unsupported", retryable: false }),
+                  );
+                return FeatureGeneration.of({
+                  capabilities: unsupported,
+                  generate: unsupported,
+                  provider: {
+                    models: admitted.pipe(
+                      Effect.flatMap((allowed) =>
+                        allowed
+                          ? Effect.succeed([])
+                          : Effect.fail(
+                              new FeatureGenerationError({ code: "stale", retryable: false }),
+                            ),
+                      ),
+                    ),
+                    generate: unsupported,
+                  },
+                });
+              }),
+          },
+        },
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(EffectOutbox.EffectOutboxV2, outbox),
+            Layer.succeed(TaskRegistry.TaskRegistry, tasks),
+            Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+              execute: () => Effect.die("Unexpected core work."),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        assert.isTrue(yield* worker.runOnce());
+      }).pipe(Effect.provide(workerLayer));
+      assert.equal(Option.getOrThrow(yield* outbox.get(taskId)).status, "succeeded");
+      assert.equal(generationBindings, resourceClass === "generation" ? 1 : 0);
+    }).pipe(Effect.provide(Layer.merge(layerOutbox, layerRegistries)), Effect.scoped),
 );

@@ -377,7 +377,11 @@ export const layer = Layer.effect(
             options?.effects === "data"
               ? DomainPlanner.canonicalJson({ commandKey, effects: "data" })
               : commandKey;
-          const previous = yield* store.replayReceipt({ ...request, fingerprint });
+          const previous = yield* store.replayReceipt({
+            ...request,
+            fingerprint,
+            sessionId: principal.sessionId,
+          });
           if (previous !== null) {
             return {
               requestId,
