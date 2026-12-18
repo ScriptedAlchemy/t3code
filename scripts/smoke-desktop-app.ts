@@ -37,6 +37,7 @@ const { values } = NodeUtil.parseArgs({
     "federated-grok": { type: "boolean", default: false },
     "grok-server-unavailable": { type: "boolean", default: false },
     "installed-provider-fixture": { type: "boolean", default: false },
+    "remote-provider-fixture": { type: "boolean", default: false },
     "federated-provider-fixture": { type: "boolean", default: false },
     "provider-release-mismatch": { type: "boolean", default: false },
   },
@@ -44,10 +45,12 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture]",
   );
 const installedFixture = values["installed-provider-fixture"];
-const checksFixture = installedFixture || values["federated-provider-fixture"];
+const remoteFixture = values["remote-provider-fixture"];
+const stockFixture = installedFixture || remoteFixture;
+const checksFixture = stockFixture || values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
 if (checksFederation && values.app) {
   throw new Error("The federation check requires a packaged executable without --app.");
@@ -59,8 +62,12 @@ if (values["provider-release-mismatch"] && !values["federated-provider-fixture"]
   throw new Error("--provider-release-mismatch requires --federated-provider-fixture.");
 }
 if (
-  (values["federated-grok"] && checksFixture) ||
-  (installedFixture && values["federated-provider-fixture"])
+  [
+    values["federated-grok"],
+    values["federated-provider-fixture"],
+    installedFixture,
+    remoteFixture,
+  ].filter(Boolean).length > 1
 ) {
   throw new Error("Select one provider scenario per packaged launch.");
 }
@@ -133,26 +140,50 @@ let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 const rendererErrors: string[] = [];
+const isolatedHome = stockFixture
+  ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
+  : { args: [], env: {} };
 try {
   let installedEntry: string | undefined;
-  if (installedFixture) {
-    step = "installing the fixture in the isolated T3 home";
-    const distribution = await stageFixtureDistribution(NodePath.join(home, "store"), "fixture-v2");
-    NodeChildProcess.execFileSync(
-      process.execPath,
-      [
-        NodePath.join(import.meta.dirname, "../apps/server/src/bin.ts"),
-        "plugins",
-        "install",
-        distribution.store,
-        "--lock-sha256",
-        distribution.lockSha256,
-        "--base-dir",
-        t3Home,
-      ],
-      { stdio: "inherit", env: { ...process.env, T3CODE_HOME: t3Home } },
+  if (stockFixture) {
+    let args: string[];
+    if (remoteFixture) {
+      fixtureArtifacts = await serveFixtureArtifacts();
+      args = ["add", fixtureArtifacts.providerUrl];
+      installedEntry = new URL("web/mf-manifest.json", fixtureArtifacts.providerUrl).href;
+    } else {
+      const distribution = await stageFixtureDistribution(
+        NodePath.join(home, "store"),
+        "fixture-v2",
+      );
+      args = ["install", distribution.store, "--lock-sha256", distribution.lockSha256];
+      installedEntry = distribution.release.artifacts.web.entry;
+    }
+    step = "registering the fixture with the packaged CLI";
+    const executableDir = NodePath.dirname(NodePath.resolve(executable));
+    const serverEntry =
+      values["server-entry"] ??
+      NodePath.join(
+        executableDir,
+        NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
+        "app.asar/apps/server/dist/bin.mjs",
+      );
+    await NodeUtil.promisify(NodeChildProcess.execFile)(
+      NodePath.resolve(executable),
+      [NodePath.resolve(serverEntry), "plugins", ...args, "--base-dir", t3Home],
+      {
+        cwd: home,
+        timeout: STEP_TIMEOUT_MS,
+        env: {
+          ...process.env,
+          ...isolatedHome.env,
+          ELECTRON_RUN_AS_NODE: "1",
+          T3CODE_HOME: t3Home,
+          T3CODE_PROVIDER_PLUGINS: undefined,
+          T3CODE_TELEMETRY_ENABLED: "false",
+        },
+      },
     );
-    installedEntry = distribution.release.artifacts.web.entry;
   } else if (checksFederation) {
     fixtureArtifacts = await serveFixtureArtifacts(3102);
   }
@@ -170,9 +201,6 @@ try {
     );
   }
   step = "launching the app";
-  const isolatedHome = installedFixture
-    ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
-    : { args: [], env: {} };
   child = NodeChildProcess.spawn(
     executable,
     [
@@ -193,7 +221,7 @@ try {
         T3CODE_HOME: t3Home,
         T3CODE_TELEMETRY_ENABLED: "false",
         T3CODE_DISABLE_AUTO_UPDATE: "true",
-        ...(installedFixture
+        ...(stockFixture
           ? { T3CODE_PROVIDER_PLUGINS: undefined }
           : checksFederation
             ? {
@@ -275,6 +303,18 @@ try {
       if (!scriptPolicy?.includes("'self'") || scriptPolicy.includes("'unsafe-eval'")) {
         throw new Error("The packaged document did not retain the desktop script policy.");
       }
+      if (remoteFixture) {
+        const sources = scriptPolicy.split(/\s+/).slice(1);
+        const publisher = new URL(manifestUrl).origin;
+        const httpSources = sources.filter((source) => source.startsWith("http://"));
+        if (
+          httpSources.length !== 1 ||
+          httpSources[0] !== publisher ||
+          sources.some((source) => ["*", "http:", "https:"].includes(source))
+        ) {
+          throw new Error(`The script policy does not allow exactly ${publisher}: ${scriptPolicy}`);
+        }
+      }
       const requireResponse = async (url: string) => {
         const response = responses.get(url);
         if (!response) throw new Error(`The packaged renderer did not request ${url}.`);
@@ -302,7 +342,7 @@ try {
       ].map((asset) => new URL(asset, manifestUrl).href);
       for (const asset of assets) {
         if (!asset.startsWith(artifactBase)) {
-          throw new Error(`The plugin artifact escaped the desktop application origin: ${asset}.`);
+          throw new Error(`The plugin artifact escaped ${artifactBase}: ${asset}.`);
         }
         await requireResponse(asset);
       }
@@ -311,6 +351,24 @@ try {
       await page.goto("t3code://app/#/settings/providers", { timeout: STEP_TIMEOUT_MS });
       const settings = page.getByRole("dialog", { name: "Settings", exact: true });
       await settings.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+      if (remoteFixture && fixtureArtifacts) {
+        step = "managing the live provider in Settings";
+        await settings.getByRole("button", { name: "Plugins", exact: true }).click();
+        const plugins = page.getByRole("dialog", { name: "Provider plugins", exact: true });
+        await plugins.getByText("t3/reference-provider", { exact: true }).waitFor();
+        await plugins.getByRole("button", { name: "Disable all" }).click();
+        await plugins.getByText("Disabled", { exact: true }).waitFor();
+        await plugins.getByRole("button", { name: "Roll back" }).click();
+        await plugins.getByText("Enabled", { exact: true }).waitFor();
+        const url = plugins.getByLabel("Plugin URL");
+        await url.fill(fixtureArtifacts.providerUrl);
+        await plugins.getByRole("button", { name: "Add plugin" }).click();
+        await url.and(plugins.locator(":placeholder-shown")).waitFor();
+        NodeFS.mkdirSync(artifactsDir, { recursive: true });
+        await page.screenshot({ path: NodePath.join(artifactsDir, "provider-plugins.png") });
+        await plugins.getByRole("button", { name: "Done" }).click();
+        await plugins.waitFor({ state: "hidden" });
+      }
       await settings.getByRole("button", { name: `Select ${accountName}`, exact: true }).click();
       const fieldNames = checksFixture ? ["Endpoint", "Model", "Account note"] : [];
       if (expectedAvailable) {
@@ -418,7 +476,7 @@ try {
       );
       const successfulLoads = releaseLoads.filter((span) => span.exit._tag === "Success").length;
       const failedLoads = releaseLoads.filter((span) => span.exit._tag === "Failure").length;
-      const expectedLoads = installedFixture ? 1 : 2;
+      const expectedLoads = stockFixture ? 1 : 2;
       const expectedOutcome =
         releaseLoads.length === expectedLoads &&
         successfulLoads === (expectedServerAvailable ? expectedLoads : 1) &&
@@ -426,7 +484,7 @@ try {
         (expectedServerAvailable
           ? creations.length > 0 && creations.every((span) => span.exit._tag === "Success")
           : creations.length === 0) &&
-        (installedFixture ||
+        (stockFixture ||
           (otherCreations.length > 0 &&
             otherCreations.every((span) => span.exit._tag === "Success")));
       const serverTrace = [...releaseLoads, ...creations, ...otherCreations, ...remoteDefects].map(

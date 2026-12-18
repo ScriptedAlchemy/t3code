@@ -18225,6 +18225,10 @@
   "f3208165e06efd92": "Bajar",
   "b6ad307ba765d6f4": "Editar nombre y opciones",
   "082c6baa31baf1c7": "Quitar modelo personalizado",
+  "cc414146917ed7c7": "No se pudieron gestionar los plugins de proveedores.",
+  "d5e1d01a22c1ab3e": "Añadir plugin",
+  "417b4e40bd246bae": "No hay plugins instalados.",
+  "9d05421baf6e6d4b": "Local",
   "6dd647ab5f06aad0": "Argumentos de inicio",
   "1133859d617c8eea": "Ruta de CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Compactar automáticamente tras",
@@ -18491,6 +18495,25 @@
   "964dfac8128e3c84": "Modo de bajo consumo",
   "d5042c871aa6729a": "Activado",
   "e42fd25c651cf773": "Desactivado",
+  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS tiene prioridad sobre estos plugins guardados.",
+  "bd64e6f625c24880": [
+    "Guardado. Reinicia T3 Code en ",
+    ["environment"],
+    " para aplicar los cambios."
+  ],
+  "ebf33274ee2bbd52": "Plugins",
+  "b445a8ca9bd88315": "Plugins de proveedores",
+  "16008e20062791f0": [
+    "Añade solo editores de confianza. Su código se ejecuta en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " y en su aplicación y puede cambiar en cualquier momento."
+  ],
+  "882c47d65a295ee5": "URL del plugin",
+  "2c1bb648943fa4fb": "Desactivar todos",
+  "7193ce455921f6a8": "Revertir",
   "8d60a0a27c146cab": "Inactivo",
   "2cca418a60f63106": "Activo",
   "e55b6868eba798d4": "Sesión",
@@ -21260,6 +21283,7 @@
   "6cd876a197a18762": "Destello de captura",
   "5984818f07f6decd": "Animaciones de captura",
   "7d8c4fc69eb08bd8": "agentes cli codex claude cursor grok fx kiro opencode antigravity google iniciar sesión cerrar sesión instalar suscripción instancias autenticación clave de api modelos configuración binario ruta directorio de configuración codex_home shadow home endpoint argumentos variables de entorno nombre visible color de acento personalizado favorito oculto compactación automática sesiones nativas importar reanudar",
+  "000e6726bcc5cd18": "Plugins de proveedores",
   "063c0a75b33c3277": "cuenta de proveedor ruta perfil punto de conexión catálogo de modelos",
   "c7d523a8080278d1": "Proveedores de uso",
   "5adabd515ad931c3": "fuentes de uso CLIProxyAPI proxy de CLI hub cuota suscripción límites gestión clave añadir quitar",

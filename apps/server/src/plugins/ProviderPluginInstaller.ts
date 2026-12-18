@@ -1,6 +1,13 @@
-import type { ProviderInstallPointer } from "@t3tools/contracts";
+import {
+  canonicalizeJson,
+  type LocalProviderInstallPointer,
+  type ProviderInstallPointer,
+  type ProviderPluginManagementInput,
+  type ProviderPluginManagementResult,
+} from "@t3tools/contracts";
 import {
   ProviderInstallationError,
+  encodeProviderActivation,
   isProviderInstallationError,
   providerInstallationRoot,
   readProviderActivation,
@@ -25,27 +32,51 @@ import * as Schema from "effect/Schema";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 import { validateProviderOwnership } from "./providerOwnership.ts";
+import { fetchRemoteRelease } from "./remoteProviderRelease.ts";
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(ProviderPluginSelection));
 
-const describe = (verified: Effect.Success<ReturnType<typeof verifyProviderInstallation>>) => ({
-  lockSha256: verified.pointer.lockSha256,
+type Verified = Effect.Success<ReturnType<typeof verifyProviderInstallation>>;
+
+const describe = (verified: Verified, canRollback: boolean) => ({
+  canRollback,
+  lockSha256: verified.local?.pointer.lockSha256,
   plugins: verified.installation.selection.plugins,
   unavailable: verified.installation.unavailable,
+  remotes: verified.remotes.map(({ source, release }) => ({ source, pluginId: release.pluginId })),
 });
 type Status = ReturnType<typeof describe>;
+
+const toClientPlugins = (status: Status | undefined) =>
+  (status?.plugins ?? []).map(({ enabled, release: { pluginId, releaseId } }) => {
+    const remote = status?.remotes.find((entry) => entry.pluginId === pluginId);
+    const unavailable = status?.unavailable.find((entry) => entry.pluginId === pluginId);
+    return {
+      pluginId,
+      releaseId,
+      enabled,
+      ...(remote ? { origin: new URL(remote.source).origin } : {}),
+      ...(unavailable ? { unavailable: unavailable.reason } : {}),
+    };
+  });
+
+// `C:\store` parses as a URL, so only an explicit `scheme://` selects a publisher.
+const isUrl = (source: string) => /^[a-z][a-z\d+.-]*:\/\//i.test(source);
 
 export class ProviderPluginInstaller extends Context.Service<
   ProviderPluginInstaller,
   {
     readonly install: (
       source: string,
-      pin: string,
+      pin?: string,
     ) => Effect.Effect<Status, ProviderInstallationError>;
+    readonly add: (url: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
     readonly disable: () => Effect.Effect<Status, ProviderInstallationError>;
     readonly rollback: () => Effect.Effect<Status, ProviderInstallationError>;
+    readonly manage: (
+      input: ProviderPluginManagementInput,
+    ) => Effect.Effect<ProviderPluginManagementResult, ProviderInstallationError>;
   }
 >()("t3/plugins/ProviderPluginInstaller") {}
 
@@ -103,17 +134,13 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     active: ProviderInstallPointer,
     previous: unknown,
   ) {
-    const contents = yield* encodeJson({
-      format: 1,
-      active,
-      ...(previous === undefined ? {} : { previous }),
-    });
+    const contents = yield* encodeProviderActivation(active, previous);
     yield* writeFileStringAtomically({ filePath: activationPath, contents, mode: 0o600 });
   });
 
   const inspect = (pointer: unknown) => verifyProviderInstallation(root, pointer);
   const requireComplete = Effect.fn("ProviderPluginInstaller.requireComplete")(function* (
-    verified: Effect.Success<ReturnType<typeof verifyProviderInstallation>>,
+    verified: Pick<Verified, "installation">,
   ) {
     const unavailable = verified.installation.unavailable[0];
     if (unavailable) {
@@ -134,10 +161,45 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     });
   });
 
+  const replaceWith = Effect.fn("ProviderPluginInstaller.replaceWith")(function* (
+    pointer: ProviderInstallPointer,
+    activation: Effect.Success<ReturnType<typeof readProviderActivation>>,
+  ) {
+    const verified = yield* inspect(pointer);
+    yield* requireComplete(verified);
+    if (activation && canonicalizeJson(activation.active) === canonicalizeJson(pointer)) {
+      return describe(verified, activation.previous !== undefined);
+    }
+    yield* activate(pointer, activation?.active);
+    return describe(verified, activation !== undefined);
+  });
+
+  const installRemote = Effect.fn("ProviderPluginInstaller.installRemote")(function* (url: string) {
+    const { source, release } = yield* fetchRemoteRelease(url);
+    return yield* exclusive(
+      "install",
+      Effect.gen(function* () {
+        const activation = yield* readProviderActivation(root, { recoverMalformed: true });
+        return yield* replaceWith(
+          { format: 2, remotes: [{ source, enabled: true, release }] },
+          activation,
+        );
+      }),
+    );
+  });
+
   const install = Effect.fn("ProviderPluginInstaller.install")(function* (
     source: string,
-    pin: string,
+    pin?: string,
   ) {
+    if (isUrl(source)) {
+      if (pin !== undefined) {
+        return yield* new ProviderInstallationError({
+          problem: "A lock SHA-256 pin applies only to a local distribution.",
+        });
+      }
+      return yield* installRemote(source);
+    }
     const distribution = yield* readProviderDistribution(path.resolve(source), pin);
     return yield* exclusive(
       "install",
@@ -199,24 +261,54 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
           }),
         );
 
-        const current = activation?.active;
-        const pointer = distribution.pointer;
-        const verified = yield* inspect(pointer);
-        yield* requireComplete(verified);
+        return yield* replaceWith(distribution.pointer, activation);
+      }),
+    );
+  }, Effect.provide(context));
+
+  const add = Effect.fn("ProviderPluginInstaller.add")(function* (url: string) {
+    if (!isUrl(url)) {
+      return yield* new ProviderInstallationError({
+        problem: "Add takes a publisher URL. Use install for a local distribution.",
+      });
+    }
+    const { source, release } = yield* fetchRemoteRelease(url);
+    const remote = { source, enabled: true, release };
+    const { pluginId } = remote.release;
+    return yield* exclusive(
+      "add",
+      Effect.gen(function* () {
+        const activation = yield* readProviderActivation(root);
+        const current = activation && (yield* inspect(activation.active));
         if (
-          current === undefined ||
-          (yield* encodeJson(current)) !== (yield* encodeJson(pointer))
+          current?.local?.requestedSelection.plugins.some((p) => p.release.pluginId === pluginId)
         ) {
-          yield* activate(pointer, current);
+          return yield* new ProviderInstallationError({
+            problem: `Plugin '${pluginId}' comes from a local distribution. Use install to replace the selection.`,
+          });
         }
-        return describe(verified);
+        const remotes = current?.remotes ?? [];
+        const index = remotes.findIndex(({ release }) => release.pluginId === pluginId);
+        return yield* replaceWith(
+          {
+            format: 2,
+            ...(current?.local ? { local: current.local.pointer } : {}),
+            remotes:
+              index < 0
+                ? [...remotes, remote]
+                : remotes.map((entry, at) => (at === index ? remote : entry)),
+          },
+          activation,
+        );
       }),
     );
   }, Effect.provide(context));
 
   const status = Effect.fn("ProviderPluginInstaller.status")(function* () {
     const activation = yield* readProviderActivation(root);
-    return activation && describe(yield* inspect(activation.active));
+    return (
+      activation && describe(yield* inspect(activation.active), activation.previous !== undefined)
+    );
   }, Effect.provide(context));
 
   const disable = Effect.fn("ProviderPluginInstaller.disable")(function* () {
@@ -229,21 +321,31 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
             problem: "No provider installation to disable.",
           });
         const current = yield* inspect(activation.active);
-        const selection = current.installation.selection;
         if (!current.requestedSelection.plugins.some(({ enabled }) => enabled))
-          return describe(current);
-        const pointer: ProviderInstallPointer = {
-          ...current.pointer,
+          return describe(current, activation.previous !== undefined);
+        const local: LocalProviderInstallPointer | undefined = current.local && {
+          ...current.local.pointer,
           environment: {
             T3CODE_PROVIDER_PLUGINS: yield* encodeSelection({
-              ...selection,
-              plugins: selection.plugins.map((plugin) => ({ ...plugin, enabled: false })),
+              ...current.local.installation.selection,
+              plugins: current.local.installation.selection.plugins.map((plugin) => ({
+                ...plugin,
+                enabled: false,
+              })),
             }),
           },
         };
+        const pointer: ProviderInstallPointer =
+          current.pointer.format === 1 && local
+            ? local
+            : {
+                format: 2,
+                ...(local ? { local } : {}),
+                remotes: current.remotes.map((remote) => ({ ...remote, enabled: false })),
+              };
         const disabled = yield* inspect(pointer);
         yield* activate(pointer, current.pointer);
-        return describe(disabled);
+        return describe(disabled, true);
       }),
     );
   }, Effect.provide(context));
@@ -261,12 +363,26 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
         const previous = yield* inspect(activation.previous);
         yield* requireComplete(previous);
         yield* activate(previous.pointer, activation.active);
-        return describe(previous);
+        return describe(previous, true);
       }),
     );
   }, Effect.provide(context));
 
-  return ProviderPluginInstaller.of({ install, status, disable, rollback });
+  const manage = Effect.fn("ProviderPluginInstaller.manage")(function* (
+    input: ProviderPluginManagementInput,
+  ) {
+    yield* Effect.annotateCurrentSpan({ "provider_plugins.action": input.action });
+    const operation =
+      input.action === "add" ? add(input.url) : { status, disable, rollback }[input.action]();
+    const saved = yield* operation;
+    return {
+      plugins: toClientPlugins(saved),
+      canRollback: saved?.canRollback ?? false,
+      overridden: (yield* HostProcess.Environment).T3CODE_PROVIDER_PLUGINS !== undefined,
+    };
+  });
+
+  return ProviderPluginInstaller.of({ install, add, status, disable, rollback, manage });
 });
 
 export const layer = (stateDir: string) => Layer.effect(ProviderPluginInstaller, make(stateDir));

@@ -124,6 +124,7 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
+import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as RetiredInference from "./retiredInference.ts";
@@ -957,6 +958,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ),
     ),
     Layer.provideMerge(SecretCheck.layer),
+    Layer.provideMerge(
+      Layer.unwrap(
+        Effect.map(ServerConfig.ServerConfig, ({ stateDir }) =>
+          ProviderPluginInstaller.layer(stateDir),
+        ),
+      ),
+    ),
     // Above the settings it writes when a theme is applied.
     Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
     Layer.provideMerge(layerServerSettings),

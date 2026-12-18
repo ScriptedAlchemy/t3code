@@ -1605,6 +1605,34 @@ export const ServerProviderUpdateInput = Schema.Struct({
 });
 export type ServerProviderUpdateInput = typeof ServerProviderUpdateInput.Type;
 
+export const ProviderPluginManagementInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("status") }),
+  Schema.Struct({ action: Schema.Literal("add"), url: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("disable") }),
+  Schema.Struct({ action: Schema.Literal("rollback") }),
+]);
+export type ProviderPluginManagementInput = typeof ProviderPluginManagementInput.Type;
+
+export const ProviderPluginManagementResult = Schema.Struct({
+  plugins: Schema.Array(
+    Schema.Struct({
+      pluginId: Schema.String,
+      releaseId: Schema.String,
+      enabled: Schema.Boolean,
+      origin: Schema.optionalKey(Schema.String),
+      unavailable: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  canRollback: Schema.Boolean,
+  overridden: Schema.Boolean,
+});
+export type ProviderPluginManagementResult = typeof ProviderPluginManagementResult.Type;
+
+export class ProviderPluginManagementError extends Schema.TaggedError<ProviderPluginManagementError>()(
+  "ProviderPluginManagementError",
+  { message: Schema.String },
+) {}
+
 export class ServerProviderUpdateError extends Schema.TaggedError<ServerProviderUpdateError>()(
   "ServerProviderUpdateError",
   {

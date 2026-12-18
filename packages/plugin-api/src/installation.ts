@@ -1,12 +1,21 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { canonicalizeJson, ProviderInstallPointer } from "@t3tools/contracts";
+import {
+  canonicalizeJson,
+  LocalProviderInstallPointer,
+  ProviderInstallPointer,
+} from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { ProviderPluginSelection, ProviderPluginRelease } from "./release.ts";
+import {
+  ProviderPluginSelection,
+  ProviderPluginRelease,
+  resolveRemoteProviderRelease,
+  validateRemoteProviderUrl,
+} from "./release.ts";
 
 export const WEB_SELECTION_PATH = "/federation/provider-plugins.json";
 export const WEB_INSTALLED_PREFIX = "/federation/installed/";
@@ -14,7 +23,8 @@ export const WEB_INSTALLED_PREFIX = "/federation/installed/";
 const MAX_METADATA_BYTES = 8 * 1024 * 1024;
 const MAX_ACTIVATION_BYTES = 2 * MAX_METADATA_BYTES + 1024;
 const MAX_INSTALLATION_BYTES = 64 * 1024 * 1024;
-const Sha256 = ProviderInstallPointer.fields.lockSha256;
+const MAX_SELECTED_PLUGINS = 128;
+const Sha256 = LocalProviderInstallPointer.fields.lockSha256;
 const ArtifactPath = Schema.String.check(
   Schema.isMaxLength(512),
   Schema.isPattern(/^[a-zA-Z0-9_@.+/-]+$/),
@@ -58,6 +68,7 @@ const Activation = Schema.Struct({
 
 const decodeInventory = Schema.decodeUnknownSync(Inventory);
 const decodeLock = Schema.decodeUnknownSync(Lock);
+const decodeLocalPointer = Schema.decodeUnknownSync(LocalProviderInstallPointer);
 const decodePointer = Schema.decodeUnknownSync(ProviderInstallPointer);
 const decodeActivation = Schema.decodeUnknownSync(Activation);
 const decodeSelection = Schema.decodeEffect(Schema.fromJsonString(ProviderPluginSelection));
@@ -406,19 +417,19 @@ export const readProviderActivation = Effect.fn("ProviderInstallation.readActiva
 );
 
 export const readProviderDistribution = Effect.fn("ProviderInstallation.readDistribution")(
-  function* (root: string, pin: string) {
+  function* (root: string, pin?: string) {
     const path = yield* Path.Path;
     yield* requireDirectory(root);
     const bytes = yield* readRegular(path.join(root, "selection.json"), MAX_METADATA_BYTES);
     const pointer = yield* decodeMetadata("Invalid distribution selection file.", () =>
-      decodePointer(parseJson(bytes), strict),
+      decodeLocalPointer(parseJson(bytes), strict),
     );
-    if (pin !== pointer.lockSha256) {
+    if (pin !== undefined && pin !== pointer.lockSha256) {
       return yield* new ProviderInstallationError({
         problem: "Operator pin differs from selection lock SHA-256.",
       });
     }
-    return yield* verifyProviderInstallation(root, pointer, "distribution");
+    return yield* verifyLocalInstallation(root, pointer, "distribution");
   },
   Effect.mapError((cause) =>
     isProviderInstallationError(cause)
@@ -427,13 +438,14 @@ export const readProviderDistribution = Effect.fn("ProviderInstallation.readDist
   ),
 );
 
-export const verifyProviderInstallation = Effect.fn("ProviderInstallation.verify")(
-  function* (root: string, input: unknown, mode: "installed" | "distribution" = "installed") {
+const verifyLocalInstallation = Effect.fn("ProviderInstallation.verifyLocal")(
+  function* (
+    root: string,
+    pointer: LocalProviderInstallPointer,
+    mode: "installed" | "distribution",
+  ) {
     const path = yield* Path.Path;
     const digest = yield* Digest.Digest;
-    const pointer = yield* decodeMetadata("Invalid provider activation pointer.", () =>
-      decodePointer(input, strict),
-    );
     const selection = yield* decodeSelection(
       pointer.environment.T3CODE_PROVIDER_PLUGINS,
       strict,
@@ -442,7 +454,7 @@ export const verifyProviderInstallation = Effect.fn("ProviderInstallation.verify
         (cause) => new ProviderInstallationError({ problem: "Invalid provider selection.", cause }),
       ),
     );
-    if (selection.plugins.length > 128) {
+    if (selection.plugins.length > MAX_SELECTED_PLUGINS) {
       return yield* new ProviderInstallationError({
         problem: "Too many selected provider releases.",
       });
@@ -554,6 +566,76 @@ export const verifyProviderInstallation = Effect.fn("ProviderInstallation.verify
     isProviderInstallationError(cause)
       ? cause
       : new ProviderInstallationError({ problem: "Invalid provider selection or lock.", cause }),
+  ),
+);
+
+/** Verifies a stored pointer offline. Remote releases are the snapshots taken at registration. */
+export const verifyProviderInstallation = Effect.fn("ProviderInstallation.verify")(
+  function* (root: string, input: unknown) {
+    const pointer = yield* decodeMetadata("Invalid provider activation pointer.", () =>
+      decodePointer(input, strict),
+    );
+    const localPointer = pointer.format === 1 ? pointer : pointer.local;
+    const local =
+      localPointer === undefined
+        ? undefined
+        : yield* verifyLocalInstallation(root, localPointer, "installed");
+    const remotes = yield* decodeMetadata("Invalid remote provider release.", () =>
+      (pointer.format === 2 ? pointer.remotes : []).map(({ source, enabled, release }) => {
+        const href = validateRemoteProviderUrl(source);
+        return { source: href, enabled, release: resolveRemoteProviderRelease(release, href) };
+      }),
+    );
+    const withRemotes = (selection: ProviderPluginSelection | undefined) => ({
+      format: 1 as const,
+      plugins: [
+        ...(selection?.plugins ?? []),
+        ...remotes.map(({ enabled, release }) => ({ enabled, release })),
+      ],
+    });
+    const requestedSelection = withRemotes(local?.requestedSelection);
+    const pluginIds = new Set(requestedSelection.plugins.map(({ release }) => release.pluginId));
+    if (
+      pluginIds.size !== requestedSelection.plugins.length ||
+      pluginIds.size > MAX_SELECTED_PLUGINS
+    ) {
+      return yield* new ProviderInstallationError({
+        problem: "Duplicate or too many selected provider releases.",
+      });
+    }
+    const installation: ProviderInstallation = {
+      selection: withRemotes(local?.installation.selection),
+      webFiles: local?.installation.webFiles ?? new Map(),
+      nodeFiles: local?.installation.nodeFiles ?? new Map(),
+      unavailable: local?.installation.unavailable ?? [],
+    };
+    return { pointer, local, remotes, installation, requestedSelection };
+  },
+  Effect.mapError((cause) =>
+    isProviderInstallationError(cause)
+      ? cause
+      : new ProviderInstallationError({ problem: "Invalid provider selection or lock.", cause }),
+  ),
+);
+
+const encodeActivation = Schema.encodeEffect(Schema.fromJsonString(Activation));
+
+export const encodeProviderActivation = Effect.fn("ProviderInstallation.encodeActivation")(
+  function* (active: ProviderInstallPointer, previous: unknown) {
+    const contents = yield* encodeActivation({
+      format: 1,
+      active,
+      ...(previous === undefined ? {} : { previous }),
+    });
+    if (encoder.encode(contents).length > MAX_ACTIVATION_BYTES) {
+      return yield* new ProviderInstallationError({ problem: "Provider selection is too large." });
+    }
+    return contents;
+  },
+  Effect.mapError((cause) =>
+    isProviderInstallationError(cause)
+      ? cause
+      : new ProviderInstallationError({ problem: "Cannot encode provider activation.", cause }),
   ),
 );
 

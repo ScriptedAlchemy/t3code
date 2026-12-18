@@ -1,3 +1,4 @@
+import { projectBrowserSelection, remoteWebOrigins } from "@t3tools/plugin-api/browser-selection";
 import type { ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -81,7 +82,10 @@ export class ElectronProtocol extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronProtocol") {}
 
-function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInput): string {
+function makeDesktopContentSecurityPolicy(
+  input: DesktopProtocolRegistrationInput,
+  providerOrigins: ReadonlyArray<string> = [],
+): string {
   const clerkOrigin = input.clerkFrontendApiHostname
     ? `https://${input.clerkFrontendApiHostname}`
     : undefined;
@@ -91,6 +95,7 @@ function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInpu
     "'wasm-unsafe-eval'",
     ...(clerkOrigin ? [clerkOrigin] : []),
     "https://challenges.cloudflare.com",
+    ...providerOrigins,
   ];
 
   // User-configured environment origins are unknown here, so allow supported network schemes.
@@ -175,7 +180,7 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
     if (!providers) return new Response(null, { status: 204, headers });
     return request.method === "HEAD"
       ? new Response(null, { headers })
-      : Response.json(providers.selection, { headers });
+      : Response.json(projectBrowserSelection(providers.selection), { headers });
   }
   if (providers && pathname.startsWith("/federation/installed/")) {
     const bytes = providers.webFiles.get(pathname);
@@ -242,6 +247,10 @@ export const make = Effect.gen(function* () {
       if (yield* Ref.get(registered)) return;
 
       const contentSecurityPolicy = makeDesktopContentSecurityPolicy(input);
+      const bundledContentSecurityPolicy =
+        "providers" in input && input.providers
+          ? makeDesktopContentSecurityPolicy(input, remoteWebOrigins(input.providers.selection))
+          : contentSecurityPolicy;
 
       yield* Effect.acquireRelease(
         Effect.try({
@@ -277,11 +286,12 @@ export const make = Effect.gen(function* () {
                   },
                 });
               }
+              const policy = custom ? contentSecurityPolicy : bundledContentSecurityPolicy;
               if ("assetDirectory" in source) {
-                response.headers.set("Content-Security-Policy", contentSecurityPolicy);
+                response.headers.set("Content-Security-Policy", policy);
                 return response;
               }
-              return withContentSecurityPolicy(response, contentSecurityPolicy);
+              return withContentSecurityPolicy(response, policy);
             });
           },
           catch: (cause) => new ElectronProtocolRegistrationError({ scheme: input.scheme, cause }),

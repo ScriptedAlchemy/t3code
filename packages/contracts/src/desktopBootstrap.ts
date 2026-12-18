@@ -9,11 +9,23 @@ export const SERVER_EXIT_CODE_MANAGED_POLICY = 77;
 // The bundled server rejected the database's migration history. Retrying the same build cannot help.
 export const SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE = 76;
 
-export const ProviderInstallPointer = Schema.Struct({
+export const LocalProviderInstallPointer = Schema.Struct({
   format: Schema.Literal(1),
   lockSha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
   environment: Schema.Struct({ T3CODE_PROVIDER_PLUGINS: Schema.String }),
 });
+export type LocalProviderInstallPointer = typeof LocalProviderInstallPointer.Type;
+
+export const ProviderInstallPointer = Schema.Union([
+  LocalProviderInstallPointer,
+  Schema.Struct({
+    format: Schema.Literal(2),
+    local: Schema.optionalKey(LocalProviderInstallPointer),
+    remotes: Schema.Array(
+      Schema.Struct({ source: Schema.String, enabled: Schema.Boolean, release: Schema.Unknown }),
+    ).check(Schema.isMaxLength(128)),
+  }),
+]);
 export type ProviderInstallPointer = typeof ProviderInstallPointer.Type;
 
 export const DesktopBackendBootstrap = Schema.Struct({

@@ -53,9 +53,9 @@ export const serveInstalledNode = Effect.fn("InstalledNodeArtifacts.serve")(func
     )
     .pipe(Effect.provideService(HttpMiddleware.TracerDisabledWhen, () => true));
   const plugins = selection.plugins.map((plugin) => {
-    if (!plugin.enabled) return plugin;
     const { release } = plugin;
     const { node, web } = release.artifacts;
+    if (!plugin.enabled || !web.entry.startsWith(WEB_INSTALLED_PREFIX)) return plugin;
     const artifactPrefix = web.entry.slice(0, WEB_INSTALLED_PREFIX.length + 64);
     const entry = `http://${host}${prefix}${artifactPrefix}/${node.entry}`;
     return { ...plugin, release: { ...release, artifacts: { web, node: { ...node, entry } } } };

@@ -36,7 +36,11 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-import { AuthOrchestrationOperateScope, ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ProviderDriverKind,
+} from "@t3tools/contracts";
 import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,
@@ -528,6 +532,64 @@ it.layer(
           expect((yield* request(resource)).status).toBe(404);
         }
       }),
+  );
+
+  it.effect("serves a live selection to the browser without its Node targets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-live-http-" });
+      yield* fs.writeFileString(path.join(staticDir, "index.html"), "shell");
+      const release = (pluginId: string, node: string, web: string) => ({
+        format: 1 as const,
+        pluginId,
+        releaseId: "release-1",
+        hostApiVersion: "1",
+        effectVersion: "4.0.0",
+        providers: [
+          {
+            localId: "fixture",
+            driverKind: ProviderDriverKind.make(pluginId.replace("/", "")),
+            driverOrder: 100,
+          },
+        ],
+        artifacts: {
+          node: { entry: node, expose: "./provider" },
+          web: { entry: web, expose: "./provider" },
+        },
+      });
+      const installedWeb = `/federation/installed/${"a".repeat(64)}/web/mf-manifest.json`;
+      const selection = {
+        format: 1 as const,
+        plugins: [
+          { enabled: true, release: release("t3/local", "node/mf-manifest.json", installedWeb) },
+          {
+            enabled: true,
+            release: release(
+              "t3/live",
+              "https://node.example.test/private/mf-manifest.json",
+              "https://cdn.example.test/release-1/web/mf-manifest.json",
+            ),
+          },
+        ],
+      };
+      const request = yield* makeStaticRequest(staticDir).pipe(
+        Effect.provideService(ProviderPluginSource, {
+          selection,
+          installation: { selection, unavailable: [], webFiles: new Map(), nodeFiles: new Map() },
+        }),
+      );
+      const body = yield* (yield* request("/federation/provider-plugins.json")).text;
+      expect(body).not.toContain("node/mf-manifest.json");
+      expect(body).not.toContain("node.example.test");
+      expect(JSON.parse(body)).toEqual({
+        format: 2,
+        plugins: selection.plugins.map(({ enabled, release: { artifacts, ...rest } }) => ({
+          enabled,
+          release: { ...rest, artifacts: { web: artifacts.web } },
+        })),
+      });
+    }),
   );
 
   it.effect("revalidates non-HTML files and returns changed contents", () =>

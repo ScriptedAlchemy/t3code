@@ -9,18 +9,24 @@ import * as NodeURL from "node:url";
 
 export async function serveFixtureArtifacts(port = 0) {
   const root = await NodeFSP.realpath(
-    NodeURL.fileURLToPath(new URL("../dist/federation/node", import.meta.url)),
+    NodeURL.fileURLToPath(new URL("../dist/federation", import.meta.url)),
   );
-  await NodeFSP.access(NodePath.join(root, "mf-manifest.json"));
+  await NodeFSP.access(NodePath.join(root, "provider.json"));
+  await NodeFSP.access(NodePath.join(root, "node", "mf-manifest.json"));
+  await NodeFSP.access(NodePath.join(root, "web", "mf-manifest.json"));
   const server = NodeHttp.createServer((request, response) => {
     void (async () => {
+      response.setHeader("access-control-allow-origin", "*");
       if (request.method !== "GET" && request.method !== "HEAD") {
         response.writeHead(405, { allow: "GET, HEAD" }).end();
         return;
       }
       const pathname = decodeURIComponent(new URL(request.url ?? "/", "http://fixture").pathname);
-      const file = await NodeFSP.realpath(NodePath.resolve(root, `.${pathname}`));
-      const relative = NodePath.relative(root, file);
+      const target = /^\/(node|web)(\/.*)$/.exec(pathname);
+      const base =
+        pathname === "/provider.json" ? root : NodePath.join(root, target?.[1] ?? "node");
+      const file = await NodeFSP.realpath(NodePath.resolve(base, `.${target?.[2] ?? pathname}`));
+      const relative = NodePath.relative(base, file);
       if (
         relative === ".." ||
         relative.startsWith(`..${NodePath.sep}`) ||
@@ -55,6 +61,7 @@ export async function serveFixtureArtifacts(port = 0) {
   }
   return {
     entry: `http://127.0.0.1:${address.port}/mf-manifest.json`,
+    providerUrl: `http://127.0.0.1:${address.port}/provider.json`,
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

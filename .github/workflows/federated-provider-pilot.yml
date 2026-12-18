@@ -43,6 +43,7 @@ on:
       - apps/web/src/federation/**
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/settings/ProviderSettingsPanel*
+      - apps/web/src/components/settings/ProviderPluginsDialog*
       - apps/web/src/components/settings/AddProviderInstanceDialog*
       - apps/web/src/components/settings/ProviderInstanceCard*
       - apps/web/src/components/settings/providerStatus*
@@ -135,6 +136,8 @@ jobs:
           src/provider/ProviderDriverCatalog.test.ts
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
+          src/auth/RpcAuthorization.test.ts
+          src/feedback/FeedbackReport.test.ts
           src/http.test.ts
           src/provider/ProviderInstanceRegistryHydration.test.ts
           src/provider/providerInstallation.test.ts
@@ -231,7 +234,11 @@ jobs:
             --entry http://127.0.0.1:3101/mf-manifest.json
 
   packaged:
-    name: Verify federation in packaged Linux desktop
+    name: Verify federation in ${{ matrix.variant }} Linux desktop
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [packaged, stock]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -270,12 +277,18 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 
+      - name: Build the fixture artifacts
+        if: matrix.variant == 'stock'
+        run: vp run --filter @t3tools/provider-fixture build:federation
+
       - name: Build and stage the federation artifacts
+        if: matrix.variant == 'packaged'
         run: |
           vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture build:federation
           vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
 
       - name: Select matching browser and Node plugin releases
+        if: matrix.variant == 'packaged'
         shell: bash
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
@@ -287,6 +300,7 @@ jobs:
           --output-dir "$RUNNER_TEMP/federation-desktop"
 
       - name: Verify packaged providers, missing artifacts, and release mismatch
+        if: matrix.variant == 'packaged'
         timeout-minutes: 12
         env:
           NODE_OPTIONS: ""
@@ -349,10 +363,23 @@ jobs:
               --federated-provider-fixture --provider-release-mismatch \
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/fixture-mismatch"
 
+      - name: Verify a local store and a remote release URL registered by the packaged CLI
+        if: matrix.variant == 'stock'
+        timeout-minutes: 8
+        env:
+          NODE_OPTIONS: ""
+        run: |
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --installed-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/installed"
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --remote-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/remote"
+
       - name: Upload packaged federation evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: federated-provider-packaged-linux
+          name: federated-provider-${{ matrix.variant }}-linux
           path: ${{ runner.temp }}/federation-desktop-check
           if-no-files-found: ignore

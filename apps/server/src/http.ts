@@ -8,8 +8,11 @@ import {
   EnvironmentHttpApi,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts";
+import {
+  BrowserProviderSelection,
+  projectBrowserSelection,
+} from "@t3tools/plugin-api/browser-selection";
 import { WEB_INSTALLED_PREFIX, WEB_SELECTION_PATH } from "@t3tools/plugin-api/installation";
-import { ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
   injectMcpAppCookieBootstrap,
@@ -985,7 +988,9 @@ const SPA_FRAME_HEADERS = {
   "X-Frame-Options": "DENY",
 };
 
-const encodeProviderSelection = Schema.encodeEffect(Schema.fromJsonString(ProviderPluginSelection));
+const encodeProviderSelection = Schema.encodeEffect(
+  Schema.fromJsonString(BrowserProviderSelection),
+);
 
 const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
   function* (
@@ -1179,7 +1184,7 @@ export const layerStaticAndDevRoute = Layer.unwrap(
     const provider = yield* ProviderPluginSource.current;
     const selection = provider.installation?.selection;
     const selectionBytes = selection
-      ? new TextEncoder().encode(yield* encodeProviderSelection(selection))
+      ? new TextEncoder().encode(yield* encodeProviderSelection(projectBrowserSelection(selection)))
       : undefined;
     return HttpRouter.add("GET", "*", handleStaticAndDevRequest(assets, provider, selectionBytes));
   }),

@@ -11,6 +11,10 @@
       "types": "./src/release.ts",
       "import": "./src/release.ts"
     },
+    "./browser-selection": {
+      "types": "./src/browserSelection.ts",
+      "import": "./src/browserSelection.ts"
+    },
     "./installation": {
       "types": "./src/installation.ts",
       "import": "./src/installation.ts"

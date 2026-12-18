@@ -886,6 +886,57 @@ it.effect("answering a secret request with a reference needs provider management
   }),
 );
 
+it.effect("manages provider plugins only with terminal, provider and maintenance grants", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          typeof WS_METHODS.serverManageProviderPlugins
+        > => tag !== WS_METHODS.serverManageProviderPlugins,
+      ),
+    );
+    const handled: string[] = [];
+    const handler = group.toLayerHandler(WS_METHODS.serverManageProviderPlugins, ({ action }) =>
+      Effect.sync(() => {
+        handled.push(action);
+        return { plugins: [], canRollback: false, overridden: false };
+      }),
+    );
+    const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const all = [
+      AuthTerminalOperateScope,
+      AuthProvidersManageScope,
+      AuthEnvironmentMaintainScope,
+    ] as const;
+    const inputs = [
+      { action: "status" },
+      { action: "add", url: "https://plugins.example/provider.json" },
+      { action: "disable" },
+      { action: "rollback" },
+    ] as const;
+
+    for (const missing of all) {
+      const narrow = yield* clientWith(...all.filter((scope) => scope !== missing));
+      for (const input of inputs) {
+        expect(
+          yield* narrow[WS_METHODS.serverManageProviderPlugins](input).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: missing });
+      }
+    }
+    expect(handled).toEqual([]);
+
+    const full = yield* clientWith(...all);
+    for (const input of inputs) yield* full[WS_METHODS.serverManageProviderPlugins](input);
+    expect(handled).toEqual(["status", "add", "disable", "rollback"]);
+  }),
+);
+
 it.effect("requires task permission before attaching a prepared worktree to a thread", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(
