@@ -61,6 +61,7 @@ export class FeatureWorkerResources extends Context.Service<
 >()("t3/plugins/FeatureWorkerResources") {}
 
 const jsonLine = Schema.fromJsonString(PluginOperationJson);
+const decodeInput = Schema.decodeUnknownEffect(PluginOperationJson);
 const encodeInput = Schema.encodeEffect(jsonLine);
 const decodeFrame = Schema.decodeUnknownSync(jsonLine);
 const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -139,7 +140,7 @@ const make = Effect.gen(function* () {
         (info.mode & 0o6000) === 0 &&
         (entry.kind !== "native-worker" || (info.mode & 0o100) !== 0);
       if (!eligible(yield* fs.stat(filename))) return yield* integrity();
-      const file = yield* fs.open(filename, { flag: "r" });
+      const file = yield* fs.open(filename, { flag: "r", noFollow: platform !== "win32" });
       if (!eligible(yield* file.stat)) return yield* integrity();
       const buffer = new Uint8Array(entry.size + 1);
       let length = 0;
@@ -196,7 +197,11 @@ const make = Effect.gen(function* () {
       ) {
         return yield* integrity();
       }
-      const target = path.join(stage, expansion ? entry.path.slice(0, -3) : entry.path);
+      const target = path.join(
+        stage,
+        "resources",
+        expansion ? entry.path.slice(0, -3) : entry.path,
+      );
       yield* fs.makeDirectory(path.dirname(target), { recursive: true, mode: 0o700 });
       yield* fs.writeFile(target, contents, {
         flag: "wx",
@@ -261,7 +266,8 @@ const make = Effect.gen(function* () {
                   return yield* new FeatureResourceError({ code: "unavailable" });
                 }
                 const { maxInputBytes, maxFrameBytes, kind } = resource.declaration;
-                const encoded = yield* encodeInput(input).pipe(Effect.mapError(invalidInput));
+                const value = yield* decodeInput(input).pipe(Effect.mapError(invalidInput));
+                const encoded = yield* encodeInput(value).pipe(Effect.mapError(invalidInput));
                 if (encoder.encode(encoded).length > maxInputBytes) return yield* invalidInput();
                 const { environmentId, projectId, title, workspaceRoot, archived } = worker.project;
                 const envelope = yield* encodeEnvelope({
@@ -270,7 +276,7 @@ const make = Effect.gen(function* () {
                   workerId: worker.workerId,
                   generation: worker.generation,
                   cache: worker.cache,
-                  input,
+                  input: value,
                 }).pipe(Effect.mapError(invalidInput));
                 const stdin = envelope + "\n";
                 if (encoder.encode(stdin).length > maxInputBytes + 16_384)
