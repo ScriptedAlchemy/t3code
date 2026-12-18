@@ -20,7 +20,12 @@ const identifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(5
 // Turn item IDs can nest provider, run and thread IDs. The cursor also embeds the last ID.
 const recordId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2_048));
 const cursor = Schema.String.check(Schema.isMaxLength(8_192));
-const revision = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128));
+/** Thread and execution evidence revision: `core:<metadata version 2>:<event sequence>`. */
+const revision = Schema.String.check(Schema.isPattern(/^core:2:(?:0|[1-9][0-9]{0,15})$/));
+/** Linked pull request revision: `core:<event sequence>`, independent of message traffic. */
+const linkedPullRequestRevision = Schema.String.check(
+  Schema.isPattern(/^core:(?:0|[1-9][0-9]{0,15})$/),
+);
 const limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 
 export const FeatureEvidenceDeclaration = Schema.Struct({
@@ -138,7 +143,7 @@ export const FeatureEvidenceWorkspace = Schema.Struct({
   scope: PluginOperationScope,
   revision,
   /** Local PR link revision at the same snapshot, independent of message traffic (v2+). */
-  linkedPullRequestRevision: Schema.optionalKey(revision),
+  linkedPullRequestRevision: Schema.optionalKey(linkedPullRequestRevision),
   watermark: position,
   projectTitle: Schema.String.check(Schema.isMaxLength(2_048)),
   threadTitle: Schema.String.check(Schema.isMaxLength(2_048)),
@@ -202,23 +207,107 @@ export const FeatureLinkedPullRequestQuery = Schema.Struct({
 });
 export type FeatureLinkedPullRequestQuery = typeof FeatureLinkedPullRequestQuery.Type;
 
-const linkedPullRequestSource = { revision, linkKey: ThreadPullRequestKey };
+const gitObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
+
+/** A commit the code host named for this part, or explicitly none. Never inferred from a branch. */
+export const FeatureLinkedPullRequestRevision = Schema.Union([
+  Schema.TaggedStruct("unknown", {}),
+  Schema.TaggedStruct("reported", { sha: gitObjectId }),
+]);
+export type FeatureLinkedPullRequestRevision = typeof FeatureLinkedPullRequestRevision.Type;
+
+/** Head and base resolved in a verified local checkout; a host report alone never attributes. */
+export const FeatureRevisionAttribution = Schema.Struct({
+  head: gitObjectId,
+  base: gitObjectId,
+  git: Schema.Struct({
+    checkout: FeatureCheckoutIdentity,
+    head: gitObjectId,
+    /** Merge base of head with the base branch in that checkout. */
+    base: gitObjectId,
+    verifiedAt: IsoDateTime.check(Schema.isMaxLength(64)),
+  }),
+}).check(
+  Schema.makeFilter(
+    (attribution) =>
+      attribution.git.head === attribution.head && attribution.git.base === attribution.base,
+    { message: "Revision attribution disagrees with its Git evidence." },
+  ),
+);
+export type FeatureRevisionAttribution = typeof FeatureRevisionAttribution.Type;
+
+const reportedSha = (revision: FeatureLinkedPullRequestRevision) =>
+  revision._tag === "reported" ? revision.sha : undefined;
+const attributionMatches = (part: {
+  readonly head: FeatureLinkedPullRequestRevision;
+  readonly base: FeatureLinkedPullRequestRevision;
+  readonly attribution?: FeatureRevisionAttribution;
+}) =>
+  part.attribution === undefined ||
+  (reportedSha(part.head) === part.attribution.head &&
+    (part.base._tag === "unknown" || part.base.sha === part.attribution.base));
+const attributionMessage = {
+  message: "Revision attribution must match the head and base the host reported.",
+};
+
+const linkedPullRequestSource = {
+  revision: linkedPullRequestRevision,
+  linkKey: ThreadPullRequestKey,
+  /** Host read time for this part. Parts are read independently and may differ. */
+  observedAt: IsoDateTime.check(Schema.isMaxLength(64)),
+};
+const attributedSource = {
+  ...linkedPullRequestSource,
+  base: FeatureLinkedPullRequestRevision,
+  attribution: Schema.optionalKey(FeatureRevisionAttribution),
+};
 export const FeatureLinkedPullRequest = Schema.Union([
   Schema.Struct({
-    ...linkedPullRequestSource,
+    ...attributedSource,
     part: Schema.Literal("detail"),
+    /** Pull request head the host reported with this detail. */
+    head: FeatureLinkedPullRequestRevision,
     value: PullRequestDetail,
-  }),
+  }).check(
+    Schema.makeFilter(
+      (part) => part.head._tag === "unknown" || part.value.headSha === part.head.sha,
+      { message: "Reported head must equal the detail head." },
+    ),
+    Schema.makeFilter(attributionMatches, attributionMessage),
+  ),
   Schema.Struct({
     ...linkedPullRequestSource,
     part: Schema.Literal("activity"),
     value: PullRequestActivity,
   }),
   Schema.Struct({
-    ...linkedPullRequestSource,
+    ...attributedSource,
     part: Schema.Literal("checks"),
+    /** Commit the checks ran on. Unknown when checks are unavailable. */
+    head: FeatureLinkedPullRequestRevision,
+    /** Pull request head when the checks were read. */
+    currentHead: FeatureLinkedPullRequestRevision,
+    headCurrency: Schema.Literals(["current", "superseded", "unknown"]),
+    /** Null when the host could not read checks. */
     value: Schema.NullOr(PullRequestChecks),
-  }),
+  }).check(
+    Schema.makeFilter(
+      (part) =>
+        part.head._tag === "unknown" ||
+        (part.value !== null && part.value.headSha === part.head.sha),
+      { message: "Reported check head must equal the head the checks ran on." },
+    ),
+    Schema.makeFilter(
+      (part) => {
+        const head = reportedSha(part.head);
+        const current = reportedSha(part.currentHead);
+        if (head === undefined || current === undefined) return part.headCurrency === "unknown";
+        return part.headCurrency === (head === current ? "current" : "superseded");
+      },
+      { message: "Check head currency must follow the reported heads." },
+    ),
+    Schema.makeFilter(attributionMatches, attributionMessage),
+  ),
 ]);
 export type FeatureLinkedPullRequest = typeof FeatureLinkedPullRequest.Type;
 
@@ -266,7 +355,8 @@ export class FeatureEvidence extends Context.Service<
     /**
      * V2+ uses host credentials and cache. Compare with workspace.linkedPullRequestRevision.
      * Message traffic leaves this revision stable. Parts have independent times and truncation.
-     * Null checks are unavailable. Verify base and head in Git before attributing checks.
+     * Null checks are unavailable. Heads the host did not name stay unknown. Attribution to a
+     * head and base carries the Git evidence from readCheckoutIdentity's checkout that verified it.
      */
     readonly readLinkedPullRequest: (
       query: FeatureLinkedPullRequestQuery,

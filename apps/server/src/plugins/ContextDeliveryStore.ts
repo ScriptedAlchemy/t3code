@@ -83,10 +83,14 @@ const ErasedContributor = Schema.Struct({
 });
 type ContextSourceChange = ContextSourceRevision | typeof ErasedContributor.Type;
 
+const evidenceKind = (source: Extract<ContextSourceRevision, { readonly scope: unknown }>) =>
+  "linkKey" in source ? "linked-pr" : source.evidenceVersion === "3" ? "execution" : "thread";
+
+/** One key per cited source, independent of revision and spelling; kinds never share a key. */
 export const contextSourceKey = (source: ContextSourceRevision) =>
   "scope" in source
     ? JSON.stringify([
-        "evidence",
+        evidenceKind(source),
         source.pluginId,
         source.scope.environmentId,
         source.scope.projectId,
@@ -246,9 +250,50 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const random = yield* SecureRandom.SecureRandom;
-    const assertReplayable = Effect.fn("ContextDeliveryStore.assertReplayable")(function* (
+    // Erasure invalidates only the history it rewrote: one owner's observations in one thread.
+    const erasedSince = (scope: PluginOperationScope, pluginId: string, watermark: number) =>
+      sql`SELECT 1 FROM plugin_context_history
+        WHERE environment_id = ${scope.environmentId} AND project_id = ${scope.projectId}
+          AND thread_id = ${scope.threadId} AND plugin_id = ${pluginId} AND sequence > ${watermark}
+          AND json_extract(observation_json, '$.kind') = 'erasure' LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+      );
+    // Ownership comes from the host projection, never from the journal: unrelated scopes may
+    // reuse run and attempt identifiers that the projection does not know.
+    const attribute = Effect.fn("ContextDeliveryStore.attribute")(function* (
       request: FeatureContextRequest,
     ) {
+      const { scope } = request;
+      // A native child agent works inside its parent's run, so its context belongs to that thread.
+      const [parent] = yield* sql<{ thread_id: string }>`SELECT thread_id
+        FROM orchestration_v2_projection_subagents WHERE provider_thread_id = ${request.providerThreadId}
+          AND ${scope.threadId} IN (thread_id, child_thread_id) LIMIT 1`;
+      const threadId = parent === undefined ? scope.threadId : ThreadId.make(parent.thread_id);
+      const [owner] = yield* sql<{
+        run_thread_id: string | null;
+        attempt_thread_id: string | null;
+        attempt_run_id: string | null;
+        project_id: string | null;
+      }>`SELECT
+        (SELECT thread_id FROM orchestration_v2_projection_runs WHERE run_id = ${request.runId}) AS run_thread_id,
+        (SELECT thread_id FROM orchestration_v2_projection_run_attempts WHERE attempt_id = ${request.attemptId}) AS attempt_thread_id,
+        (SELECT run_id FROM orchestration_v2_projection_run_attempts WHERE attempt_id = ${request.attemptId}) AS attempt_run_id,
+        (SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}) AS project_id`;
+      if (
+        (owner!.run_thread_id ?? threadId) !== threadId ||
+        (owner!.attempt_thread_id ?? threadId) !== threadId ||
+        (owner!.attempt_run_id ?? request.runId) !== request.runId ||
+        (owner!.project_id ?? scope.projectId) !== scope.projectId
+      )
+        return yield* new ContextDeliveryError({ reason: "invalid-query" });
+      return threadId === scope.threadId ? request : { ...request, scope: { ...scope, threadId } };
+    });
+
+    /** Returns the request attributed to the thread that owns its run. */
+    const assertReplayable = Effect.fn("ContextDeliveryStore.assertReplayable")(function* (
+      input: FeatureContextRequest,
+    ) {
+      const request = yield* attribute(input);
       const existing = yield* sql<{
         status: DeliveryStatus;
       }>`SELECT status FROM plugin_context_deliveries
@@ -257,6 +302,7 @@ export const layer = Layer.effect(
         return yield* new ContextDeliveryError({
           reason: existing[0].status === "accepted" ? "already-delivered" : "uncertain",
         });
+      return request;
     }, Effect.mapError(storageError));
 
     const ensureSession = Effect.fn("ContextDeliveryStore.ensureSession")(function* (
@@ -368,7 +414,11 @@ export const layer = Layer.effect(
           const decoded = yield* Effect.result(decodeCursor(query.cursor));
           if (Result.isFailure(decoded) || decoded.success.binding !== binding)
             return yield* new ContextDeliveryError({ reason: "invalid-query" });
-          if (decoded.success.epoch !== state!.epoch || decoded.success.watermark > watermark)
+          if (
+            decoded.success.epoch !== state!.epoch ||
+            decoded.success.watermark > watermark ||
+            (yield* erasedSince(scope, pluginId, decoded.success.watermark))
+          )
             return { items: [], watermark, nextCursor: null, coverage: "expired" as const };
           watermark = decoded.success.watermark;
           before = decoded.success.position;
@@ -464,7 +514,8 @@ export const layer = Layer.effect(
             resync = "invalid-cursor";
           else if (
             decoded.success.epoch !== state!.epoch ||
-            decoded.success.position > state!.watermark
+            decoded.success.watermark > state!.watermark ||
+            (yield* erasedSince(scope, pluginId, decoded.success.watermark))
           )
             resync = "expired";
           else after = decoded.success.position;
@@ -499,14 +550,16 @@ export const layer = Layer.effect(
 
     const eraseSource = Effect.fn("ContextDeliveryStore.eraseSource")(
       function* (scope: PluginOperationScope, pluginId: string, sourceId: string) {
-        const added = yield* sql`INSERT OR IGNORE INTO plugin_context_source_tombstones
+        yield* sql`INSERT OR IGNORE INTO plugin_context_source_tombstones
           (environment_id, project_id, thread_id, plugin_id, source_id)
-          VALUES (${scope.environmentId}, ${scope.projectId}, ${scope.threadId}, ${pluginId}, ${sourceId}) RETURNING source_id`;
-        if (added.length === 0) return;
+          VALUES (${scope.environmentId}, ${scope.projectId}, ${scope.threadId}, ${pluginId}, ${sourceId})`;
+        // Only copies still holding content are rewritten, so a repeat erasure changes nothing.
         const rows = yield* sql<DeliveryRow>`SELECT d.* FROM plugin_context_deliveries d
           WHERE d.environment_id = ${scope.environmentId} AND d.project_id = ${scope.projectId}
             AND d.thread_id = ${scope.threadId} AND EXISTS (SELECT 1 FROM plugin_context_sources s
-              WHERE s.delivery_id = d.delivery_id AND s.plugin_id = ${pluginId} AND s.source_id = ${sourceId})`;
+              WHERE s.delivery_id = d.delivery_id AND s.plugin_id = ${pluginId} AND s.source_id = ${sourceId}
+                AND s.erased = 0)`;
+        if (rows.length === 0) return;
         for (const row of rows) {
           const plan = decodePlan(row.plan_json).map((entry) =>
             entry.pluginId !== pluginId
@@ -523,7 +576,6 @@ export const layer = Layer.effect(
             AND plugin_id = ${pluginId} AND source_id = ${sourceId}`;
           yield* appendHistory(row.delivery_id, "erasure", undefined, pluginId);
         }
-        yield* sql`UPDATE plugin_context_history_epoch SET epoch = epoch + 1 WHERE id = 1`;
       },
       (effect) => sql.withTransaction(effect),
       Effect.mapError(storageError),
@@ -629,7 +681,7 @@ export const layer = Layer.effect(
     );
 
     return ContextDeliveryStore.of({
-      assertReplayable,
+      assertReplayable: (request) => Effect.asVoid(assertReplayable(request)),
       readNativeSession: Effect.fn("ContextDeliveryStore.readNativeSession")(
         function* (request) {
           return nativeSession(
@@ -644,7 +696,8 @@ export const layer = Layer.effect(
       eraseSource,
       eraseProjectSource,
       recordHostEvents,
-      hasPrior: Effect.fn("ContextDeliveryStore.hasPrior")(function* (request) {
+      hasPrior: Effect.fn("ContextDeliveryStore.hasPrior")(function* (input) {
+        const request = yield* attribute(input);
         const rows =
           yield* sql`SELECT 1 FROM plugin_context_deliveries WHERE request_key = ${keyOfRequest(request)} LIMIT 1`;
         return rows.length > 0;
@@ -653,7 +706,8 @@ export const layer = Layer.effect(
         function* (sources, isCurrent = Effect.succeed(true), deliveryId) {
           // Only host-owned database reads enter this transaction; never plugin code or provider I/O.
           if (!(yield* isCurrent)) return yield* new ContextDeliveryError({ reason: "stale" });
-          const changed: ContextSourceChange[] = [];
+          const erased: ContextSourceChange[] = [];
+          const changed = new Map<string, ContextSourceRevision>();
           if (deliveryId !== undefined) {
             // Erasure can redact a reserved plan without changing any observed revision.
             // A pending delivery with no erased items still returns one row via the left join.
@@ -663,21 +717,19 @@ export const layer = Layer.effect(
               LEFT JOIN plugin_context_sources s ON s.delivery_id = d.delivery_id AND s.erased = 1
               WHERE d.delivery_id = ${deliveryId} AND d.status = 'pending'
                 AND NOT EXISTS (SELECT 1 FROM plugin_context_erased_threads WHERE thread_id = d.thread_id)
+              ORDER BY s.plugin_id, s.contributor_id
             `;
             if (rows.length === 0) return yield* new ContextDeliveryError({ reason: "stale" });
             for (const row of rows) {
               if (row.plugin_id !== null && row.contributor_id !== null)
-                changed.push({ pluginId: row.plugin_id, erasedContributorId: row.contributor_id });
+                erased.push({ pluginId: row.plugin_id, erasedContributorId: row.contributor_id });
             }
           }
           for (const source of sources) {
+            const key = contextSourceKey(source);
+            if (changed.has(key)) continue;
             if ("scope" in source) {
-              const kind =
-                "linkKey" in source
-                  ? "linked-pr"
-                  : source.evidenceVersion === "3"
-                    ? "execution"
-                    : "thread";
+              const kind = evidenceKind(source);
               const [row] = yield* sql<{ revision: number; available: number }>`
                 SELECT ${evidenceRevisionSql(sql, source.scope, kind)} AS revision,
                 EXISTS(SELECT 1 FROM projection_projects AS project
@@ -686,7 +738,7 @@ export const layer = Layer.effect(
                     AND project.deleted_at IS NULL AND thread.deleted_at IS NULL) AS available
               `;
               if (row?.available !== 1 || evidenceRevision(row.revision, kind) !== source.revision)
-                changed.push(source);
+                changed.set(key, source);
               continue;
             }
             if ("collectionId" in source) {
@@ -697,7 +749,7 @@ export const layer = Layer.effect(
                   AND collection.plugin_id = ${source.pluginId} AND collection.collection_id = ${source.collectionId}
                 WHERE project.project_id = ${source.projectId} AND project.deleted_at IS NULL`;
               if (row === undefined || (row.revision ?? 0) !== source.revision)
-                changed.push(source);
+                changed.set(key, source);
               continue;
             }
             const rows = yield* sql<{ revision: number; state_version: number }>`
@@ -723,17 +775,21 @@ export const layer = Layer.effect(
                   ),
                 )
             )
-              changed.push(source);
+              changed.set(key, source);
           }
-          return changed;
+          // The generation may be superseded while the reads ran; recheck before the caller sends.
+          if (!(yield* isCurrent)) return yield* new ContextDeliveryError({ reason: "stale" });
+          // Report each stale source once, in key order, so citation order never changes the result.
+          const keys = [...changed.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+          return [...erased, ...keys.map((key) => changed.get(key)!)];
         },
         (effect) => sql.withTransaction(effect),
         Effect.mapError(storageError),
       ),
       begin: Effect.fn("ContextDeliveryStore.begin")(
-        function* (request, plan) {
+        function* (input, plan) {
+          const request = yield* assertReplayable(input);
           const requestKey = keyOfRequest(request);
-          yield* assertReplayable(request);
           const erased =
             yield* sql`SELECT 1 FROM plugin_context_erased_threads WHERE thread_id = ${request.scope.threadId}`;
           if (erased.length > 0) return yield* new ContextDeliveryError({ reason: "stale" });
@@ -788,7 +844,16 @@ export const layer = Layer.effect(
             yield* sql`UPDATE plugin_context_deliveries SET status = ${status}, updated_at = ${now}
           WHERE delivery_id = ${deliveryId}
             AND (status = 'pending' OR (${status} = 'dropped' AND status IN ('accepted', 'uncertain'))) RETURNING delivery_id`;
-          if (changed.length > 0) yield* appendHistory(deliveryId);
+          if (changed.length > 0) return yield* appendHistory(deliveryId);
+          const [current] = yield* sql<{ status: DeliveryStatus }>`SELECT status
+            FROM plugin_context_deliveries WHERE delivery_id = ${deliveryId}`;
+          if (current === undefined) return yield* new ContextDeliveryError({ reason: "stale" });
+          // A repeated outcome, or any late outcome for a dropped send, changes nothing.
+          if (current.status === status || current.status === "dropped") return;
+          // A settled outcome is never replaced by a contradicting one.
+          return yield* new ContextDeliveryError({
+            reason: current.status === "accepted" ? "already-delivered" : "uncertain",
+          });
         },
         (effect) => sql.withTransaction(effect),
         Effect.mapError(storageError),

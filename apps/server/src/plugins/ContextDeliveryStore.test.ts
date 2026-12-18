@@ -31,6 +31,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import migrateContextDeliveries from "../persistence/FederationMigrations/137_FeatureContextDeliveries.ts";
 import migrateContextHistory from "../persistence/FederationMigrations/143_FeatureContextHistory.ts";
+import { BUILD_MIGRATION_HEAD, runMigrations } from "../persistence/Migrations.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 
 const scope = {
@@ -114,7 +115,10 @@ function storageLayer(filename = ":memory:", initialize = true) {
     Layer.provideMerge(
       initialize
         ? Layer.effectDiscard(
-            migrateContextDeliveries.pipe(Effect.andThen(migrateContextHistory)),
+            runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD }).pipe(
+              Effect.andThen(migrateContextDeliveries),
+              Effect.andThen(migrateContextHistory),
+            ),
           ).pipe(Layer.provideMerge(database))
         : database,
     ),
@@ -154,6 +158,7 @@ describe("context delivery journal", () => {
           Layer.provideMerge(
             Layer.effectDiscard(
               Effect.gen(function* () {
+                yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
                 yield* migrateContextDeliveries;
                 const sql = yield* SqlClient.SqlClient;
                 for (const status of ["accepted", "pending"] as const) {

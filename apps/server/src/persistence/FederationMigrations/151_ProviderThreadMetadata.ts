@@ -14,5 +14,6 @@ export default Effect.gen(function* () {
       SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider
       WHERE provider.provider_thread_id = target.active_provider_thread_id
         AND provider.thread_id IS NOT target.thread_id
+        AND (provider.owner_node_id IS NULL OR provider.evidence_owner_thread_id IS NOT NULL)
     )`;
 });
