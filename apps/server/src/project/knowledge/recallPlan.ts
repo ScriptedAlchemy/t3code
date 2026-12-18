@@ -15,6 +15,7 @@ import {
   type TermStats,
 } from "./recallRelevance.ts";
 
+export const RECALL_PLAN_MAX_CANDIDATES = 1_000;
 const fraction = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const decodeInput = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -27,7 +28,7 @@ const decodeInput = Schema.decodeUnknownEffect(
         longCjkMatch: Schema.Boolean,
         restated: Schema.Boolean,
       }),
-    ).check(Schema.isMaxLength(1_000)),
+    ).check(Schema.isMaxLength(RECALL_PLAN_MAX_CANDIDATES)),
   }),
 );
 const decodeDecisions = Schema.decodeUnknownEffect(

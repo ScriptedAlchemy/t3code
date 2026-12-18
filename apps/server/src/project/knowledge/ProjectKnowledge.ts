@@ -76,7 +76,7 @@ import {
 } from "./persistence.ts";
 import * as HolographicMemory from "./HolographicMemory.ts";
 import { projectMemorySearchTokens } from "./holographicScoring.ts";
-import { selectedRecallPlan } from "./recallPlan.ts";
+import { RECALL_PLAN_MAX_CANDIDATES, selectedRecallPlan } from "./recallPlan.ts";
 import {
   rankRecallCandidates,
   recallTerms,
@@ -1549,6 +1549,7 @@ const make = Effect.gen(function* () {
         const seen = yield* store
           .seenFactIds(input.projectId, input.threadId, input.turn)
           .pipe(Effect.mapError(storageError(input.projectId)));
+        const candidateLimit = input.candidateLimit ?? RECALL_CANDIDATE_LIMIT;
         const candidates = yield* store
           .recallCandidates(
             input.projectId,
@@ -1556,7 +1557,9 @@ const make = Effect.gen(function* () {
             0.5,
             input.threadId,
             [...seen],
-            input.candidateLimit ?? RECALL_CANDIDATE_LIMIT,
+            planRecall === undefined
+              ? candidateLimit
+              : Math.min(candidateLimit, RECALL_PLAN_MAX_CANDIDATES),
           )
           .pipe(Effect.mapError(storageError(input.projectId)));
         const active = candidates.facts.flatMap((fact) =>
