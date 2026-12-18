@@ -239,7 +239,8 @@ export const invokeFeatureOperation = Effect.fn("FeatureClient.invoke")(function
         Effect.fail(new FeatureClientFailure({ code: "unavailable", retryable: true })),
       ),
     );
-    return yield* Effect.raceFirst(request, replaced);
+    // The socket can close before the supervisor publishes its replacement.
+    return yield* Effect.raceAllFirst([session.closed, request, replaced]);
   });
   return yield* execute.pipe(
     Effect.timeoutOrElse({

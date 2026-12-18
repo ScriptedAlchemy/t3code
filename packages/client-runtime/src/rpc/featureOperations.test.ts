@@ -21,6 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
   PrimaryConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
@@ -377,10 +378,11 @@ describe("feature operation client", () => {
   );
 
   it.effect(
-    "interrupts in-flight work on replacement, deadline and caller cancellation without replay",
+    "interrupts in-flight work on disconnect, replacement, deadline and caller cancellation without replay",
     () =>
       Effect.gen(function* () {
-        for (const reason of ["replacement", "deadline", "cancel"] as const) {
+        for (const reason of ["disconnect", "replacement", "deadline", "cancel"] as const) {
+          const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
           const started = yield* Deferred.make<void>();
           const released = yield* Deferred.make<void>();
           let replacementCalls = 0;
@@ -390,7 +392,10 @@ describe("feature operation client", () => {
               Effect.ensuring(Deferred.succeed(released, undefined)),
             ),
           );
-          const { activeSession, supervisor } = yield* makeHarness(current);
+          const { activeSession, supervisor } = yield* makeHarness({
+            ...current,
+            closed: Deferred.await(disconnected),
+          });
           const fiber = yield* invokeFeatureOperation(
             identity,
             operation,
@@ -398,7 +403,12 @@ describe("feature operation client", () => {
             { ...options, deadlineMs: 100 },
           ).pipe(withReadAccess(supervisor), Effect.forkChild);
           yield* Deferred.await(started);
-          if (reason === "replacement") {
+          if (reason === "disconnect") {
+            yield* Deferred.fail(
+              disconnected,
+              new ConnectionTransientError({ reason: "transport", detail: "Connection lost" }),
+            );
+          } else if (reason === "replacement") {
             yield* SubscriptionRef.set(
               activeSession,
               Option.some(
@@ -408,6 +418,9 @@ describe("feature operation client", () => {
                 }),
               ),
             );
+          }
+          if (reason === "replacement" || reason === "disconnect") {
+            yield* TestClock.adjust(100);
             expect(yield* Fiber.join(fiber)).toEqual({
               ok: false,
               code: "unavailable",
