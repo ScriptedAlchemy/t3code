@@ -267,6 +267,8 @@ it.effect("reads scope changes with synthetic invalidations for foreign-stream c
       sequence: executionChange,
       metadataSequence: selectionChange,
     });
+    // Migration 150 seeds owner rows at the application watermark, which can be a project event.
+    yield* recordEvidenceChange(threadD, { sequence: projectChange });
     // A change written on B's own stream is already one of B's events.
     const ownChange = yield* append({
       kind: "thread",
@@ -360,6 +362,14 @@ it.effect("reads scope changes with synthetic invalidations for foreign-stream c
         [projectChange, "project.meta-updated"],
         [ownChange, "provider-thread.updated"],
       ],
+    );
+    assert.deepEqual(
+      yield* read({
+        threadId: threadD,
+        throughSequence: projectChange,
+        includeExecutionInvalidations: true,
+      }),
+      [project],
     );
   }).pipe(Effect.provide(layerTest)),
 );
