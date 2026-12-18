@@ -35,6 +35,11 @@ export class TextGenerators extends Context.Service<
     readonly runner: (
       id: ProviderInstanceId,
     ) => Effect.Effect<TextGenerationOperations.Runner | undefined>;
+    /** Recheck the task after resolving credentials and immediately before dispatch. */
+    readonly featureRunner: (
+      id: ProviderInstanceId,
+      featureAdmission: Effect.Effect<void, TextGenerationError>,
+    ) => Effect.Effect<TextGenerationOperations.Runner<"generateFeature"> | undefined>;
     readonly listModels: (
       input: ListTextGeneratorModelsInput,
     ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
@@ -88,42 +93,72 @@ export const make = Effect.gen(function* () {
   });
 
   const runnerFor =
-    (config: TextGeneratorConfig): TextGenerationOperations.Runner =>
+    (
+      config: TextGeneratorConfig,
+      beforeDispatch: Effect.Effect<void, TextGeneratorRequestError | TextGenerationError>,
+    ): TextGenerationOperations.Runner<TextGenerationOperations.Operation> =>
     (request) => {
       const driver = TEXT_GENERATOR_DRIVERS[config.kind];
       const label = generatorLabel(config);
       return connect(config).pipe(
         Effect.flatMap((connection) =>
-          driver.generate(connection, request.modelSelection.model, request.prompt),
+          beforeDispatch.pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                driver.generate(
+                  connection,
+                  request.modelSelection.model,
+                  request.prompt,
+                  request.maxOutputTokens,
+                ),
+              ),
+            ),
+          ),
         ),
         Effect.provideService(HttpClient.HttpClient, http),
-        Effect.mapError(
-          (error) =>
-            new TextGenerationError({
-              operation: request.operation,
-              detail: error.detail,
-              ...(error.kind === undefined ? {} : { kind: error.kind }),
-              cause: error,
-            }),
+        Effect.mapError((error) =>
+          error._tag === "TextGenerationError"
+            ? error
+            : new TextGenerationError({
+                operation: request.operation,
+                detail: error.detail,
+                ...(error.kind === undefined ? {} : { kind: error.kind }),
+                cause: error,
+              }),
         ),
         Effect.flatMap((text) => TextGenerationOperations.decodeJsonReply(request, label, text)),
       );
     };
 
-  const runner = Effect.fn("TextGenerators.runner")(function* (id: ProviderInstanceId) {
+  const runner = Effect.fn("TextGenerators.runner")(function* (
+    id: ProviderInstanceId,
+    featureAdmission?: Effect.Effect<void, TextGenerationError>,
+  ) {
     const config = yield* readConfig(id).pipe(Effect.orElseSucceed(() => undefined));
     if (config === undefined) return undefined;
     const label = generatorLabel(config);
     if (!config.enabled) {
+      if (featureAdmission !== undefined) return undefined;
       return ((request) =>
         Effect.fail(
           new TextGenerationError({
             operation: request.operation,
             detail: `${label} is off. Turn it on in Settings → Providers.`,
           }),
-        )) satisfies TextGenerationOperations.Runner;
+        )) satisfies TextGenerationOperations.Runner<TextGenerationOperations.Operation>;
     }
-    return runnerFor(config);
+    const beforeDispatch =
+      featureAdmission === undefined
+        ? Effect.void
+        : Effect.gen(function* () {
+            if (!Equal.equals(yield* readConfig(id), config)) {
+              return yield* new TextGeneratorRequestError({
+                detail: "The model API settings changed.",
+              });
+            }
+            yield* featureAdmission;
+          });
+    return runnerFor(config, beforeDispatch);
   });
 
   const listModels = Effect.fn("TextGenerators.listModels")(
@@ -190,7 +225,7 @@ export const make = Effect.gen(function* () {
     Effect.mapError((error) => new TextGeneratorError({ detail: error.detail })),
   );
 
-  return TextGenerators.of({ runner, listModels });
+  return TextGenerators.of({ runner, featureRunner: runner, listModels });
 });
 
 export const layer = Layer.effect(TextGenerators, make).pipe(

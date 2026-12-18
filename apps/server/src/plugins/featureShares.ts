@@ -11,6 +11,11 @@ import {
   featureNodeShareKeys,
   makeFeatureHostShares,
 } from "@t3tools/plugin-api/feature-sharing";
+import * as FeatureDomain from "@t3tools/plugin-api/feature-domain";
+import * as FeatureProjectStorage from "@t3tools/plugin-api/feature-project-storage";
+import * as FeatureServices from "@t3tools/plugin-api/feature-services";
+import * as FeatureGeneration from "@t3tools/plugin-api/feature-generation";
+import * as FeatureFinalization from "@t3tools/plugin-api/feature-finalization";
 import * as EffectModules from "effect";
 
 const featureNodeModules = {
@@ -22,6 +27,11 @@ const featureNodeModules = {
   "@t3tools/plugin-api/feature-evidence": FeatureEvidence,
   "@t3tools/plugin-api/feature-project-workers": FeatureProjectWorkers,
   "@t3tools/plugin-api/feature-resources": FeatureResources,
+  "@t3tools/plugin-api/feature-domain": FeatureDomain,
+  "@t3tools/plugin-api/feature-project-storage": FeatureProjectStorage,
+  "@t3tools/plugin-api/feature-services": FeatureServices,
+  "@t3tools/plugin-api/feature-generation": FeatureGeneration,
+  "@t3tools/plugin-api/feature-finalization": FeatureFinalization,
   ...featureEffectModules(EffectModules),
 } satisfies Record<Exclude<(typeof featureNodeShareKeys)[number], "effect/">, object>;
 

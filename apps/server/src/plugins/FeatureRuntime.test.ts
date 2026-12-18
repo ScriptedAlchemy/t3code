@@ -18,6 +18,7 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import {
+  FeatureDomainReadError,
   FeatureInvocation,
   implementFeatureOperation,
   type FeatureOperationHandler,
@@ -649,6 +650,22 @@ describe("feature activation and operations", () => {
       const error = yield* typedError.invoke(request(typedError), principal).pipe(Effect.flip);
       expect(error).toMatchObject({ code: "plugin-error", pluginError: { code: "not-ready" } });
       expect(error.pluginError).not.toHaveProperty("privateDetail");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports an unavailable descendant read without exposing a plugin error", () =>
+    Effect.gen(function* () {
+      const handler = implementFeatureOperation(definition, () =>
+        Effect.gen(function* () {
+          const invocation = yield* FeatureInvocation;
+          expect(invocation.readDescendantTool).toBeUndefined();
+          return yield* new FeatureDomainReadError({ reason: "unavailable" });
+        }),
+      );
+      const runtime = yield* build(fixture({ activate: Effect.succeed([handler]) }));
+      const error = yield* runtime.invoke(request(runtime), principal).pipe(Effect.flip);
+      expect(error).toMatchObject({ code: "unavailable", retryable: false });
+      expect(error.pluginError).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 

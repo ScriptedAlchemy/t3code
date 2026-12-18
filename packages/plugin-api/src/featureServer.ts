@@ -33,6 +33,13 @@ export interface FeatureCheckout {
   readonly worktreePath: string | null;
 }
 
+export class FeatureDomainReadError extends Schema.TaggedError<
+  FeatureDomainReadError,
+  { readonly brand: unique symbol }
+>()("FeatureDomainReadError", {
+  reason: Schema.Literals(["unavailable", "incompatible", "internal"]),
+}) {}
+
 export class FeatureInvocation extends Context.Service<
   FeatureInvocation,
   {
@@ -40,6 +47,12 @@ export class FeatureInvocation extends Context.Service<
     readonly principal: { readonly sessionId: string };
     readonly readThreadContext: Effect.Effect<FeatureThreadContext>;
     readonly checkout?: FeatureCheckout;
+    /** Provided only when the host authorizes a read in a descendant's own scope. */
+    readonly readDescendantTool?: (request: {
+      readonly threadId: PluginOperationScope["threadId"];
+      readonly toolId: string;
+      readonly input: typeof PluginOperationJson.Type;
+    }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
     /**
      * Queries a project worker in the thread's checkout, or in a repository the host registered
      * for this thread. The host rechecks the checkout after the reply and refuses a changed one.
@@ -62,7 +75,9 @@ export interface FeatureOperationHandler {
 
 export function implementFeatureOperation<Input, Output, Error>(
   definition: FeatureOperation<Input, Output, Error>,
-  handle: (input: Input) => Effect.Effect<Output, Error, FeatureInvocation | Scope.Scope>,
+  handle: (
+    input: Input,
+  ) => Effect.Effect<Output, Error | FeatureDomainReadError, FeatureInvocation | Scope.Scope>,
 ): FeatureOperationHandler {
   return Object.freeze({
     definition,

@@ -1,0 +1,297 @@
+import {
+  PluginOperationJson,
+  ProviderOptionSelections,
+  TextGenerationError,
+} from "@t3tools/contracts";
+import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
+import {
+  FeatureGeneration,
+  FeatureGenerationError,
+  FeatureGenerationPolicy,
+  FeatureProviderSelection,
+  type FeatureGenerationCapabilities,
+  type FeatureGenerationRequest,
+  type FeatureProviderRequest,
+} from "@t3tools/plugin-api/feature-generation";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as FeatureProviderDispatches from "../textGeneration/FeatureProviderDispatches.ts";
+import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+
+interface GenerationTaskBinding {
+  readonly claim: FeatureTaskClaim;
+  readonly isCurrent: () => boolean;
+  readonly admitted: Effect.Effect<boolean>;
+}
+
+const maxOutputTokens = 16_384;
+const maxTimeoutMs = 30_000;
+const maxPromptBytes = 65_536;
+const defaultOutputTokens = 4_096;
+
+const Request = Schema.Struct({
+  prompt: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(32_768)),
+  purpose: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128))),
+  timeoutMs: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxTimeoutMs })),
+  ),
+  output: Schema.Unknown,
+});
+const GeneratorSelection = Schema.Struct({
+  instanceId: FeatureProviderSelection.fields.instanceId,
+  model: FeatureProviderSelection.fields.model,
+  options: Schema.optionalKey(ProviderOptionSelections),
+});
+const decodeProviderRequest = Schema.decodeUnknownEffect(
+  Schema.Struct({ ...Request.fields, modelSelection: FeatureProviderSelection }),
+  { onExcessProperty: "error" },
+);
+const decodeGeneratorRequest = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    ...Request.fields,
+    modelSelection: GeneratorSelection,
+    policy: FeatureGenerationPolicy,
+    maxOutputTokens: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxOutputTokens })),
+    ),
+  }),
+  { onExcessProperty: "error" },
+);
+const decodeGeneratorSelection = Schema.decodeUnknownEffect(GeneratorSelection, {
+  onExcessProperty: "error",
+});
+const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const isFeatureGenerationError = Schema.is(FeatureGenerationError);
+const encodeSchemaDocument = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const boundedPrompt = new TextEncoder();
+
+const capabilities: FeatureGenerationCapabilities = Object.freeze({
+  tools: Object.freeze(["none"] as const),
+  history: Object.freeze(["isolated"] as const),
+  workspace: Object.freeze(["none"] as const),
+  userInstructions: Object.freeze(["none"] as const),
+  maxOutputTokens,
+  maxTimeoutMs,
+  maxPromptBytes,
+});
+
+export class GenerationPort extends Context.Service<
+  GenerationPort,
+  {
+    readonly forTask: (
+      binding: GenerationTaskBinding,
+    ) => Effect.Effect<FeatureGeneration["Service"], never, Scope.Scope>;
+  }
+>()("t3/plugins/GenerationPort") {}
+
+const invalidInput = () => new FeatureGenerationError({ code: "invalid-input", retryable: false });
+const invalidOutput = () =>
+  new FeatureGenerationError({ code: "invalid-output", retryable: false });
+const unsupported = () => new FeatureGenerationError({ code: "unsupported", retryable: false });
+const generationError = (error: FeatureGenerationError | TextGenerationError) =>
+  error._tag === "FeatureGenerationError"
+    ? error
+    : isFeatureGenerationError(error.cause)
+      ? error.cause
+      : new FeatureGenerationError({
+          code: error.kind !== undefined ? "invalid-output" : "provider",
+          retryable: false,
+        });
+
+const formatPrompt = Effect.fn("GenerationPort.formatPrompt")(function* (
+  prompt: string,
+  output: Schema.Codec<unknown, unknown>,
+) {
+  if (!Schema.isSchema(output)) return yield* invalidInput();
+  const schemaDocument = yield* Effect.try({
+    try: () => {
+      const document = Schema.toJsonSchemaDocument(Schema.toEncoded(output), {
+        onExcessProperty: "error",
+      });
+      return {
+        ...document.schema,
+        ...(document.definitions ? { $defs: document.definitions } : {}),
+      };
+    },
+    catch: invalidInput,
+  });
+  const schema = yield* encodeSchemaDocument(schemaDocument).pipe(Effect.mapError(invalidInput));
+  const complete = prompt + "\n\nReturn only JSON matching this schema:\n" + schema;
+  if (boundedPrompt.encode(complete).byteLength > maxPromptBytes) return yield* invalidInput();
+  return complete;
+});
+
+const make = Effect.gen(function* () {
+  const providers = yield* FeatureProviders.FeatureProviders;
+  const generators = yield* TextGenerators.TextGenerators;
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const dispatches = yield* FeatureProviderDispatches.make;
+
+  return GenerationPort.of({
+    forTask: Effect.fn("GenerationPort.forTask")(function* ({ claim, isCurrent, admitted }) {
+      const scope = yield* Effect.scope;
+      const fence = {
+        effectId: claim.taskId,
+        workerId: claim.workerId,
+        attemptCount: claim.attempt,
+      };
+      let open = true;
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          open = false;
+        }),
+      );
+
+      const assertCurrent = Effect.fn("GenerationPort.assertCurrent")(function* () {
+        if (!open || !isCurrent()) {
+          return yield* new FeatureGenerationError({ code: "stale", retryable: false });
+        }
+        const current = yield* outbox.isClaimCurrent(fence).pipe(
+          Effect.tapError((error) =>
+            Effect.logError("Could not verify feature generation claim.", {
+              operation: error.operation,
+            }),
+          ),
+          Effect.mapError(() => new FeatureGenerationError({ code: "internal", retryable: true })),
+        );
+        if (!current || !(yield* admitted) || !open || !isCurrent()) {
+          return yield* new FeatureGenerationError({ code: "stale", retryable: false });
+        }
+      });
+
+      const execute = Effect.fn("GenerationPort.execute")(function* <Output>(
+        effect: Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
+        output: Schema.Codec<Output, unknown>,
+        timeoutMs: number | undefined,
+      ) {
+        const request = Effect.gen(function* () {
+          yield* assertCurrent();
+          const received = yield* effect.pipe(Effect.mapError(generationError));
+          yield* assertCurrent();
+          const json = yield* decodeJson(received).pipe(Effect.mapError(invalidOutput));
+          const value = yield* Schema.decodeEffect(output, { onExcessProperty: "error" })(
+            json,
+          ).pipe(Effect.mapError(invalidOutput));
+          yield* assertCurrent();
+          return value;
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: timeoutMs ?? maxTimeoutMs,
+            orElse: () => new FeatureGenerationError({ code: "deadline", retryable: false }),
+          }),
+        );
+        return yield* Effect.acquireUseRelease(
+          Effect.forkIn(request, scope),
+          Fiber.join,
+          Fiber.interrupt,
+        );
+      });
+
+      return FeatureGeneration.of({
+        provider: {
+          models: Effect.gen(function* () {
+            yield* assertCurrent();
+            const choices = yield* providers.models(claim.scope.projectId);
+            yield* assertCurrent();
+            return choices;
+          }),
+          generate: Effect.fn("FeatureGeneration.provider.generate")(function* <Output>(
+            request: FeatureProviderRequest<Output>,
+          ) {
+            const input = yield* decodeProviderRequest(request).pipe(Effect.mapError(invalidInput));
+            const prompt = yield* formatPrompt(input.prompt, request.output);
+            const { revision, ...modelSelection } = input.modelSelection;
+            return yield* execute(
+              providers.generate({
+                claim,
+                modelSelection,
+                revision,
+                prompt,
+                outputSchema: Schema.toEncoded(request.output),
+                assertCurrent,
+              }),
+              request.output,
+              input.timeoutMs,
+            );
+          }),
+        },
+        capabilities: Effect.fn("FeatureGeneration.capabilities")(function* (selection) {
+          const selected = yield* decodeGeneratorSelection(selection).pipe(
+            Effect.mapError(invalidInput),
+          );
+          yield* assertCurrent();
+          if (
+            Object.keys(selected.options ?? {}).length !== 0 ||
+            !(yield* generators.featureRunner(selected.instanceId, Effect.void))
+          ) {
+            return yield* unsupported();
+          }
+          yield* assertCurrent();
+          return capabilities;
+        }),
+        generate: Effect.fn("FeatureGeneration.generate")(function* <Output>(
+          request: FeatureGenerationRequest<Output>,
+        ) {
+          const input = yield* decodeGeneratorRequest(request).pipe(Effect.mapError(invalidInput));
+          const { modelSelection, policy } = input;
+          if (
+            Object.keys(modelSelection.options ?? {}).length !== 0 ||
+            policy.tools !== "none" ||
+            policy.history !== "isolated" ||
+            policy.workspace !== "none" ||
+            (policy.userInstructions ?? "none") !== "none"
+          ) {
+            return yield* unsupported();
+          }
+          const prompt = yield* formatPrompt(input.prompt, request.output);
+          const operation = Effect.gen(function* () {
+            const runner = yield* generators.featureRunner(
+              modelSelection.instanceId,
+              assertCurrent().pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new TextGenerationError({
+                      operation: "generateFeature",
+                      detail: "The generation task is no longer current.",
+                      cause,
+                    }),
+                ),
+              ),
+            );
+            if (runner === undefined) return yield* unsupported();
+            return yield* dispatches.run(
+              claim,
+              {
+                instanceId: modelSelection.instanceId,
+                model: modelSelection.model,
+                revision: "configured-http",
+              },
+              assertCurrent(),
+              Effect.suspend(() =>
+                runner({
+                  operation: "generateFeature",
+                  cwd: "",
+                  modelSelection,
+                  prompt,
+                  outputSchema: PluginOperationJson,
+                  maxOutputTokens: input.maxOutputTokens ?? defaultOutputTokens,
+                }),
+              ),
+            );
+          });
+          return yield* execute(operation, request.output, input.timeoutMs);
+        }),
+      });
+    }),
+  });
+});
+
+export const layer = Layer.effect(GenerationPort, make);

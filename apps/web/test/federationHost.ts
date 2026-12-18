@@ -9,6 +9,8 @@ import {
 } from "@t3tools/plugin-api/feature-sharing";
 import * as PluginUi from "@t3tools/plugin-api/ui";
 import { makeUiHostShares, uiClientShareKeys } from "@t3tools/plugin-api/ui-sharing";
+import * as FeatureDomain from "@t3tools/plugin-api/feature-domain";
+import * as FeatureServices from "@t3tools/plugin-api/feature-services";
 import * as EffectModules from "effect";
 import * as JsxDevRuntime from "react/jsx-dev-runtime";
 import * as JsxRuntime from "react/jsx-runtime";
@@ -20,6 +22,8 @@ const featureModules = {
   "@t3tools/contracts": Contracts,
   "@t3tools/plugin-api/feature": PluginFeature,
   "@t3tools/plugin-api/feature-client": PluginFeatureClient,
+  "@t3tools/plugin-api/feature-domain": FeatureDomain,
+  "@t3tools/plugin-api/feature-services": FeatureServices,
   ...featureEffectModules(EffectModules),
 } satisfies Record<
   Exclude<(typeof featureClientShareKeys)[number], (typeof uiClientShareKeys)[number] | "effect/">,

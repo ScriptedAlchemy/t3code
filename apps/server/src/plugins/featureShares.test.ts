@@ -1,4 +1,9 @@
 import { createInstance } from "@module-federation/runtime";
+import * as FeatureDomain from "@t3tools/plugin-api/feature-domain";
+import * as FeatureFinalization from "@t3tools/plugin-api/feature-finalization";
+import * as FeatureGeneration from "@t3tools/plugin-api/feature-generation";
+import * as FeatureProjectStorage from "@t3tools/plugin-api/feature-project-storage";
+import * as FeatureServices from "@t3tools/plugin-api/feature-services";
 import {
   featureClientShareKeys,
   featureHostCompatibility,
@@ -27,6 +32,28 @@ describe("feature Effect federation", () => {
       });
     }
     expect(featureShareConfig("effect-other").requiredVersion).toBe(false);
+  });
+
+  it("shares the host service identities and keeps task capabilities off the client", () => {
+    const host = createInstance({
+      name: "feature_services_test_host",
+      remotes: [],
+      shared: featureNodeShares,
+      shareStrategy: "loaded-first",
+    });
+    const services = {
+      "@t3tools/plugin-api/feature-domain": FeatureDomain,
+      "@t3tools/plugin-api/feature-services": FeatureServices,
+      "@t3tools/plugin-api/feature-project-storage": FeatureProjectStorage,
+      "@t3tools/plugin-api/feature-generation": FeatureGeneration,
+      "@t3tools/plugin-api/feature-finalization": FeatureFinalization,
+    };
+    for (const [key, namespace] of Object.entries(services)) {
+      expect(host.loadShareSync(key)()).toBe(namespace);
+      expect(featureClientShareKeys.some((share) => share === key)).toBe(
+        namespace === FeatureDomain || namespace === FeatureServices,
+      );
+    }
   });
 
   it("lets a runtime-only host serve the same namespace through either import style", () => {

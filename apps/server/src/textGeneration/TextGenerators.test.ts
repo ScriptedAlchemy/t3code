@@ -5,6 +5,7 @@ import {
   type ManagedPolicySummary,
   ProviderDriverKind,
   ProviderInstanceId,
+  TextGenerationError,
   TextGeneratorConfig,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -48,6 +49,7 @@ it.effect.each([
   {
     kind: "openaiCompatible",
     path: "/v1/chat/completions",
+    limit: "max_completion_tokens",
     auth: ["authorization", "Bearer secret"],
     reply: { choices: [{ message: { content: '{"title":"Fix login"}' } }] },
     empty: { choices: [{ finish_reason: "stop", message: { content: "  " } }] },
@@ -56,6 +58,7 @@ it.effect.each([
   {
     kind: "anthropic",
     path: "/v1/messages",
+    limit: "max_tokens",
     auth: ["x-api-key", "secret"],
     reply: { content: [{ type: "text", text: '{"title":"Fix login"}' }] },
     empty: { stop_reason: "end_turn", content: [] },
@@ -70,6 +73,7 @@ it.effect.each([
       const body = JSON.parse(String(init?.body));
       expect(body.model).toBe("some/model");
       expect(body.messages).toEqual([{ role: "user", content: "Name this thread." }]);
+      expect(body[api.limit]).toBe(512);
       return Response.json(api.reply);
     });
     const generators = yield* TextGenerators.TextGenerators.pipe(
@@ -77,7 +81,7 @@ it.effect.each([
     );
     const run = yield* generators.runner(ID);
     expect(run).toBeDefined();
-    const result = yield* run!(request).pipe(
+    const result = yield* run!({ ...request, maxOutputTokens: 512 }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, upstream),
     );
     expect(result).toEqual({ title: "Fix login" });
@@ -101,6 +105,23 @@ it.effect.each([
     expect(yield* kindOf(api.empty)).toBe("empty");
     expect(yield* kindOf({ unexpected: true })).toBe("invalid-output");
     expect(yield* kindOf(api.cutOff)).toBe("output-limit");
+  }),
+);
+
+it.effect("refuses a stale feature task immediately before sending a model request", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>();
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ apiKey: "secret" })),
+    );
+    const rejected = new TextGenerationError({ operation: "generateFeature", detail: "stale" });
+    const run = yield* generators.featureRunner(ID, Effect.fail(rejected));
+    const failure = yield* run!({ ...request, operation: "generateFeature" }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+      Effect.flip,
+    );
+    expect(failure).toBe(rejected);
+    expect(upstream).not.toHaveBeenCalled();
   }),
 );
 

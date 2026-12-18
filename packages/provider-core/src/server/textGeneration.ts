@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
 import type {
@@ -245,7 +246,22 @@ export interface ProviderTextGeneration {
   ) => Effect.Effect<ProjectMemoryCurationResult, TextGenerationError>;
 }
 
+export interface FeatureGenerationInput {
+  /** An empty directory the host owns for this one invocation. */
+  readonly cwd: string;
+  readonly modelSelection: ModelSelection;
+  readonly prompt: string;
+  readonly outputSchema: Schema.Codec<unknown, unknown>;
+  readonly beforeDispatch: Effect.Effect<void, TextGenerationError>;
+}
+
 /** A provider declares the operations it implements; the application facade validates each call. */
 export interface ProviderTextGenerationRuntime extends ProviderTextGeneration {
   readonly supportedOperations: ReadonlyArray<TextGenerationOperation>;
+  /** Opt in only when one fresh, noninteractive, tool-less invocation runs the exact selected
+   * model on this instance's own login, without model fallback or transport retries. Feature
+   * providers call it directly; the application text generation facade never routes to it. */
+  readonly generateFeature?: (
+    input: FeatureGenerationInput,
+  ) => Effect.Effect<unknown, TextGenerationError>;
 }

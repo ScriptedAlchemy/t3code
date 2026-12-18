@@ -18,6 +18,7 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import {
+  FeatureDomainReadError,
   FeatureInvocation,
   validateFeatureOperationHandlers,
   validateServerFeaturePluginIdentity,
@@ -102,6 +103,7 @@ const decodeRequest = Schema.decodeUnknownEffect(PluginOperationInput);
 const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
 const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isPluginOperationError = Schema.is(PluginOperationError);
+const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
 
 function compileOperation(handler: FeatureOperationHandler) {
   return {
@@ -432,21 +434,23 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         }),
         Effect.catchTags({
           FeatureHandlerError: (error) =>
-            operation.encodeError(error.cause).pipe(
-              Effect.flatMap(decodeJson),
-              Effect.mapError(() => failure("internal")),
-              Effect.tap(() => verifyCheckout),
-              Effect.flatMap((pluginError) =>
-                Effect.fail(
-                  new PluginOperationError({
-                    requestId: request.requestId,
-                    code: "plugin-error",
-                    retryable: false,
-                    pluginError,
-                  }),
+            isFeatureDomainReadError(error.cause)
+              ? Effect.fail(failure(error.cause.reason))
+              : operation.encodeError(error.cause).pipe(
+                  Effect.flatMap(decodeJson),
+                  Effect.mapError(() => failure("internal")),
+                  Effect.tap(() => verifyCheckout),
+                  Effect.flatMap((pluginError) =>
+                    Effect.fail(
+                      new PluginOperationError({
+                        requestId: request.requestId,
+                        code: "plugin-error",
+                        retryable: false,
+                        pluginError,
+                      }),
+                    ),
+                  ),
                 ),
-              ),
-            ),
         }),
       );
       const encoded = yield* operation.encode(value).pipe(
