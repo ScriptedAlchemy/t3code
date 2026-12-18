@@ -204,6 +204,21 @@ export function toFeatureUiRelease(release: FeaturePluginRelease): UiPluginRelea
 
 export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelection {
   const selection = decodeSelection(input);
+  const total = (count: (release: FeaturePluginRelease) => number) =>
+    selection.plugins.reduce((sum, { release }) => sum + count(release), 0);
+  if (
+    total(
+      (release) =>
+        (release.providedServices?.length ?? 0) +
+        (release.requiredServices?.length ?? 0) +
+        (release.optionalServices?.length ?? 0),
+    ) > 256
+  )
+    throw new Error("A feature selection exceeds the declared service limit.");
+  if (total((release) => release.contexts?.length ?? 0) > 128)
+    throw new Error("A feature selection exceeds the context contributor limit.");
+  if (total((release) => release.threadKinds?.length ?? 0) > 128)
+    throw new Error("A feature selection exceeds the thread kind limit.");
   const pluginIds = new Set<string>();
   for (const { release } of selection.plugins) {
     validateFeatureReleaseState(release);

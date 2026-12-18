@@ -173,6 +173,119 @@ describe("paired feature release admission", () => {
     ).toThrow();
   });
 
+  it("requires the manifest format for each evidence version", () => {
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    const evidenceRelease = { ...release, format: 22, evidence: { version: "1" } };
+    expect(decode(evidenceRelease).plugins[0]?.release).toEqual(evidenceRelease);
+    expect(() => decode({ ...evidenceRelease, format: 21 })).toThrow("format 22");
+    expect(decode(release).plugins[0]?.release.evidence).toBeUndefined();
+    const canonical = { ...evidenceRelease, format: 28, evidence: { version: "2" } };
+    expect(decode(canonical).plugins[0]?.release.evidence?.version).toBe("2");
+    expect(() => decode({ ...canonical, format: 27 })).toThrow("format 28");
+    const worker = { localId: "index", version: 1, evidence: { version: "1" } };
+    expect(
+      decode({ ...canonical, projectWorkers: [worker] }).plugins[0]?.release.projectWorkers,
+    ).toEqual([worker]);
+    expect(() => decode({ ...evidenceRelease, format: 27, projectWorkers: [worker] })).toThrow(
+      "format 28",
+    );
+    const execution = { ...canonical, format: 29, evidence: { version: "3" } };
+    expect(decode(execution).plugins[0]?.release.evidence?.version).toBe("3");
+    expect(() => decode({ ...execution, format: 28 })).toThrow("format 29");
+    const executionWorker = { ...worker, evidence: { version: "2" } };
+    expect(
+      decode({ ...execution, projectWorkers: [executionWorker] }).plugins[0]?.release
+        .projectWorkers,
+    ).toEqual([executionWorker]);
+    expect(() => decode({ ...canonical, projectWorkers: [executionWorker] })).toThrow("format 29");
+    const openIssues = { ...execution, evidence: { version: "3", openIssues: true } };
+    expect(decode(openIssues).plugins[0]?.release.evidence).toEqual(openIssues.evidence);
+    expect(() => decode({ ...canonical, evidence: { version: "2", openIssues: true } })).toThrow(
+      "version 3",
+    );
+  });
+
+  it("bounds services, contexts and thread kinds across the whole selection", () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `c${index}`);
+    const token = (id: string) => ({ id, version: "1", scope: "thread", target: "node" }) as const;
+    const plugin = (
+      index: number,
+      counts: {
+        provided?: number;
+        required?: number;
+        optional?: number;
+        contexts?: number;
+        threadKinds?: number;
+      },
+    ) => {
+      const dependencies = (prefix: string, count = 0) =>
+        count === 0
+          ? {}
+          : {
+              [`${prefix}Services`]: ids(count).map((id) => ({
+                localId: `${prefix}-${id}`,
+                token: token(`dep-${id}`),
+                providers: ["example/provider"],
+              })),
+            };
+      return {
+        enabled: true,
+        release: {
+          ...release,
+          format: 29,
+          pluginId: `example/feature-${index}`,
+          operations: [],
+          contributions: [],
+          artifacts: { node: release.artifacts.node },
+          ...(counts.provided && {
+            providedServices: ids(counts.provided).map((id) => ({
+              localId: id,
+              token: token(`provided-${id}`),
+            })),
+          }),
+          ...dependencies("required", counts.required),
+          ...dependencies("optional", counts.optional),
+          ...(counts.contexts && {
+            contexts: ids(counts.contexts).map((localId) => ({
+              localId,
+              version: 1,
+              order: 0,
+              policy: "optional",
+              maxTokens: 100,
+              phases: ["start"],
+            })),
+          }),
+          ...(counts.threadKinds && {
+            threadKinds: ids(counts.threadKinds).map((localId) => ({
+              localId,
+              contractVersion: "1",
+              configVersion: 1,
+              routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+              continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+            })),
+          }),
+        },
+      };
+    };
+    const decode = (plugins: ReadonlyArray<ReturnType<typeof plugin>>) =>
+      decodeFeaturePluginSelection({ format: 1, plugins });
+    const full = { provided: 32, required: 32, optional: 32 };
+    const services = [plugin(0, full), plugin(1, full), plugin(2, { ...full, optional: 0 })];
+    expect(decode(services).plugins).toHaveLength(3);
+    expect(() => decode([...services.slice(0, 2), plugin(2, { ...full, optional: 1 })])).toThrow(
+      "declared service limit",
+    );
+    for (const [field, limit] of [
+      ["contexts", "context contributor limit"],
+      ["threadKinds", "thread kind limit"],
+    ] as const) {
+      const withinLimit = [0, 1, 2, 3].map((index) => plugin(index, { [field]: 32 }));
+      expect(decode(withinLimit).plugins).toHaveLength(4);
+      expect(() => decode([...withinLimit, plugin(4, { [field]: 1 })])).toThrow(limit);
+    }
+  });
+
   it("reserves a plugin identity even while its selected release is disabled", () => {
     expect(() =>
       decodeFeaturePluginSelection({
