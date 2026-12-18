@@ -1,0 +1,132 @@
+import { canonicalizeJson } from "@t3tools/contracts";
+import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
+import { FEATURE_PLUGIN_API_VERSION } from "@t3tools/plugin-api/feature-release";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
+import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
+
+const encoder = new TextEncoder();
+const manifest = (expose: string) =>
+  JSON.stringify({
+    metaData: { publicPath: "auto", remoteEntry: { name: "remoteEntry.js", path: "" } },
+    shared: [],
+    exposes: [{ name: expose }],
+    remotes: [],
+  });
+
+export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
+  root: string,
+  options: {
+    readonly nativeWorker?: boolean;
+    readonly releaseId?: string;
+    readonly hosted?: boolean;
+    readonly incompatible?: boolean;
+  } = {},
+) {
+  const releaseId = options.releaseId ?? "companion-v1";
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const sha = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
+  const resources = "resources/release";
+  const contents = new Map<string, Uint8Array>([
+    ["node/mf-manifest.json", encoder.encode(manifest("feature"))],
+    ["node/remoteEntry.js", encoder.encode("module.exports = {};")],
+    ["web/mf-manifest.json", encoder.encode(manifest("ui"))],
+    ["web/remoteEntry.js", encoder.encode("self.ui = {};")],
+    [`${resources}/engine.mjs`, encoder.encode("export {};")],
+  ]);
+  const files = [];
+  for (const [file, bytes] of contents) {
+    files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode: 0o444 });
+  }
+  const inventoryBytes = encoder.encode(
+    canonicalizeJson({
+      format: 1,
+      pluginId: "example/companion",
+      releaseId,
+      platforms: ["darwin"],
+      architectures: ["arm64"],
+      targets: { node: "node/mf-manifest.json", web: "web/mf-manifest.json", resources },
+      files,
+    }),
+  );
+  const inventorySha256 = yield* sha(inventoryBytes);
+  const engine = files.find((file) => file.path.endsWith("engine.mjs"))!;
+  const release = {
+    format: options.hosted ? 1 : 29,
+    pluginId: "example/companion",
+    releaseId,
+    hostApiVersion: options.incompatible ? "unavailable" : FEATURE_PLUGIN_API_VERSION,
+    effectVersion: featureHostCompatibility.effectVersion,
+    reactVersion: featureHostCompatibility.reactVersion,
+    operations: [
+      {
+        localId: "project-map",
+        version: "1",
+        scope: options.hosted ? "thread" : "project",
+        access: "read",
+      },
+    ],
+    contributions: options.hosted ? [{ kind: "toolbar", localId: "tools", order: 0 }] : [],
+    artifacts: {
+      node: { entry: "http://127.0.0.1:1/unavailable/mf-manifest.json", expose: "./feature" },
+      web: {
+        entry: `/federation/installed/${inventorySha256}/web/mf-manifest.json`,
+        expose: "./ui",
+      },
+    },
+    ...(!options.hosted && {
+      projectWorkers: [
+        {
+          localId: "project",
+          version: 1,
+          resources: [
+            {
+              localId: "engine",
+              kind: options.nativeWorker ? "native-worker" : "node-worker",
+              path: "engine.mjs",
+              sha256: engine.sha256,
+              size: engine.size,
+              platforms: ["darwin"],
+              architectures: ["arm64"],
+              maxInputBytes: 1024,
+              maxFrameBytes: 1024,
+            },
+          ],
+        },
+      ],
+    }),
+  };
+  const artifact = path.join(root, "plugin-artifacts", "installed", inventorySha256);
+  for (const [file, bytes] of contents) {
+    yield* fs.makeDirectory(path.dirname(path.join(artifact, "files", file)), { recursive: true });
+    yield* fs.writeFile(path.join(artifact, "files", file), bytes);
+  }
+  yield* fs.writeFile(path.join(artifact, "inventory.json"), inventoryBytes);
+  const manifestBytes = encoder.encode(
+    canonicalizeJson({
+      format: 1,
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      variants: [
+        { platform: "darwin", architecture: "arm64", minNapi: 8, release, inventorySha256 },
+      ],
+    }),
+  );
+  yield* fs.writeFile(path.join(root, "federation-artifacts.json"), manifestBytes);
+  return { pin: yield* sha(manifestBytes), inventorySha256, artifact, releaseId };
+});
+
+export const installer = (stateDir: string, napi = 10) =>
+  FeaturePluginInstaller.FeaturePluginInstaller.pipe(
+    Effect.provide(FeaturePluginInstaller.layer(stateDir)),
+    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.Architecture, "arm64"),
+    Effect.provideService(NodeApiVersion, napi),
+  );
