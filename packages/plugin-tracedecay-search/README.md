@@ -57,10 +57,8 @@ $env:T3CODE_FEATURE_PLUGINS = node packages/plugin-tracedecay-search/scripts/sel
 vp run dev --no-seed --home-dir (New-Item -ItemType Directory -Path (Join-Path $env:TEMP (New-Guid))).FullName
 ```
 
-For the original Apple silicon pilot, leave both package variables unset and set `T3_TRACEDECAY_V12_DIR` to the trusted v12 directory with `engine.mjs` and `engine.node.gz`. Setting either package variable disables this fallback.
-
 ## Check the result
 
 Open a saved thread with `orchestration:read` and `filesystem:read` in a Git project. Choose **Find symbol**, enter a declaration name and press Enter. Escape closes the dialog and cancels the search. The plugin runs one worker at a time. A concurrent search, an unsupported checkout or a failed integrity check makes search unavailable.
 
-To test that state, unset the package and v12 variables and restart the server. For the environment-based pilot, remove this feature from `T3CODE_FEATURE_PLUGINS`, restart the web build and server, and stop the artifact server.
+To test that state, unset either companion package variable and restart the server. For the environment-based pilot, remove this feature from `T3CODE_FEATURE_PLUGINS`, restart the web build and server, and stop the artifact server.

@@ -204,10 +204,12 @@ const writePackage = Effect.fn("writePackage")(function* () {
       }),
     );
     yield* fs.writeFile(manifestPath, manifest);
-    vi.stubEnv("T3_TRACEDECAY_PACKAGE_SHA256", (yield* pin(manifest)).sha256);
+    const { sha256 } = yield* pin(manifest);
+    vi.stubEnv("T3_TRACEDECAY_PACKAGE_SHA256", sha256);
+    return sha256;
   });
-  yield* configure();
-  return { root, target, inventoryPath, manifestPath, addonPath, gzip, configure };
+  const manifestPin = yield* configure();
+  return { root, target, inventoryPath, manifestPath, addonPath, gzip, configure, manifestPin };
 });
 
 it.live("runs the pinned worker with the selected checkout and removes the private addon", () =>
@@ -251,13 +253,26 @@ it.live("runs the pinned worker with the selected checkout and removes the priva
   }).pipe(Effect.provide(layers)),
 );
 
+it.effect("requires both the companion package directory and its manifest pin", () =>
+  Effect.gen(function* () {
+    const { root, manifestPin } = yield* writePackage();
+    for (const [source, pin] of [
+      [undefined, undefined],
+      [root, undefined],
+      [undefined, manifestPin],
+    ]) {
+      vi.stubEnv("T3_TRACEDECAY_PACKAGE_DIR", source);
+      vi.stubEnv("T3_TRACEDECAY_PACKAGE_SHA256", pin);
+      expect(yield* Effect.scoped(Effect.flip(stageWorker()))).toBe("unavailable");
+    }
+  }).pipe(Effect.provide(layers)),
+);
+
 it.effect("refuses tampered metadata, compressed bytes and expanded bytes", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const { configure, gzip, manifestPath, inventoryPath, addonPath } = yield* writePackage();
     const reject = () => Effect.scoped(Effect.flip(stageWorker()));
-    vi.stubEnv("T3_TRACEDECAY_PACKAGE_SHA256", undefined);
-    expect(yield* reject()).toBe("unavailable");
     yield* configure({ ...gzip, size: gzip.size - 1 });
     expect(yield* reject()).toBe("unavailable");
     yield* configure({ ...gzip, sha256: placeholder.sha256 });
