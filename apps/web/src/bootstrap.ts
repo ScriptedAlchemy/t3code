@@ -8,8 +8,8 @@ for (const name of ["dispose", "asyncDispose"] as const) {
   }
 }
 
-async function readServingOriginProviderSelection(): Promise<unknown> {
-  const response = await fetch(new URL("/federation/provider-plugins.json", window.location.href), {
+async function readServingSelection(path: string): Promise<unknown> {
+  const response = await fetch(new URL(path, window.location.href), {
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
@@ -32,7 +32,7 @@ async function prepareProviders() {
   if (import.meta.env.VITE_HOSTED_APP_CHANNEL) return;
 
   try {
-    const selection = await readServingOriginProviderSelection();
+    const selection = await readServingSelection("/federation/provider-plugins.json");
     if (selection === undefined) return;
     const { initializeInstalledProviderClients } = await import("./federation/providerClients");
     await initializeInstalledProviderClients(selection);
@@ -41,20 +41,37 @@ async function prepareProviders() {
   }
 }
 
-// Shared dev chunks need the React refresh preamble first. Catch failures before React mounts.
-export const boot = prepareProviders()
-  .then(async () => {
-    const uiPlugins = import.meta.env.VITE_T3CODE_UI_PLUGINS?.trim();
-    const featurePlugins = import.meta.env.VITE_T3CODE_FEATURE_PLUGINS?.trim();
-    if (featurePlugins) {
-      const { initializeFederatedFeaturePlugins } = await import("./federation/featurePlugins");
-      await initializeFederatedFeaturePlugins(uiPlugins, featurePlugins);
-    } else if (uiPlugins) {
-      const { initializeFederatedUiPlugins } = await import("./federation/uiPlugins");
-      await initializeFederatedUiPlugins(uiPlugins);
+async function preparePlugins() {
+  const ui = import.meta.env.VITE_T3CODE_UI_PLUGINS?.trim();
+  const features = import.meta.env.VITE_T3CODE_FEATURE_PLUGINS?.trim();
+  const installed =
+    features || import.meta.env.VITE_HOSTED_APP_CHANNEL
+      ? undefined
+      : readServingSelection("/federation/feature-plugins.json").catch(() => {
+          console.warn("Could not read the installed feature selection.");
+        });
+  await prepareProviders();
+  if (features) {
+    const { initializeFederatedFeaturePlugins } = await import("./federation/featurePlugins");
+    return initializeFederatedFeaturePlugins(ui, features);
+  }
+  const selection = await installed;
+  if (selection !== undefined) {
+    try {
+      const { initializeInstalledFeatures } = await import("./federation/featurePlugins");
+      return await initializeInstalledFeatures(ui, selection);
+    } catch {
+      console.warn("Could not load the installed feature selection.");
     }
-    return import(/* webpackChunkName: "app-main" */ "./main");
-  })
+  }
+  if (ui) {
+    const { initializeFederatedUiPlugins } = await import("./federation/uiPlugins");
+    return initializeFederatedUiPlugins(ui);
+  }
+}
+
+export const boot = preparePlugins()
+  .then(() => import(/* webpackChunkName: "app-main" */ "./main"))
   .then(({ startup }) => startup)
   .catch((error: unknown) => {
     if (!reloadOnChunkLoadError(error)) showBootError(error);

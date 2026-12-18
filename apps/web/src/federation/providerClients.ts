@@ -29,7 +29,7 @@ import type {
 } from "@t3tools/provider-core/client";
 
 import { decodePreparationOptions, isProviderClientDefinition } from "./clientDefinition";
-import { isInstalledProviderEntry, loadHostRemote, resolveHostRemoteEntry } from "./host";
+import { isInstalledPluginEntry, loadHostRemote, resolveHostRemoteEntry } from "./host";
 
 type RemoteLoader = (release: BrowserProviderRelease, index: number) => Promise<unknown>;
 
@@ -51,7 +51,7 @@ export async function initializeInstalledProviderClients(
   return initializeSelection(selection, (release, index) => {
     const { entry } = release.artifacts.web;
     if (
-      !isInstalledProviderEntry(entry) &&
+      !isInstalledPluginEntry(entry) &&
       (selection.format === 1 || remoteWebEntry(entry) === undefined)
     ) {
       throw new Error("Expected a verified or operator-selected browser artifact.");

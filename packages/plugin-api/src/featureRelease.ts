@@ -101,6 +101,13 @@ export function validateFeatureReleaseCompatibility(
   host: FeatureHostCompatibility,
 ): void {
   validateFeatureReleaseState(release);
+  validateFeatureHostCompatibility(release, host);
+}
+
+export function validateFeatureHostCompatibility(
+  release: Pick<FeaturePluginRelease, "pluginId" | "hostApiVersion" | "effectVersion">,
+  host: FeatureHostCompatibility,
+): void {
   if (release.hostApiVersion !== host.hostApiVersion) {
     throw new Error(
       `Feature plugin '${release.pluginId}' requires a different feature API version.`,

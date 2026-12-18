@@ -16,7 +16,7 @@ import {
   initializeInstalledProviderClients,
   providerBrowserEntry,
 } from "./providerClients";
-import { isInstalledProviderEntry } from "./host";
+import { isInstalledPluginEntry } from "./host";
 
 const fixtureDriver = ProviderDriverKind.make("independentFixture");
 const release: ProviderPluginRelease = {
@@ -360,9 +360,9 @@ it("loads installed providers on a LAN only from the client's own verified web s
   const root = `/federation/installed/${"a".repeat(64)}`;
   const entry = `${root}/web/mf-manifest.json`;
   expect(providerBrowserEntry(entry, `${origin}/settings`)).toBe(origin + entry);
-  expect(isInstalledProviderEntry(`https://other.example${entry}`)).toBe(false);
-  expect(isInstalledProviderEntry(`${root}/web/../node/mf-manifest.json`)).toBe(false);
-  expect(isInstalledProviderEntry(`${root}/web/%2e%2e/node/mf-manifest.json`)).toBe(false);
+  expect(isInstalledPluginEntry(`https://other.example${entry}`)).toBe(false);
+  expect(isInstalledPluginEntry(`${root}/web/../node/mf-manifest.json`)).toBe(false);
+  expect(isInstalledPluginEntry(`${root}/web/%2e%2e/node/mf-manifest.json`)).toBe(false);
 });
 
 describe("serving-origin provider selection", () => {

@@ -1,7 +1,7 @@
 import { getInstance } from "@module-federation/runtime";
 import { validateManifestUrl } from "@t3tools/plugin-api/release";
 
-export function isInstalledProviderEntry(entry: string): boolean {
+export function isInstalledPluginEntry(entry: string): boolean {
   return (
     /^\/federation\/installed\/[a-f0-9]{64}\/web\/[a-zA-Z0-9_@.+/-]+$/.test(entry) &&
     entry
@@ -17,7 +17,7 @@ export function resolveHostRemoteEntry(entry: string, pageHref: string): string 
   const applicationOrigin =
     (page.protocol === "t3code:" ||
       page.protocol === "t3code-dev:" ||
-      (page.protocol === "http:" && isInstalledProviderEntry(entry))) &&
+      (page.protocol === "http:" && isInstalledPluginEntry(entry))) &&
     remote.protocol === page.protocol &&
     remote.host === page.host;
   validateManifestUrl(remote.href, {

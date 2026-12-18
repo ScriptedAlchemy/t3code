@@ -3,7 +3,8 @@ import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { initializeFederatedFeaturePlugins } from "./featurePlugins";
+import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
+import { initializeFederatedFeaturePlugins, initializeInstalledFeatures } from "./featurePlugins";
 import { getUiComposition } from "./uiComposition";
 
 const feature: FeaturePluginRelease = {
@@ -43,6 +44,36 @@ const moduleFor = (release: UiPluginRelease) => ({
 });
 
 describe("feature UI startup", () => {
+  it("admits only verified local browser targets for installed features", async () => {
+    const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
+    const installed = (entry: string) =>
+      projectBrowserFeatures(
+        select({
+          ...feature,
+          artifacts: { ...feature.artifacts, web: { ...feature.artifacts.web, entry } },
+        }),
+      );
+    const entry = `/federation/installed/${"a".repeat(64)}/web/mf-manifest.json`;
+    expect(() =>
+      initializeInstalledFeatures(
+        undefined,
+        installed("https://publisher.example" + entry),
+        loader,
+      ),
+    ).toThrow();
+    expect(loader).not.toHaveBeenCalled();
+    const loaded = await initializeInstalledFeatures(select(ui), installed(entry), loader);
+    try {
+      expect(
+        getUiComposition()
+          .getSnapshot()
+          .toolbar.map((item) => item.id),
+      ).toEqual(["example/ui/action", "example/feature/action"]);
+    } finally {
+      loaded.dispose();
+    }
+  });
+
   it("combines feature and UI-only contributions in the existing ordered registry", async () => {
     const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(select(ui), select(feature), loader);
