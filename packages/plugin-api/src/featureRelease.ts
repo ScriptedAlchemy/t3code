@@ -2,6 +2,7 @@ import { PluginOperationDeclaration } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { ProviderPluginRelease } from "./release.ts";
+import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./featureState.ts";
 import {
   UiContributionDeclaration,
   decodeUiPluginSelection,
@@ -11,7 +12,7 @@ import {
 export const FEATURE_PLUGIN_API_VERSION = "1";
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literal(1),
+  format: Schema.Literals([1, 2]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -20,6 +21,7 @@ export const FeaturePluginRelease = Schema.Struct({
   operations: Schema.NonEmptyArray(PluginOperationDeclaration),
   contributions: Schema.NonEmptyArray(UiContributionDeclaration),
   artifacts: ProviderPluginRelease.fields.artifacts,
+  state: Schema.optionalKey(FeatureStateDeclaration),
 });
 export type FeaturePluginRelease = typeof FeaturePluginRelease.Type;
 
@@ -47,6 +49,7 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
   const selection = decodeSelection(input);
   const pluginIds = new Set<string>();
   for (const { release } of selection.plugins) {
+    validateFeatureReleaseState(release);
     if (pluginIds.has(release.pluginId)) {
       throw new Error(`Feature plugin '${release.pluginId}' has more than one selected release.`);
     }
@@ -71,6 +74,19 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
   return selection;
 }
 
+export function validateFeatureReleaseState(release: FeaturePluginRelease): void {
+  if (release.format === 1) {
+    if (release.state !== undefined) {
+      throw new Error("Stateful feature releases require manifest format 2.");
+    }
+    return;
+  }
+  if (release.format !== 2 || release.state === undefined) {
+    throw new Error("Feature release format 2 requires a state declaration.");
+  }
+  validateFeatureStateDeclaration(release.state);
+}
+
 export interface FeatureHostCompatibility {
   readonly hostApiVersion: string;
   readonly effectVersion: string;
@@ -80,6 +96,7 @@ export function validateFeatureReleaseCompatibility(
   release: FeaturePluginRelease,
   host: FeatureHostCompatibility,
 ): void {
+  validateFeatureReleaseState(release);
   if (release.hostApiVersion !== host.hostApiVersion) {
     throw new Error(
       `Feature plugin '${release.pluginId}' requires a different feature API version.`,

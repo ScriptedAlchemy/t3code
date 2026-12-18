@@ -7,10 +7,20 @@ import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
 import { FeaturePluginRelease } from "./featureRelease.ts";
+import {
+  validateFeatureStateImplementation,
+  type FeatureState,
+  type FeatureStateImplementation,
+} from "./featureState.ts";
 
 export interface FeatureThreadContext extends PluginOperationScope {
   readonly projectTitle: string;
   readonly threadTitle: string;
+}
+
+export interface FeatureCheckout {
+  readonly workspaceRoot: string;
+  readonly worktreePath: string | null;
 }
 
 export class FeatureInvocation extends Context.Service<
@@ -19,6 +29,7 @@ export class FeatureInvocation extends Context.Service<
     readonly scope: PluginOperationScope;
     readonly principal: { readonly sessionId: string };
     readonly readThreadContext: Effect.Effect<FeatureThreadContext>;
+    readonly checkout?: FeatureCheckout;
   }
 >()("@t3tools/plugin-api/featureServer/FeatureInvocation") {}
 
@@ -42,7 +53,12 @@ export function implementFeatureOperation<Input, Output, Error>(
 
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
-  readonly activate: Effect.Effect<ReadonlyArray<FeatureOperationHandler>, unknown, Scope.Scope>;
+  readonly state?: FeatureStateImplementation;
+  readonly activate: Effect.Effect<
+    ReadonlyArray<FeatureOperationHandler>,
+    unknown,
+    Scope.Scope | FeatureState
+  >;
 }
 
 const ServerFeatureModule = Schema.Struct({
@@ -51,6 +67,7 @@ const ServerFeatureModule = Schema.Struct({
     releaseId: FeaturePluginRelease.fields.releaseId,
     hostApiVersion: FeaturePluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
+    state: Schema.optionalKey(Schema.Unknown),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
       Effect.isEffect(value),
     ),
@@ -70,7 +87,17 @@ export function validateServerFeaturePluginIdentity(
   ) {
     throw new Error(`Feature plugin '${release.pluginId}' exported a different release.`);
   }
-  return featurePlugin;
+  if (release.state === undefined) {
+    if (featurePlugin.state !== undefined) {
+      throw new Error("A stateless release exported an undeclared state implementation.");
+    }
+    const { state: _, ...stateless } = featurePlugin;
+    return stateless;
+  }
+  return {
+    ...featurePlugin,
+    state: validateFeatureStateImplementation(featurePlugin.state, release.state),
+  };
 }
 
 const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
@@ -79,6 +106,7 @@ const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
 const Handler = Schema.Struct({
   definition: Schema.Struct({
     ...PluginOperationDeclaration.fields,
+    requiresCheckout: Schema.optionalKey(Schema.Literal(true)),
     input: Codec,
     output: Codec,
     error: Codec,
