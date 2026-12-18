@@ -9,6 +9,7 @@ import {
   verifyFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
 import {
+  FeaturePluginSelection,
   toFeatureUiRelease,
   validateFeatureReleaseCompatibility,
 } from "@t3tools/plugin-api/feature-release";
@@ -22,8 +23,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
+
+const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(FeaturePluginSelection));
 
 type Verified = Effect.Success<ReturnType<typeof verifyFeatureInstallation>>;
 
@@ -43,6 +47,8 @@ export class FeaturePluginInstaller extends Context.Service<
       pin: string,
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
+    readonly disable: () => Effect.Effect<Status, ProviderInstallationError>;
+    readonly rollback: () => Effect.Effect<Status, ProviderInstallationError>;
   }
 >()("t3/plugins/FeaturePluginInstaller") {}
 
@@ -125,7 +131,56 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
-  return FeaturePluginInstaller.of({ install, status });
+  const disable = Effect.fn("FeaturePluginInstaller.disable")(function* () {
+    return yield* exclusive(
+      "disable",
+      Effect.gen(function* () {
+        const activation = yield* readFeatureActivation(root);
+        if (!activation) {
+          return yield* new ProviderInstallationError({
+            problem: "No feature installation to disable.",
+          });
+        }
+        const current = yield* inspect(activation.active);
+        const selection = current.requestedSelection;
+        if (!selection.plugins.some(({ enabled }) => enabled)) {
+          return describe(current, activation.previous !== undefined);
+        }
+        const pointer = {
+          ...current.pointer,
+          environment: {
+            T3CODE_FEATURE_PLUGINS: yield* encodeSelection({
+              ...selection,
+              plugins: selection.plugins.map((plugin) => ({ ...plugin, enabled: false })),
+            }),
+          },
+        };
+        const disabled = yield* inspect(pointer);
+        yield* activate(disabled.pointer, current.pointer);
+        return describe(disabled, true);
+      }),
+    );
+  }, Effect.provide(context));
+
+  const rollback = Effect.fn("FeaturePluginInstaller.rollback")(function* () {
+    return yield* exclusive(
+      "roll back",
+      Effect.gen(function* () {
+        const activation = yield* readFeatureActivation(root);
+        if (activation?.previous === undefined) {
+          return yield* new ProviderInstallationError({
+            problem: "No previous feature installation to restore.",
+          });
+        }
+        const previous = yield* inspect(activation.previous);
+        yield* requireComplete(previous);
+        yield* activate(previous.pointer, activation.active);
+        return describe(previous, true);
+      }),
+    );
+  }, Effect.provide(context));
+
+  return FeaturePluginInstaller.of({ install, status, disable, rollback });
 });
 
 export const layer = (stateDir: string) => Layer.effect(FeaturePluginInstaller, make(stateDir));

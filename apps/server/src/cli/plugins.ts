@@ -157,9 +157,21 @@ const featureStatus = Command.make("status", { baseDir: baseDirFlag }).pipe(
   Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.status())),
 );
 
+const featureDisable = Command.make("disable", { baseDir: baseDirFlag }).pipe(
+  Command.withDescription(
+    "Disable installed features and retain their files. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.disable())),
+);
+
+const featureRollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
+  Command.withDescription("Restore the previous feature selection. Restart T3 Code to apply."),
+  Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.rollback())),
+);
+
 const feature = Command.make("feature").pipe(
   Command.withDescription("Install and manage locally trusted feature plugins."),
-  Command.withSubcommands([featureInstall, featureStatus]),
+  Command.withSubcommands([featureInstall, featureStatus, featureDisable, featureRollback]),
 );
 
 export const pluginsCommand = Command.make("plugins").pipe(
