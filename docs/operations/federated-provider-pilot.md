@@ -80,7 +80,7 @@ An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when em
 
 ## Install a local distribution
 
-`install` replaces the whole selection, including remotes. To combine a local distribution with remotes, install the directory first, then add each remote. This example assumes `./store` does not include the fixture.
+`t3 plugins install` replaces the provider selection, including remotes. To combine a local distribution with remotes, install the directory first, then add each remote. This example assumes `./store` does not include the fixture.
 
 ```sh
 t3 plugins install ./store
@@ -249,6 +249,32 @@ The Chromium check uses the real browser loader and verifies that a corrected dr
 
 The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
 
+### Install a paired release
+
+A stock self-hosted web app or bundled desktop client can load a feature from its local installation. Both halves run as trusted code. For a distribution from someone else, obtain the SHA-256 of `lock.json` independently from a publisher you trust. A digest bundled with the files only checks consistency.
+
+To try your own build, run these commands from the repository root. The packer takes a selection with one enabled feature, its emitted `node/` and `web/` directories under a common root, and a new output directory. It prints the lock digest.
+
+```sh
+work=$(mktemp -d)
+vp run --filter @t3tools/plugin-thread-context build:federation
+node scripts/feature-plugin-smoke-selection.ts > "$work/feature.json"
+pin=$(node scripts/pack-feature-plugin.ts "$work/feature.json" examples/plugin-thread-context/dist/federation "$work/release")
+node apps/server/src/bin.ts plugins feature install "$work/release" --lock-sha256 "$pin" --base-dir "$work/home"
+node apps/server/src/bin.ts plugins feature status --base-dir "$work/home"
+vp run dev --no-seed --home-dir "$work/home"
+```
+
+Open a saved thread and choose **Insert thread context**. The project and thread titles appear in the draft. The server reads its installed copy, so you can move the distribution after installation.
+
+For an existing installation, run `t3 plugins feature install <directory> --lock-sha256 <digest>` against the same T3 home as the app. Installing another distribution replaces the feature selection and retains one previous selection. Provider plugins have separate history. Use `t3 plugins feature status` to inspect the saved selection and see whether a previous one exists, `t3 plugins feature disable` to turn it off and `t3 plugins feature rollback` to restore the previous selection. Rollback preserves feature data and respects its minimum reader version.
+
+Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
+
+### Run the explicit feature pilot
+
+Use the environment-based pilot to develop against a running artifact server. An explicit server selection overrides the installed one. An explicit web selection takes effect at build time. Unset `T3CODE_FEATURE_PLUGINS` for both processes to return to the installed selection.
+
 Build the two containers and stage the browser files from the repository root.
 
 ```sh
@@ -269,7 +295,7 @@ export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts)
 vp run dev --home-dir /tmp/t3-feature-plugin-pilot
 ```
 
-Open a saved thread and choose **Insert thread context**. The action adds the project and thread titles to the draft using labels saved on the connected environment. It needs no model or provider credentials. Unset `T3CODE_FEATURE_PLUGINS` and restart both processes to disable it. Production web selections take effect at build time.
+The action uses labels saved on the connected environment. It needs no model or provider credentials.
 
 Each call requires `orchestration:read` on the connected environment. The server checks that the environment matches, the project and thread still exist, and the thread belongs to that project. The client checks the release, operation version and activation generation advertised by that session. Editing the draft, navigating away, losing permission or replacing the session cancels outstanding work.
 
@@ -277,7 +303,7 @@ To check the unavailable state, change the server selection's Node entry to `htt
 
 Both artifacts run as trusted code. Acquire resources inside activation or invocation scopes so the host can finalize them on failure, deadline or shutdown.
 
-The Node check loads the feature and provider fixture together. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
+The Node check packages and installs both feature releases alongside a provider fixture. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
 
 ```sh
 vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
@@ -300,4 +326,4 @@ Disabling a feature, removing it or losing its artifact preserves the document a
 
 ## Remaining limits
 
-The installer covers providers. Composer and feature plugins still require explicit selections. Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.
+The installer supports providers and paired local features. Standalone composer plugins still require explicit selections. Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.

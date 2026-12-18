@@ -10,6 +10,23 @@ Keep the package outside the web root. Its directory must contain `federation-ar
 
 The plugin selects one compatible Node-API variant. It verifies the inventory, worker script, compressed addon and expanded addon before launch. It stages `engine.mjs` and a read-only `engine.node` in a private directory. The package must include the expanded size and digest in the addon's `gzip` field.
 
+## Install the feature
+
+You can install both remotes into a stock self-hosted app. From the repository root, build and package the plugin in a temporary directory.
+
+```sh
+work=$(mktemp -d)
+vp run --filter @t3tools/plugin-tracedecay-search build:federation
+node packages/plugin-tracedecay-search/scripts/selection.ts > "$work/feature.json"
+pin=$(node scripts/pack-feature-plugin.ts "$work/feature.json" packages/plugin-tracedecay-search/dist/federation "$work/release")
+node apps/server/src/bin.ts plugins feature install "$work/release" --lock-sha256 "$pin" --base-dir "$work/home"
+export T3_TRACEDECAY_PACKAGE_DIR=/absolute/path/to/package
+export T3_TRACEDECAY_PACKAGE_SHA256='<trusted SHA-256>'
+vp run dev --no-seed --home-dir "$work/home"
+```
+
+The lock digest covers the paired feature. The native worker package still needs its own trusted digest. Leave `T3CODE_FEATURE_PLUGINS` unset. To turn off the installed feature, use `node apps/server/src/bin.ts plugins feature disable --base-dir "$work/home"`, restart the server and reload the client. See [install a paired release](../../docs/operations/federated-provider-pilot.md#install-a-paired-release) for upgrades and rollback.
+
 ## Run the local pilot
 
 From the repository root, build both remotes. Copy only the browser files to the web root and serve the Node remote on loopback. On Windows, use `py -3` if Python is installed through the Windows launcher.
@@ -46,4 +63,4 @@ For the original Apple silicon pilot, leave both package variables unset and set
 
 Open a saved thread with `orchestration:read` and `filesystem:read` in a Git project. Choose **Find symbol**, enter a declaration name and press Enter. Escape closes the dialog and cancels the search. The plugin runs one worker at a time. A concurrent search, an unsupported checkout or a failed integrity check makes search unavailable.
 
-To test that state, unset the package and v12 variables and restart the server. To remove the action, remove this feature from `T3CODE_FEATURE_PLUGINS`, restart the web build and server, and stop the artifact server.
+To test that state, unset the package and v12 variables and restart the server. For the environment-based pilot, remove this feature from `T3CODE_FEATURE_PLUGINS`, restart the web build and server, and stop the artifact server.

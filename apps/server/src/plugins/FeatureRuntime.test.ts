@@ -425,15 +425,17 @@ describe("feature activation and operations", () => {
           },
         ],
       });
-      for (const phase of ["disabled", "absent", "missing"] as const) {
+      for (const phase of ["disabled", "absent", "missing", "different owner"] as const) {
         let loads = 0;
+        const candidate =
+          phase === "different owner" ? { ...selected, pluginId: "example/other" } : selected;
         const runtime = yield* build(
           fixture({
             stateStore,
             selected: {
               format: 1,
               plugins:
-                phase === "absent" ? [] : [{ enabled: phase !== "disabled", release: selected }],
+                phase === "absent" ? [] : [{ enabled: phase !== "disabled", release: candidate }],
             },
             load: () => {
               loads++;
@@ -445,7 +447,7 @@ describe("feature activation and operations", () => {
         expect(runtime.catalog).toEqual(
           phase === "absent"
             ? []
-            : [expect.objectContaining({ pluginId: "example/context", available: false })],
+            : [expect.objectContaining({ pluginId: candidate.pluginId, available: false })],
         );
         expect((yield* stateStore.inspect(state.namespace))?.value).toEqual({
           preference: "saved",

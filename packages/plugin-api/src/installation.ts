@@ -13,9 +13,13 @@ import * as Schema from "effect/Schema";
 
 import {
   decodeFeaturePluginSelection,
+  toFeatureUiRelease,
+  validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
   type FeaturePluginSelection,
 } from "./featureRelease.ts";
+import { featureHostCompatibility } from "./featureSharing.ts";
+import { validateUiReleaseCompatibility } from "./uiMetadata.ts";
 import {
   ProviderPluginSelection,
   ProviderPluginRelease,
@@ -280,7 +284,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
   }
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
-  const inventory = yield* Effect.try({
+  const { inventory, directories } = yield* Effect.try({
     try: () => {
       const result = decodeInventory(parseJson(inventoryBytes), strict);
       if (
@@ -289,8 +293,13 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
       ) {
         throw new Error(`The ${kind} does not support this platform or architecture.`);
       }
-      validateInventory(result, release, inventorySha256, remainingBytes - inventoryBytes.length);
-      return result;
+      const directories = validateInventory(
+        result,
+        release,
+        inventorySha256,
+        remainingBytes - inventoryBytes.length,
+      );
+      return { inventory: result, directories };
     },
     catch: (cause) =>
       new ProviderInstallationError({
@@ -300,12 +309,6 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
   });
 
   const expected = new Map(inventory.files.map((file) => [file.path, file]));
-  const directories = new Set<string>();
-  for (const name of expected.keys()) {
-    for (let index = name.lastIndexOf("/"); index >= 0; index = name.lastIndexOf("/", index - 1)) {
-      directories.add(name.slice(0, index));
-    }
-  }
   const files = new Map<string, Uint8Array>();
   const pending = [""];
   while (pending.length) {
@@ -390,18 +393,34 @@ function validateInventory(
       throw new Error("Manifests must be in their own target directories.");
     }
   }
-  const paths = new Set<string>();
+  const files = new Set<string>();
+  const directories = new Map<string, string>();
   let size = 0;
   for (const file of inventory.files) {
     assertArtifactPath(file.path);
     const folded = file.path.toLowerCase();
-    if (paths.has(folded) || !(file.path.startsWith("node/") || file.path.startsWith("web/"))) {
+    if (
+      files.has(folded) ||
+      directories.has(folded) ||
+      !(file.path.startsWith("node/") || file.path.startsWith("web/"))
+    ) {
       throw new Error("Artifact paths must be unique and belong to a plugin target.");
     }
-    paths.add(folded);
+    files.add(folded);
+    for (let end = folded.lastIndexOf("/"); end > 0; end = folded.lastIndexOf("/", end - 1)) {
+      const key = folded.slice(0, end);
+      const directory = file.path.slice(0, end);
+      const previous = directories.get(key);
+      if (previous === directory) break;
+      if (previous !== undefined || files.has(key)) {
+        throw new Error("Artifact paths conflict on case-insensitive filesystems.");
+      }
+      directories.set(key, directory);
+    }
     size += file.size;
   }
   if (size > remainingBytes) throw new Error("Verified artifacts exceed the size limit.");
+  return new Set(directories.values());
 }
 
 export const providerInstallationRoot = Effect.fn("ProviderInstallation.root")(function* (
@@ -541,7 +560,18 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
   const selection = yield* decodeMetadata("Invalid feature selection.", () =>
     decodeFeaturePluginSelection(JSON.parse(pointer.environment.T3CODE_FEATURE_PLUGINS), strict),
   );
-  return yield* verifyLocalInstallation("feature", root, pointer, selection, mode);
+  if (
+    mode === "distribution" &&
+    (selection.plugins.length !== 1 || !selection.plugins[0]?.enabled)
+  ) {
+    return yield* new ProviderInstallationError({
+      problem: "Expected one enabled feature release.",
+    });
+  }
+  return yield* verifyLocalInstallation("feature", root, pointer, selection, mode, (release) => {
+    validateFeatureReleaseCompatibility(release, featureHostCompatibility);
+    validateUiReleaseCompatibility(toFeatureUiRelease(release), featureHostCompatibility);
+  });
 });
 
 const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
@@ -554,6 +584,7 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
     pointer: Pointer,
     selection: LocalSelection<Release>,
     mode: InstallationMode,
+    checkCompatibility?: (release: Release) => void,
   ) {
     const path = yield* Path.Path;
     const digest = yield* Digest.Digest;
@@ -622,7 +653,11 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
         continue;
       }
       const installed = path.join(root, "installed");
-      const result = yield* requireDirectory(installed).pipe(
+      const result = yield* decodeMetadata(
+        "Feature release requires a different host API, Effect, or React version.",
+        () => checkCompatibility?.(release),
+      ).pipe(
+        Effect.andThen(requireDirectory(installed)),
         Effect.andThen(
           verifyArtifact(
             kind,

@@ -8,13 +8,7 @@ import {
   verifyFeatureArtifact,
   verifyFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
-import {
-  FeaturePluginSelection,
-  toFeatureUiRelease,
-  validateFeatureReleaseCompatibility,
-} from "@t3tools/plugin-api/feature-release";
-import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import { validateUiReleaseCompatibility } from "@t3tools/plugin-api/ui-release";
+import { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -59,20 +53,6 @@ const requireComplete = Effect.fn("FeaturePluginInstaller.requireComplete")(func
   if (unavailable) {
     return yield* new ProviderInstallationError({ problem: unavailable.reason });
   }
-  yield* Effect.try({
-    try: () => {
-      for (const { enabled, release } of verified.installation.selection.plugins) {
-        if (!enabled) continue;
-        validateFeatureReleaseCompatibility(release, featureHostCompatibility);
-        validateUiReleaseCompatibility(toFeatureUiRelease(release), featureHostCompatibility);
-      }
-    },
-    catch: (cause) =>
-      new ProviderInstallationError({
-        problem: "Feature release requires a different host API, Effect, or React version.",
-        cause,
-      }),
-  });
 });
 
 const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: string) {
@@ -100,7 +80,6 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     pin: string,
   ) {
     const distribution = yield* readFeatureDistribution(path.resolve(source), pin);
-    yield* requireComplete(distribution);
     return yield* exclusive(
       "install",
       Effect.gen(function* () {

@@ -113,6 +113,7 @@ function formatFeatureStatus(status: FeatureStatus | undefined) {
   if (!status) return "No installed feature selection.";
   return [
     `Feature lock ${status.lockSha256}`,
+    status.canRollback ? "Previous feature selection saved." : "No previous feature selection.",
     ...status.plugins.map(({ enabled, release }) => {
       const unavailable = status.unavailable.find(({ pluginId }) => pluginId === release.pluginId);
       const state = unavailable
@@ -146,7 +147,9 @@ const featureInstall = Command.make("install", {
   lockSha256: lockSha256Flag,
   baseDir: baseDirFlag,
 }).pipe(
-  Command.withDescription("Install a local feature distribution. Restart T3 Code to load it."),
+  Command.withDescription(
+    "Replace the feature selection with a trusted local distribution. Restart T3 Code to load it.",
+  ),
   Command.withHandler(({ directory, lockSha256, baseDir }) =>
     runFeature(baseDir, (installer) => installer.install(directory, lockSha256)),
   ),

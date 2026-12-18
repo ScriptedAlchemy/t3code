@@ -2,6 +2,7 @@
 
 import * as NodeAssert from "node:assert/strict";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
@@ -11,9 +12,11 @@ import {
   validateServerFeaturePluginIdentity,
 } from "@t3tools/plugin-api/feature-server";
 import {
+  FeaturePluginSelection,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
+import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import { FeatureState, type FeatureStateJson } from "@t3tools/plugin-api/feature-state";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import {
@@ -30,9 +33,13 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { acquireThreadContextArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
 import { serveFixtureArtifacts } from "../../../examples/provider-fixture/scripts/artifacts.ts";
+import { packFeaturePlugin } from "../../../scripts/pack-feature-plugin.ts";
+import * as FeaturePluginInstaller from "../src/plugins/FeaturePluginInstaller.ts";
+import { serveInstalledNode } from "../src/plugins/installedNodeArtifacts.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
 import { loadProviderPlugins } from "../src/plugins/providerPlugins.ts";
@@ -172,6 +179,36 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
 const stateLayer = (filename: string) =>
   FeatureStateStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerFromPath(filename)));
 
+const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(FeaturePluginSelection));
+
+const verifyInstalled = Effect.fn("FeatureFederationCheck.verifyInstalled")(function* (
+  directory: string,
+  releaseId: string,
+  schemaVersion: number,
+) {
+  const installed = yield* readFeatureInstallation(directory);
+  if (!installed || !installed.selection.plugins[0]?.enabled) {
+    return yield* new FeatureFederationCheckError({
+      stage: "artifacts",
+      cause: "Missing installed feature.",
+    });
+  }
+  const selection = yield* serveInstalledNode(installed);
+  const release = selection.plugins[0]!.release;
+  yield* assert("identity", () => {
+    NodeAssert.equal(release.releaseId, releaseId);
+    NodeAssert.ok(installed.webFiles.has(release.artifacts.web.entry));
+  });
+  const path = yield* Path.Path;
+  yield* verifyRelease(release, {
+    schemaVersion,
+    value:
+      schemaVersion === 1
+        ? { projectLabel: "Project" }
+        : { projectLabel: "Project", threadLabel: "Thread" },
+  }).pipe(Effect.provide(stateLayer(path.join(directory, "statev2.sqlite"))));
+});
+
 const checkFeatureFederation = Effect.gen(function* () {
   const providerArtifact = yield* Effect.acquireRelease(
     Effect.tryPromise({
@@ -193,22 +230,52 @@ const checkFeatureFederation = Effect.gen(function* () {
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-feature-state-" });
   const filename = path.join(directory, "statev2.sqlite");
-  const v1Value = { projectLabel: "Project" };
-  const v2Value = { ...v1Value, threadLabel: "Thread" };
-  for (const phase of [
-    { name: "initialize-v1", release: v1, schemaVersion: 1, value: v1Value },
-    { name: "upgrade-v2", release: v2, schemaVersion: 2, value: v2Value },
-    { name: "compatible-v1-rollback", release: v1, schemaVersion: 2, value: v2Value },
-    { name: "restore-v2", release: v2, schemaVersion: 2, value: v2Value },
+  const files = yield* path.fromFileUrl(
+    new URL("../../../examples/plugin-thread-context/dist/federation", import.meta.url),
+  );
+  const packageRelease = Effect.fn("FeatureFederationCheck.packageRelease")(function* (
+    release: FeaturePluginRelease,
+  ) {
+    const source = path.join(directory, release.releaseId);
+    const selection = source + ".json";
+    yield* fs.writeFileString(
+      selection,
+      yield* encodeSelection({ format: 1, plugins: [{ enabled: true, release }] }),
+    );
+    const pin = yield* packFeaturePlugin(selection, files, source);
+    return { source, pin };
+  });
+  const first = yield* packageRelease(v1);
+  const second = yield* packageRelease(v2);
+  const installer = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
+    Effect.provide(FeaturePluginInstaller.layer(directory)),
+  );
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // Node pins a container name to one artifact URL for the life of the process.
+  for (const { select, release, version } of [
+    { select: installer.install(first.source, first.pin), release: v1, version: 1 },
+    { select: installer.install(second.source, second.pin), release: v2, version: 2 },
+    { select: installer.rollback(), release: v1, version: 2 },
+    { select: installer.rollback(), release: v2, version: 2 },
   ]) {
-    yield* verifyRelease(phase.release, phase).pipe(
-      Effect.provide(Layer.fresh(stateLayer(filename))),
-      Effect.scoped,
+    yield* select;
+    const code = yield* spawner.exitCode(
+      ChildProcess.make(
+        process.execPath,
+        [import.meta.filename, "--installed", directory, release.releaseId, String(version)],
+        { env: { HOME: directory, T3CODE_HOME: directory }, stdout: "inherit", stderr: "inherit" },
+      ),
     );
-    yield* Console.log(
-      "Independent feature state: " + phase.name + "; reopened database retained data.",
-    );
+    yield* assert("activation", () => NodeAssert.equal(code, 0));
+    yield* Console.log(`Verified installed ${release.releaseId} with state schema ${version}`);
   }
+  yield* installer.disable();
+  const disabled = yield* readFeatureInstallation(directory);
+  yield* assert("artifacts", () => {
+    NodeAssert.equal(disabled?.selection.plugins[0]?.enabled, false);
+    NodeAssert.equal(disabled?.nodeFiles.size, 0);
+    NodeAssert.equal(disabled?.webFiles.size, 0);
+  });
 
   yield* Effect.gen(function* () {
     const store = yield* FeatureStateStore.FeatureStateStore;
@@ -287,9 +354,15 @@ const command = Command.make("check-feature-federation", {}, () => checkFeatureF
 );
 
 if (import.meta.main) {
-  Command.run(command, { version: "0.0.0" }).pipe(
+  const [mode, directory, releaseId, version] = process.argv.slice(2);
+  Effect.gen(function* () {
+    if (mode === "--installed" && directory && releaseId && (version === "1" || version === "2")) {
+      return yield* verifyInstalled(directory, releaseId, Number(version));
+    }
+    return yield* Command.run(command, { version: "0.0.0" });
+  }).pipe(
     Effect.scoped,
-    Effect.provide(NodeServices.layer),
+    Effect.provide([NodeServices.layer, NodeCrypto.layer]),
     NodeRuntime.runMain,
   );
 }

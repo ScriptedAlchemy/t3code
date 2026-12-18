@@ -125,7 +125,6 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     catch: (cause) => new FeaturePluginSelectionError({ cause }),
   });
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
-  yield* stateStore.reserve(selected);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
@@ -182,6 +181,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       if (release.state !== undefined) {
+        yield* stateStore.reserve({ format: 1, plugins: [{ enabled, release }] });
         const retained = yield* stateStore.inspect(release.state.namespace);
         if (retained !== null && release.state.schemaVersion < retained.minimumReaderVersion) {
           return yield* new FeatureActivationError({
