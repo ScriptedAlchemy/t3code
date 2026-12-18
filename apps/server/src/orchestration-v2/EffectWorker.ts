@@ -25,6 +25,12 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import {
+  PluginTaskExecution,
+  layerWithoutPluginTasks,
+  layerPluginTaskExecution,
+  type TaskCommits,
+} from "./PluginTaskExecution.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -182,6 +188,15 @@ export const layerExecutor: Layer.Layer<
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
+          case "plugin.task":
+            return (
+              yield *
+              new OrchestrationEffectExecutionError({
+                effectId: effect.id,
+                effectType: effect.request.type,
+                cause: "Plugin tasks require the durable task worker.",
+              })
+            );
           case "provider-runtime.continue": {
             const sourceRunId = effect.request.sourceRunId;
             return continueRestartedRun({
@@ -941,18 +956,19 @@ export interface OrchestrationEffectWorkerOptions {
   readonly maxAttempts?: number;
 }
 
-export const layerWithOptions = (
+const layerWorkerWithOptions = (
   options: OrchestrationEffectWorkerOptions = {},
 ): Layer.Layer<
   OrchestrationEffectWorkerV2,
   never,
-  EffectOutbox.EffectOutboxV2 | OrchestrationEffectExecutorV2
+  EffectOutbox.EffectOutboxV2 | OrchestrationEffectExecutorV2 | PluginTaskExecution
 > =>
   Layer.effect(
     OrchestrationEffectWorkerV2,
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
+      const pluginTasks = yield* PluginTaskExecution;
       const deliveryScrubber = yield* DeliveryScrubRunner;
       const conversationSummaries = yield* ConversationSummaryRuntime;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
@@ -970,13 +986,19 @@ export const layerWithOptions = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
       ) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.void
+        Cause.hasInterruptsOnly(cause) ||
+        (effect.request.type === "plugin.task" &&
+          effect.attemptCount >= effect.request.policy.maxAttempts)
+          ? terminalizeClaim(effect, cause)
           : outbox
               .retry({
                 effectId: effect.id,
                 workerId,
-                error: `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
+                attemptCount: effect.attemptCount,
+                error:
+                  effect.request.type === "plugin.task"
+                    ? "Worker failed before settling the claimed plugin task."
+                    : `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
                 delayMs: 0,
               })
               .pipe(
@@ -1009,7 +1031,11 @@ export const layerWithOptions = (
           .fail({
             effectId: effect.id,
             workerId,
-            error: `Worker failed to settle a process-bound effect after execution started: ${Cause.pretty(cause)}`,
+            attemptCount: effect.attemptCount,
+            error:
+              effect.request.type === "plugin.task"
+                ? "Worker failed to settle the claimed plugin task."
+                : `Worker failed to settle a process-bound effect after execution started: ${Cause.pretty(cause)}`,
           })
           .pipe(
             retryWhileLocked,
@@ -1052,7 +1078,9 @@ export const layerWithOptions = (
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
         function* ({ launchSlot, ...filter }: ClaimFilter = {}) {
-          const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
+          const claimExit = yield* Effect.exit(
+            outbox.claimNext({ workerId, ...filter, pluginTasks: pluginTasks.available() }),
+          );
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
               ? "error"
@@ -1066,6 +1094,9 @@ export const layerWithOptions = (
             return false;
           }
           const effect = claimed.value;
+          const isPluginTask = effect.request.type === "plugin.task";
+          const attemptLimit =
+            effect.request.type === "plugin.task" ? effect.request.policy.maxAttempts : maxAttempts;
           // Arm cancellation before rereading durable state to close the read-to-registration race.
           const cancellation = outbox
             .awaitCancellation(effect.id)
@@ -1184,15 +1215,21 @@ export const layerWithOptions = (
                     ...(slot && { launchSlot: slot }),
                   })
           ).pipe(boundExecution(effect), Effect.as("executed" as const));
-          const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
-            Effect.ensuring(outbox.clearCancellation(effect.id)),
-          );
-          if (Exit.isSuccess(exit) && exit.value === "cancelled") {
+          const execute = isPluginTask ? pluginTasks.execute(effect, workerId) : execution;
+          const raced = Effect.exit(Effect.raceFirst(execute, cancellation));
+          const exit = yield* isPluginTask
+            ? raced
+            : raced.pipe(Effect.ensuring(outbox.clearCancellation(effect.id)));
+          if (Exit.isSuccess(exit) && (exit.value === "cancelled" || exit.value === "settled")) {
             return true;
           }
           if (Exit.isSuccess(exit)) {
             return yield* Effect.gen(function* () {
-              const completed = yield* outbox.succeed({ effectId: effect.id, workerId });
+              const completed = yield* outbox.succeed({
+                effectId: effect.id,
+                workerId,
+                attemptCount: effect.attemptCount,
+              });
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
                 return yield* new OrchestrationEffectWorkerError({
@@ -1205,9 +1242,18 @@ export const layerWithOptions = (
             }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
           }
 
-          const error = Cause.pretty(exit.cause);
+          const error = isPluginTask ? "Plugin task execution failed." : Cause.pretty(exit.cause);
+          const lostProcessTask =
+            effect.request.type === "plugin.task" &&
+            effect.request.policy.recovery === "process-bound" &&
+            !pluginTasks.isCurrent(effect);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
-          if (effect.request.type !== "provider-runtime.continue") {
+          if (isPluginTask) {
+            yield* Effect.logWarning("Plugin task execution failed", {
+              effectId: effect.id,
+              attemptCount: effect.attemptCount,
+            });
+          } else if (effect.request.type !== "provider-runtime.continue") {
             yield* Effect.logWarning("Orchestration effect execution failed", {
               effectId: effect.id,
               effectType: effect.request.type,
@@ -1229,19 +1275,23 @@ export const layerWithOptions = (
           }
           const updated = nonRetryable
             ? yield* outbox
-                .succeed({ effectId: effect.id, workerId })
+                .succeed({ effectId: effect.id, workerId, attemptCount: effect.attemptCount })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
+            : (lostProcessTask || effect.attemptCount >= attemptLimit) &&
                 (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
               ? yield* outbox
-                  .fail({ effectId: effect.id, workerId, error })
+                  .fail({ effectId: effect.id, workerId, attemptCount: effect.attemptCount, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
               : yield* outbox
                   .retry({
                     effectId: effect.id,
                     workerId,
+                    attemptCount: effect.attemptCount,
                     error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                    delayMs:
+                      effect.request.type === "plugin.task"
+                        ? effect.request.policy.retryDelayMs
+                        : Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {
@@ -1265,13 +1315,17 @@ export const layerWithOptions = (
       );
 
       return OrchestrationEffectWorkerV2.of({
-        awaitWork: outbox.awaitAvailable,
+        awaitWork: (lane) =>
+          Effect.raceFirst(outbox.awaitAvailable(lane), pluginTasks.awaitAvailable),
         runOnce,
         runRecoveryOnce: runOnce({ excludeRestartContinuations: true }),
         // Idle workers poll this; a span per poll would bury useful traces.
         nextClaimableAt: Effect.fnUntraced(
           function* (input) {
-            return yield* outbox.nextClaimableAt(input);
+            return yield* outbox.nextClaimableAt({
+              ...input,
+              pluginTasks: pluginTasks.available(),
+            });
           },
           Effect.mapError(
             (cause) =>
@@ -1291,6 +1345,14 @@ export const layerWithOptions = (
       });
     }),
   );
+
+export const layerWithOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
+  layerWorkerWithOptions(options).pipe(Layer.provide(layerWithoutPluginTasks));
+
+export const layerWithTaskCommits = (
+  options: OrchestrationEffectWorkerOptions,
+  commits: TaskCommits,
+) => layerWorkerWithOptions(options).pipe(Layer.provide(layerPluginTaskExecution(commits)));
 
 export const layer = layerWithOptions();
 

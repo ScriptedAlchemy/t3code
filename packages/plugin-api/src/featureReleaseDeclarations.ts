@@ -13,17 +13,17 @@ const Version = Schema.Int.check(Schema.isGreaterThan(0));
 const bounded = <S extends Schema.Top>(schema: S) =>
   Schema.Array(schema).check(Schema.isMaxLength(32));
 
-const FeatureDomainCommandDeclaration = Schema.Struct({
+export const FeatureDomainCommandDeclaration = Schema.Struct({
   localId: FeatureDomainIdentifier,
   version: FeatureDomainIdentifier,
 });
 
-const FeatureDomainEventDeclaration = Schema.Struct({
+export const FeatureDomainEventDeclaration = Schema.Struct({
   localId: FeatureDomainIdentifier,
   version: Version,
 });
 
-const FeatureTaskDeclaration = Schema.Struct({
+export const FeatureTaskDeclaration = Schema.Struct({
   localId: FeatureDomainIdentifier,
   version: Version,
   lane: Schema.Literals(["maintenance", "turn"]),

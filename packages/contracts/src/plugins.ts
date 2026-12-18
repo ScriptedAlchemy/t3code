@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { CommandId, EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 const Identifier = Schema.String.check(
   Schema.isNonEmpty(),
@@ -89,6 +89,66 @@ export class PluginOperationError extends Schema.TaggedError<PluginOperationErro
     pluginError: Schema.optionalKey(PluginOperationJson),
   },
 ) {}
+
+export const PluginCommandInput = Schema.Struct({
+  pluginId: Identifier,
+  releaseId: Identifier,
+  generation: Identifier,
+  domainId: Identifier,
+  commandName: Identifier,
+  commandVersion: Identifier,
+  requestId: Identifier,
+  commandId: CommandId,
+  scope: PluginOperationScope,
+  input: PluginOperationJson,
+  expectedRevision: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  deadlineMs: PluginOperationInput.fields.deadlineMs,
+});
+export type PluginCommandInput = typeof PluginCommandInput.Type;
+
+export const PluginCommandResult = Schema.Struct({
+  requestId: Identifier,
+  commandId: CommandId,
+  value: PluginOperationJson,
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  replayed: Schema.Boolean,
+});
+export type PluginCommandResult = typeof PluginCommandResult.Type;
+
+export class PluginCommandError extends Schema.TaggedError<
+  PluginCommandError,
+  { readonly brand: unique symbol }
+>()("PluginCommandError", {
+  requestId: Identifier,
+  commandId: CommandId,
+  code: Schema.Literals([
+    "unavailable",
+    "incompatible",
+    "invalid-input",
+    "forbidden",
+    "invalid-scope",
+    "deadline",
+    "cancelled",
+    "internal",
+    "plugin-error",
+    "conflict",
+    "command-conflict",
+    "refused",
+    "erased",
+  ]),
+  retryable: Schema.Boolean,
+  pluginError: Schema.optionalKey(PluginOperationJson),
+}) {}
+
+export const ServerFeatureDomain = Schema.Struct({
+  localId: Identifier,
+  stateVersion: Schema.Int.check(Schema.isGreaterThan(0)),
+  commands: Schema.Array(Schema.Struct({ localId: Identifier, version: Identifier })),
+});
+export type ServerFeatureDomain = typeof ServerFeatureDomain.Type;
+
+export const PLUGIN_SUBSCRIPTION_MAX_EVENTS = 64;
+export const PLUGIN_SUBSCRIPTION_MAX_BYTES = 1_048_576;
 
 export const ServerFeaturePlugin = Schema.Struct({
   pluginId: Identifier,
