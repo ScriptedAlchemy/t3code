@@ -22,7 +22,6 @@ import {
   type FeatureClient,
   type FeatureScope,
 } from "@t3tools/plugin-api/feature-client";
-import type { ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -34,21 +33,46 @@ import { useInsertionEffect, useLayoutEffect, useState, type ReactNode } from "r
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
-import { useEnvironmentScope } from "../state/session";
-import { createFeatureClientLifetime } from "./featureClientLifetime";
+import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { createFeatureClientLifetime, type FeatureClientLifetime } from "./featureClientLifetime";
 
-function createHostFeatureClient(
-  owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">,
+/** A project owner has no thread; it admits only scopes for its project that name no thread. */
+export interface HostFeatureScope {
+  readonly environmentId: string;
+  readonly projectId?: string | null;
+  readonly threadId?: string | null;
+}
+
+const pluginsInvokeScope = CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsInvoke];
+
+const readConnection = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(environmentConnectionAtom(connectionAtomRuntime, environmentId));
+
+const connectedSession = (value: ReturnType<typeof readConnection>): RpcSession | null => {
+  const connection = AsyncResult.getOrElse(value, () => null);
+  return connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+};
+
+export function createHostFeatureClient(
+  owner: HostFeatureScope,
   session: RpcSession | null,
   config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
   canRead: boolean,
   canReadFiles: boolean,
-  lifetime: ReturnType<typeof createFeatureClientLifetime>,
+  lifetime: FeatureClientLifetime,
 ): FeatureClient {
-  const ownsScope = (scope: FeatureScope) =>
-    scope.environmentId === owner.environmentId &&
-    scope.projectId === owner.projectId &&
-    scope.threadId === owner.threadId;
+  const projectId = owner.projectId ?? null;
+  const threadId = owner.threadId ?? null;
+  const ownsScope = (scope: FeatureScope) => {
+    const scopeThread: unknown = scope.threadId;
+    return (
+      scope.environmentId === owner.environmentId &&
+      scope.projectId === projectId &&
+      (threadId === null
+        ? scopeThread === undefined || scopeThread === null
+        : scopeThread === threadId)
+    );
+  };
   const availability = (
     ...[identity, operation, scope]: Parameters<FeatureClient["availability"]>
   ): ReturnType<typeof resolveFeatureOperation> => {
@@ -91,7 +115,9 @@ function createHostFeatureClient(
     );
     const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
     lifetimeRequest.release();
-    if (lifetimeRequest.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
+    // A disconnect or downgrade may settle the request before React replaces this client.
+    if (lifetimeRequest.signal.aborted || !lifetime.isActive())
+      return { ok: false, code: "cancelled", retryable: false };
     if (Exit.isSuccess(result)) return result.value;
     return {
       ok: false,
@@ -103,24 +129,27 @@ function createHostFeatureClient(
 }
 
 export function HostFeatureClientProvider(props: {
-  readonly snapshot: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
+  readonly scope: HostFeatureScope;
   readonly children?: ReactNode;
 }) {
-  const { environmentId: ownerEnvironment, projectId, threadId } = props.snapshot;
-  const environmentId = EnvironmentId.make(ownerEnvironment);
-  const connection = useAtomValue(
+  const projectId = props.scope.projectId ?? null;
+  const threadId = props.scope.threadId ?? null;
+  const environmentId = EnvironmentId.make(props.scope.environmentId);
+  const session = useAtomValue(
     environmentConnectionAtom(connectionAtomRuntime, environmentId),
-    (value) => AsyncResult.getOrElse(value, () => null),
+    connectedSession,
   );
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const canRead = useEnvironmentScope(
-    environmentId,
-    CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsInvoke],
-  );
+  const canRead = useEnvironmentScope(environmentId, pluginsInvokeScope);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
   const bind = () => {
-    const lifetime = createFeatureClientLifetime();
+    // Downgrades and disconnects revoke this client before the replacement render commits.
+    const lifetime = createFeatureClientLifetime(
+      () =>
+        connectedSession(readConnection(environmentId)) === session &&
+        (!canRead || readEnvironmentScope(environmentId, pluginsInvokeScope)) &&
+        (!canReadFiles || readEnvironmentScope(environmentId, AuthFilesystemReadScope)),
+    );
     const featureClient = createHostFeatureClient(
       { environmentId, projectId, threadId },
       session,
@@ -132,6 +161,9 @@ export function HostFeatureClientProvider(props: {
     return {
       lifetime,
       featureClient,
+      environmentId,
+      projectId,
+      threadId,
       session,
       canRead,
       canReadFiles,
@@ -141,6 +173,9 @@ export function HostFeatureClientProvider(props: {
   };
   const [binding, setBinding] = useState(bind);
   if (
+    binding.environmentId !== environmentId ||
+    binding.projectId !== projectId ||
+    binding.threadId !== threadId ||
     binding.session !== session ||
     binding.canRead !== canRead ||
     binding.canReadFiles !== canReadFiles ||
@@ -151,10 +186,24 @@ export function HostFeatureClientProvider(props: {
   const { featureClient, lifetime } = binding;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke the previous client's requests before replacement consumers run layout effects
   useInsertionEffect(() => lifetime.dispose, [lifetime]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- own cancellation through Strict Mode disconnect and reconnect
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- own cancellation through Strict Mode disconnect and reconnect, and on paired-session loss
   useLayoutEffect(() => {
     lifetime.resume();
-    return lifetime.dispose;
-  }, [lifetime]);
+    const revoke = () => {
+      if (!lifetime.isActive()) lifetime.dispose();
+    };
+    const stops = [
+      appAtomRegistry.subscribe(
+        environmentConnectionAtom(connectionAtomRuntime, binding.environmentId),
+        revoke,
+      ),
+      appAtomRegistry.subscribe(environmentSession.sessionStateAtom(binding.environmentId), revoke),
+    ];
+    revoke();
+    return () => {
+      for (const stop of stops) stop();
+      lifetime.dispose();
+    };
+  }, [lifetime, binding.environmentId]);
   return <FeatureClientProvider client={featureClient}>{props.children}</FeatureClientProvider>;
 }
