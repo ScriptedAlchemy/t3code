@@ -164,7 +164,9 @@ describe("workspace contribution lifetimes", () => {
     });
     const attach = vi.fn(() => ({ status: "completed" as const }));
     const open = vi.fn(() => ({ status: "completed" as const }));
-    const destinations = Object.freeze([{ projectId: "project-b", label: "Same label" }]);
+    const destinations = Object.freeze([
+      { projectId: "project-b", label: "Same label", generation: "first" },
+    ]);
     const travel = vi.fn(async () => ({ status: "completed" as const }));
     const stopProjects = vi.fn();
     const props: WorkspacePanelProps = {
@@ -242,6 +244,55 @@ describe("workspace contribution lifetimes", () => {
       status: "refused",
       reason: "inactive",
     });
+  });
+
+  it("keeps one project navigation while the host rebuilds panel props", () => {
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    const unregister = registry.register(release, module);
+    const scope = { environmentId: "env-a", projectId: "project-a", threadId: "thread-a" };
+    const owner = createActivityController({
+      scope,
+      status: "live",
+      sequence: 1,
+      actors: [],
+      entries: [],
+      truncated: false,
+    });
+    const destinations = Object.freeze([
+      { projectId: "project-b", label: "Visited", generation: "first" },
+    ]);
+    const projectNavigation = {
+      getSnapshot: () => destinations,
+      subscribe: () => () => {},
+      openProject: async () => ({ status: "completed" as const }),
+    };
+    // Every host render builds a fresh props object around the same controller.
+    const render = (): WorkspacePanelProps => ({
+      scope,
+      activity: owner.controller,
+      parts: { ResourceView: () => null, ActionButton: () => null },
+      actions: {
+        attachObservation: () => ({ status: "completed" }),
+        openResource: () => ({ status: "completed" }),
+      },
+      projectNavigation,
+      labels,
+    });
+    const entry = registry.getSnapshot().workspacePanels[0]!;
+    const first = scopeWorkspacePanelProps(render(), registry, entry).projectNavigation;
+    expect(scopeWorkspacePanelProps(render(), registry, entry).projectNavigation).toBe(first);
+    unregister();
+    registry.register(release, module);
+    const replacement = scopeWorkspacePanelProps(
+      render(),
+      registry,
+      registry.getSnapshot().workspacePanels[0]!,
+    ).projectNavigation;
+    expect(replacement).not.toBe(first);
+    expect(first?.getSnapshot()).toEqual([]);
+    expect(replacement?.getSnapshot()).toBe(destinations);
+    registry.dispose();
+    owner.dispose();
   });
 
   it("isolates a failed pane without removing other contribution kinds", () => {

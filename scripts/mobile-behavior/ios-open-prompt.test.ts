@@ -510,6 +510,52 @@ describe("native startup after an uncertain open", () => {
       ),
   );
 
+  it.effect.each([0, 2])(
+    "declines a repeated launch alert after %i final read timeouts",
+    (timeouts) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const native = yield* fixture();
+          const openFailedReads = 3;
+          const reappearsOn = openFailedReads + timeouts + 1;
+          let reads = 0;
+          const startup = yield* startupFixture({
+            ...native,
+            runOnce: (args) =>
+              Effect.gen(function* () {
+                if (args[0] === "alert" && args[1] === "get") {
+                  reads++;
+                  if (reads > openFailedReads && reads < reappearsOn) {
+                    yield* Effect.sleep("30 seconds");
+                    return yield* new DeviceError({ message: "agent-device ETIMEDOUT" });
+                  }
+                  if (reads === reappearsOn) native.state.alertVisible = true;
+                }
+                return yield* native.runOnce(args);
+              }),
+          });
+          startup.state.probeResult = "object";
+          const opening = yield* startup
+            .run()
+            .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+          yield* TestClock.adjust("61 seconds");
+          const result = yield* Fiber.join(opening);
+          expect(startup.state.openCalls).toBe(1);
+          expect({ result: result._tag, openPresses: native.state.openPresses }).toEqual({
+            result: "Failure",
+            openPresses: 1,
+          });
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { cause: { readiness: { message: expect.stringContaining("reappeared") } } },
+          });
+          expect(yield* startup.prompt("open-failed")).toMatchObject({ decision: "accepted" });
+          expect(startup.observed.lastProbeResult).toBe("object");
+          expect(reads).toBe(reappearsOn);
+        }),
+      ),
+  );
+
   it.effect("never accepts a ready probe alone if XCTest stays unreachable", () =>
     Effect.scoped(
       Effect.gen(function* () {

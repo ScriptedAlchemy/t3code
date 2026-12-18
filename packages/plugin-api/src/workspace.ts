@@ -15,6 +15,7 @@ import type {
   ActivitySnapshot,
   WorkspaceResource,
 } from "./activity.ts";
+import type { FeatureClient } from "./featureClient.ts";
 import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "./uiRegistry.ts";
 
 export type WorkspaceSourceLocation = ActivityScope &
@@ -71,12 +72,16 @@ export type WorkspaceActionResult =
 export interface PluginProjectDestination {
   readonly projectId: string;
   readonly label: string;
+  /** Opaque. Changes only when the host replaces the project's root or recreates it under this ID. */
+  readonly generation?: string;
 }
 
 export interface PluginProjectNavigation {
   /** Only admitted projects in the owning environment; never checkout paths or thread data. */
   readonly getSnapshot: () => ReadonlyArray<PluginProjectDestination>;
   readonly subscribe: (listener: () => void) => () => void;
+  /** Read this release's project operations without changing the active page or thread. */
+  readonly readProject?: FeatureClient["invoke"];
   /** Opens a project page from this release with a fresh project scope. */
   readonly openProject: (
     projectId: string,
@@ -188,6 +193,64 @@ export interface WorkspacePanelProps {
 
 const inactive = Object.freeze({ status: "refused", reason: "inactive" } as const);
 
+const scopedNavigations = new WeakMap<
+  PluginProjectNavigation,
+  WeakMap<ComposerUiRegistry, WeakMap<RegisteredWorkspacePanel, PluginProjectNavigation>>
+>();
+
+function scopeProjectNavigation(
+  projectNavigation: PluginProjectNavigation,
+  registry: ComposerUiRegistry,
+  entry: RegisteredWorkspacePanel,
+  current: () => boolean,
+): PluginProjectNavigation {
+  let registries = scopedNavigations.get(projectNavigation);
+  if (!registries) {
+    registries = new WeakMap();
+    scopedNavigations.set(projectNavigation, registries);
+  }
+  let entries = registries.get(registry);
+  if (!entries) {
+    entries = new WeakMap();
+    registries.set(registry, entries);
+  }
+  const existing = entries.get(entry);
+  if (existing) return existing;
+  const read = projectNavigation.readProject;
+  const readProject: FeatureClient["invoke"] = async (identity, operation, input, options) => {
+    const cancelled = { ok: false, code: "cancelled", retryable: false } as const;
+    if (!read || !current()) return cancelled;
+    const result = await read(identity, operation, input, options);
+    return current() ? result : cancelled;
+  };
+  const scoped = Object.freeze({
+    getSnapshot: () => (current() ? projectNavigation.getSnapshot() : noProjectDestinations),
+    subscribe: (listener: () => void) => {
+      if (!current()) return () => {};
+      let listening = true;
+      const stopProjects = projectNavigation.subscribe(listener);
+      const stopRegistry = registry.subscribe(() => {
+        if (!current()) unsubscribe();
+        listener();
+      });
+      function unsubscribe() {
+        if (!listening) return;
+        listening = false;
+        stopProjects();
+        stopRegistry();
+      }
+      return unsubscribe;
+    },
+    ...(read && { readProject }),
+    openProject: (projectId: string, qualifiedPageId: string) =>
+      current()
+        ? projectNavigation.openProject(projectId, qualifiedPageId)
+        : Promise.resolve(inactive),
+  });
+  entries.set(entry, scoped);
+  return scoped;
+}
+
 export function scopeWorkspacePanelProps(
   props: WorkspacePanelProps,
   registry: ComposerUiRegistry,
@@ -200,7 +263,9 @@ export function scopeWorkspacePanelProps(
         (candidate) => candidate.id === entry.id && candidate.instanceId === entry.instanceId,
       );
   const openSource = props.actions.openSource;
-  const projectNavigation = props.projectNavigation;
+  const projectNavigation =
+    props.projectNavigation &&
+    scopeProjectNavigation(props.projectNavigation, registry, entry, current);
   let source = props.activity.getSnapshot();
   let enabled = current();
   const unavailable = (value: ActivitySnapshot): ActivitySnapshot =>
@@ -216,31 +281,7 @@ export function scopeWorkspacePanelProps(
     scope: props.scope,
     parts: props.parts,
     labels: props.labels,
-    ...(projectNavigation && {
-      projectNavigation: Object.freeze({
-        getSnapshot: () => (current() ? projectNavigation.getSnapshot() : noProjectDestinations),
-        subscribe: (listener: () => void) => {
-          if (!current()) return () => {};
-          let listening = true;
-          const stopProjects = projectNavigation.subscribe(listener);
-          const stopRegistry = registry.subscribe(() => {
-            if (!current()) unsubscribe();
-            listener();
-          });
-          function unsubscribe() {
-            if (!listening) return;
-            listening = false;
-            stopProjects();
-            stopRegistry();
-          }
-          return unsubscribe;
-        },
-        openProject: (projectId: string, qualifiedPageId: string) =>
-          current()
-            ? projectNavigation.openProject(projectId, qualifiedPageId)
-            : Promise.resolve(inactive),
-      }),
-    }),
+    ...(projectNavigation && { projectNavigation }),
     activity: Object.freeze({
       getSnapshot: () => {
         const next = props.activity.getSnapshot();
@@ -279,22 +320,12 @@ export function scopeWorkspacePanelProps(
         current() ? props.actions.openResource(resource) : inactive,
     }),
   };
-  if (entry.followActiveThread && "followFile" in props) {
-    Object.defineProperty(scoped, "followFile", {
+  for (const key of ["followFile", "operatorPresence", "operatorActivity"] as const) {
+    if (key === "followFile" && !entry.followActiveThread) continue;
+    if (!(key in props)) continue;
+    Object.defineProperty(scoped, key, {
       enumerable: true,
-      get: () => (current() ? props.followFile : undefined),
-    });
-  }
-  if ("operatorPresence" in props) {
-    Object.defineProperty(scoped, "operatorPresence", {
-      enumerable: true,
-      get: () => (current() ? props.operatorPresence : undefined),
-    });
-  }
-  if ("operatorActivity" in props) {
-    Object.defineProperty(scoped, "operatorActivity", {
-      enumerable: true,
-      get: () => (current() ? props.operatorActivity : undefined),
+      get: () => (current() ? props[key] : undefined),
     });
   }
   return Object.freeze(scoped);

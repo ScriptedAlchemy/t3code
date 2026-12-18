@@ -18,10 +18,13 @@ import { useLayoutEffect, useState } from "react";
 import { shallow } from "zustand/shallow";
 
 import {
+  getWebServiceContainer,
   getUiComposition,
   readProjectWorkerExecutionEvidence,
   useUiComposition,
 } from "~/federation/uiComposition";
+import { createHostFeatureClient } from "~/federation/featureClient";
+import { createFeatureClientLifetime } from "~/federation/featureClientLifetime";
 import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject, readProjects, subscribeProjects, useProject } from "~/state/entities";
@@ -71,6 +74,7 @@ function bindProjectNavigation(
   owner: NavigationOwner,
   router: ReturnType<typeof useRouter>,
   originIsCurrent: () => boolean,
+  subscribeOrigin?: (listener: () => void) => () => void,
 ) {
   const { entry, environmentId, projectId, registry, connection, session, generation } = owner;
   const evidence = entry && readProjectWorkerExecutionEvidence(entry.instanceId);
@@ -91,6 +95,7 @@ function bindProjectNavigation(
   let active = false;
   let snapshot = empty;
   let sourceProjects: ReturnType<typeof readProjects> | undefined;
+  let incarnations: ReturnType<typeof projectNavigationDestinations>["incarnations"] = new Map();
   const listeners = new Set<() => void>();
   const subscriptions = new Set<() => void>();
   const notify = () => {
@@ -135,13 +140,20 @@ function bindProjectNavigation(
       const projects = readProjects();
       if (projects === sourceProjects) return snapshot;
       sourceProjects = projects;
-      const next = projectNavigationDestinations(environmentId, projects, evidence.includeArchived);
+      const { destinations: next, incarnations: admitted } = projectNavigationDestinations(
+        environmentId,
+        projects,
+        evidence.includeArchived,
+        incarnations,
+      );
+      incarnations = admitted;
       if (
         next.length !== snapshot.length ||
         next.some(
           (project, index) =>
             project.projectId !== snapshot[index]?.projectId ||
-            project.label !== snapshot[index]?.label,
+            project.label !== snapshot[index]?.label ||
+            project.generation !== snapshot[index]?.generation,
         )
       )
         snapshot = Object.freeze(next.map((project) => Object.freeze(project)));
@@ -151,6 +163,7 @@ function bindProjectNavigation(
       if (!active) return () => {};
       listeners.add(listener);
       const stops = [
+        ...(subscribeOrigin ? [subscribeOrigin(listener)] : []),
         subscribeProjects(listener),
         registry.subscribe(listener),
         appAtomRegistry.subscribe(environmentSession.sessionStateAtom(environmentId), listener),
@@ -168,6 +181,52 @@ function bindProjectNavigation(
       };
       subscriptions.add(unsubscribe);
       return unsubscribe;
+    },
+    readProject: async (identity, operation, input, options) => {
+      const { scope } = options;
+      const refused = { ok: false, code: "invalid-scope", retryable: false } as const;
+      if (
+        "threadId" in scope ||
+        scope.type !== "project" ||
+        scope.environmentId !== environmentId ||
+        identity.pluginId !== entry.pluginId ||
+        identity.releaseId !== entry.releaseId ||
+        !controller.getSnapshot().some((item) => item.projectId === scope.projectId)
+      )
+        return refused;
+      const destination = eligible(scope.projectId);
+      if (!destination) return refused;
+      const current = () => {
+        const target = eligible(scope.projectId);
+        return (
+          isCurrent() &&
+          target !== null &&
+          target.createdAt === destination.createdAt &&
+          target.workspaceRoot === destination.workspaceRoot
+        );
+      };
+      const lifetime = createFeatureClientLifetime(current);
+      const stop = controller.subscribe(() => {
+        if (!current()) lifetime.dispose();
+      });
+      subscriptions.add(lifetime.dispose);
+      try {
+        const client = createHostFeatureClient(
+          { environmentId, projectId: scope.projectId, threadId: null },
+          session,
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+          owner.canRead,
+          false,
+          lifetime,
+          getWebServiceContainer(),
+        );
+        const result = await client.invoke(identity, operation, input, options);
+        return lifetime.isActive() ? result : refused;
+      } finally {
+        stop();
+        subscriptions.delete(lifetime.dispose);
+        lifetime.dispose();
+      }
     },
     openProject: async (destinationId, qualifiedPageId): Promise<WorkspaceActionResult> => {
       if (!isCurrent()) return inactive;
@@ -248,9 +307,11 @@ function bindProjectNavigation(
       return () => {
         active = false;
         sourceProjects = undefined;
+        incarnations = new Map();
         snapshot = empty;
         notify();
         for (const unsubscribe of subscriptions) unsubscribe();
+        subscriptions.clear();
       };
     },
   };
@@ -260,6 +321,7 @@ export function useProjectNavigation(input: {
   readonly entry: RegisteredPluginPage | RegisteredWorkspacePanel | undefined;
   readonly scope: PluginPageScope;
   readonly originIsCurrent: () => boolean;
+  readonly subscribeOrigin?: (listener: () => void) => () => void;
 }): PluginProjectNavigation | undefined {
   const router = useRouter();
   const location = useLocation();
@@ -297,10 +359,13 @@ export function useProjectNavigation(input: {
   };
   const [binding, setBinding] = useState(() => ({
     key,
-    navigation: bindProjectNavigation(key, router, input.originIsCurrent),
+    navigation: bindProjectNavigation(key, router, input.originIsCurrent, input.subscribeOrigin),
   }));
   if (!shallow(binding.key, key))
-    setBinding({ key, navigation: bindProjectNavigation(key, router, input.originIsCurrent) });
+    setBinding({
+      key,
+      navigation: bindProjectNavigation(key, router, input.originIsCurrent, input.subscribeOrigin),
+    });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke retained navigation when its mounted scope, session or release changes
   useLayoutEffect(() => binding.navigation?.mount(), [binding]);
   return binding.navigation?.controller;

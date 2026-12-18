@@ -9,6 +9,7 @@ import {
   PluginOperationScope,
   ProjectId,
   RunId,
+  type TaskFolderError,
   ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -28,6 +29,10 @@ import {
   FeatureProjectEvidenceChanges,
   FeatureProjectEvidenceChangesQuery,
 } from "@t3tools/plugin-api/feature-evidence";
+import type {
+  FeatureProjectRepository,
+  FeatureProjectRepositoryCheckout,
+} from "@t3tools/plugin-api/feature-project-workers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -98,6 +103,9 @@ const decodeChanges = Schema.decodeEffect(FeatureEvidenceChanges);
 const decodeLinkedPullRequestQuery = Schema.decodeUnknownEffect(FeatureLinkedPullRequestQuery);
 const decodeLinkedPullRequest = Schema.decodeUnknownEffect(FeatureLinkedPullRequest);
 const isEvidenceError = Schema.is(FeatureEvidenceError);
+const mapEvidenceError = Effect.mapError((cause: unknown) =>
+  isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
+);
 // Older project cursors may have acknowledged moves whose previous owners were pruned.
 const PROJECT_CURSOR_METADATA_VERSION = `${OrchestrationEventStore.THREAD_METADATA_VERSION}:1`;
 const ProjectCursor = Schema.fromJsonString(
@@ -130,6 +138,29 @@ const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).
 const repositoryIdPattern = /^[a-f0-9]{64}\.[a-f0-9]{64}$/;
 const encodeRepositoryKey = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 type RepositoryBinding = NonNullable<FeatureEvidenceWorkspace["repositories"]>[number];
+const uniqueRepositories = (candidates: ReadonlyArray<RepositoryBinding | undefined>) => {
+  const seen = new Set<string>();
+  return candidates.filter((entry): entry is RepositoryBinding => {
+    if (entry === undefined || seen.has(entry.root)) return false;
+    seen.add(entry.root);
+    return true;
+  });
+};
+
+type RepositorySource = {
+  readonly original: string;
+  readonly name: string;
+  readonly primary: boolean;
+};
+interface ProjectRepositoryInventory {
+  readonly repositories: ReadonlyArray<FeatureProjectRepository>;
+  readonly checkouts: (
+    paths: ReadonlyArray<string | null>,
+  ) => Effect.Effect<
+    ReadonlyMap<string | null, ReadonlyArray<FeatureProjectRepositoryCheckout>>,
+    TaskFolderError
+  >;
+}
 const checkoutUnavailable = () => new FeatureEvidenceError({ reason: "unavailable" });
 const realPath = (path: string) =>
   Effect.tryPromise({ try: () => NodeFSP.realpath(path), catch: checkoutUnavailable });
@@ -185,6 +216,13 @@ export class EvidenceChangeObservation extends Context.Service<
 export class FeatureEvidenceHost extends Context.Service<
   FeatureEvidenceHost,
   {
+    readonly bindProjectRepositories: (
+      project: ProjectStore.ProjectRow,
+    ) => Effect.Effect<ProjectRepositoryInventory>;
+    readonly projectRepositories: (
+      project: ProjectStore.ProjectRow,
+      repositoryId?: string,
+    ) => Effect.Effect<ReadonlyArray<RepositoryBinding>>;
     readonly repositories: (input: {
       readonly scope: PluginOperationScope;
       readonly repositoryId?: string;
@@ -283,6 +321,214 @@ const make = Effect.gen(function* () {
     return { root, common: yield* directory(common), gitDirectory };
   });
 
+  const repositorySources = Effect.fn("FeatureEvidenceHost.repositorySources")(function* (
+    project: ProjectStore.ProjectRow,
+    includeTracked: boolean,
+  ) {
+    const sources: RepositorySource[] = [
+      { original: paths.resolve(project.workspaceRoot), name: project.title, primary: true },
+    ];
+    if (includeTracked && fileSystem) {
+      const tracked = yield* projectFolders(project).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, paths),
+      );
+      for (const { name, path } of tracked) {
+        if (paths.isAbsolute(path))
+          sources.push({ original: paths.resolve(path), name, primary: false });
+      }
+    }
+    return sources;
+  });
+
+  const checkoutContext = Effect.fn("FeatureEvidenceHost.checkoutContext")(function* (
+    project: ProjectStore.ProjectRow,
+    worktreePath: string | null,
+  ) {
+    const threadRoot = worktreePath ?? project.workspaceRoot;
+    if (!paths.isAbsolute(project.workspaceRoot) || !paths.isAbsolute(threadRoot))
+      return yield* checkoutUnavailable();
+    const workspaceRoot = paths.resolve(project.workspaceRoot);
+    const cwd = paths.resolve(threadRoot);
+    const task =
+      worktreePath === null || !taskFolders ? null : yield* taskFolders.findContaining(cwd);
+    if (task !== null) {
+      if (task.projectId !== project.projectId || paths.resolve(task.projectRoot) !== workspaceRoot)
+        return yield* checkoutUnavailable();
+      const taskRoot = yield* realPath(task.root);
+      if (!isWithinRoot(paths, yield* realPath(cwd), taskRoot)) return yield* checkoutUnavailable();
+      return { workspaceRoot, cwd, task, taskRoot };
+    }
+    return { workspaceRoot, cwd, task, taskRoot: null };
+  });
+
+  const checkoutPath = (
+    entry: RepositorySource,
+    context: Effect.Success<ReturnType<typeof checkoutContext>>,
+    worktreePath: string | null,
+  ) => {
+    const { task, cwd } = context;
+    if (entry.primary)
+      return task === null || task.projectIsWorktree ? (task?.projectPath ?? cwd) : undefined;
+    if (task === null) return worktreePath === null ? entry.original : undefined;
+    const matches = task.repositories.filter(
+      ({ repositoryPath }) => paths.resolve(repositoryPath) === entry.original,
+    );
+    return matches.length === 1 ? matches[0]!.worktreePath : undefined;
+  };
+
+  const resolveTarget = Effect.fn("FeatureEvidenceHost.resolveTarget")(function* (
+    original: string,
+    source: Effect.Success<ReturnType<typeof resolveCheckout>>,
+    checkout: string,
+    taskRoot: string | null,
+  ) {
+    const target = checkout === original ? source : yield* resolveCheckout(checkout);
+    if (
+      source.common.path !== target.common.path ||
+      source.common.identity !== target.common.identity ||
+      (taskRoot !== null && !isWithinRoot(paths, target.root.path, taskRoot)) ||
+      target.root.path.length > 8_192
+    )
+      return yield* checkoutUnavailable();
+    return target;
+  });
+
+  const checkoutId = Effect.fn("FeatureEvidenceHost.checkoutId")(function* (
+    key: string,
+    source: Effect.Success<ReturnType<typeof resolveCheckout>>,
+    target: Effect.Success<ReturnType<typeof resolveCheckout>>,
+  ) {
+    const gitDirectory = yield* directory(target.gitDirectory);
+    const binding = yield* encodeCheckoutBinding([source.root, target.root, source.common]);
+    const fingerprint = yield* encodeRepositoryKey([
+      binding,
+      gitDirectory.path,
+      gitDirectory.identity,
+    ]);
+    return `${key}.${sha256(fingerprint)}`;
+  });
+
+  const projectRepositoryId = (project: ProjectStore.ProjectRow, root: string) =>
+    sha256(JSON.stringify([environmentId, project.projectId, project.createdAt, root]));
+
+  const bindProjectRepositories: FeatureEvidenceHost["Service"]["bindProjectRepositories"] =
+    Effect.fn("FeatureEvidenceHost.bindProjectRepositories")(function* (project) {
+      const sources =
+        !git || !paths.isAbsolute(project.workspaceRoot)
+          ? []
+          : yield* repositorySources(project, true);
+      const bound = yield* Effect.forEach(
+        sources,
+        (entry) =>
+          resolveCheckout(entry.original).pipe(
+            Effect.map((source) => ({
+              entry,
+              repository: Object.freeze({
+                id: projectRepositoryId(project, source.root.path),
+                name: entry.name,
+                root: source.root.path,
+              }),
+            })),
+            Effect.option,
+          ),
+        { concurrency: 4 },
+      );
+      const registered = bound.flatMap(Option.toArray);
+      const catalog = new Map<string, FeatureProjectRepository>();
+      for (const { repository } of registered) {
+        if (!catalog.has(repository.id)) catalog.set(repository.id, repository);
+      }
+
+      const checkouts: ProjectRepositoryInventory["checkouts"] = Effect.fn(
+        "FeatureEvidenceHost.projectRepositoryCheckouts",
+      )(function* (worktreePaths) {
+        const result = new Map<string | null, ReadonlyArray<FeatureProjectRepositoryCheckout>>();
+        if (registered.length === 0 || worktreePaths.length === 0) return result;
+        const current = yield* Effect.forEach(
+          registered,
+          ({ entry, repository }) =>
+            resolveCheckout(entry.original).pipe(
+              Effect.filterOrFail(
+                (source) => source.root.path === repository.root,
+                checkoutUnavailable,
+              ),
+              Effect.map((source) => ({ entry, repository, source })),
+              Effect.option,
+            ),
+          { concurrency: 4 },
+        );
+        const live = current.flatMap(Option.toArray);
+        for (const worktreePath of new Set(worktreePaths)) {
+          const context = yield* checkoutContext(project, worktreePath).pipe(
+            Effect.catchTags({ FeatureEvidenceError: () => Effect.succeed(null) }),
+          );
+          if (context === null) continue;
+          const targets = yield* Effect.forEach(
+            live,
+            ({ entry, repository, source }) => {
+              const checkout = checkoutPath(entry, context, worktreePath);
+              if (checkout === undefined) return Effect.succeedNone;
+              return resolveTarget(entry.original, source, checkout, context.taskRoot).pipe(
+                Effect.map((target) =>
+                  Object.freeze({
+                    repositoryId: repository.id,
+                    checkout: target.root.path,
+                  }),
+                ),
+                Effect.option,
+              );
+            },
+            { concurrency: 4 },
+          );
+          const unique = new Map<string, FeatureProjectRepositoryCheckout>();
+          for (const target of targets.flatMap(Option.toArray)) {
+            if (!unique.has(target.repositoryId)) unique.set(target.repositoryId, target);
+          }
+          result.set(worktreePath, Object.freeze([...unique.values()]));
+        }
+        return result;
+      });
+      return { repositories: Object.freeze([...catalog.values()]), checkouts };
+    });
+
+  const projectRepositories: FeatureEvidenceHost["Service"]["projectRepositories"] = Effect.fn(
+    "FeatureEvidenceHost.projectRepositories",
+  )(function* (project, repositoryId) {
+    if (
+      !git ||
+      !paths.isAbsolute(project.workspaceRoot) ||
+      (repositoryId !== undefined && !repositoryIdPattern.test(repositoryId))
+    )
+      return [];
+    const candidates = yield* Effect.forEach(
+      yield* repositorySources(project, true),
+      Effect.fnUntraced(
+        function* ({ original, name }) {
+          const key = sha256(
+            yield* encodeRepositoryKey([
+              "project",
+              environmentId,
+              project.projectId,
+              project.createdAt,
+              original,
+            ]),
+          );
+          // The key names one registration, so a selected read runs Git for that folder only.
+          if (repositoryId !== undefined && !repositoryId.startsWith(`${key}.`)) return undefined;
+          const source = yield* resolveCheckout(original);
+          const id = yield* checkoutId(key, source, source);
+          return repositoryId === undefined || repositoryId === id
+            ? { id, name, root: source.root.path }
+            : undefined;
+        },
+        Effect.orElseSucceed(() => undefined),
+      ),
+      { concurrency: 4 },
+    );
+    return uniqueRepositories(candidates);
+  });
+
   const repositories: FeatureEvidenceHost["Service"]["repositories"] = Effect.fn(
     "FeatureEvidenceHost.repositories",
   )(function* ({ scope, repositoryId, threadCheckoutOnly }) {
@@ -306,56 +552,22 @@ const make = Effect.gen(function* () {
     )
       return yield* checkoutUnavailable();
 
-    const registeredRoot = project.value.workspaceRoot;
-    const threadRoot = thread.worktreePath ?? registeredRoot;
-    if (!paths.isAbsolute(registeredRoot) || !paths.isAbsolute(threadRoot))
-      return yield* checkoutUnavailable();
-    const workspaceRoot = paths.resolve(registeredRoot);
-    const cwd = paths.resolve(threadRoot);
-    const task = thread.worktreePath === null ? null : yield* taskFolders.findContaining(cwd);
-    if (
-      task !== null &&
-      (task.projectId !== scope.projectId || paths.resolve(task.projectRoot) !== workspaceRoot)
-    )
-      return yield* checkoutUnavailable();
-    const taskRoot = task === null ? null : yield* realPath(task.root);
-    if (taskRoot !== null && !isWithinRoot(paths, yield* realPath(cwd), taskRoot))
-      return yield* checkoutUnavailable();
-    // The task record owns the mapping. A missing checkout leaves a gap even if its source exists.
-    const primary =
-      task === null || task.projectIsWorktree
-        ? [
-            {
-              original: workspaceRoot,
-              checkout: task?.projectPath ?? cwd,
-              name: project.value.title,
-            },
-          ]
-        : [];
+    const context = yield* checkoutContext(project.value, thread.worktreePath);
+    const { workspaceRoot, cwd, task, taskRoot } = context;
     const hasMappedCheckout =
       task?.repositories.some(({ worktreePath }) => paths.resolve(worktreePath) === cwd) ?? false;
-    const tracked =
-      (threadCheckoutOnly && !hasMappedCheckout) || (thread.worktreePath !== null && task === null)
-        ? []
-        : yield* projectFolders(project.value).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, paths),
-          );
-    const siblings = tracked.flatMap(({ name, path }) => {
-      if (!paths.isAbsolute(path)) return [];
-      const original = paths.resolve(path);
-      const matches = task?.repositories.filter(
-        ({ repositoryPath }) => paths.resolve(repositoryPath) === original,
-      );
-      if (matches !== undefined && matches.length !== 1) return [];
-      return [{ original, checkout: matches?.[0]?.worktreePath ?? original, name }];
-    });
+    const sources = yield* repositorySources(
+      project.value,
+      (!threadCheckoutOnly || hasMappedCheckout) && (thread.worktreePath === null || task !== null),
+    );
     const candidates = yield* Effect.forEach(
-      [...primary, ...siblings],
+      sources,
       Effect.fnUntraced(
-        function* ({ original, checkout, name }) {
+        function* (entry) {
+          const { original, name } = entry;
+          const checkout = checkoutPath(entry, context, thread.worktreePath);
+          if (checkout === undefined || !paths.isAbsolute(checkout)) return undefined;
           if (threadCheckoutOnly && paths.resolve(checkout) !== cwd) return undefined;
-          if (!paths.isAbsolute(original) || !paths.isAbsolute(checkout)) return undefined;
           const key = sha256(
             yield* encodeRepositoryKey([
               scope.environmentId,
@@ -372,36 +584,22 @@ const make = Effect.gen(function* () {
           );
           if (repositoryId !== undefined && !repositoryId.startsWith(`${key}.`)) return undefined;
           const source = yield* resolveCheckout(original);
-          const target = checkout === original ? source : yield* resolveCheckout(checkout);
-          if (
-            source.common.path !== target.common.path ||
-            source.common.identity !== target.common.identity ||
-            (taskRoot !== null && !isWithinRoot(paths, target.root.path, taskRoot)) ||
-            target.root.path.length > 8_192
-          )
-            return undefined;
-          const gitDirectory = yield* directory(target.gitDirectory);
-          const binding = yield* encodeCheckoutBinding([source.root, target.root, source.common]);
-          const fingerprint = yield* encodeRepositoryKey([
-            binding,
-            gitDirectory.path,
-            gitDirectory.identity,
-          ]);
-          const id = `${key}.${sha256(fingerprint)}`;
+          const target = yield* resolveTarget(original, source, checkout, taskRoot);
+          const id = yield* checkoutId(key, source, target);
           return repositoryId === undefined || repositoryId === id
-            ? { id, name, root: target.root.path }
+            ? {
+                id,
+                projectRepositoryId: projectRepositoryId(project.value, source.root.path),
+                name,
+                root: target.root.path,
+              }
             : undefined;
         },
         Effect.orElseSucceed(() => undefined),
       ),
       { concurrency: 4 },
     );
-    const seen = new Set<string>();
-    return candidates.filter((entry): entry is RepositoryBinding => {
-      if (entry === undefined || seen.has(entry.root)) return false;
-      seen.add(entry.root);
-      return true;
-    });
+    return uniqueRepositories(candidates);
   }, Effect.mapError(checkoutUnavailable));
 
   const readMessageMetadata = Effect.fn("FeatureEvidenceHost.readMessageMetadata")(
@@ -554,9 +752,7 @@ const make = Effect.gen(function* () {
         .pipe(
           NodeSqliteClient.readOnly,
           Effect.tap(() => current),
-          Effect.mapError((cause) =>
-            isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
-          ),
+          mapEvidenceError,
           Effect.map(freezeDecodedInput),
         );
 
@@ -898,6 +1094,8 @@ const make = Effect.gen(function* () {
     });
   };
   return FeatureEvidenceHost.of({
+    bindProjectRepositories,
+    projectRepositories,
     repositories,
     bind,
     bindProject: ({
@@ -912,61 +1110,52 @@ const make = Effect.gen(function* () {
         const project = yield* projects.get(projectId);
         if (Option.isNone(project))
           return yield* new FeatureEvidenceError({ reason: "invalid-scope" });
-      }).pipe(
-        Effect.mapError((cause) =>
-          isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
-        ),
-      );
+      }).pipe(mapEvidenceError);
       return FeatureProjectEvidence.of({
-        awaitChange: Effect.fn("FeatureProjectEvidence.awaitChange")(
-          function* (input) {
-            const cursor = yield* decodeProjectCursorText(input).pipe(
-              Effect.flatMap(decodeProjectCursor),
-              asInvalidEvidence("invalid-input"),
-            );
-            if (
-              cursor.environmentId !== environmentId ||
-              cursor.projectId !== projectId ||
-              cursor.workerId !== workerId ||
-              cursor.throughSequence !== null ||
-              (version === "1" && cursor.evidenceVersion !== undefined)
-            )
-              return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-            yield* current;
-            if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
-              return yield* new FeatureEvidenceError({ reason: "stale" });
-            const { prunedThrough, coveredAfter } = cursor;
-            const execution =
-              version === "2" &&
-              cursor.evidenceVersion === "2" &&
-              prunedThrough !== undefined &&
-              coveredAfter !== undefined
-                ? { prunedThrough, coveredAfter }
-                : undefined;
-            if (version === "2" && execution === undefined)
-              return yield* new FeatureEvidenceError({ reason: "stale" });
-            const change = yield* events
-              .awaitProjectChange({
-                projectId,
-                afterSequence: cursor.afterSequence,
-                ...(execution === undefined ? {} : { execution }),
-              })
-              .pipe(
-                Effect.raceFirst(
-                  awaitClosed.pipe(
-                    Effect.andThen(Effect.fail(new FeatureEvidenceError({ reason: "stale" }))),
-                  ),
+        awaitChange: Effect.fn("FeatureProjectEvidence.awaitChange")(function* (input) {
+          const cursor = yield* decodeProjectCursorText(input).pipe(
+            Effect.flatMap(decodeProjectCursor),
+            asInvalidEvidence("invalid-input"),
+          );
+          if (
+            cursor.environmentId !== environmentId ||
+            cursor.projectId !== projectId ||
+            cursor.workerId !== workerId ||
+            cursor.throughSequence !== null ||
+            (version === "1" && cursor.evidenceVersion !== undefined)
+          )
+            return yield* new FeatureEvidenceError({ reason: "invalid-input" });
+          yield* current;
+          if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
+            return yield* new FeatureEvidenceError({ reason: "stale" });
+          const { prunedThrough, coveredAfter } = cursor;
+          const execution =
+            version === "2" &&
+            cursor.evidenceVersion === "2" &&
+            prunedThrough !== undefined &&
+            coveredAfter !== undefined
+              ? { prunedThrough, coveredAfter }
+              : undefined;
+          if (version === "2" && execution === undefined)
+            return yield* new FeatureEvidenceError({ reason: "stale" });
+          const change = yield* events
+            .awaitProjectChange({
+              projectId,
+              afterSequence: cursor.afterSequence,
+              ...(execution === undefined ? {} : { execution }),
+            })
+            .pipe(
+              Effect.raceFirst(
+                awaitClosed.pipe(
+                  Effect.andThen(Effect.fail(new FeatureEvidenceError({ reason: "stale" }))),
                 ),
-              );
-            if (change === "stale") return yield* new FeatureEvidenceError({ reason: "stale" });
-            if (change === "ahead")
-              return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-            yield* current;
-          },
-          Effect.mapError((cause) =>
-            isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
-          ),
-        ),
+              ),
+            );
+          if (change === "stale") return yield* new FeatureEvidenceError({ reason: "stale" });
+          if (change === "ahead")
+            return yield* new FeatureEvidenceError({ reason: "invalid-input" });
+          yield* current;
+        }, mapEvidenceError),
         thread: Effect.fn("FeatureProjectEvidence.thread")(function* (input) {
           const threadId = yield* decodeThreadId(input).pipe(asInvalidEvidence("invalid-input"));
           yield* current;
@@ -1060,9 +1249,7 @@ const make = Effect.gen(function* () {
             .pipe(
               NodeSqliteClient.readOnly,
               Effect.tap(() => current),
-              Effect.mapError((cause) =>
-                isEvidenceError(cause) ? cause : new FeatureEvidenceError({ reason: "internal" }),
-              ),
+              mapEvidenceError,
               Effect.map(freezeDecodedInput),
             );
         }),

@@ -77,6 +77,20 @@ export class FeatureServiceInvocation extends Context.Service<
       resourceId: string,
       input: typeof PluginOperationJson.Type,
     ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
+    /** The project's registered Git repositories as checked out now. An id selects one checkout
+     * for `queryProjectRepository` and is refused once that checkout is replaced. */
+    readonly readProjectRepositories?: Effect.Effect<
+      ReadonlyArray<{ readonly id: string; readonly name: string }>,
+      FeatureServiceError
+    >;
+    /** Read from this activation's worker in a listed repository. A host without this member
+     * cannot select one, and `queryProjectRoot` never does. */
+    readonly queryProjectRepository?: (
+      workerId: string,
+      resourceId: string,
+      input: typeof PluginOperationJson.Type,
+      repositoryId: string,
+    ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
     /** Available only during admitted project operations that declare open issue evidence. */
     readonly readOpenIssues?: Effect.Effect<
       {

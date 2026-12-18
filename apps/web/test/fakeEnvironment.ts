@@ -248,6 +248,7 @@ export interface FakeThread {
   readonly id: ThreadId;
   readonly title: string;
   readonly projectId?: ProjectId;
+  readonly worktreePath?: string;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -306,7 +307,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: "main",
-    worktreePath: null,
+    worktreePath: thread.worktreePath ?? null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
@@ -743,8 +744,10 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
 }
 
-export function updateFakeThread(thread: FakeThread): void {
+/** `shell` also republishes the shell snapshot, for fields the thread shell carries. */
+export function updateFakeThread(thread: FakeThread, options?: { readonly shell?: boolean }): void {
   threads = threads.map((previous) => (previous.id === thread.id ? thread : previous));
+  if (options?.shell) publishSnapshots();
   const subscriber = threadSubscribers.get(thread.id);
   if (subscriber === undefined) return;
   sequence += 1;

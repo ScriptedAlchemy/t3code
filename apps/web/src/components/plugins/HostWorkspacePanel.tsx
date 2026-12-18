@@ -230,6 +230,20 @@ function WorkspacePanelInstance(props: {
       threadId: props.threadRef.threadId,
     },
     originIsCurrent: () => isCurrent() && projectRootIsLive(),
+    subscribeOrigin: (listener) => {
+      const stopStatus = appAtomRegistry.subscribe(
+        environmentThreadDetails.statusAtom(props.threadRef),
+        listener,
+      );
+      const stopThread = appAtomRegistry.subscribe(
+        environmentThreadDetails.quietThreadAtom(props.threadRef),
+        listener,
+      );
+      return () => {
+        stopStatus();
+        stopThread();
+      };
+    },
   });
   const sourceActions = createWorkspaceSourceAction({
     environmentId,
@@ -679,7 +693,12 @@ function WorkspacePanelInstance(props: {
         canReadScreens &&
         signalsAreCurrent() &&
         readEnvironmentScope(environmentId, AuthFilesystemReadScope)
-          ? followedFile(props.threadRef, props.entry.id)
+          ? followedFile(
+              props.threadRef,
+              props.entry.id,
+              readThread(props.threadRef)?.thread.worktreePath ??
+                readProject(scopeProjectRef(environmentId, props.projectId))?.workspaceRoot,
+            )
           : undefined,
     },
     operatorPresence: {

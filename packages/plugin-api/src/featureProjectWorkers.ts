@@ -67,12 +67,25 @@ export const FeatureProjectWorktreeQuery = Schema.Struct({
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))),
 });
 export type FeatureProjectWorktreeQuery = typeof FeatureProjectWorktreeQuery.Type;
+
+export interface FeatureProjectRepository {
+  readonly id: string;
+  readonly name: string;
+  readonly root: string;
+}
+
+export interface FeatureProjectRepositoryCheckout {
+  readonly repositoryId: string;
+  readonly checkout: string;
+}
+
 export interface FeatureProjectWorktreePage {
   readonly items: ReadonlyArray<{
     readonly threadId: ThreadId;
     readonly worktreePath: string | null;
     readonly branch: string | null;
     readonly archived: boolean;
+    readonly repositories: ReadonlyArray<FeatureProjectRepositoryCheckout>;
   }>;
   readonly complete: boolean;
   readonly nextThreadId?: ThreadId;
@@ -94,6 +107,7 @@ export class FeatureProjectWorker extends Context.Service<
       readonly title: string;
       readonly workspaceRoot: string;
       readonly archived: boolean;
+      readonly repositories: ReadonlyArray<FeatureProjectRepository>;
     };
     readonly workerId: string;
     readonly generation: string;

@@ -1549,6 +1549,7 @@ export default function ChatView(props: ChatViewProps) {
     !embedded && isServerThread && activeProject && !activeProjectIsScratch
       ? activeThreadRef
       : null,
+    activeThread?.worktreePath ?? activeProject?.workspaceRoot,
   );
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
     activeProject,

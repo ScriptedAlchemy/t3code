@@ -117,6 +117,7 @@ const prepare = Effect.fn("WorkerResources.test.prepare")(function* (
       title: "Resources",
       workspaceRoot: workspace,
       archived: false,
+      repositories: [{ id: "repo", name: "Repository", root: workspace }],
     },
     workerId: "worker",
     generation: "one",
@@ -211,7 +212,7 @@ describe("verified project worker resources", () => {
             const {id, worktreePath, input} = JSON.parse(line);
             if (input === "hang") { process.stdout.write("{"); continue; }
             if (input === "wrong") process.stdout.write(JSON.stringify({id:id+1,value:null})+"\\n");
-            else process.stdout.write(JSON.stringify({id,value:{pid:process.pid,input,worktreePath,project:envelope.project.projectId,resource:${JSON.stringify(id)}}})+"\\n");
+            else process.stdout.write(JSON.stringify({id,value:{pid:process.pid,input,worktreePath,project:envelope.project.projectId,projectKeys:Object.keys(envelope.project).sort(),resource:${JSON.stringify(id)}}})+"\\n");
           }
         `),
           })),
@@ -232,6 +233,7 @@ describe("verified project worker resources", () => {
             input: Schema.String,
             worktreePath: Schema.NullOr(Schema.String),
             project: ProjectId,
+            projectKeys: Schema.Array(Schema.String),
             resource: Schema.String,
           }),
         );
@@ -241,6 +243,7 @@ describe("verified project worker resources", () => {
         expect(first).toMatchObject({
           input: "first",
           project: fixture.context.project.projectId,
+          projectKeys: ["archived", "environmentId", "projectId", "title", "workspaceRoot"],
           worktreePath: "/current",
           resource: "index",
         });

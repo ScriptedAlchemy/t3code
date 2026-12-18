@@ -1,11 +1,13 @@
-import { Component, Suspense, useSyncExternalStore, type ReactNode } from "react";
+import { Component, Suspense, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import { PluginSettingsPage } from "./PluginSettingsPage";
 import { pluginPageLink } from "./pluginPageNavigation";
 import { T } from "gt-react";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import { getUiComposition } from "../../federation/uiComposition";
+import { useProject, useQuietThreadShell } from "../../state/entities";
 import { usePageActions } from "./usePluginPageRequestActions";
 import { HostPluginScope } from "./HostPluginScope";
 import { useProjectNavigation } from "./useProjectNavigation";
@@ -45,6 +47,20 @@ export function PluginPageSurface({
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
   const { resultKey, ...pageScope } = scope;
+  const { environmentId, projectId, threadId } = pageScope;
+  const project = useProject(
+    kind === "navigation.page" && environmentId && projectId
+      ? scopeProjectRef(environmentId, projectId)
+      : null,
+  );
+  const thread = useQuietThreadShell(
+    kind === "navigation.page" && environmentId && projectId && threadId
+      ? scopeThreadRef(environmentId, threadId)
+      : null,
+  );
+  const checkout =
+    (thread && thread.projectId === projectId ? thread.worktreePath : null) ??
+    project?.workspaceRoot;
   const page = usePluginPages().find((entry) => entry.id === id && entry.kind === kind);
   const actions = usePageActions(page, pageScope, href);
   const projectNavigation = useProjectNavigation({
@@ -52,6 +68,14 @@ export function PluginPageSurface({
     scope: pageScope,
     originIsCurrent: () => router.latestLocation.href === href,
   });
+  // The feature client remounts its children on every owner change. Keep only
+  // a presentation identity above it while this page can navigate projects.
+  const owner =
+    projectNavigation && page
+      ? JSON.stringify([page.instanceId, page.id, scope.environmentId, scope.threadId, resultKey])
+      : undefined;
+  const [presentation, setPresentation] = useState(() => ({ owner, identity: Object.freeze({}) }));
+  if (presentation.owner !== owner) setPresentation({ owner, identity: Object.freeze({}) });
   if (!page)
     return (
       <p role="status">
@@ -85,11 +109,12 @@ export function PluginPageSurface({
             {...(resultKey && { resultKey })}
           />
         ) : (
-          <HostPluginScope scope={pageScope}>
+          <HostPluginScope key={checkout} scope={pageScope}>
             <page.Component
               scope={pageScope}
               openPluginView={openPluginView}
               {...(actions && { actions })}
+              {...(owner && { pageInstance: presentation.identity })}
               {...(projectNavigation && { projectNavigation })}
               {...(resultKey && { resultKey })}
             />

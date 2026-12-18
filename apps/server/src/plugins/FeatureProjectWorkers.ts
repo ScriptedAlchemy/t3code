@@ -40,6 +40,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import { ProjectStorageWorker, type ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
 import * as EvidenceHost from "./FeatureEvidenceHost.ts";
@@ -67,7 +68,10 @@ interface Registration extends FeaturePluginIdentity {
   readonly state: FeatureState["Service"];
   readonly isCurrent: () => boolean;
   readonly awaitReady?: Effect.Effect<void>;
-  readonly evidence?: EvidenceHost.FeatureEvidenceHost["Service"]["bindProject"];
+  readonly evidence?: Pick<
+    EvidenceHost.FeatureEvidenceHost["Service"],
+    "bindProject" | "bindProjectRepositories"
+  >;
 }
 
 export class ProjectWorkersError extends Schema.TaggedError<
@@ -213,6 +217,7 @@ const make = Effect.gen(function* () {
     ) {
       if (!isLive()) return;
       const declaration = worker.declaration;
+      const inventory = yield* input.evidence?.bindProjectRepositories(project) ?? Effect.undefined;
       const workerId = yield* encodeIdentity([input.pluginId, declaration.localId]);
       const cacheIdentity = yield* encodeCacheIdentity([
         project.workspaceRoot,
@@ -291,6 +296,7 @@ const make = Effect.gen(function* () {
             return (
               latest.value.workspaceRoot === project.workspaceRoot &&
               latest.value.createdAt === project.createdAt &&
+              sameProjectFolders(latest.value.trackedFolders, project.trackedFolders) &&
               (declaration.includeArchived === true || latest.value.archivedAt === null)
             );
           }).pipe(
@@ -307,6 +313,7 @@ const make = Effect.gen(function* () {
                 title: entry.project.title,
                 workspaceRoot: entry.project.workspaceRoot,
                 archived: entry.project.archivedAt !== null,
+                repositories: inventory?.repositories ?? [],
               });
             },
             workerId,
@@ -328,19 +335,28 @@ const make = Effect.gen(function* () {
                 const rows =
                   yield* sql`SELECT thread_id AS "threadId",json_extract(payload_json,'$.worktreePath') AS "worktreePath",json_extract(payload_json,'$.branch') AS branch, archived_at IS NOT NULL AS archived
                 FROM orchestration_v2_projection_threads WHERE project_id=${project.projectId} AND deleted_at IS NULL AND thread_id>${query.afterThreadId ?? ""}
-                ORDER BY thread_id LIMIT ${limit + 1}`.pipe(Effect.flatMap(decodeWorktrees));
+                ORDER BY thread_id LIMIT ${limit + 1}`.pipe(
+                    Effect.flatMap(decodeWorktrees),
+                    NodeSqliteClient.readOnly,
+                  );
+                const page = rows.slice(0, limit);
+                const checkouts =
+                  inventory === undefined
+                    ? undefined
+                    : yield* inventory.checkouts(page.map((row) => row.worktreePath));
                 if (!(yield* current))
                   return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
-                const items = rows
-                  .slice(0, limit)
-                  .map((row) => ({ ...row, archived: row.archived !== 0 }));
+                const items = page.map((row) => ({
+                  ...row,
+                  archived: row.archived !== 0,
+                  repositories: checkouts?.get(row.worktreePath) ?? [],
+                }));
                 return {
                   items,
                   complete: rows.length <= limit,
                   ...(rows.length <= limit ? {} : { nextThreadId: items.at(-1)!.threadId }),
                 };
               },
-              (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
               Effect.mapError((cause) =>
                 isProjectWorkerError(cause)
                   ? cause
@@ -358,7 +374,7 @@ const make = Effect.gen(function* () {
                 FeatureProjectEvidence,
                 declaration.evidence === undefined
                   ? EvidenceHost.unavailableProjectEvidence("undeclared")
-                  : input.evidence!({
+                  : input.evidence!.bindProject({
                       projectId: project.projectId,
                       workerId,
                       version: declaration.evidence.version,
@@ -471,18 +487,26 @@ const make = Effect.gen(function* () {
           project !== undefined &&
           project.archivedAt !== null &&
           worker.declaration.includeArchived !== true;
-        const changed =
+        const workspaceChanged =
           entry !== undefined &&
           project !== undefined &&
           (entry.project.workspaceRoot !== project.workspaceRoot ||
             entry.project.createdAt !== project.createdAt);
-        if (entry !== undefined && (!entry.active || removed || archived || changed)) {
+        const foldersChanged =
+          entry !== undefined &&
+          project !== undefined &&
+          !sameProjectFolders(entry.project.trackedFolders, project.trackedFolders);
+        if (
+          entry !== undefined &&
+          (!entry.active || removed || archived || workspaceChanged || foldersChanged)
+        ) {
           yield* closeEntry(
             entry,
             removed ? "deleted" : archived ? "archived" : "workspace-changed",
           );
           entries.delete(key);
-          if (changed) yield* fs.remove(entry.cacheDirectory, { recursive: true, force: true });
+          if (workspaceChanged)
+            yield* fs.remove(entry.cacheDirectory, { recursive: true, force: true });
         }
         if (removed || archived) continue;
         const existing = entries.get(key);
