@@ -5,8 +5,13 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { canonicalizeJson } from "@t3tools/contracts";
 import { decodeFeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
-import { verifyProviderArtifact, WEB_INSTALLED_PREFIX } from "@t3tools/plugin-api/installation";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  verifyFeatureArtifact,
+  WEB_INSTALLED_PREFIX,
+  readPluginFile,
+  MAX_METADATA_BYTES,
+  MAX_INSTALLATION_BYTES,
+} from "@t3tools/plugin-api/installation";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,8 +22,6 @@ import { Argument, Command } from "effect/cli";
 import * as Digest from "effect/crypto/Digest";
 
 const targets = { node: "node/mf-manifest.json", web: "web/mf-manifest.json" };
-const maxArtifactBytes = 64 * 1024 * 1024;
-const maxMetadataBytes = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -26,44 +29,6 @@ class PackFeaturePluginError extends Schema.TaggedError<PackFeaturePluginError>(
   "PackFeaturePluginError",
   { message: Schema.String, cause: Schema.optionalKey(Schema.Defect()) },
 ) {}
-
-const readRegularFile = Effect.fn("PackFeaturePlugin.readRegularFile")(function* (
-  filename: string,
-  limit: number,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const found = yield* fs.lstat(filename);
-  if (found.type !== "File" || found.size > BigInt(limit)) {
-    return yield* new PackFeaturePluginError({
-      message: `Expected a regular file within the size limit at ${filename}.`,
-    });
-  }
-  const file = yield* fs.open(filename, { noFollow: !(yield* HostProcess.isWindows) });
-  const info = yield* file.stat;
-  if (
-    info.type !== "File" ||
-    info.size !== found.size ||
-    (info.nlink._tag === "Some" && info.nlink.value !== 1n) ||
-    info.dev !== found.dev ||
-    (info.ino._tag === "Some" && found.ino._tag === "Some" && info.ino.value !== found.ino.value)
-  ) {
-    return yield* new PackFeaturePluginError({ message: `Invalid artifact file at ${filename}.` });
-  }
-  const size = Number(info.size);
-  const bytes = new Uint8Array(size + 1);
-  let length = 0;
-  while (length < bytes.length) {
-    const count = yield* file.read(bytes.subarray(length));
-    if (count === 0) break;
-    length += count;
-  }
-  if (length !== size) {
-    return yield* new PackFeaturePluginError({
-      message: `File changed while reading ${filename}.`,
-    });
-  }
-  return bytes.subarray(0, size);
-}, Effect.scoped);
 
 export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
   selectionPath: string,
@@ -76,11 +41,12 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
   const sha256 = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
   const source = path.resolve(filesDirectory);
   const output = path.resolve(outputDirectory);
-  const input = yield* readRegularFile(selectionPath, maxMetadataBytes);
+  const input = yield* readPluginFile(selectionPath, MAX_METADATA_BYTES);
   const selection = yield* Effect.try({
     try: () =>
       decodeFeaturePluginSelection(
         decodeJson(new TextDecoder("utf-8", { fatal: true }).decode(input)),
+        { onExcessProperty: "error" },
       ),
     catch: (cause) =>
       new PackFeaturePluginError({ message: "Invalid feature plugin selection.", cause }),
@@ -108,7 +74,7 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
   }
   const pending = ["node", "web"];
   const files = new Map<string, Uint8Array>();
-  let remaining = maxArtifactBytes;
+  let remaining = MAX_INSTALLATION_BYTES;
   while (pending.length > 0) {
     const directory = pending.pop()!;
     const parent = path.join(source, directory);
@@ -122,7 +88,7 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
       if (entry.type === "Directory") {
         pending.push(filename);
       } else {
-        const bytes = yield* readRegularFile(path.join(parent, entry.name), remaining);
+        const bytes = yield* readPluginFile(path.join(parent, entry.name), remaining);
         files.set(filename, bytes);
         remaining -= bytes.length;
       }
@@ -179,7 +145,7 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
       }),
     },
   });
-  if (encoder.encode(pointer).length > maxMetadataBytes) {
+  if (encoder.encode(pointer).length > MAX_METADATA_BYTES) {
     return yield* new PackFeaturePluginError({
       message: "Packed feature selection exceeds the size limit.",
     });
@@ -197,7 +163,7 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
           yield* fs.writeFile(destination, files.get(filename)!, writeOptions);
         }
         yield* fs.writeFile(path.join(install, "inventory.json"), inventory, writeOptions);
-        yield* verifyProviderArtifact(install, { ...release, providers: [] }, inventorySha256);
+        yield* verifyFeatureArtifact(install, release, inventorySha256);
         yield* fs.writeFile(path.join(output, "lock.json"), lock, writeOptions);
         yield* fs.writeFileString(path.join(output, "selection.json"), pointer, writeOptions);
       }),

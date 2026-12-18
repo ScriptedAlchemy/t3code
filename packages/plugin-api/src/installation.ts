@@ -1,6 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   canonicalizeJson,
+  LocalFeatureInstallPointer,
   LocalProviderInstallPointer,
   ProviderInstallPointer,
 } from "@t3tools/contracts";
@@ -11,6 +12,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import {
+  decodeFeaturePluginSelection,
+  type FeaturePluginRelease,
+  type FeaturePluginSelection,
+} from "./featureRelease.ts";
+import {
   ProviderPluginSelection,
   ProviderPluginRelease,
   resolveRemoteProviderRelease,
@@ -20,9 +26,9 @@ import {
 export const WEB_SELECTION_PATH = "/federation/provider-plugins.json";
 export const WEB_INSTALLED_PREFIX = "/federation/installed/";
 
-const MAX_METADATA_BYTES = 8 * 1024 * 1024;
+export const MAX_METADATA_BYTES = 8 * 1024 * 1024;
 const MAX_ACTIVATION_BYTES = 2 * MAX_METADATA_BYTES + 1024;
-const MAX_INSTALLATION_BYTES = 64 * 1024 * 1024;
+export const MAX_INSTALLATION_BYTES = 64 * 1024 * 1024;
 const MAX_SELECTED_PLUGINS = 128;
 const Sha256 = LocalProviderInstallPointer.fields.lockSha256;
 const ArtifactPath = Schema.String.check(
@@ -68,7 +74,8 @@ const Activation = Schema.Struct({
 
 const decodeInventory = Schema.decodeUnknownSync(Inventory);
 const decodeLock = Schema.decodeUnknownSync(Lock);
-const decodeLocalPointer = Schema.decodeUnknownSync(LocalProviderInstallPointer);
+const decodeLocalProviderPointer = Schema.decodeUnknownSync(LocalProviderInstallPointer);
+const decodeLocalFeaturePointer = Schema.decodeUnknownSync(LocalFeatureInstallPointer);
 const decodePointer = Schema.decodeUnknownSync(ProviderInstallPointer);
 const decodeActivation = Schema.decodeUnknownSync(Activation);
 const decodeSelection = Schema.decodeEffect(Schema.fromJsonString(ProviderPluginSelection));
@@ -93,12 +100,22 @@ interface VerifiedRelease {
   readonly files: ReadonlyMap<string, Uint8Array>;
 }
 
-export interface ProviderInstallation {
-  readonly selection: ProviderPluginSelection;
+type LocalRelease = Pick<ProviderPluginRelease, "pluginId" | "releaseId" | "artifacts">;
+type PluginKind = "provider" | "feature";
+interface LocalSelection<Release extends LocalRelease> {
+  readonly format: 1;
+  readonly plugins: ReadonlyArray<{ readonly enabled: boolean; readonly release: Release }>;
+}
+
+interface LocalInstallation<Selection> {
+  readonly selection: Selection;
   readonly webFiles: ReadonlyMap<string, Uint8Array>;
   readonly nodeFiles: ReadonlyMap<string, Uint8Array>;
   readonly unavailable: ReadonlyArray<{ readonly pluginId: string; readonly reason: string }>;
 }
+
+export type ProviderInstallation = LocalInstallation<ProviderPluginSelection>;
+export type FeatureInstallation = LocalInstallation<FeaturePluginSelection>;
 
 const decodeMetadata = <A>(problem: string, parse: () => A) =>
   Effect.try({ try: parse, catch: (cause) => new ProviderInstallationError({ problem, cause }) });
@@ -121,7 +138,7 @@ function assertArtifactPath(value: string) {
   }
 }
 
-const readRegular = Effect.fn("ProviderInstallation.readRegular")(function* (
+export const readPluginFile = Effect.fn("PluginInstallation.readFile")(function* (
   filename: string,
   limit: number,
 ) {
@@ -217,7 +234,7 @@ function validateManifest(
     !Array.isArray(value.exposes) ||
     !value.exposes.some((entry: unknown) => object(entry)?.name === expose.slice(2))
   ) {
-    throw new Error("Federation manifest is missing the provider export.");
+    throw new Error("Federation manifest is missing the declared export.");
   }
   const pending: unknown[] = [value.exposes, value.shared];
   while (pending.length) {
@@ -239,9 +256,10 @@ function validateManifest(
   }
 }
 
-export const verifyProviderArtifact = Effect.fn("ProviderInstallation.verifyArtifact")(function* (
+const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* (
+  kind: PluginKind,
   directory: string,
-  release: ProviderPluginRelease,
+  release: LocalRelease,
   inventorySha256: string,
   remainingBytes = MAX_INSTALLATION_BYTES,
 ) {
@@ -251,7 +269,7 @@ export const verifyProviderArtifact = Effect.fn("ProviderInstallation.verifyArti
   const fileRoot = path.join(directory, "files");
   yield* requireDirectory(directory);
   yield* requireDirectory(fileRoot);
-  const inventoryBytes = yield* readRegular(
+  const inventoryBytes = yield* readPluginFile(
     path.join(directory, "inventory.json"),
     MAX_METADATA_BYTES,
   );
@@ -269,14 +287,14 @@ export const verifyProviderArtifact = Effect.fn("ProviderInstallation.verifyArti
         !result.platforms.some((item) => item === platform) ||
         !result.architectures.some((item) => item === architecture)
       ) {
-        throw new Error("Provider does not support this platform or architecture.");
+        throw new Error(`The ${kind} does not support this platform or architecture.`);
       }
       validateInventory(result, release, inventorySha256, remainingBytes - inventoryBytes.length);
       return result;
     },
     catch: (cause) =>
       new ProviderInstallationError({
-        problem: "Invalid provider inventory or incompatible target.",
+        problem: `Invalid ${kind} inventory or incompatible target.`,
         cause,
       }),
   });
@@ -306,7 +324,7 @@ export const verifyProviderArtifact = Effect.fn("ProviderInstallation.verifyArti
           problem: "Artifact contains an undeclared entry.",
         });
       }
-      const bytes = yield* readRegular(path.join(parent, entry.name), file.size);
+      const bytes = yield* readPluginFile(path.join(parent, entry.name), file.size);
       if (
         bytes.length !== file.size ||
         (yield* digest.digestHex(Digest.sha256, bytes)) !== file.sha256
@@ -339,9 +357,22 @@ export const verifyProviderArtifact = Effect.fn("ProviderInstallation.verifyArti
   return { digest: inventorySha256, inventoryBytes, files };
 });
 
+export const verifyProviderArtifact = (
+  directory: string,
+  release: ProviderPluginRelease,
+  inventorySha256: string,
+  remainingBytes?: number,
+) => verifyArtifact("provider", directory, release, inventorySha256, remainingBytes);
+
+export const verifyFeatureArtifact = (
+  directory: string,
+  release: FeaturePluginRelease,
+  inventorySha256: string,
+) => verifyArtifact("feature", directory, release, inventorySha256);
+
 function validateInventory(
   inventory: Inventory,
-  release: ProviderPluginRelease,
+  release: LocalRelease,
   digest: string,
   remainingBytes: number,
 ) {
@@ -351,12 +382,12 @@ function validateInventory(
     inventory.targets.node !== release.artifacts.node.entry ||
     release.artifacts.web.entry !== `${WEB_INSTALLED_PREFIX}${digest}/${inventory.targets.web}`
   ) {
-    throw new Error("Provider inventory identity or target differs from the descriptor.");
+    throw new Error("Inventory identity or target differs from the descriptor.");
   }
   for (const target of ["node", "web"] as const) {
     assertArtifactPath(inventory.targets[target]);
     if (!inventory.targets[target].startsWith(`${target}/`)) {
-      throw new Error("Provider manifests must be in their own target directories.");
+      throw new Error("Manifests must be in their own target directories.");
     }
   }
   const paths = new Set<string>();
@@ -365,12 +396,12 @@ function validateInventory(
     assertArtifactPath(file.path);
     const folded = file.path.toLowerCase();
     if (paths.has(folded) || !(file.path.startsWith("node/") || file.path.startsWith("web/"))) {
-      throw new Error("Artifact paths must be unique and belong to a provider target.");
+      throw new Error("Artifact paths must be unique and belong to a plugin target.");
     }
     paths.add(folded);
     size += file.size;
   }
-  if (size > remainingBytes) throw new Error("Verified provider artifacts exceed the size limit.");
+  if (size > remainingBytes) throw new Error("Verified artifacts exceed the size limit.");
 }
 
 export const providerInstallationRoot = Effect.fn("ProviderInstallation.root")(function* (
@@ -380,8 +411,15 @@ export const providerInstallationRoot = Effect.fn("ProviderInstallation.root")(f
   return path.join(stateDir, "plugin-artifacts");
 });
 
-export const readProviderActivation = Effect.fn("ProviderInstallation.readActivation")(
-  function* (root: string, options?: { readonly recoverMalformed: boolean }) {
+export const featureInstallationRoot = Effect.fn("FeatureInstallation.root")(function* (
+  stateDir: string,
+) {
+  const path = yield* Path.Path;
+  return path.join(stateDir, "feature-artifacts");
+});
+
+const readActivation = Effect.fn("PluginInstallation.readActivation")(
+  function* (kind: PluginKind, root: string, options?: { readonly recoverMalformed: boolean }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const info = yield* fs.lstat(root).pipe(
@@ -393,43 +431,70 @@ export const readProviderActivation = Effect.fn("ProviderInstallation.readActiva
     if (info === undefined) return undefined;
     if (info.type !== "Directory") {
       return yield* new ProviderInstallationError({
-        problem: "Invalid provider installation directory.",
+        problem: `Invalid ${kind} installation directory.`,
       });
     }
-    const bytes = yield* readRegular(path.join(root, "activation.json"), MAX_ACTIVATION_BYTES).pipe(
+    const bytes = yield* readPluginFile(
+      path.join(root, "activation.json"),
+      MAX_ACTIVATION_BYTES,
+    ).pipe(
       Effect.catchIf(
         (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
         () => Effect.undefined,
       ),
     );
     if (!bytes) return undefined;
-    const decoded = decodeMetadata("Invalid provider activation.", () =>
+    const decoded = decodeMetadata(`Invalid ${kind} activation.`, () =>
       decodeActivation(parseJson(bytes), strict),
     );
     return yield* options?.recoverMalformed
       ? decoded.pipe(Effect.orElseSucceed(() => undefined))
       : decoded;
   },
-  Effect.mapError(
-    (cause) =>
-      new ProviderInstallationError({ problem: "Cannot read provider activation.", cause }),
-  ),
+  (effect, kind) =>
+    effect.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderInstallationError({ problem: `Cannot read ${kind} activation.`, cause }),
+      ),
+    ),
 );
+
+export const readProviderActivation = (
+  root: string,
+  options?: { readonly recoverMalformed: boolean },
+) => readActivation("provider", root, options);
+
+export const readFeatureActivation = (
+  root: string,
+  options?: { readonly recoverMalformed: boolean },
+) => readActivation("feature", root, options);
+
+const readDistributionPointer = Effect.fn("PluginInstallation.readDistributionPointer")(function* <
+  Pointer extends { readonly lockSha256: string },
+>(
+  root: string,
+  pin: string | undefined,
+  decode: (input: unknown, options: typeof strict) => Pointer,
+) {
+  const path = yield* Path.Path;
+  yield* requireDirectory(root);
+  const bytes = yield* readPluginFile(path.join(root, "selection.json"), MAX_METADATA_BYTES);
+  const pointer = yield* decodeMetadata("Invalid distribution selection file.", () =>
+    decode(parseJson(bytes), strict),
+  );
+  if (pin !== undefined && pin !== pointer.lockSha256) {
+    return yield* new ProviderInstallationError({
+      problem: "Operator pin differs from selection lock SHA-256.",
+    });
+  }
+  return pointer;
+});
 
 export const readProviderDistribution = Effect.fn("ProviderInstallation.readDistribution")(
   function* (root: string, pin?: string) {
-    const path = yield* Path.Path;
-    yield* requireDirectory(root);
-    const bytes = yield* readRegular(path.join(root, "selection.json"), MAX_METADATA_BYTES);
-    const pointer = yield* decodeMetadata("Invalid distribution selection file.", () =>
-      decodeLocalPointer(parseJson(bytes), strict),
-    );
-    if (pin !== undefined && pin !== pointer.lockSha256) {
-      return yield* new ProviderInstallationError({
-        problem: "Operator pin differs from selection lock SHA-256.",
-      });
-    }
-    return yield* verifyLocalInstallation(root, pointer, "distribution");
+    const pointer = yield* readDistributionPointer(root, pin, decodeLocalProviderPointer);
+    return yield* verifyLocalProviderInstallation(root, pointer, "distribution");
   },
   Effect.mapError((cause) =>
     isProviderInstallationError(cause)
@@ -438,25 +503,63 @@ export const readProviderDistribution = Effect.fn("ProviderInstallation.readDist
   ),
 );
 
-const verifyLocalInstallation = Effect.fn("ProviderInstallation.verifyLocal")(
-  function* (
+export const readFeatureDistribution = Effect.fn("FeatureInstallation.readDistribution")(
+  function* (root: string, pin: string) {
+    const pointer = yield* readDistributionPointer(root, pin, decodeLocalFeaturePointer);
+    return yield* verifyLocalFeatureInstallation(root, pointer, "distribution");
+  },
+  Effect.mapError((cause) =>
+    isProviderInstallationError(cause)
+      ? cause
+      : new ProviderInstallationError({ problem: "Cannot read feature distribution.", cause }),
+  ),
+);
+
+type InstallationMode = "installed" | "distribution";
+
+const verifyLocalProviderInstallation = Effect.fn("ProviderInstallation.verifyLocal")(function* (
+  root: string,
+  pointer: LocalProviderInstallPointer,
+  mode: InstallationMode,
+) {
+  const selection = yield* decodeSelection(
+    pointer.environment.T3CODE_PROVIDER_PLUGINS,
+    strict,
+  ).pipe(
+    Effect.mapError(
+      (cause) => new ProviderInstallationError({ problem: "Invalid provider selection.", cause }),
+    ),
+  );
+  return yield* verifyLocalInstallation("provider", root, pointer, selection, mode);
+});
+
+const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLocal")(function* (
+  root: string,
+  pointer: LocalFeatureInstallPointer,
+  mode: InstallationMode,
+) {
+  const selection = yield* decodeMetadata("Invalid feature selection.", () =>
+    decodeFeaturePluginSelection(JSON.parse(pointer.environment.T3CODE_FEATURE_PLUGINS), strict),
+  );
+  return yield* verifyLocalInstallation("feature", root, pointer, selection, mode);
+});
+
+const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
+  function* <
+    Release extends LocalRelease,
+    Pointer extends LocalProviderInstallPointer | LocalFeatureInstallPointer,
+  >(
+    kind: PluginKind,
     root: string,
-    pointer: LocalProviderInstallPointer,
-    mode: "installed" | "distribution",
+    pointer: Pointer,
+    selection: LocalSelection<Release>,
+    mode: InstallationMode,
   ) {
     const path = yield* Path.Path;
     const digest = yield* Digest.Digest;
-    const selection = yield* decodeSelection(
-      pointer.environment.T3CODE_PROVIDER_PLUGINS,
-      strict,
-    ).pipe(
-      Effect.mapError(
-        (cause) => new ProviderInstallationError({ problem: "Invalid provider selection.", cause }),
-      ),
-    );
     if (selection.plugins.length > MAX_SELECTED_PLUGINS) {
       return yield* new ProviderInstallationError({
-        problem: "Too many selected provider releases.",
+        problem: `Too many selected ${kind} releases.`,
       });
     }
     if (mode === "installed") yield* requireDirectory(path.join(root, "locks"));
@@ -464,13 +567,13 @@ const verifyLocalInstallation = Effect.fn("ProviderInstallation.verifyLocal")(
       mode === "installed"
         ? path.join(root, "locks", `${pointer.lockSha256}.json`)
         : path.join(root, "lock.json");
-    const lockBytes = yield* readRegular(lockPath, MAX_METADATA_BYTES);
+    const lockBytes = yield* readPluginFile(lockPath, MAX_METADATA_BYTES);
     if ((yield* digest.digestHex(Digest.sha256, lockBytes)) !== pointer.lockSha256) {
       return yield* new ProviderInstallationError({
-        problem: "Provider lock SHA-256 differs from the pin.",
+        problem: `The ${kind} lock SHA-256 differs from the pin.`,
       });
     }
-    const lock = yield* decodeMetadata("Invalid provider lock.", () =>
+    const lock = yield* decodeMetadata(`Invalid ${kind} lock.`, () =>
       decodeLock(parseJson(lockBytes), strict),
     );
     const locked = new Map(lock.plugins.map((entry) => [entry.pluginId, entry]));
@@ -481,14 +584,14 @@ const verifyLocalInstallation = Effect.fn("ProviderInstallation.verifyLocal")(
         selection.plugins.length
     ) {
       return yield* new ProviderInstallationError({
-        problem: "Duplicate provider identity in selection or lock.",
+        problem: `Duplicate ${kind} identity in selection or lock.`,
       });
     }
     const webFiles = new Map<string, Uint8Array>();
     const nodeFiles = new Map<string, Uint8Array>();
     const unavailable: Array<{ pluginId: string; reason: string }> = [];
-    const artifacts: Array<VerifiedRelease & { readonly release: ProviderPluginRelease }> = [];
-    const plugins: ProviderPluginSelection["plugins"][number][] = [];
+    const artifacts: Array<VerifiedRelease & { readonly release: Release }> = [];
+    const plugins: LocalSelection<Release>["plugins"][number][] = [];
     let remainingBytes = MAX_INSTALLATION_BYTES;
     for (const selected of selection.plugins) {
       const { release } = selected;
@@ -507,10 +610,10 @@ const verifyLocalInstallation = Effect.fn("ProviderInstallation.verifyLocal")(
         !release.artifacts.node.entry.startsWith("node/")
       ) {
         return yield* new ProviderInstallationError({
-          problem: "Provider descriptor differs from the pinned lock.",
+          problem: `The ${kind} descriptor differs from the pinned lock.`,
         });
       }
-      yield* decodeMetadata("Invalid provider artifact path.", () => {
+      yield* decodeMetadata(`Invalid ${kind} artifact path.`, () => {
         assertArtifactPath(release.artifacts.node.entry);
         assertArtifactPath(release.artifacts.web.entry.slice(WEB_INSTALLED_PREFIX.length));
       });
@@ -521,7 +624,8 @@ const verifyLocalInstallation = Effect.fn("ProviderInstallation.verifyLocal")(
       const installed = path.join(root, "installed");
       const result = yield* requireDirectory(installed).pipe(
         Effect.andThen(
-          verifyProviderArtifact(
+          verifyArtifact(
+            kind,
             path.join(installed, entry.inventorySha256),
             release,
             entry.inventorySha256,
@@ -532,7 +636,7 @@ const verifyLocalInstallation = Effect.fn("ProviderInstallation.verifyLocal")(
           isProviderInstallationError(cause)
             ? cause
             : new ProviderInstallationError({
-                problem: "Cannot read provider artifact files.",
+                problem: `Cannot read ${kind} artifact files.`,
                 cause,
               }),
         ),
@@ -554,7 +658,7 @@ const verifyLocalInstallation = Effect.fn("ProviderInstallation.verifyLocal")(
       }
       plugins.push(selected);
     }
-    const installation: ProviderInstallation = {
+    const installation: LocalInstallation<LocalSelection<Release>> = {
       selection: { ...selection, plugins },
       webFiles,
       nodeFiles,
@@ -562,11 +666,14 @@ const verifyLocalInstallation = Effect.fn("ProviderInstallation.verifyLocal")(
     };
     return { pointer, lockBytes, artifacts, installation, requestedSelection: selection };
   },
-  Effect.mapError((cause) =>
-    isProviderInstallationError(cause)
-      ? cause
-      : new ProviderInstallationError({ problem: "Invalid provider selection or lock.", cause }),
-  ),
+  (effect, kind) =>
+    effect.pipe(
+      Effect.mapError((cause) =>
+        isProviderInstallationError(cause)
+          ? cause
+          : new ProviderInstallationError({ problem: `Invalid ${kind} selection or lock.`, cause }),
+      ),
+    ),
 );
 
 /** Verifies a stored pointer offline. Remote releases are the snapshots taken at registration. */
@@ -579,7 +686,7 @@ export const verifyProviderInstallation = Effect.fn("ProviderInstallation.verify
     const local =
       localPointer === undefined
         ? undefined
-        : yield* verifyLocalInstallation(root, localPointer, "installed");
+        : yield* verifyLocalProviderInstallation(root, localPointer, "installed");
     const remotes = yield* decodeMetadata("Invalid remote provider release.", () =>
       (pointer.format === 2 ? pointer.remotes : []).map(({ source, enabled, release }) => {
         const href = validateRemoteProviderUrl(source);
@@ -620,24 +727,39 @@ export const verifyProviderInstallation = Effect.fn("ProviderInstallation.verify
 
 const encodeActivation = Schema.encodeEffect(Schema.fromJsonString(Activation));
 
-export const encodeProviderActivation = Effect.fn("ProviderInstallation.encodeActivation")(
-  function* (active: ProviderInstallPointer, previous: unknown) {
+const encodeLocalActivation = Effect.fn("PluginInstallation.encodeActivation")(
+  function* (
+    kind: PluginKind,
+    active: ProviderInstallPointer | LocalFeatureInstallPointer,
+    previous: unknown,
+  ) {
     const contents = yield* encodeActivation({
       format: 1,
       active,
       ...(previous === undefined ? {} : { previous }),
     });
     if (encoder.encode(contents).length > MAX_ACTIVATION_BYTES) {
-      return yield* new ProviderInstallationError({ problem: "Provider selection is too large." });
+      return yield* new ProviderInstallationError({
+        problem: `The ${kind} selection is too large.`,
+      });
     }
     return contents;
   },
-  Effect.mapError((cause) =>
-    isProviderInstallationError(cause)
-      ? cause
-      : new ProviderInstallationError({ problem: "Cannot encode provider activation.", cause }),
-  ),
+  (effect, kind) =>
+    effect.pipe(
+      Effect.mapError((cause) =>
+        isProviderInstallationError(cause)
+          ? cause
+          : new ProviderInstallationError({ problem: `Cannot encode ${kind} activation.`, cause }),
+      ),
+    ),
 );
+
+export const encodeProviderActivation = (active: ProviderInstallPointer, previous: unknown) =>
+  encodeLocalActivation("provider", active, previous);
+
+export const encodeFeatureActivation = (active: LocalFeatureInstallPointer, previous: unknown) =>
+  encodeLocalActivation("feature", active, previous);
 
 export const readProviderPin = Effect.fn("ProviderInstallation.readPin")(function* (
   stateDir: string,
@@ -658,4 +780,39 @@ export const readProviderInstallation = Effect.fn("ProviderInstallation.read")(f
   const root = yield* providerInstallationRoot(stateDir);
   yield* requireDirectory(root);
   return (yield* verifyProviderInstallation(root, pointer)).installation;
+});
+
+export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")(
+  function* (root: string, input: unknown) {
+    const pointer = yield* decodeMetadata("Invalid feature activation pointer.", () =>
+      decodeLocalFeaturePointer(input, strict),
+    );
+    yield* requireDirectory(root);
+    return yield* verifyLocalFeatureInstallation(root, pointer, "installed");
+  },
+  Effect.mapError((cause) =>
+    isProviderInstallationError(cause)
+      ? cause
+      : new ProviderInstallationError({ problem: "Invalid feature selection or lock.", cause }),
+  ),
+);
+
+export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function* (
+  stateDir: string,
+) {
+  const activation = yield* readFeatureActivation(yield* featureInstallationRoot(stateDir));
+  if (!activation) return "none" as const;
+  return yield* decodeMetadata("Invalid feature activation pointer.", () =>
+    decodeLocalFeaturePointer(activation.active, strict),
+  );
+});
+
+export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(function* (
+  stateDir: string,
+  pin?: LocalFeatureInstallPointer | "none",
+) {
+  const pointer = pin === undefined ? yield* readFeaturePin(stateDir) : pin;
+  if (pointer === "none") return undefined;
+  const root = yield* featureInstallationRoot(stateDir);
+  return (yield* verifyFeatureInstallation(root, pointer)).installation;
 });

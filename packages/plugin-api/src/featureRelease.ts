@@ -1,5 +1,6 @@
 import { PluginOperationDeclaration } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import type { ParseOptions } from "effect/SchemaAST";
 
 import { ProviderPluginRelease } from "./release.ts";
 import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./featureState.ts";
@@ -45,8 +46,11 @@ export function toFeatureUiRelease(release: FeaturePluginRelease): UiPluginRelea
   };
 }
 
-export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelection {
-  const selection = decodeSelection(input);
+export function decodeFeaturePluginSelection(
+  input: unknown,
+  options?: ParseOptions,
+): FeaturePluginSelection {
+  const selection = decodeSelection(input, options);
   const pluginIds = new Set<string>();
   for (const { release } of selection.plugins) {
     validateFeatureReleaseState(release);

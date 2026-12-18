@@ -16,6 +16,13 @@ export const LocalProviderInstallPointer = Schema.Struct({
 });
 export type LocalProviderInstallPointer = typeof LocalProviderInstallPointer.Type;
 
+export const LocalFeatureInstallPointer = Schema.Struct({
+  format: Schema.Literal(1),
+  lockSha256: LocalProviderInstallPointer.fields.lockSha256,
+  environment: Schema.Struct({ T3CODE_FEATURE_PLUGINS: Schema.String }),
+});
+export type LocalFeatureInstallPointer = typeof LocalFeatureInstallPointer.Type;
+
 export const ProviderInstallPointer = Schema.Union([
   LocalProviderInstallPointer,
   Schema.Struct({
