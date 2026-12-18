@@ -38,7 +38,7 @@ export interface FeatureClient {
     identity: FeaturePluginIdentity,
     operation: Pick<
       FeatureOperation<unknown, unknown, unknown>,
-      "localId" | "version" | "scope" | "access"
+      "localId" | "version" | "scope" | "access" | "requiresCheckout"
     >,
     scope: FeatureScope,
   ) => FeatureAvailability;

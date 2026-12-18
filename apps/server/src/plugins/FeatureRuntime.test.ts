@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
   PLUGIN_OPERATION_MAX_BYTES,
@@ -193,7 +194,7 @@ function fixture(
     options.load ?? (() => Promise.resolve(module)),
     options.providerPlugins,
   ).pipe(
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         options.stateStore === undefined
           ? stateStorageLayer()
@@ -534,6 +535,73 @@ describe("feature activation and operations", () => {
         yield* runtime.invoke(request(runtime, { scope }), principal).pipe(Effect.flip),
       ).toMatchObject({ code: "invalid-scope" });
       expect(calls).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["success", "error"] as const)("rejects stale checkout %s after a move", (kind) =>
+    Effect.gen(function* () {
+      const seen: unknown[] = [];
+      const moved = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
+      const handler = implementFeatureOperation(
+        defineFeatureOperation({ ...definition, requiresCheckout: true }),
+        (input) =>
+          Effect.gen(function* () {
+            const invocation = yield* FeatureInvocation;
+            seen.push(invocation.checkout);
+            if (input.echo === "pending") {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(moved);
+              if (kind === "error") return yield* Effect.fail({ code: "not-ready" as const });
+            }
+            return { title: "result", echo: input.echo, sessionId: "", project: "" };
+          }),
+      );
+      const context = yield* Layer.build(fixture({ activate: Effect.succeed([handler]) }));
+      const runtime = Context.get(context, FeatureRuntime);
+      const threads = Context.get(context, ProjectionStore.ProjectionStoreV2);
+      const reader = { ...principal, scopes: [...principal.scopes, AuthFilesystemReadScope] };
+      for (const scopes of [principal.scopes, [AuthFilesystemReadScope]]) {
+        expect(
+          yield* runtime.invoke(request(runtime), { ...principal, scopes }).pipe(Effect.flip),
+        ).toMatchObject({ code: "forbidden" });
+      }
+      expect(seen).toEqual([]);
+      const pending = yield* Effect.forkChild(
+        runtime.invoke(request(runtime, { input: { echo: "pending" } }), reader),
+      );
+      yield* Deferred.await(started);
+      const thread = yield* threads.getThread(threadId);
+      const worktreePath = "/worktrees/linked";
+      yield* threads.apply({
+        id: EventId.make("event:thread:moved"),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...thread, worktreePath },
+      });
+      yield* Deferred.succeed(moved, undefined);
+      expect(yield* Fiber.join(pending).pipe(Effect.flip)).toMatchObject({ code: "invalid-scope" });
+      yield* runtime.invoke(
+        request(runtime, {
+          input: { echo: "hello", workspaceRoot: "/forged", worktreePath: "/forged" },
+        }),
+        reader,
+      );
+      yield* threads.apply({
+        id: EventId.make("event:thread:archived"),
+        type: "thread.archived",
+        threadId,
+        occurredAt: now,
+        payload: { ...thread, worktreePath, archivedAt: now },
+      });
+      expect(yield* runtime.invoke(request(runtime), reader).pipe(Effect.flip)).toMatchObject({
+        code: "invalid-scope",
+      });
+      expect(seen).toEqual([
+        { workspaceRoot: `/workspace/${projectId}`, worktreePath: null },
+        { workspaceRoot: `/workspace/${projectId}`, worktreePath },
+      ]);
     }).pipe(Effect.scoped),
   );
 

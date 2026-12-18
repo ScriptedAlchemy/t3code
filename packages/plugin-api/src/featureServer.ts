@@ -18,12 +18,18 @@ export interface FeatureThreadContext extends PluginOperationScope {
   readonly threadTitle: string;
 }
 
+export interface FeatureCheckout {
+  readonly workspaceRoot: string;
+  readonly worktreePath: string | null;
+}
+
 export class FeatureInvocation extends Context.Service<
   FeatureInvocation,
   {
     readonly scope: PluginOperationScope;
     readonly principal: { readonly sessionId: string };
     readonly readThreadContext: Effect.Effect<FeatureThreadContext>;
+    readonly checkout?: FeatureCheckout;
   }
 >()("@t3tools/plugin-api/featureServer/FeatureInvocation") {}
 
@@ -100,6 +106,7 @@ const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
 const Handler = Schema.Struct({
   definition: Schema.Struct({
     ...PluginOperationDeclaration.fields,
+    requiresCheckout: Schema.optionalKey(Schema.Literal(true)),
     input: Codec,
     output: Codec,
     error: Codec,
