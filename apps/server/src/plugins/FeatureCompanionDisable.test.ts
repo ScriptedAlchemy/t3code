@@ -1,0 +1,243 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { ProviderDriverKind } from "@t3tools/contracts";
+import {
+  encodeProviderActivation,
+  providerInstallationRoot,
+  readFeatureInstallation,
+  readProviderInstallation,
+} from "@t3tools/plugin-api/installation";
+import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
+import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
+
+const exposed = (stateDir: string) =>
+  onCompanionHost(readFeatureInstallation(stateDir)).pipe(
+    Effect.map((installation) => ({
+      web: [...(installation?.webFiles.keys() ?? [])].toSorted(),
+      node: [...(installation?.nodeFiles.keys() ?? [])].toSorted(),
+    })),
+  );
+
+const featureState = Effect.fn("test.featureState")(function* (stateDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const bytes = yield* fs.readFileString(
+    path.join(stateDir, "feature-artifacts", "activation.json"),
+  );
+  return { bytes, activation: JSON.parse(bytes) as { active: unknown; previous?: unknown } };
+});
+
+const pointer = (lockSha256: string, enabled: boolean) => ({ format: 2, lockSha256, enabled });
+
+const writeProviderSelection = Effect.fn("test.writeProviderSelection")(function* (
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const source = "https://plugins.example.test/provider/v1/mf-manifest.json";
+  const release = (releaseId: string) => ({
+    format: 1,
+    pluginId: "example/provider",
+    releaseId,
+    ...providerHostCompatibility,
+    providers: [
+      {
+        localId: "fixture",
+        driverKind: ProviderDriverKind.make("fixtureProvider"),
+        driverOrder: 50,
+      },
+    ],
+    artifacts: {
+      node: { entry: source, expose: "./provider" },
+      web: { entry: "/federation/provider/v1/mf-manifest.json", expose: "./provider" },
+    },
+  });
+  const remote = (releaseId: string, enabled: boolean) => ({
+    format: 2 as const,
+    remotes: [{ source, enabled, release: release(releaseId) }],
+  });
+  const root = yield* providerInstallationRoot(stateDir);
+  yield* fs.makeDirectory(root, { recursive: true });
+  const activationPath = path.join(root, "activation.json");
+  yield* fs.writeFileString(
+    activationPath,
+    yield* encodeProviderActivation(remote("fixture-v2", true), remote("fixture-v1", false)),
+  );
+  const snapshot = Effect.gen(function* () {
+    const installation = yield* readProviderInstallation(stateDir);
+    return {
+      bytes: yield* fs.readFileString(activationPath),
+      plugins: installation?.selection.plugins.map(({ enabled, release }) => ({
+        enabled,
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+      })),
+    };
+  });
+  const before = yield* snapshot;
+  expect(before.plugins).toEqual([
+    { enabled: true, pluginId: "example/provider", releaseId: "fixture-v2" },
+  ]);
+  return { before, snapshot };
+});
+
+it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
+  "feature companion disable",
+  (it) => {
+    describe("disable", () => {
+      it.effect("withdraws every installed file from runtime exposure and keeps the cache", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const { pin, inventorySha256 } = yield* writeCompanion(source, { hosted: true });
+          const service = yield* installer(stateDir);
+          const installed = yield* service.enable(source, pin);
+          expect(installed.plugins.map(({ enabled }) => enabled)).toEqual([true]);
+          const live = yield* exposed(stateDir);
+          const prefix = `/federation/installed/${inventorySha256}/`;
+          expect(live.web.length).toBeGreaterThan(0);
+          expect(live.node.length).toBeGreaterThan(0);
+          expect([...live.web, ...live.node].every((file) => file.startsWith(prefix))).toBe(true);
+
+          const disabled = yield* service.disable();
+          expect(disabled).toMatchObject({
+            lockSha256: installed.lockSha256,
+            canRollback: true,
+            plugins: [{ enabled: false }],
+          });
+          expect(yield* service.status()).toEqual(disabled);
+          expect(yield* exposed(stateDir)).toEqual({ web: [], node: [] });
+          expect((yield* featureState(stateDir)).activation).toEqual({
+            format: 1,
+            active: pointer(pin, false),
+            previous: pointer(pin, true),
+          });
+          const root = path.join(stateDir, "feature-artifacts");
+          expect(yield* fs.exists(path.join(root, "installed", inventorySha256))).toBe(true);
+          expect(yield* fs.exists(path.join(root, "locks", `${pin}.json`))).toBe(true);
+        }).pipe(Effect.scoped),
+      );
+
+      it.effect("is idempotent and never overwrites the restoration pointer", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const first = yield* fs.makeTempDirectoryScoped();
+          const second = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const v1 = yield* writeCompanion(first, { hosted: true });
+          const v2 = yield* writeCompanion(second, { hosted: true, releaseId: "companion-v2" });
+          const service = yield* installer(stateDir);
+          yield* service.enable(first, v1.pin);
+          const upgraded = yield* service.enable(second, v2.pin);
+          expect((yield* featureState(stateDir)).activation.previous).toEqual(
+            pointer(v1.pin, true),
+          );
+          const live = yield* exposed(stateDir);
+
+          const disabled = yield* service.disable();
+          const afterFirst = yield* featureState(stateDir);
+          expect(afterFirst.activation).toEqual({
+            format: 1,
+            active: pointer(v2.pin, false),
+            previous: pointer(v2.pin, true),
+          });
+          expect(yield* service.disable()).toEqual(disabled);
+          expect((yield* featureState(stateDir)).bytes).toBe(afterFirst.bytes);
+          expect(yield* exposed(stateDir)).toEqual({ web: [], node: [] });
+
+          // The pointer disable recorded restores the exact enabled release.
+          const restored = yield* service.rollback();
+          expect(restored).toEqual({ ...upgraded, canRollback: true });
+          expect((yield* featureState(stateDir)).activation.active).toEqual(pointer(v2.pin, true));
+          expect(yield* exposed(stateDir)).toEqual(live);
+        }).pipe(Effect.scoped),
+      );
+    });
+
+    describe("enable", () => {
+      it.effect("re-exposes the disabled release with the status install reported", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const { pin } = yield* writeCompanion(source, { hosted: true });
+          const service = yield* installer(stateDir);
+          const installed = yield* service.enable(source, pin);
+          const live = yield* exposed(stateDir);
+          yield* service.disable();
+
+          const enabled = yield* service.enable(source, pin);
+          expect(enabled).toEqual({ ...installed, canRollback: true });
+          expect(yield* service.status()).toEqual(enabled);
+          expect(yield* exposed(stateDir)).toEqual(live);
+          const state = yield* featureState(stateDir);
+          expect(state.activation.active).toEqual(pointer(pin, true));
+          expect(state.activation.previous).toEqual(pointer(pin, false));
+
+          // Enabling an enabled selection changes nothing, restoration metadata included.
+          expect(yield* service.enable(source, pin)).toEqual(enabled);
+          expect((yield* featureState(stateDir)).bytes).toBe(state.bytes);
+        }).pipe(Effect.scoped),
+      );
+
+      it.effect("keeps a disabled selection hidden when enable is refused", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const { pin } = yield* writeCompanion(source, { hosted: true });
+          const service = yield* installer(stateDir);
+          yield* service.enable(source, pin);
+          const disabled = yield* service.disable();
+          const before = yield* featureState(stateDir);
+
+          const failure = yield* service.enable(source, "0".repeat(64)).pipe(Effect.flip);
+          expect(failure._tag).toBe("ProviderInstallationError");
+          expect((yield* featureState(stateDir)).bytes).toBe(before.bytes);
+          expect(yield* service.status()).toEqual(disabled);
+          expect(yield* exposed(stateDir)).toEqual({ web: [], node: [] });
+        }).pipe(Effect.scoped),
+      );
+    });
+
+    it.effect("leaves a separate verified provider selection untouched across mutations", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const source = yield* fs.makeTempDirectoryScoped();
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const provider = yield* writeProviderSelection(stateDir);
+        const { pin } = yield* writeCompanion(source, { hosted: true });
+        const service = yield* installer(stateDir);
+        const steps = [
+          service.enable(source, pin),
+          service.disable(),
+          service.disable(),
+          service.enable(source, pin),
+          service.rollback(),
+          service.enable(source, "0".repeat(64)).pipe(Effect.flip),
+        ];
+        for (const step of steps) {
+          yield* step;
+          expect(yield* provider.snapshot).toEqual(provider.before);
+        }
+        const feature = yield* featureState(stateDir);
+        const providerInstaller = yield* ProviderPluginInstaller.ProviderPluginInstaller.pipe(
+          Effect.provide(ProviderPluginInstaller.layer(stateDir)),
+        );
+        const restoredProvider = yield* providerInstaller.rollback();
+        expect(restoredProvider.plugins[0]?.release.releaseId).toBe("fixture-v1");
+        expect((yield* featureState(stateDir)).bytes).toBe(feature.bytes);
+        expect((yield* service.rollback()).plugins[0]?.enabled).toBe(true);
+      }).pipe(Effect.scoped),
+    );
+  },
+);
