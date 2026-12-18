@@ -7,7 +7,7 @@ import { threadContextStateDeclaration, threadContextStateV1Declaration } from "
 export function threadContextRelease(
   nodeEntry: string,
   webEntry = "/federation/thread-context/mf-manifest.json",
-): FeaturePluginRelease {
+) {
   return {
     format: 2,
     ...threadContextIdentity,
@@ -19,13 +19,13 @@ export function threadContextRelease(
       node: { entry: nodeEntry, expose: "./feature" },
       web: { entry: webEntry, expose: "./ui" },
     },
-  };
+  } as const satisfies FeaturePluginRelease;
 }
 
 export function threadContextStateV1Release(
   nodeEntry: string,
   webEntry = "/federation/thread-context/mf-manifest.json",
-): FeaturePluginRelease {
+) {
   const current = threadContextRelease(nodeEntry, webEntry);
   return {
     ...current,
@@ -36,5 +36,5 @@ export function threadContextStateV1Release(
       node: { entry: nodeEntry, expose: "./feature-state-v1" },
       web: { entry: webEntry, expose: "./ui-state-v1" },
     },
-  };
+  } as const satisfies FeaturePluginRelease;
 }

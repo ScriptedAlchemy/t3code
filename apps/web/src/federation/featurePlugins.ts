@@ -24,11 +24,8 @@ export function initializeFederatedFeaturePlugins(
   featureInput: unknown,
   loadRemote?: Parameters<typeof initializeFederatedUiPlugins>[1],
 ) {
-  return loadFeatures(
-    uiInput,
-    projectBrowserFeatures(decodeFeaturePluginSelection(parse(featureInput))),
-    loadRemote,
-  );
+  const selection = decodeFeaturePluginSelection(parse(featureInput));
+  return loadFeatures(uiInput, projectBrowserFeatures(selection), loadRemote, selection.plugins);
 }
 
 export function initializeInstalledFeatures(
@@ -48,11 +45,18 @@ function loadFeatures(
   uiInput: unknown,
   features: BrowserFeatureSelection,
   loadRemote?: Parameters<typeof initializeFederatedUiPlugins>[1],
+  selected: ReadonlyArray<{ release: { pluginId: string } }> = features.plugins,
 ) {
   // A feature may own the replacement, so resolve it only after merging both selections.
   const ui = decodeUi(
     uiInput === undefined || uiInput === "" ? { format: 1, plugins: [] } : parse(uiInput),
   );
+  const featureIds = new Set(selected.map(({ release }) => release.pluginId));
+  for (const { release } of ui.plugins) {
+    if (featureIds.has(release.pluginId)) {
+      throw new Error(`UI plugin '${release.pluginId}' has more than one selected release.`);
+    }
+  }
   const selection = decodeUiPluginSelection({
     ...ui,
     plugins: [...ui.plugins, ...features.plugins],

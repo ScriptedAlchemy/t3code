@@ -35,6 +35,17 @@ export const PluginOperationDeclaration = Schema.Struct({
 });
 export type PluginOperationDeclaration = typeof PluginOperationDeclaration.Type;
 
+export const FeatureOperationDeclaration = Schema.Struct({
+  ...PluginOperationDeclaration.fields,
+  scope: Schema.Literals(["thread", "project"]),
+});
+
+export const PluginSubscriptionDeclaration = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId,
+  version: Identifier,
+  domainId: Identifier,
+});
+
 export const PluginOperationInput = Schema.Struct({
   pluginId: Identifier,
   releaseId: Identifier,

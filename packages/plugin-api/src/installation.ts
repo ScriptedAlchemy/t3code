@@ -13,10 +13,10 @@ import * as Schema from "effect/Schema";
 
 import {
   decodeFeaturePluginSelection,
+  isHostedFeatureRelease,
   toFeatureUiRelease,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
-  type FeaturePluginSelection,
 } from "./featureRelease.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
 import { validateUiReleaseCompatibility } from "./uiMetadata.ts";
@@ -119,7 +119,9 @@ interface LocalInstallation<Selection> {
 }
 
 export type ProviderInstallation = LocalInstallation<ProviderPluginSelection>;
-export type FeatureInstallation = LocalInstallation<FeaturePluginSelection>;
+export type FeatureInstallation = Effect.Success<
+  ReturnType<typeof verifyFeatureInstallation>
+>["installation"];
 
 const decodeMetadata = <A>(problem: string, parse: () => A) =>
   Effect.try({ try: parse, catch: (cause) => new ProviderInstallationError({ problem, cause }) });
@@ -369,7 +371,7 @@ export const verifyProviderArtifact = (
 
 export const verifyFeatureArtifact = (
   directory: string,
-  release: FeaturePluginRelease,
+  release: FeaturePluginRelease & LocalRelease,
   inventorySha256: string,
 ) => verifyArtifact("feature", directory, release, inventorySha256);
 
@@ -560,6 +562,12 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
   const selection = yield* decodeMetadata("Invalid feature selection.", () =>
     decodeFeaturePluginSelection(JSON.parse(pointer.environment.T3CODE_FEATURE_PLUGINS), strict),
   );
+  const plugins = yield* decodeMetadata("Unsupported local feature release.", () =>
+    selection.plugins.map(({ enabled, release }) => {
+      if (!isHostedFeatureRelease(release)) throw new Error("Expected a hosted feature release.");
+      return { enabled, release };
+    }),
+  );
   if (
     mode === "distribution" &&
     (selection.plugins.length !== 1 || !selection.plugins[0]?.enabled)
@@ -568,10 +576,17 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
       problem: "Expected one enabled feature release.",
     });
   }
-  return yield* verifyLocalInstallation("feature", root, pointer, selection, mode, (release) => {
-    validateFeatureReleaseCompatibility(release, featureHostCompatibility);
-    validateUiReleaseCompatibility(toFeatureUiRelease(release), featureHostCompatibility);
-  });
+  return yield* verifyLocalInstallation(
+    "feature",
+    root,
+    pointer,
+    { ...selection, plugins },
+    mode,
+    (release) => {
+      validateFeatureReleaseCompatibility(release, featureHostCompatibility);
+      validateUiReleaseCompatibility(toFeatureUiRelease(release), featureHostCompatibility);
+    },
+  );
 });
 
 const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(

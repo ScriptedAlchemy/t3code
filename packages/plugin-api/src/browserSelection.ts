@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import {
   type FeaturePluginSelection,
-  FeaturePluginRelease,
+  isHostedFeatureRelease,
   toFeatureUiRelease,
 } from "./featureRelease.ts";
 import { UiPluginRelease } from "./uiMetadata.ts";
@@ -9,6 +9,7 @@ import { UiPluginRelease } from "./uiMetadata.ts";
 import {
   BrowserProviderRelease,
   ProviderPluginSelection,
+  ProviderPluginRelease,
   validateRemoteProviderUrl,
 } from "./release.ts";
 
@@ -68,7 +69,7 @@ export const BrowserFeatureSelection = Schema.Struct({
       enabled: Schema.Boolean,
       release: Schema.Struct({
         ...UiPluginRelease.fields,
-        effectVersion: FeaturePluginRelease.fields.effectVersion,
+        effectVersion: ProviderPluginRelease.fields.effectVersion,
       }),
     }),
   ),
@@ -78,9 +79,11 @@ export type BrowserFeatureSelection = typeof BrowserFeatureSelection.Type;
 export function projectBrowserFeatures(selection: FeaturePluginSelection): BrowserFeatureSelection {
   return {
     format: 1,
-    plugins: selection.plugins.map(({ enabled, release }) => ({
-      enabled,
-      release: { ...toFeatureUiRelease(release), effectVersion: release.effectVersion },
-    })),
+    plugins: selection.plugins
+      .filter(({ release }) => isHostedFeatureRelease(release))
+      .map(({ enabled, release }) => ({
+        enabled,
+        release: { ...toFeatureUiRelease(release), effectVersion: release.effectVersion },
+      })),
   };
 }

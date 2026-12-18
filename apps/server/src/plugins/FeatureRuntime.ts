@@ -13,6 +13,7 @@ import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
+  isHostedFeatureRelease,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
@@ -145,10 +146,25 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   );
 
   for (const { enabled, release } of selected.plugins) {
-    const advertised = {
+    const releaseIdentity = {
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       hostApiVersion: release.hostApiVersion,
+    };
+    if (!isHostedFeatureRelease(release)) {
+      catalog.push(
+        Object.freeze({ ...releaseIdentity, operations: Object.freeze([]), available: false }),
+      );
+      if (enabled) {
+        yield* Effect.logWarning("Feature plugin uses an unsupported manifest format", {
+          pluginId: release.pluginId,
+          format: release.format,
+        });
+      }
+      continue;
+    }
+    const advertised = {
+      ...releaseIdentity,
       operations: Object.freeze(
         release.operations.map((operation) => Object.freeze({ ...operation })),
       ),

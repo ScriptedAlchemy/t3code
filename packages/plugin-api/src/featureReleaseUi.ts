@@ -1,0 +1,194 @@
+import * as Schema from "effect/Schema";
+
+import { UiContributionDeclaration, uiContributionId } from "./uiMetadata.ts";
+
+const LocalId = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/),
+  Schema.isMaxLength(128),
+);
+const ContributionId = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*(?:\/[a-zA-Z][a-zA-Z0-9._-]*){2,}$/),
+);
+const orderFields = {
+  localId: LocalId,
+  order: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  before: Schema.optionalKey(Schema.Array(ContributionId)),
+  after: Schema.optionalKey(Schema.Array(ContributionId)),
+};
+
+const UiCommandShortcut = Schema.Struct({
+  code: Schema.String.check(Schema.isPattern(/^(?:Key[A-Z]|Digit[0-9])$/)),
+  shift: Schema.Boolean,
+  alt: Schema.Boolean,
+});
+
+const uiCommandFields = {
+  kind: Schema.Literal("command"),
+  title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(120)),
+  scope: Schema.Literals(["environment", "project", "thread", "composer"]),
+  searchTerms: Schema.optionalKey(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(100))).check(Schema.isMaxLength(24)),
+  ),
+  shortcut: Schema.optionalKey(UiCommandShortcut),
+};
+
+const UiViewName = Schema.Literals([
+  "timeline.message",
+  "timeline.actions",
+  "sidebar.thread",
+  "thread.details",
+  "file.preview",
+  "file.preview.actions",
+  "thread.linked-items",
+  "settings.section",
+]);
+
+const UiViewKind = Schema.Literals(["view.contribution", "view.decorator", "view.replacement"]);
+
+const ComposerIntentField = Schema.Literals(["text", "dispatchMode"]);
+const SidebarCollectionField = Schema.Literals(["visibility", "order"]);
+
+const pageTitle = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(120),
+);
+const pageTerms = Schema.Array(
+  Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
+).check(Schema.isMaxLength(24));
+const commonSetting = {
+  id: LocalId,
+  label: pageTitle,
+  searchTerms: Schema.optionalKey(pageTerms),
+  scopes: Schema.NonEmptyArray(Schema.Literals(["environment", "project"])),
+};
+const PluginSettingField = Schema.Union([
+  Schema.Struct({ ...commonSetting, kind: Schema.Literal("boolean"), default: Schema.Boolean }),
+  Schema.Struct({
+    ...commonSetting,
+    kind: Schema.Literal("number"),
+    default: Schema.Number.check(Schema.isFinite()),
+  }),
+  Schema.Struct({
+    ...commonSetting,
+    kind: Schema.Literal("text"),
+    default: Schema.String.check(Schema.isMaxLength(4096)),
+  }),
+  Schema.Struct({
+    ...commonSetting,
+    kind: Schema.Literal("secret-reference"),
+    default: Schema.Null,
+  }),
+]);
+const pageFields = { ...orderFields, title: pageTitle, searchTerms: Schema.optionalKey(pageTerms) };
+const COMPOSER_LAYOUT_SLOTS = [
+  "editor",
+  "attachments",
+  "context-items",
+  "toolbar",
+  "model-controls",
+  "submit-controls",
+  "footer",
+] as const;
+
+export const FeatureUiContributionDeclaration = Schema.Union([
+  ...UiContributionDeclaration.members,
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("sidebar.collection"),
+    fields: Schema.NonEmptyArray(SidebarCollectionField).check(Schema.isMaxLength(2)),
+  }),
+  Schema.Struct({ ...orderFields, kind: UiViewKind, surface: UiViewName }),
+  Schema.Struct({ ...orderFields, ...uiCommandFields }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("composer.layout"),
+    slots: Schema.Array(Schema.Literals(COMPOSER_LAYOUT_SLOTS)),
+  }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("composer.intent.prepare"),
+    fields: Schema.NonEmptyArray(ComposerIntentField).check(Schema.isMaxLength(2)),
+    required: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({ ...pageFields, kind: Schema.Literal("navigation.page") }),
+  Schema.Struct({
+    ...pageFields,
+    kind: Schema.Literal("settings.page"),
+    fields: Schema.optionalKey(Schema.Array(PluginSettingField).check(Schema.isMaxLength(64))),
+  }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("browser.navigation.deny"),
+    origins: Schema.NonEmptyArray(Schema.String.check(Schema.isMaxLength(512))).check(
+      Schema.isMaxLength(64),
+    ),
+  }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("composer.context.codec"),
+    schemaVersion: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("workspace.panel"),
+    title: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(120)),
+  }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literals([
+      "browser.toolbar",
+      "browser.menu",
+      "browser.panel",
+      "composer.editor",
+      "search.source",
+    ]),
+  }),
+]);
+
+export function validateFeatureUiContributions(
+  pluginId: string,
+  contributions: ReadonlyArray<typeof FeatureUiContributionDeclaration.Type>,
+): void {
+  const localIds = new Set<string>();
+  for (const contribution of contributions) {
+    if (localIds.has(contribution.localId)) {
+      throw new Error(
+        `UI contribution '${uiContributionId(pluginId, contribution.localId)}' is duplicated.`,
+      );
+    }
+    localIds.add(contribution.localId);
+    if (
+      contribution.kind === "settings.page" &&
+      contribution.fields !== undefined &&
+      new Set(contribution.fields.map((field) => field.id)).size !== contribution.fields.length
+    ) {
+      throw new Error("Duplicate field ID on a plugin settings page.");
+    }
+    if (contribution.kind === "browser.navigation.deny") {
+      for (const origin of contribution.origins) {
+        const parsed = URL.parse(origin);
+        if (!parsed || !["http:", "https:"].includes(parsed.protocol) || parsed.origin !== origin) {
+          throw new Error("A browser navigation rule needs a canonical HTTP(S) origin.");
+        }
+      }
+    }
+    if (
+      contribution.kind === "composer.layout" &&
+      (contribution.slots.length !== COMPOSER_LAYOUT_SLOTS.length ||
+        COMPOSER_LAYOUT_SLOTS.some((slot) => !contribution.slots.includes(slot)))
+    ) {
+      throw new Error("A composer layout must preserve every host part exactly once.");
+    }
+    if (
+      contribution.kind === "replacement" &&
+      (contribution.slots.length !== 2 ||
+        !contribution.slots.includes("controls") ||
+        !contribution.slots.includes("toolbar"))
+    ) {
+      throw new Error(
+        "A composer replacement must preserve the controls and toolbar slots exactly once.",
+      );
+    }
+  }
+}
