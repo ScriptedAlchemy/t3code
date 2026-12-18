@@ -238,9 +238,11 @@ export function decodeReply(stdout: string, checkoutPath: string) {
 }
 
 function workerEnvironment() {
-  if (NodeProcess.platform !== "win32") return { PATH: "/usr/bin:/bin" };
+  // T3 Desktop runs the server with Electron's executable, which starts the app without this flag.
+  const runtime = NodeProcess.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {};
+  if (NodeProcess.platform !== "win32") return { ...runtime, PATH: "/usr/bin:/bin" };
   const { SystemRoot, PATH } = NodeProcess.env;
-  return { SystemRoot, PATH };
+  return { ...runtime, SystemRoot, PATH };
 }
 
 export function createSearchWorker(directory: string) {
