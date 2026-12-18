@@ -1,6 +1,8 @@
 import * as NodeModule from "node:module";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -49,20 +51,23 @@ export const selectedRecallPlan = Effect.gen(function* () {
   const entry = (yield* HostProcess.Environment).T3CODE_PROJECT_MEMORY_PLAN;
   if (entry === undefined) return undefined;
   const path = yield* Path.Path;
-  const load = yield* Effect.cached(
+  const load = yield* Effect.cachedWithTTL(
     Effect.tryPromise({
-      try: async () => {
+      try: async (signal) => {
         if (!path.isAbsolute(entry) || path.extname(entry) !== ".cjs")
           throw new Error("Expected an absolute Node container path.");
         const require = NodeModule.createRequire(import.meta.url);
         const container = decodeContainer(require(entry));
         await container.init(noShares);
+        signal.throwIfAborted();
         const factory = await container.get("./t3/project-memory-plan/v1");
+        signal.throwIfAborted();
         if (!Predicate.isFunction(factory)) throw new Error("Missing memory plan factory.");
         return decodePlanner(factory()).planMemory;
       },
       catch: (cause) => new RecallPlanError({ reason: "unavailable", cause }),
     }),
+    (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   );
 
   return Effect.fn("ProjectKnowledge.planRecall")(function* <Fact extends RecallFactText>(

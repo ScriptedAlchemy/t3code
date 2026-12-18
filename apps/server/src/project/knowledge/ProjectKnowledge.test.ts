@@ -2794,7 +2794,10 @@ it.effect("a selected recall planner sees only statistics and cannot promote or 
       `
         const assert = require("node:assert/strict");
         const replies = ${JSON.stringify(Object.values(plans))};
-        exports.init = () => {};
+        let attempts = 0;
+        exports.init = () => {
+          if (++attempts === 1) throw new Error("temporarily unavailable");
+        };
         exports.get = (name) => {
           assert.equal(name, "./t3/project-memory-plan/v1");
           return () => ({ planMemory(input) {
@@ -2818,7 +2821,7 @@ it.effect("a selected recall planner sees only statistics and cannot promote or 
         yield* knowledge.mutate(createFact(projectId, id), { kind: "user" });
       yield* knowledge.mutate(isolatedFact(projectId, "c", "Cache permissions."), { kind: "user" });
       const query = "cache keys tenant";
-      for (const key of [...Object.keys(plans), "unavailable"]) {
+      for (const key of ["load-failed", ...Object.keys(plans), "unavailable"]) {
         const outcome = yield* knowledge.recall({
           projectId,
           threadId: ThreadId.make("reader"),
