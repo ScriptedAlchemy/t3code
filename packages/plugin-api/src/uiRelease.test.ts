@@ -75,6 +75,9 @@ describe("UI release selection", () => {
       ],
     },
     { artifacts: { node: { entry: "/node.js", expose: "./ui" } } },
+    { contributions: [{ localId: "pane", kind: "workspace.panel", order: 0 }] },
+    { contributions: [{ localId: "pane", kind: "workspace.panel", order: 0, title: "   " }] },
+    { contributions: [{ localId: "page", kind: "navigation.page", order: 0, title: " Page" }] },
   ])("rejects malformed declarations before activation: %j", (overrides) => {
     expect(() =>
       decodeUiPluginSelection({
@@ -146,5 +149,53 @@ describe("UI release selection", () => {
         release(),
       ),
     ).toThrow(Error);
+  });
+
+  it("accepts only declared workspace panels that follow the active thread with literal true", () => {
+    const panelRelease = release({
+      pluginId: "example/workspace",
+      contributions: [
+        { localId: "pane", kind: "workspace.panel", title: "Inspection", order: 0 },
+        { localId: "page", kind: "navigation.page", title: "Overview", order: 1 },
+      ],
+    });
+    const remote = (pane: Record<string, unknown>) => ({
+      uiPlugin: {
+        pluginId: "example/workspace",
+        releaseId: "v1",
+        hostApiVersion: "1",
+        target: "web",
+        contributions: [
+          { localId: "pane", kind: "workspace.panel", Component: () => null, ...pane },
+          { localId: "page", kind: "navigation.page", Component: () => null },
+        ],
+      },
+    });
+    expect(
+      validateUiPluginIdentity(remote({ followActiveThread: true }), panelRelease),
+    ).toMatchObject({ contributions: [{ localId: "pane", followActiveThread: true }, {}] });
+    expect(() => validateUiPluginIdentity(remote({}), panelRelease)).not.toThrow();
+    for (const followActiveThread of [false, "true", 1, null]) {
+      expect(() => validateUiPluginIdentity(remote({ followActiveThread }), panelRelease)).toThrow(
+        "invalid contribution implementation",
+      );
+    }
+    for (const pane of [{ kind: "navigation.page" }, { kind: "toolbar" }, { localId: "other" }]) {
+      expect(() => validateUiPluginIdentity(remote(pane), panelRelease)).toThrow(
+        "undeclared contribution",
+      );
+    }
+    expect(() =>
+      validateUiPluginIdentity(
+        remote({}),
+        release({
+          pluginId: "example/workspace",
+          contributions: [
+            { localId: "pane", kind: "toolbar", order: 0 },
+            { localId: "page", kind: "navigation.page", title: "Overview", order: 1 },
+          ],
+        }),
+      ),
+    ).toThrow("undeclared contribution");
   });
 });

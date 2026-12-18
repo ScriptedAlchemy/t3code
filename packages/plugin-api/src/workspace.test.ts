@@ -1,12 +1,17 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createActivityController } from "./activity.ts";
+import { defineFeatureOperation } from "./feature.ts";
 import { createComposerUiRegistry } from "./uiRegistry.ts";
 import type { UiPluginRelease } from "./uiRelease.ts";
 import {
   scopeWorkspacePanelProps,
+  type WorkspaceActionResult,
   type WorkspaceLabels,
   type WorkspacePanelProps,
+  type WorkspaceSourceLocation,
+  type WorkspaceSourceResult,
 } from "./workspace.ts";
 
 const release: UiPluginRelease = {
@@ -246,6 +251,132 @@ describe("workspace contribution lifetimes", () => {
     });
   });
 
+  it("revokes follower context, subscriptions and pending results on render failure", async () => {
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    const unregister = registry.register(release, {
+      uiPlugin: {
+        ...module.uiPlugin,
+        contributions: [{ ...module.uiPlugin.contributions[0], followActiveThread: true }],
+      },
+    });
+    const scope = { environmentId: "env-a", projectId: "project-a", threadId: "thread-a" };
+    const owner = createActivityController({
+      scope,
+      status: "live",
+      sequence: 4,
+      actors: [],
+      entries: [],
+      truncated: true,
+    });
+    const activitySnapshot = vi.fn(owner.controller.getSnapshot);
+    const stopActivity = vi.fn();
+    const subscribeActivity = vi.fn(() => stopActivity);
+    const read = Promise.withResolvers<{ ok: false; code: "unavailable"; retryable: true }>();
+    const travel = Promise.withResolvers<WorkspaceActionResult>();
+    const source = Promise.withResolvers<WorkspaceSourceResult>();
+    const resourceOpen = Promise.withResolvers<WorkspaceSourceResult>();
+    const readProject = vi.fn(() => read.promise);
+    const openProject = vi.fn(() => travel.promise);
+    const openSource = vi.fn(() => source.promise);
+    const openResource = () => ({ status: "pending" as const, result: resourceOpen.promise });
+    const followSession = {};
+    const props: WorkspacePanelProps = {
+      scope,
+      activity: { getSnapshot: activitySnapshot, subscribe: subscribeActivity },
+      followSession,
+      followFile: "src/a.ts",
+      operatorPresence: "composing",
+      operatorActivity: { kind: "file", path: "src/a.ts" },
+      parts: { ResourceView: () => null, ActionButton: () => null },
+      actions: { attachObservation: () => ({ status: "completed" }), openSource, openResource },
+      projectNavigation: {
+        getSnapshot: () => [{ projectId: "project-b", label: "Project B" }],
+        subscribe: () => () => {},
+        readProject,
+        openProject,
+      },
+      labels,
+    };
+    const location: WorkspaceSourceLocation = {
+      ...scope,
+      kind: "workspace",
+      checkoutDigest: "digest",
+      path: "src/a.ts",
+    };
+    const operation = defineFeatureOperation({
+      localId: "summary",
+      version: "1",
+      scope: "thread",
+      access: "read",
+      input: Schema.Struct({}),
+      output: Schema.String,
+      error: Schema.Never,
+    });
+    const entry = registry.getSnapshot().workspacePanels[0]!;
+    const scoped = scopeWorkspacePanelProps(props, registry, entry);
+    expect(scoped.followFile).toBe("src/a.ts");
+    expect(scoped.followSession).toBe(followSession);
+    expect(scoped.operatorPresence).toBe("composing");
+    expect(scoped.operatorActivity).toEqual({ kind: "file", path: "src/a.ts" });
+    expect(scoped.activity.getSnapshot().status).toBe("live");
+    const notified = vi.fn();
+    const stop = scoped.activity.subscribe(notified);
+    const scopedNavigation = scoped.projectNavigation!;
+    const reading = scopedNavigation.readProject!(release, operation, {}, { scope });
+    const traveling = scopedNavigation.openProject("project-b", "example/workspace/overview");
+    const openingSource = scoped.actions.openSource!(location);
+    const file = { ...scope, kind: "file" as const, path: location.path };
+    const openingResource = scoped.actions.openResource(file);
+    if (openingResource.status !== "pending") throw new Error("Expected a pending resource open");
+
+    registry.reportRenderFailure(entry.id, new Error("render failed"));
+    unregister();
+    registry.register(release, module);
+    const next = registry.getSnapshot().workspacePanels[0]!;
+    const replacement = scopeWorkspacePanelProps(props, registry, next);
+    expect(next.instanceId).not.toBe(entry.instanceId);
+    expect("followFile" in replacement).toBe(false);
+    expect("followSession" in replacement).toBe(false);
+    expect(replacement.operatorPresence).toBe("composing");
+    expect(scoped.followFile).toBeUndefined();
+    expect(scoped.followSession).toBeUndefined();
+    expect(scoped.operatorPresence).toBeUndefined();
+    expect(scoped.operatorActivity).toBeUndefined();
+    expect(scoped.activity.getSnapshot()).toEqual({
+      scope,
+      status: "deleted",
+      sequence: 0,
+      actors: [],
+      entries: [],
+      truncated: false,
+    });
+    expect(activitySnapshot).toHaveBeenCalledTimes(1);
+    scoped.activity.subscribe(notified)();
+    stop();
+    expect(subscribeActivity).toHaveBeenCalledTimes(1);
+    expect(stopActivity).toHaveBeenCalledTimes(1);
+    expect(notified).toHaveBeenCalledTimes(1);
+
+    const inactive = { status: "refused", reason: "inactive" };
+    const cancelled = { ok: false, code: "cancelled", retryable: false };
+    read.resolve({ ok: false, code: "unavailable", retryable: true });
+    travel.resolve({ status: "completed" });
+    source.resolve({ status: "completed" });
+    resourceOpen.resolve({ status: "completed" });
+    expect(await reading).toEqual(cancelled);
+    expect(await scopedNavigation.readProject!(release, operation, {}, { scope })).toEqual(
+      cancelled,
+    );
+    expect(await traveling).toEqual(inactive);
+    expect(await openingSource).toEqual(inactive);
+    expect(await scoped.actions.openSource!(location)).toEqual(inactive);
+    expect(await openingResource.result).toEqual(inactive);
+    expect(readProject).toHaveBeenCalledTimes(1);
+    expect(openSource).toHaveBeenCalledTimes(1);
+    registry.dispose();
+    owner.dispose();
+  });
+
   it("keeps one project navigation while the host rebuilds panel props", () => {
     const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
     const unregister = registry.register(release, module);
@@ -298,10 +429,7 @@ describe("workspace contribution lifetimes", () => {
   it("isolates a failed pane without removing other contribution kinds", () => {
     const selected: UiPluginRelease = {
       ...release,
-      contributions: [
-        ...release.contributions,
-        { kind: "browser.toolbar", localId: "browser", order: 0 },
-      ],
+      contributions: [...release.contributions, { kind: "toolbar", localId: "toolbar", order: 0 }],
     };
     const registry = createComposerUiRegistry({
       format: 1,
@@ -312,13 +440,15 @@ describe("workspace contribution lifetimes", () => {
         ...module.uiPlugin,
         contributions: [
           ...module.uiPlugin.contributions,
-          { kind: "browser.toolbar", localId: "browser", Component: () => null },
+          { kind: "toolbar", localId: "toolbar", Component: () => null },
         ],
       },
     });
     registry.reportRenderFailure("example/workspace/pane", new Error("pane failed"));
     expect(registry.getSnapshot().workspacePanels).toEqual([]);
-    expect(registry.getSnapshot().browserToolbar).toHaveLength(1);
+    expect(registry.getSnapshot().toolbar.map(({ id }) => id)).toEqual([
+      "example/workspace/toolbar",
+    ]);
     registry.dispose();
   });
 });
