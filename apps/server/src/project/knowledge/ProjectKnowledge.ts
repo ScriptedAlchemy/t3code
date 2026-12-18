@@ -84,7 +84,7 @@ import {
   RECALL_CANDIDATE_LIMIT,
   RECALL_MAX_FACTS,
   RECALL_MESSAGE_CHARS,
-  type TermStats,
+  type RecallVocabulary,
 } from "./recallRelevance.ts";
 import { conflictHints } from "./knowledgeConflicts.ts";
 import { DeliveryScrubRunner } from "./deliveryScrubSchedule.ts";
@@ -1577,7 +1577,7 @@ const make = Effect.gen(function* () {
         const counted = yield* store
           .termStats([...allTerms], input.projectId)
           .pipe(Effect.mapError(storageError(input.projectId)));
-        const stats: TermStats = {
+        const stats: RecallVocabulary = {
           corpusSize: counted.corpusSize,
           docs: (term) => counted.docs.get(term) ?? 0,
           tokenize,

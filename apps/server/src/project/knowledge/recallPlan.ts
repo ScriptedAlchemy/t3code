@@ -12,7 +12,7 @@ import {
   measureRecallCandidates,
   RECALL_MESSAGE_CHARS,
   type RecallFactText,
-  type TermStats,
+  type RecallVocabulary,
 } from "./recallRelevance.ts";
 
 export const RECALL_PLAN_MAX_CANDIDATES = 1_000;
@@ -74,7 +74,7 @@ export const selectedRecallPlan = Effect.gen(function* () {
   return Effect.fn("ProjectKnowledge.planRecall")(function* <Fact extends RecallFactText>(
     query: string,
     facts: ReadonlyArray<Fact>,
-    stats: TermStats,
+    stats: RecallVocabulary,
   ) {
     const planMemory = yield* load;
     const measured = measureRecallCandidates(query, facts, stats);

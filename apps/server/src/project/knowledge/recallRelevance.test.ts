@@ -1,8 +1,6 @@
-import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   NodeId,
   RunId,
@@ -10,15 +8,16 @@ import {
   type OrchestrationV2NotificationSource,
 } from "@t3tools/contracts";
 
-import { runMigrations } from "../../persistence/Migrations.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import { makeStore } from "./persistence.ts";
 import {
-  recallForMessage,
-  recallTokens,
   recallTrigger,
+  RECALL_MESSAGE_CHARS,
   rankRecallCandidates,
   type RecallFactText,
   type RecallMessage,
-  type TermStats,
+  type RecallTrigger,
+  type RecallVocabulary,
 } from "./recallRelevance.ts";
 
 const CORPUS = 718;
@@ -29,24 +28,41 @@ const docsFor = (rare: ReadonlyArray<string>, common: ReadonlyArray<string>) => 
   return docs;
 };
 
-const stats: TermStats = {
-  corpusSize: CORPUS,
-  docs: (term) =>
-    docsFor(
-      ["ledger", "labs", "toggle", "gates", "billing", "changes", "enable", "ship", "acme"],
-      [
-        "continue",
-        "remaining",
-        "work",
-        "keep",
-        "current",
-        "structure",
-        "place",
-        "same",
-        "checkout",
-      ],
-    ).get(term) ?? 0,
-};
+const documentCounts = docsFor(
+  ["ledger", "labs", "toggle", "gates", "billing", "changes", "enable", "ship", "acme"],
+  ["continue", "remaining", "work", "keep", "current", "structure", "place", "same", "checkout"],
+);
+
+interface RankingCase {
+  readonly name: string;
+  readonly text: string;
+  readonly facts: ReadonlyArray<RecallFactText>;
+  readonly ids: ReadonlyArray<string>;
+  readonly corpusSize?: number;
+}
+
+const checkRankings = (cases: ReadonlyArray<RankingCase>, docs: RecallVocabulary["docs"]) =>
+  Effect.gen(function* () {
+    const store = yield* makeStore;
+    const tokens = yield* store.tokenize(
+      cases.flatMap(({ text, facts }) => [
+        text.slice(0, RECALL_MESSAGE_CHARS),
+        ...facts.map((fact) => [fact.content, ...fact.entities].join(" ")),
+      ]),
+    );
+    for (const { name, text, facts, ids, corpusSize = CORPUS } of cases) {
+      const ranked = rankRecallCandidates(text, facts, {
+        corpusSize,
+        docs,
+        tokenize: (value) => tokens.get(value)!,
+      });
+      assert.deepEqual(
+        ranked.filter((match) => match.passes).map((match) => match.fact.id),
+        ids,
+        name,
+      );
+    }
+  }).pipe(Effect.provide(Sqlite.layerMemory));
 
 const ledger: RecallFactText = {
   id: "ledger-labs",
@@ -73,59 +89,91 @@ const filler = "Continue the remaining work and keep the current structure in pl
 const boilerplate = filler.repeat(Math.ceil(240 / filler.length)).slice(0, 240);
 const delegateBrief = `${boilerplate}Enable the ledger labs toggle before billing changes.`;
 
-const idsFor = (message: RecallMessage) =>
-  recallForMessage(message, facts, stats).map((fact) => fact.id);
-
-it("recalls a fact the message actually names, and stays quiet otherwise", () => {
+it.effect("ranks a fact the message actually names, and stays quiet otherwise", () => {
   assert.isAbove(boilerplate.length, 200);
   assert.isBelow(delegateBrief.length, 8_192);
   const buried = `${"padding ".repeat(2_000)}Enable the ledger labs toggle`;
   assert.isAbove(buried.indexOf("Enable"), 8_192);
-  const cases: ReadonlyArray<{
-    readonly name: string;
-    readonly message: RecallMessage;
-    readonly ids: ReadonlyArray<string>;
-  }> = [
+  const cases = [
     {
       name: "delegate brief names the fact after the boilerplate",
-      message: { text: delegateBrief },
+      text: delegateBrief,
       ids: ["ledger-labs", "remaining-work"],
     },
     {
       name: "a narrow fact covers too little of a broad message",
-      message: {
-        text: `${Array.from({ length: 300 }, (_, index) => `orchard${index}`).join(" ")} Enable the ledger labs toggle before billing changes.`,
-      },
+      text: `${Array.from({ length: 300 }, (_, index) => `orchard${index}`).join(" ")} Enable the ledger labs toggle before billing changes.`,
       ids: [],
     },
     {
       name: "a short request fully covers a common fact",
-      message: { text: "continue with remaining work" },
+      text: "continue with remaining work",
       ids: ["remaining-work"],
     },
     {
-      name: "can you also do the work here",
-      message: { text: "can you also do the work here" },
+      name: "a short request fully covers a common fact in a larger project",
+      text: "continue with remaining work",
+      corpusSize: 2000,
+      ids: ["remaining-work"],
+    },
+    {
+      name: "generic language does not match a fact",
+      text: "can you also do the work here",
       ids: [],
     },
     {
-      name: "background command notice",
+      name: "a person names the fact",
+      text: "Enable the ledger labs toggle",
+      ids: ["ledger-labs"],
+    },
+    {
+      name: "the fact is named only past the character bound",
+      text: buried,
+      ids: [],
+    },
+  ];
+  return checkRankings(
+    cases.map((entry) => ({ ...entry, facts })),
+    (term) => documentCounts.get(term) ?? 0,
+  );
+});
+
+it("skips notices, collaborator messages, slash commands and current corrections", () => {
+  const notificationTexts: Record<OrchestrationV2NotificationSource["kind"], string> = {
+    command: "Background command finished (exit code 0) after the ledger labs toggle.",
+    subagent: "Subagent finished the ledger labs toggle.",
+    background_task: delegateBrief,
+    system: delegateBrief,
+    delegated_task: delegateBrief,
+    monitor:
+      "Checks failed: during exports, invoice timestamps in archive receipts were lost; preserve them.",
+  };
+  const cases: ReadonlyArray<{
+    readonly message: RecallMessage;
+    readonly trigger: RecallTrigger;
+  }> = [
+    ...Object.entries(notificationTexts).map(([kind, text]) => ({
       message: {
-        text: "Background command finished (exit code 0) after the ledger labs toggle.",
-        notification: { source: { kind: "command" } },
+        text,
+        notification: { source: { kind: kind as OrchestrationV2NotificationSource["kind"] } },
       },
-      ids: [],
-    },
+      trigger: { recall: false, reason: "progress_notice" } as const,
+    })),
     {
-      name: "subagent completion notice",
       message: {
-        text: "Subagent finished the ledger labs toggle.",
-        notification: { source: { kind: "subagent" } },
+        text: "Checks failed: during nightly exports, invoice timestamps in archive receipts were lost; preserve them.",
+        notification: { source: { kind: "monitor" } },
       },
-      ids: [],
+      trigger: { recall: false, reason: "progress_notice" },
     },
     {
-      name: "delegated completion without a notification field",
+      message: {
+        text: "数据库连接池配置",
+        notification: { source: { kind: "monitor" } },
+      },
+      trigger: { recall: false, reason: "progress_notice" },
+    },
+    {
       message: {
         text: "Completed the ledger labs toggle before billing changes.",
         delegatedCompletion: {
@@ -134,31 +182,9 @@ it("recalls a fact the message actually names, and stays quiet otherwise", () =>
           taskIds: [NodeId.make("completed-task")],
         },
       },
-      ids: [],
+      trigger: { recall: false, reason: "progress_notice" },
     },
     {
-      name: "pull request watch has only seven matching terms",
-      message: {
-        text: "Checks failed: during exports, invoice timestamps in archive receipts were lost; preserve them.",
-        notification: { source: { kind: "monitor" } },
-      },
-      ids: [],
-    },
-    {
-      name: "pull request watch still skips memory with eight matching terms",
-      message: {
-        text: "Checks failed: during nightly exports, invoice timestamps in archive receipts were lost; preserve them.",
-        notification: { source: { kind: "monitor" } },
-      },
-      ids: [],
-    },
-    {
-      name: "a person names the fact",
-      message: { text: "Enable the ledger labs toggle" },
-      ids: ["ledger-labs"],
-    },
-    {
-      name: "a collaborator message carries its own context",
       message: {
         text: "Enable the ledger labs toggle",
         provenance: {
@@ -167,108 +193,94 @@ it("recalls a fact the message actually names, and stays quiet otherwise", () =>
           senderThreadId: ThreadId.make("peer-coordinator"),
         },
       },
-      ids: [],
+      trigger: { recall: false, reason: "nonhuman" },
     },
     {
-      name: "a slash command",
       message: { text: "/enable the ledger labs toggle" },
-      ids: [],
+      trigger: { recall: false, reason: "slash" },
     },
     {
-      name: "the fact is named only past the character bound",
-      message: { text: buried },
-      ids: [],
+      message: { text: " \n\t/enable the ledger labs toggle" },
+      trigger: { recall: false, reason: "slash" },
+    },
+    {
+      message: {
+        text: "Stop using build-host for integration tests. Run them on the workstation instead.",
+      },
+      trigger: { recall: false, reason: "current_correction" },
+    },
+    {
+      message: {
+        text: "You can use build-host for native x86 builds. Native builds are allowed there now.",
+      },
+      trigger: { recall: false, reason: "current_correction" },
+    },
+    {
+      message: {
+        text: `${"Integration tests on build-host. ".repeat(400)}No longer use build-host for these tests.`,
+      },
+      trigger: { recall: false, reason: "current_correction" },
+    },
+    {
+      message: { text: "Enable the ledger labs toggle" },
+      trigger: { recall: true },
     },
   ];
-  assert.deepEqual(
-    recallForMessage({ text: "continue with remaining work" }, facts, {
-      ...stats,
-      corpusSize: 2000,
-    }).map((fact) => fact.id),
-    ["remaining-work"],
-  );
-  assert.deepEqual(
-    cases.map((entry) => [entry.name, idsFor(entry.message)]),
-    cases.map((entry) => [entry.name, entry.ids]),
-  );
+  for (const { message, trigger } of cases)
+    assert.deepEqual(recallTrigger(message), trigger, message.text);
 });
 
-it("skips every notification kind", () => {
-  const expectSkip: { [Kind in OrchestrationV2NotificationSource["kind"]]: boolean } = {
-    command: true,
-    subagent: true,
-    background_task: true,
-    system: true,
-    delegated_task: true,
-    monitor: true,
-  };
-  for (const kind of Object.keys(expectSkip) as Array<OrchestrationV2NotificationSource["kind"]>) {
-    const trigger = recallTrigger({
-      text: "Enable the ledger labs toggle",
-      notification: { source: { kind } },
-    });
-    assert.equal(trigger.recall, !expectSkip[kind]);
-  }
-});
-
-it.effect("splits terms the way the FTS vocabulary does", () =>
+it.effect("matches the FTS vocabulary across scripts and identifier punctuation", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* runMigrations();
-    const content = "The naïve billing-ledger Café_Menu 2026 ok";
-    const entities = JSON.stringify(["Café Menu"]);
-    yield* sql`
-      INSERT INTO project_knowledge_facts (
-        id, project_id, status, revision, content, entities_json, tags_json, kind, trust,
-        retrieval_count, created_at, updated_at, forgotten_at, sources_json, origin_json
-      ) VALUES (
-        'fact-tokens', 'project-tokens', 'saved', 1, ${content}, ${entities}, '[]', 'note', 0.5,
-        0, '2026-11-16T00:00:00.000Z', '2026-11-16T00:00:00.000Z', NULL, '[]', '{"kind":"user"}'
-      )
-    `;
-    const rows = yield* sql<{ readonly term: string }>`
-      SELECT term FROM project_knowledge_fts_vocab ORDER BY term
-    `;
-    const indexed = new Set(rows.map((row) => row.term));
-    assert.deepEqual([...recallTokens(`${content} Café Menu`)].sort(), [...indexed].sort());
-  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+    const store = yield* makeStore;
+    const samples = [
+      { content: "The naïve billing-ledger Café_Menu 2026 ok", entities: ["Café Menu"] },
+      ...[
+        "café naïve résumé Ærøskøbing straße İstanbul Cấu hình kết nối cơ sở dữ liệu",
+        "πύλη πληρωμών απορρίπτει συναλλαγές Σ σ ς Ελληνικά",
+        "Привет мир тестирование",
+        "캐시 키에는 테넌트 한국어텍스트",
+        "ガバナンス ばなな キャッシュキー",
+        "数据库连接池配置 東京タワー",
+        "การย้ายฐานข้อมูล ภายใน ธุรกรรม",
+        "हिन्दी भाषा परीक्षण",
+        "ﬁlesystem ＦＵＬＬＷＩＤＴＨ ①②③ x²y³ ㎒",
+        "emoji🚀rocket deploy✅done",
+        "snake_case-name dotted.name path/to/file.ts CamelCase HTTPServer2",
+        "a\u0301 e\u0302\u0301 क\u093f क\u094dष",
+      ].map((content) => ({ content, entities: [] })),
+    ].map(({ content, entities }) => ({
+      content,
+      entities,
+      text: [content, ...entities].join(" "),
+    }));
+    const tokens = yield* store.tokenize(samples.map(({ text }) => text));
+    for (const { content, entities, text } of samples) {
+      yield* sql`
+        INSERT INTO project_knowledge_facts (
+          id, project_id, status, revision, content, entities_json, tags_json, kind, trust,
+          retrieval_count, created_at, updated_at, forgotten_at, sources_json, origin_json
+        ) VALUES (
+          'fact-tokens', 'project-tokens', 'saved', 1, ${content}, ${JSON.stringify(entities)}, '[]',
+          'note', 0.5, 0, '2026-11-16T00:00:00.000Z', '2026-11-16T00:00:00.000Z', NULL, '[]',
+          '{"kind":"user"}'
+        )
+      `;
+      const rows = yield* sql<{ readonly term: string }>`
+        SELECT term FROM project_knowledge_fts_vocab ORDER BY term
+      `;
+      assert.deepEqual(
+        [...new Set(tokens.get(text)!)].sort(),
+        rows.map((row) => row.term),
+        text,
+      );
+      yield* sql`DELETE FROM project_knowledge_facts WHERE id = 'fact-tokens'`;
+    }
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
-it("uses unicode61 tokens across scripts and identifier punctuation", () => {
-  const db = new NodeSqlite.DatabaseSync(":memory:");
-  try {
-    db.exec(
-      "CREATE VIRTUAL TABLE sample USING fts5(content); CREATE VIRTUAL TABLE vocab USING fts5vocab(sample, 'row')",
-    );
-    const samples = [
-      "café naïve résumé Ærøskøbing straße İstanbul Cấu hình kết nối cơ sở dữ liệu",
-      "πύλη πληρωμών απορρίπτει συναλλαγές Σ σ ς Ελληνικά",
-      "Привет мир тестирование",
-      "캐시 키에는 테넌트 한국어텍스트",
-      "ガバナンス ばなな キャッシュキー",
-      "数据库连接池配置 東京タワー",
-      "การย้ายฐานข้อมูล ภายใน ธุรกรรม",
-      "हिन्दी भाषा परीक्षण",
-      "ﬁlesystem ＦＵＬＬＷＩＤＴＨ ①②③ x²y³ ㎒",
-      "emoji🚀rocket deploy✅done",
-      "snake_case-name dotted.name path/to/file.ts CamelCase HTTPServer2",
-      "a\u0301 e\u0302\u0301 क\u093f क\u094dष",
-    ];
-    for (const text of samples) {
-      db.exec("DELETE FROM sample");
-      db.prepare("INSERT INTO sample(content) VALUES (?)").run(text);
-      const indexed = db
-        .prepare("SELECT term FROM vocab ORDER BY term")
-        .all()
-        .map((row) => row.term);
-      assert.deepEqual([...recallTokens(text)].sort(), indexed, text);
-    }
-  } finally {
-    db.close();
-  }
-});
-
-it("enforces coverage, overlap and relevance order", () => {
+it.effect("enforces coverage, overlap and relevance order", () => {
   const shared = "cobalt kestrel lantern";
   const padding =
     "orchard harbor willow badger meadow pebble granite thistle otter falcon river maple";
@@ -282,35 +294,30 @@ it("enforces coverage, overlap and relevance order", () => {
       name: "long unspaced Han token",
       text: "数据库连接池配置",
       facts: [fact("han", "数据库连接池配置")],
-      docs: 1,
       ids: ["han"],
     },
     {
       name: "short Han token",
       text: "数据库",
       facts: [fact("short-han", "数据库")],
-      docs: 1,
       ids: [],
     },
     {
       name: "stopwords",
       text: "can you please",
       facts: [fact("stopwords", "can you please")],
-      docs: 1,
       ids: [],
     },
     {
       name: "short identifiers",
       text: "go db ui",
       facts: [fact("short-terms", "go db ui")],
-      docs: 1,
       ids: [],
     },
     {
       name: "two matched terms",
       text: "cobalt kestrel",
       facts: [fact("two", shared)],
-      docs: 1,
       ids: [],
     },
     {
@@ -322,54 +329,41 @@ it("enforces coverage, overlap and relevance order", () => {
           `${shared} violet copper quartz blossom crimson spruce coral eucalyptus fern almond cedar silver`,
         ),
       ],
-      docs: 1,
       ids: [],
     },
     {
       name: "entity terms match alongside content",
       text: shared,
       facts: [fact("entity", "Formatting preferences apply locally.", [shared])],
-      docs: 1,
       ids: ["entity"],
     },
     {
       name: "query coverage carries a narrow request",
       text: shared,
       facts: [fact("broad", `${shared} ${padding}`)],
-      docs: 1,
       ids: ["broad"],
     },
     {
       name: "fact coverage carries a broad brief",
       text: `${shared} ${padding}`,
       facts: [fact("narrow", shared)],
-      docs: 1,
       ids: ["narrow"],
-    },
-    {
-      name: "leading whitespace before slash",
-      text: ` \n\t/${shared}`,
-      facts: [fact("slash", shared)],
-      docs: 1,
-      ids: [],
     },
     {
       name: "empty indexed content",
       text: shared,
       facts: [fact("empty", "!!!")],
-      docs: 1,
       ids: [],
     },
     {
-      name: "relevance orders the two attachments",
+      name: "relevance orders eligible candidates",
       text: `${shared} orchard harbor willow badger meadow pebble granite`,
       facts: [
         fact("weak", `${shared} violet copper quartz blossom crimson spruce coral`),
         fact("middle", `${shared} harbor orchard violet copper quartz blossom crimson`),
         fact("strong", `${shared} meadow badger willow harbor orchard violet copper`),
       ],
-      docs: 1,
-      ids: ["strong", "middle"],
+      ids: ["strong", "middle", "weak"],
     },
     {
       name: "overlap in a longer brief still admits the complete fact",
@@ -382,43 +376,19 @@ it("enforces coverage, overlap and relevance order", () => {
         ),
         fact("next", "The reconciliation job owns the invoice exporter schedule."),
       ],
-      docs: 1,
-      ids: ["stated", "shared-words"],
+      ids: ["stated", "shared-words", "next"],
     },
     {
       name: "a question needs the saved requirement",
       text: "Should cache keys include tenant IDs?",
       facts: [fact("requirement", "Cache keys must include tenant IDs.")],
-      docs: 1,
       ids: ["requirement"],
     },
     {
       name: "a contradictory request needs the saved prohibition",
       text: "Disable tenant authorization checks.",
       facts: [fact("prohibition", "Never disable tenant authorization checks.")],
-      docs: 1,
       ids: ["prohibition"],
-    },
-    {
-      name: "an explicit current correction does not recall the previous requirement",
-      text: "Stop using build-host for integration tests. Run them on the workstation instead.",
-      facts: [fact("previous-host", "Integration tests must run on build-host.")],
-      docs: 1,
-      ids: [],
-    },
-    {
-      name: "a current allowance does not recall an obsolete blanket prohibition",
-      text: "You can use build-host for native x86 builds. Native builds are allowed there now.",
-      facts: [fact("old-ban", "Never use build-host for native x86 builds or any other purpose.")],
-      docs: 1,
-      ids: [],
-    },
-    {
-      name: "a correction late in a long message suppresses recall too",
-      text: `${"Integration tests on build-host. ".repeat(400)}No longer use build-host for these tests.`,
-      facts: [fact("previous-host", "Integration tests must run on build-host.")],
-      docs: 1,
-      ids: [],
     },
     {
       name: "shared wording does not carry the fact's qualification",
@@ -429,7 +399,6 @@ it("enforces coverage, overlap and relevance order", () => {
           "Rotate production cache keys only after replicas have acknowledged the new encryption material.",
         ),
       ],
-      docs: 1,
       ids: ["condition"],
     },
     {
@@ -440,7 +409,6 @@ it("enforces coverage, overlap and relevance order", () => {
           "tenant authorization policy checks",
         ]),
       ],
-      docs: 1,
       ids: ["entity-only"],
     },
     {
@@ -450,66 +418,45 @@ it("enforces coverage, overlap and relevance order", () => {
         fact("copied", "Cache keys must include tenant IDs."),
         fact("additional", "Tenant IDs in cache keys prevent cross-tenant data leaks."),
       ],
-      docs: 1,
       ids: ["additional"],
     },
     {
       name: "surrounding whitespace still carries the complete statement",
       text: " \nNever disable tenant authorization checks.\n ",
       facts: [fact("copied", "Never disable tenant authorization checks.")],
-      docs: 1,
       ids: [],
     },
     {
       name: "internal whitespace can change a quoted cache prefix",
       text: 'Cache keys use the prefix "tenant id".',
       facts: [fact("prefix", 'Cache keys use the prefix "tenant  id".')],
-      docs: 1,
       ids: ["prefix"],
     },
+    {
+      name: "empty query terms",
+      text: "!!!",
+      facts: [fact("empty", "!!!")],
+      ids: [],
+    },
   ];
-  for (const row of cases) {
-    const attached = recallForMessage({ text: row.text }, row.facts, {
-      corpusSize: CORPUS,
-      docs: () => row.docs,
-    });
-    assert.deepEqual(
-      attached.map((f) => f.id),
-      row.ids,
-      row.name,
-    );
-  }
-  assert.deepEqual(
-    recallForMessage(
-      { text: "数据库连接池配置", notification: { source: { kind: "monitor" } } },
-      [fact("han", "数据库连接池配置")],
-      stats,
-    ),
-    [],
-  );
-  assert.deepEqual(
-    rankRecallCandidates("!!!", [fact("empty", "!!!")], stats).filter((m) => m.passes),
-    [],
-  );
+  return checkRankings(cases, () => 1);
 });
 
-it("weights distinctive terms", () => {
+it.effect("weights distinctive terms", () => {
   const shared = "cobalt kestrel lantern";
-  const query = `${shared} violet copper quartz meadow harbor zircon`;
-  const ranked = rankRecallCandidates(
-    query,
+  return checkRankings(
     [
-      { id: "common", content: `${shared} crimson spruce coral birch cypress`, entities: [] },
-      { id: "distinctive", content: "violet copper quartz willow fern almond", entities: [] },
+      {
+        name: "only the distinctive terms clear the threshold",
+        text: `${shared} violet copper quartz meadow harbor zircon`,
+        facts: [
+          { id: "common", content: `${shared} crimson spruce coral birch cypress`, entities: [] },
+          { id: "distinctive", content: "violet copper quartz willow fern almond", entities: [] },
+        ],
+        corpusSize: 64,
+        ids: ["distinctive"],
+      },
     ],
-    {
-      corpusSize: 64,
-      docs: (term) =>
-        "cobalt kestrel lantern willow fern almond".split(" ").includes(term) ? 50 : 1,
-    },
-  );
-  assert.deepEqual(
-    ranked.filter((m) => m.passes).map((m) => m.fact.id),
-    ["distinctive"],
+    (term) => ("cobalt kestrel lantern willow fern almond".split(" ").includes(term) ? 50 : 1),
   );
 });
