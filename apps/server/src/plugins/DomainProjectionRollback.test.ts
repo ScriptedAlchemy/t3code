@@ -274,6 +274,18 @@ describe("domain command projection rollback", () => {
         });
         yield* seed;
         const before = yield* durableRows;
+        expect(
+          yield* commits.execute(request, { ...principal, scopes: [] }).pipe(Effect.flip),
+        ).toMatchObject({ code: "forbidden" });
+        expect(
+          yield* commits
+            .execute(
+              { ...request, scope: { ...scope, projectId: ProjectId.make("other-project") } },
+              principal,
+            )
+            .pipe(Effect.flip),
+        ).toMatchObject({ code: "invalid-scope" });
+        expect(yield* durableRows).toEqual(before);
 
         // A real SQLite failure inside the projection write, not a wrapped service.
         yield* sql`
@@ -296,6 +308,16 @@ describe("domain command projection rollback", () => {
           revision: 1,
           replayed: false,
         });
+        expect(yield* commits.execute(request, principal)).toMatchObject({
+          value: { count: 1 },
+          revision: 1,
+          replayed: true,
+        });
+        expect(
+          yield* commits
+            .execute(request, { ...principal, sessionId: "other-session" })
+            .pipe(Effect.flip),
+        ).toMatchObject({ code: "command-conflict" });
         const after = yield* durableRows;
         expect(after.receipts).toHaveLength(1);
         expect(after.observations).toHaveLength(1);

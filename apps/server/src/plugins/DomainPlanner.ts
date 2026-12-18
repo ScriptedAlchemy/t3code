@@ -331,6 +331,7 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       domainId: snapshot.domainId,
       scope: snapshot.scope,
       commandId: input.commandId,
+      ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
       commandName: input.commandName,
       commandVersion: input.commandVersion,
       fingerprint: input.fingerprint,

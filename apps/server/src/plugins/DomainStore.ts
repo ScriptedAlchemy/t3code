@@ -62,6 +62,7 @@ export type DomainIdentity = typeof DomainIdentity.Type;
 export const DomainReceipt = Schema.Struct({
   ...DomainIdentity.fields,
   commandId: Schema.String,
+  sessionId: Schema.optionalKey(Schema.String),
   commandName: Schema.String,
   commandVersion: Schema.String,
   fingerprint: Schema.String,
@@ -132,6 +133,7 @@ export interface DerivedStateReset {
 export interface DomainWrite extends DomainIdentity {
   readonly resets?: ReadonlyArray<DerivedStateReset>;
   readonly commandId: string;
+  readonly sessionId?: string;
   readonly commandName: string;
   readonly commandVersion: string;
   /** Canonical identity in the legacy format, used transiently to match older receipts. */
@@ -149,7 +151,14 @@ export interface DomainWrite extends DomainIdentity {
 
 type CommandReceiptIdentity = Pick<
   DomainWrite,
-  "pluginId" | "domainId" | "scope" | "commandId" | "commandName" | "commandVersion" | "fingerprint"
+  | "pluginId"
+  | "domainId"
+  | "scope"
+  | "commandId"
+  | "commandName"
+  | "commandVersion"
+  | "fingerprint"
+  | "sessionId"
 >;
 
 export class DomainStore extends Context.Service<
@@ -323,7 +332,11 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       const expected = previous.fingerprint.startsWith(fingerprintPrefix)
         ? digestCommandIdentity(identity)
         : identity.fingerprint;
-      if (!sameScope(previous.scope, identity.scope) || previous.fingerprint !== expected) {
+      if (
+        !sameScope(previous.scope, identity.scope) ||
+        previous.fingerprint !== expected ||
+        (previous.sessionId !== undefined && previous.sessionId !== identity.sessionId)
+      ) {
         return yield* new DomainError({ operation: "replay-receipt", reason: "command-conflict" });
       }
       if (previous.erased === true)
@@ -942,6 +955,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             domainId: write.domainId,
             scope: write.scope,
             commandId: write.commandId,
+            ...(write.sessionId === undefined ? {} : { sessionId: write.sessionId }),
             commandName: write.commandName,
             commandVersion: write.commandVersion,
             fingerprint: digestCommandIdentity(write),

@@ -1,3 +1,4 @@
+import type { PluginOperationJson, ProjectId } from "@t3tools/contracts";
 import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
 import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import type { FeatureResources } from "@t3tools/plugin-api/feature-resources";
@@ -6,7 +7,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import type { QueryWorker } from "./FeatureProjectWorkers.ts";
+type QueryProjectWorker = (
+  projectId: ProjectId,
+  worktreePath: string | null,
+  workerId: string,
+  resourceId: string,
+  input: typeof PluginOperationJson.Type,
+) => Effect.Effect<typeof PluginOperationJson.Type, unknown>;
 
 export interface PinnedDomainRegistration {
   readonly pluginId: string;
@@ -16,7 +23,7 @@ export interface PinnedDomainRegistration {
   readonly scope: Scope.Scope;
   readonly resources?: FeatureResources["Service"];
   readonly projectStorage?: ProjectStorageBinding;
-  readonly getQueryWorker?: () => QueryWorker | undefined;
+  readonly getQueryWorker?: () => QueryProjectWorker | undefined;
   readonly isCurrent: () => boolean;
 }
 
@@ -40,7 +47,7 @@ export class DomainRegistry extends Context.Service<
       readonly domain: FeatureDomainImplementation;
       readonly resources?: FeatureResources["Service"];
       readonly projectStorage?: ProjectStorageBinding;
-      readonly getQueryWorker?: () => QueryWorker | undefined;
+      readonly getQueryWorker?: () => QueryProjectWorker | undefined;
       readonly isAdmitted?: () => boolean;
     }) => Effect.Effect<PinnedDomainRegistration, DomainRegistryError, Scope.Scope>;
   }

@@ -94,7 +94,7 @@ const put = (
   changes: [{ type: "put" as const, key, value: { text } }],
 });
 
-const failureReason = <A>(result: Result.Result<A, { readonly reason: string }>) =>
+const failureReason = <A>(result: Result.Result<A, { readonly reason: unknown }>) =>
   Result.isFailure(result) ? result.failure.reason : undefined;
 
 describe("FeatureProjectStorageStore", () => {
@@ -411,10 +411,12 @@ describe("FeatureProjectStorageStore", () => {
       let readChecks = 0;
       expect(
         failureReason(
-          yield* binding.reader.list("memory", {}).pipe(
-            claimed({ ...claim, isCurrent: Effect.sync(() => ++readChecks === 1) }),
-            Effect.result,
-          ),
+          yield* binding.reader
+            .list("memory", {})
+            .pipe(
+              claimed({ ...claim, isCurrent: Effect.sync(() => ++readChecks === 1) }),
+              Effect.result,
+            ),
         ),
       ).toBe("unavailable");
 
@@ -454,10 +456,12 @@ describe("FeatureProjectStorageStore", () => {
       let commitChecks = 0;
       expect(
         failureReason(
-          yield* binding.writer.commit("memory", put("w-lost", 2, "lost", "rolled back")).pipe(
-            claimed({ ...claim, isCurrent: Effect.sync(() => ++commitChecks <= 2) }),
-            Effect.result,
-          ),
+          yield* binding.writer
+            .commit("memory", put("w-lost", 2, "lost", "rolled back"))
+            .pipe(
+              claimed({ ...claim, isCurrent: Effect.sync(() => ++commitChecks <= 2) }),
+              Effect.result,
+            ),
         ),
       ).toBe("stale");
       const page = yield* binding.reader.list("memory", {}).pipe(claimed());
@@ -523,7 +527,12 @@ describe("FeatureProjectStorageStore", () => {
           "conflict",
         );
         expect(
-          failureReason(yield* settle([write("m-2", 1, "two")], command("c-3", () => false))),
+          failureReason(
+            yield* settle(
+              [write("m-2", 1, "two")],
+              command("c-3", () => false),
+            ),
+          ),
         ).toBe("stale");
         expect(() =>
           binding.compileWrites([write("m-3", 1, "x"), write("m-4", 1, "y")], command("c-4")),
