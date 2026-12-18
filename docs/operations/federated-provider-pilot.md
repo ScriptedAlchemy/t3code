@@ -38,7 +38,7 @@ Build a Node driver and a browser client with the public `@t3tools/plugin-api/se
 
 The example’s `build:federation` writes `dist/federation/provider.json` next to `node/` and `web/`. Upload that directory together. The two `mf-manifest.json` files come from Module Federation. T3 uses the top-level file to identify the plugin and locate both targets.
 
-For your own build, publish one [`ProviderPluginRelease`](../../packages/plugin-api/src/release.ts) as JSON. The [fixture release](../../examples/provider-fixture/src/release.ts) shows how to generate the descriptor with the installed Effect version.
+For your own build, publish one [`ProviderPluginRelease`](../../packages/plugin-api/src/release.ts) as JSON. The [fixture release](../../examples/provider-fixture/src/release.ts) shows how to generate the descriptor with the installed Effect version. Give the release a `title` and `description`; operators see them in Settings and the CLI instead of the raw plugin ID.
 
 ```json
 {
@@ -47,6 +47,8 @@ For your own build, publish one [`ProviderPluginRelease`](../../packages/plugin-
   "releaseId": "fixture-v1",
   "hostApiVersion": "1",
   "effectVersion": "4.2.0",
+  "title": "Reference Provider",
+  "description": "Example federated provider used to verify T3 Code plugin loading end to end.",
   "providers": [{ "localId": "fixture", "driverKind": "federationFixture", "driverOrder": 100 }],
   "artifacts": {
     "node": { "entry": "./node/mf-manifest.json", "expose": "./provider" },

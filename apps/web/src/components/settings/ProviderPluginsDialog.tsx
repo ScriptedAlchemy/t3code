@@ -12,6 +12,7 @@ import { useId, useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -137,17 +138,32 @@ export function ProviderPluginsDialog({
                     {selection.plugins.map((plugin) => (
                       <li
                         key={plugin.pluginId}
-                        className="flex items-center justify-between gap-3 py-2 text-sm"
+                        className="flex items-start justify-between gap-3 py-2.5 text-sm"
                       >
-                        <div className="min-w-0 break-all">
-                          <p className="font-medium">{plugin.pluginId}</p>
-                          <p className="text-xs text-muted-foreground">
+                        <div className="grid min-w-0 gap-0.5">
+                          <p className="break-words font-medium">
+                            {plugin.title ?? plugin.pluginId}
+                          </p>
+                          {plugin.description ? (
+                            <p className="break-words text-xs text-muted-foreground">
+                              {plugin.description}
+                            </p>
+                          ) : null}
+                          <p className="break-all text-xs text-muted-foreground">
+                            {plugin.title ? `${plugin.pluginId} · ` : ""}
                             {plugin.releaseId} · {plugin.origin ?? gt`Local`}
                           </p>
+                          {plugin.unavailable ? (
+                            <p className="text-xs text-destructive">{plugin.unavailable}</p>
+                          ) : null}
                         </div>
-                        <span className="text-xs text-muted-foreground">
-                          {plugin.unavailable ?? (plugin.enabled ? gt`Enabled` : gt`Disabled`)}
-                        </span>
+                        {plugin.unavailable ? (
+                          <Badge variant="error">{gt`Unavailable`}</Badge>
+                        ) : plugin.enabled ? (
+                          <Badge variant="success">{gt`Enabled`}</Badge>
+                        ) : (
+                          <Badge variant="outline">{gt`Disabled`}</Badge>
+                        )}
                       </li>
                     ))}
                   </ul>

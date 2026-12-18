@@ -48,13 +48,16 @@ const describe = (verified: Verified, canRollback: boolean) => ({
 type Status = ReturnType<typeof describe>;
 
 const toClientPlugins = (status: Status | undefined) =>
-  (status?.plugins ?? []).map(({ enabled, release: { pluginId, releaseId } }) => {
+  (status?.plugins ?? []).map(({ enabled, release }) => {
+    const { pluginId, releaseId, title, description } = release;
     const remote = status?.remotes.find((entry) => entry.pluginId === pluginId);
     const unavailable = status?.unavailable.find((entry) => entry.pluginId === pluginId);
     return {
       pluginId,
       releaseId,
       enabled,
+      ...(title !== undefined ? { title } : {}),
+      ...(description !== undefined ? { description } : {}),
       ...(remote ? { origin: new URL(remote.source).origin } : {}),
       ...(unavailable ? { unavailable: unavailable.reason } : {}),
     };
