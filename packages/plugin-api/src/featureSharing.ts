@@ -53,6 +53,8 @@ export const featureClientShareKeys = [
 ] as const;
 
 export const featureShareConfig = (key: string) => ({
+  // SharedManager resolves package metadata even for a prefix with no fallback.
+  ...(key === "effect/" ? { packageName: "effect" } : {}),
   singleton: true,
   strictVersion: true,
   requiredVersion:

@@ -26,7 +26,7 @@ describe("feature Effect federation", () => {
       ]);
     }
     for (const key of ["effect", "effect/", "effect/Schema"]) {
-      expect(featureShareConfig(key)).toEqual({
+      expect(featureShareConfig(key)).toMatchObject({
         requiredVersion: featureHostCompatibility.effectVersion,
         strictVersion: true,
         singleton: true,
@@ -46,7 +46,7 @@ describe("feature Effect federation", () => {
       expect(shares[key]).toEqual({ ...featureShareConfig(key), shareKey: key, import: false });
       expect(shares[`/resolved/${key}`]).toBe(shares[key]);
     }
-    expect(shares["effect/"]?.shareKey).toBe("effect/");
+    expect(shares["effect/"]).toMatchObject({ shareKey: "effect/", packageName: "effect" });
     expect(shares["effect/pipe"]).toBeUndefined();
     expect(
       makeFeatureProducerShares(["effect"], EffectModules, (key) => key)["effect/Schema"],
