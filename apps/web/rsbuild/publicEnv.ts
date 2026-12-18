@@ -45,6 +45,7 @@ export function publicEnvDefine(productionBuild: boolean): Record<string, string
     VITE_HOSTED_APP_CHANNEL: hostedAppChannel,
     VITE_T3CODE_PROVIDER_PLUGINS: process.env.T3CODE_PROVIDER_PLUGINS?.trim() || "",
     VITE_T3CODE_UI_PLUGINS: process.env.T3CODE_UI_PLUGINS?.trim() || "",
+    VITE_T3CODE_FEATURE_PLUGINS: process.env.T3CODE_FEATURE_PLUGINS?.trim() || "",
     T3CODE_DESKTOP_UPDATE_REPOSITORY:
       process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
       process.env.GITHUB_REPOSITORY?.trim() ||

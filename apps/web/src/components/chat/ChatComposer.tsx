@@ -2583,6 +2583,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const canInsertComposerText = acceptsComposerText && !speechInput.freezesEditor;
   const extensionSnapshot = useComposerExtensionSnapshot({
     environmentId,
+    projectId: activeProjectId,
     threadId: activeThreadId,
     draftKey: attachmentTargetKey,
     text: activePendingProgress?.customAnswer ?? prompt,
@@ -5363,7 +5364,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
+                    className="relative flex min-w-0 flex-auto items-center justify-end gap-0.5"
                   >
                     {composerControls}
                   </div>

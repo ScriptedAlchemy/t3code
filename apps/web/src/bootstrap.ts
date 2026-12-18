@@ -45,7 +45,11 @@ async function prepareProviders() {
 export const boot = prepareProviders()
   .then(async () => {
     const uiPlugins = import.meta.env.VITE_T3CODE_UI_PLUGINS?.trim();
-    if (uiPlugins) {
+    const featurePlugins = import.meta.env.VITE_T3CODE_FEATURE_PLUGINS?.trim();
+    if (featurePlugins) {
+      const { initializeFederatedFeaturePlugins } = await import("./federation/featurePlugins");
+      await initializeFederatedFeaturePlugins(uiPlugins, featurePlugins);
+    } else if (uiPlugins) {
       const { initializeFederatedUiPlugins } = await import("./federation/uiPlugins");
       await initializeFederatedUiPlugins(uiPlugins);
     }

@@ -62,6 +62,7 @@ import {
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -315,6 +316,7 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -2435,6 +2437,7 @@ export const layerServerConfigWsRpc = (options: {
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession, settingsClient, directFileAttachments } = options;
+      const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
@@ -2566,6 +2569,10 @@ export const layerServerConfigWsRpc = (options: {
           issues: keybindingsConfig.issues,
           providers,
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
+          ...(featureRuntime.catalog.length > 0 &&
+          currentSession.scopes.includes(AuthOrchestrationReadScope)
+            ? { featurePlugins: featureRuntime.catalog }
+            : {}),
           ...discovery,
           observability: {
             logsDirectoryPath: config.logsDir,
@@ -3566,6 +3573,7 @@ const layerWsRpc = (
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
+        const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const intakeContext = yield* Effect.context<
@@ -3838,6 +3846,7 @@ const layerWsRpc = (
         });
 
         const handlers = RemainingWsRpcGroup.of({
+          [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
           [WS_METHODS.issuesDetail]: (input) => issues.detail(input),

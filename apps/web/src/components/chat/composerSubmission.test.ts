@@ -6,6 +6,7 @@ import { isComposerSubmissionBlocked, submitComposerDraft } from "./composerSubm
 
 const extensionSnapshot: ComposerSnapshot = Object.freeze({
   environmentId: "origin-environment",
+  projectId: "project-a",
   threadId: "origin-thread",
   draftKey: "origin-draft",
   revision: 3,
@@ -132,6 +133,7 @@ describe("submitComposerDraft", () => {
       {
         snapshot: {
           environmentId: "origin-environment",
+          projectId: "project-a",
           threadId: "origin-thread",
           draftKey: "origin-draft",
           revision: 4,

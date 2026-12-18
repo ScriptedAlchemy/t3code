@@ -29,6 +29,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectCodeQuery]: "projectCode",
   [WS_METHODS.projectCodeFileHistory]: "projectCode",
   [WS_METHODS.projectCodeSubscribeIndex]: "projectCode",
+  [WS_METHODS.pluginsInvoke]: "plugins",
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: "orchestration",
