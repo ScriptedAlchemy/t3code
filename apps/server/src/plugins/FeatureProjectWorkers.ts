@@ -1,16 +1,12 @@
-import { ProjectId, ThreadId, type PluginOperationJson } from "@t3tools/contracts";
+import { ProjectId, type PluginOperationJson } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   FeatureProjectWorker,
   FeatureProjectWorkerError,
   FeatureProjectWorkerResources,
-  FeatureProjectWorktreeQuery,
   type FeatureProjectWorkerImplementation,
 } from "@t3tools/plugin-api/feature-project-workers";
-import {
-  FeatureResourceError,
-  featureResourceDirectory,
-} from "@t3tools/plugin-api/feature-resources";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -35,6 +31,13 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
+import {
+  prepareWorkerCache,
+  removeProjectCaches,
+  removeWorkerCache,
+  type WorkerCache,
+} from "./featureWorkerCache.ts";
+import { readProjectWorktrees } from "./featureWorktreeInventory.ts";
 import { makeWorkerQueryChannel, type WorkerQuery } from "./workerQueryChannel.ts";
 
 type Json = typeof PluginOperationJson.Type;
@@ -95,21 +98,7 @@ export class FeatureProjectWorkers extends Context.Service<
   }
 >()("t3/plugins/FeatureProjectWorkers") {}
 
-const decodeWorktreeQuery = Schema.decodeUnknownEffect(FeatureProjectWorktreeQuery);
 const encodeIdentity = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
-const encodeCacheIdentity = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Array(Schema.Union([Schema.String, Schema.Int]))),
-);
-const decodeWorktrees = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      threadId: ThreadId,
-      worktreePath: Schema.NullOr(Schema.String),
-      branch: Schema.NullOr(Schema.String),
-      archived: Schema.Number,
-    }),
-  ),
-);
 const CacheRoot = Context.Reference<string | undefined>(
   "t3/plugins/FeatureProjectWorkers/CacheRoot",
   { defaultValue: () => undefined },
@@ -123,9 +112,8 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const digest = yield* Digest.Digest;
+  const files = yield* Effect.context<FileSystem.FileSystem | Path.Path | Digest.Digest>();
   const random = yield* SecureRandom.SecureRandom;
   const resources = yield* WorkerResources.FeatureWorkerResources;
   const repositories = yield* ProjectRepositories.FeatureProjectRepositories;
@@ -152,7 +140,7 @@ const make = Effect.gen(function* () {
     type Entry = {
       project: ProjectStore.ProjectRow;
       readonly scope: Scope.Closeable;
-      readonly cacheDirectory: string;
+      readonly cache: WorkerCache;
       active: boolean;
       generation: string;
       status: ProjectWorkerStatus;
@@ -174,8 +162,6 @@ const make = Effect.gen(function* () {
           registrations.delete(input.pluginId);
         }).pipe(Effect.andThen(Deferred.succeed(initialProjects, undefined))),
     ).pipe(Scope.provide(parent));
-    const projectDirectory = (projectId: ProjectId) =>
-      path.join(cacheRoot, featureResourceDirectory(input.pluginId, projectId));
     const closeEntry = Effect.fn("FeatureProjectWorkers.closeEntry")(function* (
       entry: Entry,
       reason: NonNullable<ProjectWorkerStatus["reason"]>,
@@ -219,34 +205,21 @@ const make = Effect.gen(function* () {
       const declaration = worker.declaration;
       const inventory = yield* repositories.projectInventory(project);
       const workerId = yield* encodeIdentity([input.pluginId, declaration.localId]);
-      const cacheIdentity = yield* encodeCacheIdentity([
-        project.workspaceRoot,
-        project.createdAt,
-        declaration.version,
-      ]);
-      const revision = yield* digest.digestHex(
-        Digest.sha256,
-        new TextEncoder().encode(cacheIdentity),
-      );
-      const directory = path.join(
-        projectDirectory(project.projectId),
-        featureResourceDirectory(declaration.localId, "cache"),
-        revision,
-      );
-      yield* fs.makeDirectory(directory, { recursive: true });
-      for (const previous of yield* fs.readDirectory(path.dirname(directory))) {
-        if (previous !== revision && /^[a-f0-9]{64}$/.test(previous))
-          yield* fs.remove(path.join(path.dirname(directory), previous), {
-            recursive: true,
-            force: true,
-          });
-      }
+      const cache = yield* prepareWorkerCache({
+        cacheRoot,
+        pluginId: input.pluginId,
+        projectId: project.projectId,
+        workerLocalId: declaration.localId,
+        workspaceRoot: project.workspaceRoot,
+        projectCreatedAt: project.createdAt,
+        workerVersion: declaration.version,
+      }).pipe(Effect.provide(files));
       const scope = yield* Scope.fork(workerScope, "sequential");
       const initial = yield* random.uuidV4();
       const entry: Entry = {
         project,
         scope,
-        cacheDirectory: directory,
+        cache,
         bound: yield* Deferred.make<void>(),
         active: true,
         generation: initial,
@@ -312,40 +285,26 @@ const make = Effect.gen(function* () {
             },
             workerId,
             generation,
-            cache: Object.freeze({ directory, revision, retention: "derived" as const }),
+            cache: Object.freeze({ ...cache }),
             worktrees: Effect.fn("FeatureProjectWorker.worktrees")(
               function* (query) {
-                const { afterThreadId, limit = 32 } = yield* decodeWorktreeQuery(query).pipe(
-                  Effect.tapError((error) =>
-                    Effect.logDebug("Invalid project worker worktree query", {
-                      issue: error.issue._tag,
-                    }),
-                  ),
-                  Effect.mapError(() => new FeatureProjectWorkerError({ reason: "invalid-input" })),
+                if (!(yield* current))
+                  return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                const page = yield* readProjectWorktrees(project.projectId, query).pipe(
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                );
+                const checkouts = yield* inventory.checkouts(
+                  page.rows.map((row) => row.worktreePath),
                 );
                 if (!(yield* current))
                   return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
-                const rows =
-                  yield* sql`SELECT thread_id AS "threadId",json_extract(payload_json,'$.worktreePath') AS "worktreePath",json_extract(payload_json,'$.branch') AS branch, archived_at IS NOT NULL AS archived
-                FROM orchestration_v2_projection_threads WHERE project_id=${project.projectId} AND deleted_at IS NULL AND thread_id>${afterThreadId ?? ""}
-                ORDER BY thread_id LIMIT ${limit + 1}`.pipe(
-                    Effect.flatMap(decodeWorktrees),
-                    NodeSqliteClient.readOnly,
-                  );
-                const page = rows.slice(0, limit);
-                const checkouts = yield* inventory.checkouts(page.map((row) => row.worktreePath));
-                if (!(yield* current))
-                  return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
-                const items = page.map((row) => ({
-                  ...row,
-                  archived: row.archived !== 0,
-                  repositories: checkouts.get(row.worktreePath) ?? [],
-                }));
-                const complete = rows.length <= limit;
                 return {
-                  items,
-                  complete,
-                  ...(complete ? {} : { nextThreadId: items.at(-1)!.threadId }),
+                  items: page.rows.map((row) => ({
+                    ...row,
+                    repositories: checkouts.get(row.worktreePath) ?? [],
+                  })),
+                  complete: page.complete,
+                  ...(page.nextThreadId === undefined ? {} : { nextThreadId: page.nextThreadId }),
                 };
               },
               Effect.mapError((cause) =>
@@ -458,15 +417,17 @@ const make = Effect.gen(function* () {
             removed ? "deleted" : archived ? "archived" : "workspace-changed",
           );
           entries.delete(key);
-          if (workspaceChanged)
-            yield* fs.remove(entry.cacheDirectory, { recursive: true, force: true });
+          if (workspaceChanged) yield* removeWorkerCache(entry.cache).pipe(Effect.provide(files));
         }
         if (removed || archived) continue;
         const existing = entries.get(key);
         if (existing === undefined) yield* start(project, worker);
         else existing.project = project;
       }
-      if (removed) yield* fs.remove(projectDirectory(projectId), { recursive: true, force: true });
+      if (removed)
+        yield* removeProjectCaches({ cacheRoot, pluginId: input.pluginId, projectId }).pipe(
+          Effect.provide(files),
+        );
     });
 
     const supervise = Effect.gen(function* () {

@@ -53,6 +53,7 @@ import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
+import { admitWorkerRead } from "./featureWorkerReadAdmission.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
@@ -370,13 +371,19 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           return yield* failure("invalid-scope");
       });
       const verifyCheckout = operation.requiresCheckout ? sameCheckout : Effect.void;
+      const admission = admitWorkerRead({
+        scopes: principal.scopes,
+        environmentId,
+        requestedEnvironmentId: request.scope.environmentId,
+        project,
+        invoking: thread,
+        ancestry: () => undefined,
+      });
       const queryProjectWorker =
         activation.queryWorker !== undefined &&
         Option.isSome(checkouts) &&
         Option.isSome(repositories) &&
-        principal.scopes.includes(AuthFilesystemReadScope) &&
-        thread.archivedAt === null &&
-        project.archivedAt === null
+        admission.admitted
           ? makeThreadWorkerQuery({
               query: activation.queryWorker,
               scope: request.scope,
