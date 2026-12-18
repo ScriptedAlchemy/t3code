@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Observe the signal execFile sends to the real child on interruption.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
 import * as NodeZlib from "node:zlib";
 
@@ -6,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -274,7 +277,7 @@ it.effect("refuses tampered metadata, compressed bytes and expanded bytes", () =
   }).pipe(Effect.provide(layers)),
 );
 
-it.live("admits one search when concurrent callers yield before launch", () =>
+it.live("admits one search at a time and releases the worker on interruption", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -292,5 +295,10 @@ it.live("admits one search when concurrent callers yield before launch", () =>
       Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")),
     );
     expect(outcomes.sort()).toEqual(["success", "unavailable"]);
+    using kill = vi.spyOn(NodeChildProcess.ChildProcess.prototype, "kill");
+    const pending = yield* Effect.forkChild(query, { startImmediately: true });
+    yield* Fiber.interrupt(pending);
+    expect(kill).toHaveBeenCalledWith("SIGKILL");
+    expect(yield* query).toBe("success");
   }).pipe(Effect.scoped, Effect.provide(layers)),
 );
