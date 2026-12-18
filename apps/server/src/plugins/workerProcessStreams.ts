@@ -25,7 +25,7 @@ export class WorkerProcessStreams extends Context.Service<
       owner: Scope.Scope,
     ) => Stream.Stream<Uint8Array, FeatureResourceError>;
   }
->()("t3/plugins/WorkerProcessStreams") {}
+>()("t3/plugins/workerProcessStreams") {}
 
 const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -33,7 +33,8 @@ const make = Effect.gen(function* () {
   const open: WorkerProcessStreams["Service"]["open"] = (input, owner) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        if (owner.state._tag === "Closed") return yield* new FeatureResourceError({ code: "stale" });
+        if (owner.state._tag === "Closed")
+          return yield* new FeatureResourceError({ code: "stale" });
         const output = yield* Queue.bounded<Uint8Array, FeatureResourceError | Cause.Done>(8);
         const run = Effect.gen(function* () {
           const child = yield* spawner

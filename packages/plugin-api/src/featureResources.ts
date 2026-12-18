@@ -1,4 +1,6 @@
-import { PluginOperationDeclaration } from "@t3tools/contracts";
+import { PluginOperationDeclaration, type PluginOperationJson } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export const FeatureResourceDeclaration = Schema.Struct({
@@ -29,7 +31,7 @@ export const FeatureResourceDeclaration = Schema.Struct({
   maxOutputBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_536 })),
   timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30_000 })),
 });
-type FeatureResourceDeclaration = typeof FeatureResourceDeclaration.Type;
+export type FeatureResourceDeclaration = typeof FeatureResourceDeclaration.Type;
 
 export const assertFeatureResourcePaths = (
   resources: ReadonlyArray<FeatureResourceDeclaration>,
@@ -87,9 +89,21 @@ export class FeatureResourceError extends Schema.TaggedError<
     "incompatible",
     "integrity",
     "stale",
+    "deadline",
     "output-limit",
     "process",
     "invalid-output",
     "internal",
   ]),
 }) {}
+
+/** Host-owned, release-bound helper execution; interruption closes the child process scope. */
+export class FeatureResources extends Context.Service<
+  FeatureResources,
+  {
+    readonly run: (
+      localId: string,
+      input: typeof PluginOperationJson.Type,
+    ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureResourceError>;
+  }
+>()("@t3tools/plugin-api/featureResources") {}

@@ -28,6 +28,7 @@ import {
   type FeatureStateImplementation,
 } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -1203,6 +1204,47 @@ describe("feature activation and operations", () => {
         }
         yield* Deferred.await(stopped);
         expect(finalized).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["host-close", "caller-interrupt"] as const)(
+    "an in-flight call on %s is unavailable or interrupted, never a late success",
+    (kind) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const host = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(host, Exit.void));
+        const handler = implementFeatureOperation(definition, (input) =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({
+              title: "Canonical thread",
+              project: "Canonical project",
+              echo: input.echo,
+              sessionId: principal.sessionId,
+            }),
+          ),
+        );
+        const runtime = yield* build(fixture({ activate: Effect.succeed([handler]) })).pipe(
+          Scope.provide(host),
+        );
+        const fiber = yield* Effect.forkChild(runtime.invoke(request(runtime), principal));
+        yield* Deferred.await(started);
+        if (kind === "host-close") {
+          yield* Scope.close(host, Exit.void);
+          yield* Deferred.succeed(release, undefined);
+          const exit = yield* Fiber.await(fiber);
+          expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(false);
+          expect(yield* Fiber.join(fiber).pipe(Effect.flip)).toMatchObject({ code: "unavailable" });
+        } else {
+          yield* Fiber.interrupt(fiber);
+          const exit = yield* Fiber.await(fiber);
+          expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true);
+          yield* Deferred.succeed(release, undefined);
+          const settled = yield* runtime.invoke(request(runtime), principal);
+          expect(settled.value).toMatchObject({ title: "Canonical thread" });
+        }
       }).pipe(Effect.scoped),
   );
 });

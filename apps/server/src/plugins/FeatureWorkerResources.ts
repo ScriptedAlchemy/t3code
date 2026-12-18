@@ -1,5 +1,4 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native addon expansion needs zlib's output allocation limit.
-import { gunzip } from "node:zlib";
+import * as NodeZlib from "node:zlib";
 
 import { PluginOperationJson } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
@@ -32,7 +31,7 @@ import * as WorkerProcessStreams from "./workerProcessStreams.ts";
 
 type Json = typeof PluginOperationJson.Type;
 
-export interface BoundWorkerResources extends FeatureProjectWorkerResources["Service"] {
+export type BoundWorkerResources = FeatureProjectWorkerResources["Service"] & {
   /** Opens a query-v1 worker: launch envelope then lines on stdin; frames are newline-delimited JSON. */
   readonly openQuery: (
     localId: string,
@@ -40,7 +39,7 @@ export interface BoundWorkerResources extends FeatureProjectWorkerResources["Ser
   ) => Stream.Stream<Json, FeatureResourceError>;
   /** maxInputBytes of a current query-v1 worker resource, else undefined. */
   readonly queryInputLimit: (localId: string) => number | undefined;
-}
+};
 
 export interface PreparedWorkerResources {
   readonly bind: (
@@ -164,14 +163,20 @@ const make = Effect.gen(function* () {
     release: FeaturePluginIdentity,
     selected: ReadonlyMap<string, FeatureProjectWorkerResource>,
   ) {
-    const resources = new Map<string, { declaration: FeatureProjectWorkerResource; path: string }>();
+    const resources = new Map<
+      string,
+      { declaration: FeatureProjectWorkerResource; path: string }
+    >();
     if (selected.size === 0) return resources;
     const root = yield* realPath(resourceRoot);
     const directory = yield* realPath(
       path.join(root, featureResourceDirectory(release.pluginId, release.releaseId)),
     );
     if (!within(root, directory)) return yield* integrity();
-    const stage = yield* WorkerStaging.stageDirectory();
+    const stage = yield* WorkerStaging.stageDirectory().pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
     for (const [localId, entry] of selected) {
       const filename = yield* realPath(path.join(directory, entry.path));
       if (!within(directory, filename)) return yield* integrity();
@@ -179,7 +184,7 @@ const make = Effect.gen(function* () {
       const expansion = entry.gzip;
       const contents = expansion
         ? yield* Effect.callback<Uint8Array, FeatureResourceError>((resume) => {
-            gunzip(bytes, { maxOutputLength: expansion.size }, (error, expanded) => {
+            NodeZlib.gunzip(bytes, { maxOutputLength: expansion.size }, (error, expanded) => {
               resume(error ? Effect.fail(integrity()) : Effect.succeed(expanded));
             });
           })
@@ -223,7 +228,10 @@ const make = Effect.gen(function* () {
         ) {
           continue;
         }
-        if (selected.has(entry.localId) || (platform === "win32" && entry.kind === "native-worker")) {
+        if (
+          selected.has(entry.localId) ||
+          (platform === "win32" && entry.kind === "native-worker")
+        ) {
           return yield* incompatible();
         }
         selected.set(entry.localId, entry);
@@ -247,7 +255,8 @@ const make = Effect.gen(function* () {
                 if (
                   resource === undefined ||
                   resource.declaration.kind === "data" ||
-                  resource.declaration.protocol !== (followup === undefined ? undefined : "query-v1")
+                  resource.declaration.protocol !==
+                    (followup === undefined ? undefined : "query-v1")
                 ) {
                   return yield* new FeatureResourceError({ code: "unavailable" });
                 }
@@ -264,29 +273,37 @@ const make = Effect.gen(function* () {
                   input,
                 }).pipe(Effect.mapError(invalidInput));
                 const stdin = envelope + "\n";
-                if (encoder.encode(stdin).length > maxInputBytes + 16_384) return yield* invalidInput();
+                if (encoder.encode(stdin).length > maxInputBytes + 16_384)
+                  return yield* invalidInput();
                 yield* Effect.acquireRelease(
                   Effect.suspend(() => {
                     if (!current()) return Effect.fail(new FeatureResourceError({ code: "stale" }));
-                    if (active >= 2) return Effect.fail(new FeatureResourceError({ code: "unavailable" }));
+                    if (active >= 2)
+                      return Effect.fail(new FeatureResourceError({ code: "unavailable" }));
                     active += 1;
                     return Effect.void;
                   }),
-                  () => Effect.sync(() => { active -= 1; }),
+                  () =>
+                    Effect.sync(() => {
+                      active -= 1;
+                    }),
                 );
-                const output = processes.open({
-                  command: kind === "node-worker" ? node.command : resource.path,
-                  args: kind === "node-worker" ? [...node.args, resource.path] : [],
-                  cwd: workspaceRoot,
-                  env: {
-                    ...(kind === "node-worker" ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
-                    ...(platform === "win32" && environment.SystemRoot !== undefined
-                      ? { SystemRoot: environment.SystemRoot }
-                      : {}),
+                const output = processes.open(
+                  {
+                    command: kind === "node-worker" ? node.command : resource.path,
+                    args: kind === "node-worker" ? [...node.args, resource.path] : [],
+                    cwd: workspaceRoot,
+                    env: {
+                      ...(kind === "node-worker" ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+                      ...(platform === "win32" && environment.SystemRoot !== undefined
+                        ? { SystemRoot: environment.SystemRoot }
+                        : {}),
+                    },
+                    stdin,
+                    ...(followup === undefined ? {} : { followup }),
                   },
-                  stdin,
-                  ...(followup === undefined ? {} : { followup }),
-                }, owner);
+                  owner,
+                );
                 return frames(output, maxFrameBytes).pipe(
                   Stream.mapEffect((value) =>
                     current()
@@ -301,7 +318,9 @@ const make = Effect.gen(function* () {
             openQuery: (localId, lines) => open(localId, null, lines),
             queryInputLimit: (localId) => {
               const resource = resources.get(localId)?.declaration;
-              return current() && resource?.protocol === "query-v1" ? resource.maxInputBytes : undefined;
+              return current() && resource?.protocol === "query-v1"
+                ? resource.maxInputBytes
+                : undefined;
             },
             dataPath: Effect.fn("FeatureWorkerResources.dataPath")(function* (localId) {
               if (!current()) return yield* new FeatureResourceError({ code: "stale" });

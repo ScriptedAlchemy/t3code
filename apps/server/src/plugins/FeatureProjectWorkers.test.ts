@@ -1,4 +1,4 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
@@ -10,6 +10,7 @@ import {
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import type { FeatureState } from "@t3tools/plugin-api/feature-state";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture reads the local companion synchronously to decide skipping.
 import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture pin is checked synchronously before tests are declared.
+import * as NodeCrypto from "node:crypto";
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -53,7 +56,10 @@ const state: FeatureState["Service"] = {
   },
 };
 
-const seed = "/Volumes/bigssd/projects/tracedecay-t3code/.audit/td-ab0e58fdf2-mac/seed";
+// Test-only: a local TraceDecay companion distribution and its trusted manifest digest.
+const testEnvironment = HostProcess.Environment.defaultValue();
+const seed = testEnvironment.TRACEDECAY_TEST_COMPANION_DIR;
+const seedPin = testEnvironment.TRACEDECAY_TEST_COMPANION_SHA256;
 const CompanionWorker = Schema.Struct({
   variants: Schema.NonEmptyArray(
     Schema.Struct({
@@ -69,10 +75,15 @@ const companion = (() => {
   if (
     HostProcess.Platform.defaultValue() !== "darwin" ||
     HostProcess.Architecture.defaultValue() !== "arm64" ||
+    seed === undefined ||
+    seedPin === undefined ||
     !NodeFS.existsSync(`${seed}/federation-artifacts.json`)
   )
     return undefined;
-  const manifest = decodeManifest(NodeFS.readFileSync(`${seed}/federation-artifacts.json`, "utf8"));
+  const manifestBytes = NodeFS.readFileSync(`${seed}/federation-artifacts.json`);
+  if (NodeCrypto.createHash("sha256").update(manifestBytes).digest("hex") !== seedPin)
+    throw new Error("The companion manifest differs from TRACEDECAY_TEST_COMPANION_SHA256.");
+  const manifest = decodeManifest(manifestBytes.toString("utf8"));
   const [variant] = manifest.variants;
   const installed = `${seed}/plugin-artifacts/installed/${variant.inventorySha256}`;
   const inventory = decodeInventory(NodeFS.readFileSync(`${installed}/inventory.json`, "utf8"));
@@ -91,12 +102,15 @@ const dependencies = Layer.mergeAll(
     ProjectionStore.layer,
     TaskFolderStore.layer,
     OrchestrationEventStore.layer,
-  ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory), Layer.provide(NodeCrypto.layerDigest)),
+  ).pipe(
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provide(PlatformCrypto.layerDigest),
+  ),
   Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(environmentId),
   }),
   VcsProcess.layer,
-  NodeCrypto.layerDigest,
+  PlatformCrypto.layerDigest,
   SecureRandom.layerWebCrypto,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 const services = Layer.mergeAll(
@@ -204,13 +218,17 @@ const SurveyPage = Schema.Struct({
 });
 const decodeSurvey = Schema.decodeUnknownEffect(SurveyPage);
 const survey = { survey: { directory: "", offset: 0, branches: false, environmentId } };
-// The pinned v36 companion is a local macOS arm64 artifact; other hosts have no engine to run.
+// Runs only with a pinned macOS arm64 companion supplied through the test environment.
 describe.skipIf(companion === undefined)("TraceDecay v36 companion engine", () => {
-  const engine = companion!;
-  const workers = [{ declaration: engine.declaration, run: Effect.never }];
+  // The callback still runs when skipped, so defer reading the fixture into each test.
+  const fixture = () => {
+    const engine = companion!;
+    return { engine, workers: [{ declaration: engine.declaration, run: Effect.never }] };
+  };
 
   it.live("surveys a real checkout through the staged native addon", () =>
     Effect.gen(function* () {
+      const { engine, workers } = fixture();
       const { query, root, registration } = yield* setup({
         workers,
         resourceRoot: engine.resourceRoot,
@@ -230,6 +248,7 @@ describe.skipIf(companion === undefined)("TraceDecay v36 companion engine", () =
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const { engine, workers } = fixture();
       const { query, root, tmp, registration } = yield* setup({
         workers,
         resourceRoot: engine.resourceRoot,
@@ -273,53 +292,65 @@ describe.skipIf(companion === undefined)("TraceDecay v36 companion engine", () =
   );
 });
 
-const hangingWorker = `
+// Replies with its pid, or with a JSON string padded to an exact frame size; otherwise it hangs.
+const scriptedWorker = `
 import { createInterface } from "node:readline";
 let launched = false;
 for await (const line of createInterface({ input: process.stdin })) {
   if (!launched) { launched = true; continue; }
   const frame = JSON.parse(line);
-  if (frame.input === "pid") process.stdout.write(JSON.stringify({ id: frame.id, value: process.pid }) + "\\n");
+  const reply = (value) => JSON.stringify({ id: frame.id, value });
+  if (frame.input === "pid") process.stdout.write(reply(process.pid) + "\\n");
+  if (typeof frame.input === "number") {
+    const empty = reply("").length;
+    process.stdout.write(reply("x".repeat(frame.input - empty)) + "\\n");
+  }
 }
 `;
 
-it.live("closing the registration during a query fails the query and stops its process", () =>
+const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function* (
+  maxFrameBytes: number,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const resourceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-worker-resources-" });
+  const releaseDirectory = path.join(
+    resourceRoot,
+    featureResourceDirectory(identity.pluginId, identity.releaseId),
+  );
+  yield* fs.makeDirectory(releaseDirectory, { recursive: true });
+  yield* fs.writeFileString(path.join(releaseDirectory, "scripted.mjs"), scriptedWorker);
+  const bytes = new TextEncoder().encode(scriptedWorker);
+  const platform = yield* HostProcess.Platform;
+  const architecture = yield* HostProcess.Architecture;
+  const declaration: FeatureProjectWorkerDeclaration = {
+    localId: "project",
+    version: 1,
+    resources: [
+      {
+        localId: "engine",
+        kind: "node-worker",
+        protocol: "query-v1",
+        path: "scripted.mjs",
+        sha256: yield* digest.digestHex(Digest.sha256, bytes),
+        size: bytes.byteLength,
+        platforms: [platform as "darwin" | "linux" | "win32"],
+        architectures: [architecture as "arm64" | "x64"],
+        maxInputBytes: 4096,
+        maxFrameBytes,
+      },
+    ],
+  };
+  return yield* setup({ workers: [{ declaration, run: Effect.never }], resourceRoot });
+});
+
+const isInterrupted = <A, E>(exit: Exit.Exit<A, E>) =>
+  Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause);
+
+it.live("closing the registration mid-query fails typed unavailable and stops the process", () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const digest = yield* Digest.Digest;
-    const resourceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-worker-resources-" });
-    const releaseDirectory = path.join(
-      resourceRoot,
-      featureResourceDirectory(identity.pluginId, identity.releaseId),
-    );
-    yield* fs.makeDirectory(releaseDirectory, { recursive: true });
-    yield* fs.writeFileString(path.join(releaseDirectory, "hang.mjs"), hangingWorker);
-    const bytes = new TextEncoder().encode(hangingWorker);
-    const platform = yield* HostProcess.Platform;
-    const architecture = yield* HostProcess.Architecture;
-    const declaration: FeatureProjectWorkerDeclaration = {
-      localId: "project",
-      version: 1,
-      resources: [
-        {
-          localId: "engine",
-          kind: "node-worker",
-          protocol: "query-v1",
-          path: "hang.mjs",
-          sha256: yield* digest.digestHex(Digest.sha256, bytes),
-          size: bytes.byteLength,
-          platforms: [platform as "darwin" | "linux" | "win32"],
-          architectures: [architecture as "arm64" | "x64"],
-          maxInputBytes: 4096,
-          maxFrameBytes: 4096,
-        },
-      ],
-    };
-    const { query, registration } = yield* setup({
-      workers: [{ declaration, run: Effect.never }],
-      resourceRoot,
-    });
+    const { query, registration } = yield* scriptedWorkers(4096);
     const pid = yield* query(projectId, null, "project", "engine", "pid");
     assert.isNumber(pid);
     const pending = yield* query(projectId, null, "project", "engine", "hang").pipe(
@@ -327,9 +358,38 @@ it.live("closing the registration during a query fails the query and stops its p
     );
     yield* Scope.close(registration, Exit.void);
     const exit = yield* Fiber.await(pending);
-    assert.isFalse(Exit.isSuccess(exit));
+    assert.isFalse(isInterrupted(exit));
+    const failure = yield* Fiber.join(pending).pipe(Effect.flip);
+    assert.strictEqual(failure.reason, "unavailable");
     assert.throws(() => process.kill(pid as number, 0));
     const after = yield* query(projectId, null, "project", "engine", "pid").pipe(Effect.flip);
     assert.strictEqual(after.reason, "unavailable");
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("an interrupted caller stays interrupted and the worker keeps serving", () =>
+  Effect.gen(function* () {
+    const { query, registration } = yield* scriptedWorkers(4096);
+    assert.isNumber(yield* query(projectId, null, "project", "engine", "pid"));
+    const pending = yield* query(projectId, null, "project", "engine", "hang").pipe(
+      Effect.forkChild,
+    );
+    yield* Fiber.interrupt(pending);
+    assert.isTrue(isInterrupted(yield* Fiber.await(pending)));
+    // Late-reply refusal against real processes is covered in workerQueryChannel.process.test.ts.
+    assert.isNumber(yield* query(projectId, null, "project", "engine", "pid"));
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("accepts a reply of exactly 65536 bytes before the newline and refuses one more", () =>
+  Effect.gen(function* () {
+    const { query, registration } = yield* scriptedWorkers(65_536);
+    const exact = yield* query(projectId, null, "project", "engine", 65_536);
+    assert.strictEqual(JSON.stringify({ id: 1, value: exact }).length, 65_536);
+    const over = yield* query(projectId, null, "project", "engine", 65_537).pipe(Effect.flip);
+    assert.strictEqual(over.reason, "unavailable");
+    assert.isNumber(yield* query(projectId, null, "project", "engine", "pid"));
+    yield* Scope.close(registration, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(services)),
 );

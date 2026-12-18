@@ -469,9 +469,20 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           : Effect.fail(failure("internal"));
       }),
     );
+    // Closing the host interrupts its forked calls. Report that as unavailable, while an
+    // interrupted caller still propagates its own interruption through acquireUseRelease.
     return yield* Effect.acquireUseRelease(
       Effect.forkIn(execute, activation.scope),
-      Fiber.join,
+      (fiber) =>
+        Fiber.await(fiber).pipe(
+          Effect.flatMap((exit) =>
+            Exit.isFailure(exit) &&
+            Cause.hasInterrupts(exit.cause) &&
+            (closed || activation.scope.state._tag === "Closed")
+              ? Effect.fail(failure("unavailable"))
+              : exit,
+          ),
+        ),
       Fiber.interrupt,
     );
   });

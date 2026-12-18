@@ -1,3 +1,4 @@
+import * as NodeOS from "node:os";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -9,9 +10,11 @@ import * as Schema from "effect/Schema";
 export const workerStagingRootName = "t3-project-worker-staging";
 const stagePrefix = "t3-project-worker-";
 const ownerFileName = ".t3-stage-owner.json";
-const decodeOwner = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ pid: Schema.Int.check(Schema.isGreaterThan(0)) })),
+const OwnerMarker = Schema.fromJsonString(
+  Schema.Struct({ pid: Schema.Int.check(Schema.isGreaterThan(0)) }),
 );
+const decodeOwner = Schema.decodeUnknownOption(OwnerMarker);
+const encodeOwner = Schema.encodeEffect(OwnerMarker);
 
 const ownerGone = (pid: number): boolean => {
   try {
@@ -28,7 +31,7 @@ export const stageDirectory = Effect.fn("FeatureWorkerStaging.stageDirectory")(f
   const pid = yield* HostProcess.ProcessId;
   const uid = yield* HostProcess.UserId;
   const windows = yield* HostProcess.isWindows;
-  const root = path.join(yield* HostProcess.TemporaryDirectory, workerStagingRootName);
+  const root = path.join(NodeOS.tmpdir(), workerStagingRootName);
   yield* fs.makeDirectory(root, { recursive: true, mode: 0o700 });
   const info = yield* fs.lstat(root);
   if (
@@ -55,7 +58,13 @@ export const stageDirectory = Effect.fn("FeatureWorkerStaging.stageDirectory")(f
   }
 
   const stage = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: stagePrefix });
-  yield* fs.writeFileString(path.join(stage, ownerFileName), JSON.stringify({ pid }), {
+  const marker = yield* encodeOwner({ pid }).pipe(
+    Effect.tapError((error) =>
+      Effect.logDebug("Cannot encode the stage owner", { issue: error.issue._tag }),
+    ),
+    Effect.mapError(() => new FeatureResourceError({ code: "internal" })),
+  );
+  yield* fs.writeFileString(path.join(stage, ownerFileName), marker, {
     flag: "wx",
     mode: 0o600,
   });
