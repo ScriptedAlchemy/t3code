@@ -74,11 +74,6 @@ const provider = (
     appThreadId,
     providerSessionId: ProviderSessionId.make(`session:${id}`),
     nativeThreadRef: { driver: TEST_PROVIDER_DRIVER, nativeId: `native:${id}`, strength: "strong" },
-    // Decoding fills these defaults, so a replay would otherwise store them where the live write did not.
-    pendingBackgroundTasks: [],
-    contextUsage: null,
-    nativeMetadata: null,
-    goal: null,
     createdAt: start,
     ...overrides,
   });
@@ -86,10 +81,11 @@ const provider = (
 const snapshotEvent = (
   eventId: string,
   thread: OrchestrationV2AppThread,
+  streamId = thread.id,
 ): OrchestrationV2DomainEvent => ({
   id: EventId.make(eventId),
   type: "thread.metadata-updated",
-  threadId: thread.id,
+  threadId: streamId,
   providerInstanceId: thread.providerInstanceId,
   occurredAt: thread.updatedAt,
   payload: thread,
@@ -391,16 +387,28 @@ it.effect(
         },
       });
 
-      const s9 = yield* write(
-        nodeUpdatedEvent("event:ownership:late-node-n-in-a", makeNode(threadA, ownerNodeN, at(10))),
+      const lateNode = nodeUpdatedEvent(
+        "event:ownership:late-node-n-in-a",
+        makeNode(threadA, ownerNodeN, at(10)),
       );
-      yield* expectState({
+      const s9 = yield* write(lateNode);
+      const resolved = yield* expectState({
         step: "late owner node places S in A",
         active: { [threadA]: providerR, [threadB]: null, [threadU]: providerU },
         evidenceOwners: { [nodeProviderS]: threadA },
         changes: [change(threadA, s9, s2), change(threadB, s9, s9), unrelated],
         revisions: { [threadA]: rev(s9), [threadB]: rev(s9), [threadU]: rev(su) },
       });
+      assert.deepEqual(
+        yield* eventSink.write({
+          events: [
+            { ...lateNode, id: EventId.make("event:ownership:repeated-node"), occurredAt: at(11) },
+          ],
+          skipUnchangedNode: true,
+        }),
+        [],
+      );
+      assert.deepEqual(yield* readState, resolved);
 
       const s10 = yield* write(
         providerThreadUpdatedEvent(
@@ -426,6 +434,7 @@ it.effect(
             activeProviderThreadId: providerP,
             updatedAt: at(12),
           }),
+          threadC,
         ),
       );
       const final = yield* expectState({
@@ -447,8 +456,8 @@ it.effect(
         changes: [change(threadA, s9, s2), change(threadB, s10, s9), unrelated],
         revisions: {
           [threadA]: rev(s9),
-          [threadB]: rev(s11),
-          [threadC]: rev(s8),
+          [threadB]: rev(s10),
+          [threadC]: rev(s11),
           [threadU]: rev(su),
         },
       });
