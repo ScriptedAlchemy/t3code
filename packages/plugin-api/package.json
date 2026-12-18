@@ -35,6 +35,10 @@
       "types": "./src/sharing.ts",
       "import": "./src/sharing.ts"
     },
+    "./activity": {
+      "types": "./src/activity.ts",
+      "import": "./src/activity.ts"
+    },
     "./ui": {
       "types": "./src/ui.ts",
       "import": "./src/ui.ts"

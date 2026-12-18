@@ -15,6 +15,12 @@ const orderFields = {
   after: Schema.optionalKey(Schema.Array(ContributionId)),
 };
 
+const pageTitle = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(120),
+);
+
 export const UiContributionDeclaration = Schema.Union([
   Schema.Struct({
     ...orderFields,
@@ -31,6 +37,12 @@ export const UiContributionDeclaration = Schema.Union([
     ...orderFields,
     kind: Schema.Literal("composer.intent.validate"),
     required: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({ ...orderFields, kind: Schema.Literal("navigation.page"), title: pageTitle }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("workspace.panel"),
+    title: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(120)),
   }),
 ]);
 export type UiContributionDeclaration = typeof UiContributionDeclaration.Type;
