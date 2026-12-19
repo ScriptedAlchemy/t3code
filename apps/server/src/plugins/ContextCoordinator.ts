@@ -29,6 +29,7 @@ import { evidenceRevision } from "../persistence/OrchestrationEventStore.ts";
 import { canonicalJson } from "./canonicalIdentity.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
+import { hostTracingContext } from "./FeatureServiceBindings.ts";
 import {
   ProjectStorageObservation,
   unavailableProjectStorage,
@@ -294,7 +295,7 @@ export const layer = Layer.effect(
         // No plugin scope outlives its callback, so no plugin work can overlap provider I/O.
         Effect.scoped,
         // Keep the caller's host services (including its SQL client) out of plugin callbacks.
-        Effect.updateContext<never, never>(() => Context.empty()),
+        Effect.updateContext<never, never>(hostTracingContext),
         Effect.raceFirst(
           Deferred.await(registration.closed).pipe(
             Effect.andThen(

@@ -40,6 +40,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import { hostTracingContext } from "./FeatureServiceBindings.ts";
 import type { FeaturePrincipal } from "./FeatureRuntime.ts";
 
 export interface TaskPreparation {
@@ -337,7 +338,7 @@ export const layer = Layer.effect(
           ? effect
           : Effect.die(new TypeError("A feature validator must return an Effect."));
       }).pipe(
-        Effect.updateContext<never, never>(() => Context.empty()),
+        Effect.updateContext<never, never>(hostTracingContext),
         Effect.mapError((reason) =>
           reason === "conflict" || reason === "unavailable"
             ? fail("validate", reason)

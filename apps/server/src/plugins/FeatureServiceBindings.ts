@@ -27,8 +27,32 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Tracer from "effect/Tracer";
+
+// Remote plugin code gets no host capability, but its spans still belong in the host trace.
+// The parent travels by id so the remote cannot annotate or end the host's live span.
+export function hostTracingContext(context: Context.Context<never>): Context.Context<never> {
+  const tracing = Context.pick(
+    Tracer.Tracer,
+    References.TracerEnabled,
+    Tracer.MinimumTraceLevel,
+  )(context);
+  const parent = Context.getOption(context, Tracer.ParentSpan);
+  return Option.isNone(parent)
+    ? tracing
+    : Context.add(
+        tracing,
+        Tracer.ParentSpan,
+        Tracer.externalSpan({
+          traceId: parent.value.traceId,
+          spanId: parent.value.spanId,
+          sampled: parent.value.sampled,
+        }),
+      );
+}
 
 export interface ActivatedFeatureService {
   readonly definition: FeatureServiceImplementation["definition"];
@@ -67,7 +91,7 @@ export const acquireFeatureServices = Effect.fn("FeatureRuntime.acquireServices"
         Effect.provideService(FeatureProjectStorageWriter, input.projectStorage.writer),
         Effect.provideService(FeatureServices, input.bindings),
         Scope.provide(input.scope),
-        Effect.updateContext<never, never>(() => Context.empty()),
+        Effect.updateContext<never, never>(hostTracingContext),
         Effect.mapError((cause) => new FeatureServiceAcquisitionError({ cause })),
       );
       if (typeof handle !== "function")
@@ -239,8 +263,15 @@ export function bindFeatureServices(input: {
             Effect.scoped,
             // The provider needs the host's write guards and revision observer, never the
             // consumer's own invocation, generation port or evidence binding.
-            Effect.updateContext<never, never>(
-              Context.pick(ProjectStorageWorker, ProjectStorageTask, ProjectStorageObservation),
+            Effect.updateContext<never, never>((context) =>
+              Context.merge(
+                hostTracingContext(context),
+                Context.pick(
+                  ProjectStorageWorker,
+                  ProjectStorageTask,
+                  ProjectStorageObservation,
+                )(context),
+              ),
             ),
             // Provider finalizers may close a registration. Check both data and encoded errors.
             Effect.result,

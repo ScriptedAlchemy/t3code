@@ -77,6 +77,7 @@ import { FeatureEvidenceHost, unavailableEvidence } from "./FeatureEvidenceHost.
 import {
   acquireFeatureServices,
   bindFeatureServices,
+  hostTracingContext,
   type ServiceProvider,
 } from "./FeatureServiceBindings.ts";
 import {
@@ -419,7 +420,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.provideService(FeatureProjectStorage, projectStorage.reader),
         Effect.provideService(FeatureServices, bindings),
         Scope.provide(scope),
-        Effect.updateContext<never, never>(() => Context.empty()),
+        Effect.updateContext<never, never>(hostTracingContext),
         Effect.mapError((cause) => new FeatureActivationError({ cause })),
       );
       const operations = yield* Effect.try({
@@ -796,7 +797,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         Effect.scoped,
         // The erased registry also holds thread handlers. Drop ambient services so a project
         // handler cannot reach a FeatureInvocation or any other host capability.
-        Effect.updateContext<never, never>(() => Context.empty()),
+        Effect.updateContext<never, never>(hostTracingContext),
         Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyDelivery) }),
       );
       const encoded = yield* operation.encode(value).pipe(
@@ -1006,7 +1007,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                   current: () => active() && binding.isCurrent(),
                 },
               ).pipe(
-                Effect.updateContext<never, never>(() => Context.empty()),
+                Effect.updateContext<never, never>(hostTracingContext),
                 Effect.mapError(unavailable),
               );
               return result.value;
@@ -1133,7 +1134,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
               : {}),
           }),
           Effect.scoped,
-          Effect.updateContext<never, never>(() => Context.empty()),
+          Effect.updateContext<never, never>(hostTracingContext),
           Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyCheckout) }),
         );
         const encoded = yield* operation.encode(value).pipe(

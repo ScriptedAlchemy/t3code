@@ -42,6 +42,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
@@ -1011,6 +1012,32 @@ describe("feature activation and operations", () => {
         }),
       );
       expect(runtime.catalog[0]?.available).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records remote handler spans in the host trace without the host's live span", () =>
+    Effect.gen(function* () {
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const traced = implementFeatureOperation(definition, (input) =>
+        Effect.succeed({ title: "", project: "", echo: input.echo, sessionId: "" }).pipe(
+          Effect.withSpan("Remote.read"),
+        ),
+      );
+      const runtime = yield* build(fixture({ activate: Effect.succeed([traced]) }));
+      yield* runtime
+        .invoke(request(runtime), principal)
+        .pipe(Effect.withSpan("Host.invoke"), Effect.withTracer(tracer));
+      const host = spans.find((span) => span.name === "Host.invoke");
+      const remote = spans.find((span) => span.name === "Remote.read");
+      expect(remote?.traceId).toBe(host?.traceId);
+      expect(remote?.parent).toMatchObject({ value: { _tag: "ExternalSpan" } });
     }).pipe(Effect.scoped),
   );
 
