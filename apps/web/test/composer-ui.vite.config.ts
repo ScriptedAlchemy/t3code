@@ -41,6 +41,7 @@ export default defineConfig(() => {
         "test/composer-context.browser.test.tsx",
         "test/plugin-navigation.browser.test.tsx",
         "test/workspace-source.browser.test.tsx",
+        "test/follow-ui.browser.test.tsx",
       ],
       setupFiles: ["./test/browserSetup.ts"],
       hookTimeout: 15_000,

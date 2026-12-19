@@ -215,6 +215,11 @@
         "src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}": ["exports"],
       },
     },
+    "packages/plugin-follow": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
     "packages/plugin-draft-action": {
       "includeEntryExports": true,
       "entry": ["src/client.tsx!"],
