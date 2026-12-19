@@ -9,6 +9,8 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import * as KnowledgePersistence from "../project/knowledge/persistence.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -582,6 +584,7 @@ function makeLocalCommandHarness(input: {
   readonly resolveKnowledge?: ProjectKnowledge.ProjectKnowledge["Service"]["resolveForTurn"];
   readonly readSentDeliveries?: ProjectKnowledge.ProjectKnowledge["Service"]["readSentDeliveries"];
   readonly recordKnowledgeViews?: ProjectKnowledge.ProjectKnowledge["Service"]["recordViews"];
+  readonly contextCoordinator?: ContextCoordinator.ContextCoordinator["Service"];
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1529,6 +1532,11 @@ function makeLocalCommandHarness(input: {
     Layer.provide(BackgroundCompactionService.layer),
     Layer.provide(
       input.pstack ? Layer.succeed(PstackPack.PstackPack, input.pstack) : disabledLayer,
+    ),
+    Layer.provide(
+      input.contextCoordinator === undefined
+        ? Layer.empty
+        : Layer.succeed(ContextCoordinator.ContextCoordinator, input.contextCoordinator),
     ),
     Layer.provide(
       Layer.mergeAll(
@@ -4049,6 +4057,116 @@ effectIt.effect(
       yield* dispatchKnowledge(start);
       expect(harness.nativeStart).toHaveBeenCalledOnce();
     }),
+);
+
+// Plugin context reaches the provider only through the coordinator's final source check.
+const fakeContextCoordinator = (
+  options: {
+    readonly replay?: ContextDeliveryStore.ContextDeliveryError["reason"];
+    readonly failure?: ContextCoordinator.ContextPreparationError;
+  } = {},
+) => {
+  const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
+  const dropped: Array<string> = [];
+  const service: ContextCoordinator.ContextCoordinator["Service"] = {
+    hasContributors: () => Effect.succeed(true),
+    checkReplay: () =>
+      options.replay === undefined
+        ? Effect.void
+        : Effect.fail(new ContextDeliveryStore.ContextDeliveryError({ reason: options.replay })),
+    deliver: <A, E, R>(
+      input: ContextCoordinator.ContextDeliveryInput,
+      send: (context: string) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.gen(function* () {
+        deliveries.push(input);
+        input.onPrepared?.("delivery:fake");
+        if (options.failure !== undefined) return yield* options.failure;
+        return yield* send("PLUGIN_CONTEXT_MARKER");
+      }),
+    dropped: (deliveryId) => Effect.sync(() => void dropped.push(deliveryId)),
+  };
+  return { service, deliveries, dropped };
+};
+
+const pluginContextHarness = (coordinator: ReturnType<typeof fakeContextCoordinator>) => {
+  const harness = makeLocalCommandHarness({
+    text: "A plain question",
+    previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    contextCoordinator: coordinator.service,
+  });
+  // A live thread carries an explicit null deletion time; the target check reads it.
+  const projection = harness.projection();
+  harness.setProjection({ ...projection, thread: { ...projection.thread, deletedAt: null } });
+  return harness;
+};
+
+effectIt.effect("dispatches plugin context in the provider prompt after its final check", () =>
+  Effect.gen(function* () {
+    const coordinator = fakeContextCoordinator();
+    const harness = pluginContextHarness(coordinator);
+    yield* harness.start;
+    yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]);
+    expect(harness.nativeStart).toHaveBeenCalledOnce();
+    const text = harness.nativeStart.mock.calls[0]![0].message.text;
+    expect(text).toContain("PLUGIN_CONTEXT_MARKER");
+    expect(text).toContain("A plain question");
+    const [delivery] = coordinator.deliveries;
+    expect(delivery?.turn).toMatchObject({
+      threadId: harness.projection().thread.id,
+      projectId: harness.projection().thread.projectId,
+      runId: harness.projection().runs.at(-1)!.id,
+      attemptId: harness.attemptId,
+      phase: "start",
+      text: "A plain question",
+    });
+    expect(delivery!.budgetBytes).toBeGreaterThan(0);
+    // The host target check fails once the attempt is no longer the running one.
+    expect(yield* delivery!.isCurrent).toBe(true);
+    harness.interruptRun();
+    expect(yield* delivery!.isCurrent).toBe(false);
+  }),
+);
+
+effectIt.effect("stale required plugin context keeps the prompt from the provider", () =>
+  Effect.gen(function* () {
+    const coordinator = fakeContextCoordinator({
+      failure: new ContextCoordinator.ContextPreparationError({ reason: "stale" }),
+    });
+    const harness = pluginContextHarness(coordinator);
+    yield* harness.start;
+    const exit = yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]).pipe(Effect.exit);
+    expect(exit._tag).toBe("Failure");
+    expect(harness.nativeStart).not.toHaveBeenCalled();
+  }),
+);
+
+effectIt.effect.each(["already-delivered", "uncertain"] as const)(
+  "plugin context %s for this attempt is never sent again",
+  (replay) =>
+    Effect.gen(function* () {
+      const coordinator = fakeContextCoordinator({ replay });
+      const harness = pluginContextHarness(coordinator);
+      yield* harness.start;
+      const exit = yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]).pipe(
+        Effect.exit,
+      );
+      expect(exit._tag).toBe(replay === "already-delivered" ? "Success" : "Failure");
+      expect(harness.nativeStart).not.toHaveBeenCalled();
+      expect(coordinator.deliveries).toEqual([]);
+    }),
+);
+
+effectIt.effect("a dropped prompt terminal marks its plugin context receipt dropped", () =>
+  Effect.gen(function* () {
+    const coordinator = fakeContextCoordinator();
+    const harness = pluginContextHarness(coordinator);
+    yield* harness.start;
+    const start = harness.startRootRun.mock.calls[0]![0];
+    yield* dispatchKnowledge(start);
+    yield* start.loadDroppedInlineHandoffs!();
+    expect(coordinator.dropped).toEqual(["delivery:fake"]);
+  }),
 );
 
 effectIt.effect(

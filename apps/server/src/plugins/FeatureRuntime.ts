@@ -39,6 +39,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -56,6 +57,10 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import { ContextRegistry } from "./ContextRegistry.ts";
+import { DomainRegistry } from "./DomainRegistry.ts";
+import { FeatureEvidenceHost } from "./FeatureEvidenceHost.ts";
+import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
@@ -147,6 +152,27 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     catch: (cause) => new FeaturePluginSelectionError({ cause }),
   });
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
+  const contexts = yield* Effect.serviceOption(ContextRegistry);
+  const domains = yield* Effect.serviceOption(DomainRegistry);
+  const finalizations = yield* Effect.serviceOption(FinalizationContributions);
+  const evidence = yield* Effect.serviceOption(FeatureEvidenceHost);
+  if (Option.isSome(domains)) {
+    yield* domains.value.claimSelection.pipe(
+      Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
+    );
+  }
+  // A manifest can be inspectable without being eligible to block a turn or
+  // enqueue work. Reconcile even when the last plugin was removed.
+  const admitted = {
+    ...selected,
+    plugins: selected.plugins.filter(({ release }) => isHostedFeatureRelease(release)),
+  };
+  if (Option.isSome(contexts)) yield* contexts.value.configure(admitted);
+  if (Option.isSome(finalizations)) {
+    yield* finalizations.value
+      .reconcile(admitted)
+      .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
+  }
   const random = yield* SecureRandom.SecureRandom;
   const projectWorkers = yield* Effect.serviceOption(ProjectWorkers.FeatureProjectWorkers);
   const resourceRoots = yield* FeatureResourceRoots;
@@ -204,6 +230,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       continue;
     }
     const scope = yield* Scope.fork(activationScope, "sequential");
+    const ready = yield* Deferred.make<void>();
     const candidate = Effect.gen(function* () {
       yield* Effect.try({
         try: () => {
@@ -254,7 +281,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             workers: plugin.projectWorkers,
             resourceRoot: resourceRoots.get(release.pluginId),
             state,
-            isCurrent: () => !closed && scope.state._tag !== "Closed",
+            awaitReady: Deferred.await(ready),
+            ...(Option.isSome(evidence) ? { evidence: evidence.value } : {}),
+            isCurrent: () =>
+              !closed &&
+              scope.state._tag !== "Closed" &&
+              activations.get(release.pluginId)?.scope === scope,
           })
           .pipe(
             Scope.provide(scope),
@@ -282,6 +314,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     }
     if (Exit.isSuccess(result)) {
       activations.set(release.pluginId, result.value);
+      yield* Deferred.succeed(ready, undefined);
       catalog.push(
         Object.freeze({ ...advertised, available: true, generation: result.value.generation }),
       );
@@ -310,6 +343,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   }
 
   const invoke = yield* makeFeatureInvoker(activations, () => closed);
+  if (Option.isSome(contexts)) yield* contexts.value.finish;
   return FeatureRuntime.of({ catalog: Object.freeze(catalog), invoke });
 });
 
@@ -656,9 +690,12 @@ export const layer = Layer.unwrap(
             Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
           )
         : installation?.selection;
-    if (selection === undefined) return layerEmpty;
     const providerCatalog = yield* ProviderDriverCatalog.ProviderDriverCatalog;
-    return layerFromSelection(selection, loadRemote, providerCatalog.providerPlugins ?? []).pipe(
+    return layerFromSelection(
+      selection ?? { format: 1, plugins: [] },
+      loadRemote,
+      providerCatalog.providerPlugins ?? [],
+    ).pipe(
       Layer.provide(FeatureStateStore.layer),
       Layer.provide(
         Layer.succeed(

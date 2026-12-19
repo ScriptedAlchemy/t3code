@@ -48,6 +48,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -1108,4 +1110,132 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
       },
     ]);
   }),
+);
+
+// A steer carries plugin context only through the coordinator's final source check.
+it.effect.each(["deliver", "stale", "already-delivered", "target-moved"] as const)(
+  "steers with plugin context: %s",
+  (mode) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:steer-plugin-context");
+      const sessionId = ProviderSessionId.make("provider-session:steer-plugin-context");
+      const providerTurnId = ProviderTurnId.make("provider-turn:steer-plugin-context");
+      const attemptId = RunAttemptId.make("run-attempt:steer-plugin-context");
+      const runId = RunId.make("run:steer-plugin-context");
+      const messageId = MessageId.make("message:steer-plugin-context");
+      const providerThread = {
+        id: ProviderThreadId.make("provider-thread:steer-plugin-context"),
+        driver,
+        providerInstanceId,
+        providerSessionId: sessionId,
+        nativeThreadRef: null,
+      } as unknown as OrchestrationV2ProviderThread;
+      const projection = makeProjection({
+        now,
+        threadId,
+        providerThread,
+        providerTurnId,
+        attemptId,
+      });
+      const steered: Array<ProviderAdapter.ProviderAdapterSteerInput> = [];
+      const runtime = {
+        instanceId: providerInstanceId,
+        driver,
+        providerSessionId: sessionId,
+        steerTurn: (input: ProviderAdapter.ProviderAdapterSteerInput) =>
+          Effect.sync(() => void steered.push(input)),
+      } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
+      let runAttemptId: RunAttemptId = attemptId;
+      const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
+      const coordinator: ContextCoordinator.ContextCoordinator["Service"] = {
+        hasContributors: () => Effect.succeed(true),
+        checkReplay: () =>
+          mode === "already-delivered"
+            ? Effect.fail(new ContextDeliveryStore.ContextDeliveryError({ reason: mode }))
+            : Effect.void,
+        deliver: <A, E, R>(
+          input: ContextCoordinator.ContextDeliveryInput,
+          send: (context: string) => Effect.Effect<A, E, R>,
+        ) =>
+          Effect.gen(function* () {
+            deliveries.push(input);
+            if (mode === "stale")
+              return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+            if (mode === "target-moved") runAttemptId = RunAttemptId.make("run-attempt:other");
+            if (!(yield* input.isCurrent))
+              return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+            return yield* send("PLUGIN_STEER_CONTEXT");
+          }),
+        dropped: () => Effect.void,
+      };
+      const layerControl = ProviderTurnControlService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerProjectionStore(
+              () =>
+                Effect.succeed({
+                  providerThread,
+                  providerTurn: projection.providerTurns[0],
+                  attempt: projection.attempts[0],
+                  message: {
+                    id: messageId,
+                    text: "Also check the linked pull request.",
+                    attachments: [],
+                    createdBy: "user",
+                    creationSource: "web",
+                  } as unknown as NonNullable<
+                    ProjectionStore.ProjectionProviderControlContext["message"]
+                  >,
+                  run: {
+                    id: runId,
+                    status: "running",
+                    activeAttemptId: runAttemptId,
+                  } as OrchestrationV2Run,
+                }),
+              projection.thread,
+            ),
+            layerSessions(sessionId, runtime),
+            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
+            ServerSettings.layerTest(),
+            disabledLayer,
+            Layer.mock(McpAppModelContext.McpAppModelContext)({
+              forThread: () => Effect.succeed([]),
+            }),
+            Layer.succeed(ContextCoordinator.ContextCoordinator, coordinator),
+          ),
+        ),
+      );
+
+      const exit = yield* Effect.gen(function* () {
+        const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+        yield* control.steer({
+          threadId,
+          providerSessionId: sessionId,
+          providerThreadId: providerThread.id,
+          providerTurnId,
+          messageId,
+        });
+      }).pipe(Effect.provide(layerControl), Effect.exit);
+
+      if (mode === "deliver") {
+        assert.isTrue(Exit.isSuccess(exit));
+        assert.equal(steered.length, 1);
+        assert.include(steered[0]!.message.text, "PLUGIN_STEER_CONTEXT");
+        assert.isTrue(steered[0]!.message.text.endsWith("Also check the linked pull request."));
+        assert.deepInclude(deliveries[0]!.turn, {
+          threadId,
+          projectId: projection.thread.projectId,
+          runId,
+          attemptId,
+          messageId,
+          phase: "steer",
+        });
+        return;
+      }
+      assert.equal(steered.length, 0);
+      assert.equal(Exit.isSuccess(exit), mode === "already-delivered");
+      if (mode === "already-delivered") assert.equal(deliveries.length, 0);
+    }),
 );

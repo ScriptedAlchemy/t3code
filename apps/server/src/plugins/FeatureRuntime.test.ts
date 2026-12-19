@@ -52,6 +52,8 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import migrateFeatureState from "../persistence/FederationMigrations/134_FeaturePluginState.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import { ContextRegistry, layer as layerContextRegistry } from "./ContextRegistry.ts";
+import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   FeatureRuntime,
@@ -234,6 +236,23 @@ function request(
 }
 
 describe("feature activation and operations", () => {
+  it.effect("finishes an empty context catalog and releases selection ownership on close", () =>
+    Effect.gen(function* () {
+      const layer = fixture({ selected: { format: 1, plugins: [] } }).pipe(
+        Layer.provideMerge(Layer.merge(layerContextRegistry, layerDomainRegistry)),
+      );
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const context = yield* Layer.buildWithScope(layer, scope);
+      const contexts = Context.get(context, ContextRegistry);
+      const domains = Context.get(context, DomainRegistry);
+      yield* contexts.ready;
+      expect(contexts.declarations()).toEqual([]);
+      expect((yield* domains.claimSelection.pipe(Effect.flip)).reason).toBe("duplicate");
+      yield* Scope.close(scope, Exit.void);
+      yield* domains.claimSelection;
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     ["none", 1],
     ["migration", 1],
