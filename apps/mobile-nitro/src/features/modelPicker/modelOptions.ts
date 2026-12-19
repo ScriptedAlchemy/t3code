@@ -145,7 +145,7 @@ function computeModelOptions(
         key,
         label: model.name,
         shortName: prepared
-          ? model.slug
+          ? model.name
           : (resolveModelShortName(
               model,
               isProviderDriverKind(provider.driver) ? provider.driver : null,

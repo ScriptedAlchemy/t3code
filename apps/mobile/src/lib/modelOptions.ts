@@ -514,7 +514,7 @@ function computeModelOptions(
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
     for (const model of models) {
       const key = `${provider.instanceId}:${model.slug}`;
-      const shortName = prepared ? undefined : resolveModelShortName(model, provider.driver);
+      const shortName = prepared ? model.name : resolveModelShortName(model, provider.driver);
       options.set(key, {
         key,
         slug: model.slug,

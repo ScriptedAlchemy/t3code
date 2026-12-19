@@ -1,4 +1,7 @@
-import type { ProviderPreparationDeclaration } from "@t3tools/plugin-api/provider-preparation";
+import type {
+  ProviderPreparationDeclaration,
+  ProviderPreparationPatch,
+} from "@t3tools/plugin-api/provider-preparation";
 import {
   createPreparedProviderInputs,
   withProviderPreparations,
@@ -259,6 +262,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           isCustom: false,
           capabilities: { optionDescriptors: [] },
         },
+        { slug: "traex/gpt-6.2-sol", name: "Driver Sol", isCustom: false, capabilities: null },
         { slug: "direct", name: "Direct", isCustom: false, capabilities: null },
       ];
       const underlying = {
@@ -290,6 +294,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       };
       let preparations = 0;
       let disposed = 0;
+      const ids = ["vendor/model", "Other/Model", "traex/gpt-6.2-sol", "gpt-6.2-sol"] as const;
+      let catalog: NonNullable<ProviderPreparationPatch["catalog"]> = {
+        endpoint: 2,
+        models: ids,
+        displayNames: [
+          ["traex/gpt-6.2-sol", "GPT 6.2 Sol · TraeX · 1M"],
+          ["direct", "Not on endpoint"],
+        ],
+      };
       const driver = withProviderPreparations(
         underlying,
         [
@@ -316,7 +329,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
                     config: { customModels: ["bridge"] },
                     environment: [{ name: "VISIBLE", value: "prepared", sensitive: false }],
                     continuationKey: "fixture",
-                    catalog: { endpoint: 2, models: ["vendor/model", "Other/Model"] },
+                    catalog,
                   };
                 }),
             },
@@ -334,16 +347,23 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(snapshot.preparationCatalog).toEqual({
         selection: selectedRoute,
         endpoint: 2,
-        modelCount: 2,
+        modelCount: 4,
       });
       expect(snapshot.models).toEqual([
         {
           slug: "vendor/model",
-          name: "vendor/model",
+          name: "Friendly Name",
           isCustom: false,
           capabilities: models[0]?.capabilities,
         },
         { slug: "Other/Model", name: "Other/Model", isCustom: false, capabilities: null },
+        {
+          slug: "traex/gpt-6.2-sol",
+          name: "GPT 6.2 Sol · TraeX · 1M",
+          isCustom: false,
+          capabilities: null,
+        },
+        { slug: "gpt-6.2-sol", name: "GPT-6.2-Sol", isCustom: false, capabilities: null },
       ]);
       expect((yield* prepared.snapshotForCwd!("/workspace")).workspaceModels).toEqual(
         snapshot.models,
@@ -359,7 +379,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       ]);
       expect(created[1]?.config.customModels).toEqual(["saved"]);
       expect(inputs.get(driver.driverKind, id, selected)?.input).toMatchObject({
-        preparedModelIds: ["vendor/model", "Other/Model"],
+        preparedModelIds: ids,
       });
       expect(inputs.get(driver.driverKind, id, configured)).toBeUndefined();
 
@@ -371,6 +391,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(disposed).toBe(1);
       expect(preparations).toBe(1);
       expect(yield* registry.getInstance(otherId)).toBe(direct);
+
+      catalog = { endpoint: 2, models: ids };
+      yield* mutator.reconcile({ [id]: selected, [otherId]: configured });
+      const idOnly = (yield* registry.getInstance(id))!;
+      expect(idOnly.continuationIdentity).toEqual(prepared.continuationIdentity);
+      expect((yield* idOnly.snapshot.getSnapshot).models[2]?.name).toBe("Driver Sol");
 
       yield* mutator.reconcile({ [id]: configured, [otherId]: configured });
       expect((yield* registry.getInstance(id))?.continuationIdentity).toEqual(
