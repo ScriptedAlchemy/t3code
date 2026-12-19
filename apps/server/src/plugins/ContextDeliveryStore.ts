@@ -9,6 +9,7 @@ import {
   FeatureContextItem,
   FeatureContextObservationQuery,
   FeatureContextRequest,
+  type FeatureContextCoverage,
   type FeatureContextDeliveryPage,
   type FeatureContextNativeSession,
   type FeatureContextObservationPage,
@@ -119,6 +120,11 @@ export class ContextDeliveryStore extends Context.Service<
     ) => Effect.Effect<void, ContextDeliveryError>;
     readonly hasPrior: (
       request: FeatureContextRequest,
+    ) => Effect.Effect<boolean, ContextDeliveryError>;
+    readonly transitionHistoryAvailable: (
+      request: FeatureContextRequest,
+      pluginId: string,
+      coverage: FeatureContextCoverage,
     ) => Effect.Effect<boolean, ContextDeliveryError>;
     readonly checkSources: (
       sources: ReadonlyArray<ContextSourceRevision>,
@@ -681,7 +687,9 @@ export const layer = Layer.effect(
     );
 
     return ContextDeliveryStore.of({
-      assertReplayable: (request) => Effect.asVoid(assertReplayable(request)),
+      assertReplayable: Effect.fn("ContextDeliveryStore.checkReplay")(
+        (request: FeatureContextRequest) => Effect.asVoid(assertReplayable(request)),
+      ),
       readNativeSession: Effect.fn("ContextDeliveryStore.readNativeSession")(
         function* (request) {
           return nativeSession(
@@ -702,6 +710,58 @@ export const layer = Layer.effect(
           yield* sql`SELECT 1 FROM plugin_context_deliveries WHERE request_key = ${keyOfRequest(request)} LIMIT 1`;
         return rows.length > 0;
       }, Effect.mapError(storageError)),
+      transitionHistoryAvailable: Effect.fn("ContextDeliveryStore.transitionHistoryAvailable")(
+        function* (request, pluginId, coverage) {
+          const { threadId, projectId, environmentId } = request.scope;
+          // Each ordinal needs its persisted prompt and timeline item. Imported or orphaned
+          // rows and contributor erasures cannot be certified by a contiguous run list.
+          const [row] = yield* sql<{ available: number }>`
+            SELECT (
+              (SELECT COUNT(*) FROM orchestration_v2_projection_runs r
+               JOIN orchestration_v2_projection_messages m
+                 ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+                   AND m.thread_id = r.thread_id AND m.run_id = r.run_id
+                   AND m.role = 'user' AND m.streaming = 0
+               WHERE r.thread_id = ${threadId} AND r.status = 'completed'
+                 AND r.ordinal BETWEEN ${coverage.fromRunOrdinal} AND ${coverage.throughRunOrdinal}
+                 AND EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i
+                   WHERE i.thread_id = r.thread_id AND i.run_id = r.run_id AND i.type = 'user_message'
+                     AND json_extract(i.payload_json, '$.messageId') = m.message_id)
+              ) = ${coverage.throughRunOrdinal - coverage.fromRunOrdinal + 1}
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i
+                LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = i.run_id AND r.thread_id = i.thread_id
+                WHERE i.thread_id = ${threadId} AND (r.run_id IS NULL OR (
+                  r.ordinal BETWEEN ${coverage.fromRunOrdinal} AND ${coverage.throughRunOrdinal}
+                  AND (i.status IN ('pending', 'running', 'waiting') OR
+                    (i.type IN ('user_message', 'assistant_message') AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_messages m
+                      WHERE m.message_id = json_extract(i.payload_json, '$.messageId')
+                        AND m.thread_id = i.thread_id AND m.run_id = i.run_id AND m.streaming = 0
+                    )))
+                )))
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_messages m
+                LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = m.run_id AND r.thread_id = m.thread_id
+                WHERE m.thread_id = ${threadId} AND (r.run_id IS NULL OR (
+                  r.ordinal BETWEEN ${coverage.fromRunOrdinal} AND ${coverage.throughRunOrdinal}
+                  AND (m.streaming = 1 OR NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_turn_items i
+                    WHERE i.thread_id = m.thread_id AND i.run_id = m.run_id AND i.type = m.role || '_message'
+                      AND json_extract(i.payload_json, '$.messageId') = m.message_id
+                  ))
+                )))
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests
+                WHERE thread_id = ${threadId} AND status = 'pending')
+              AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents
+                WHERE thread_id = ${threadId} AND status IN ('pending', 'running', 'waiting'))
+              AND NOT EXISTS (SELECT 1 FROM plugin_context_erased_threads WHERE thread_id = ${threadId})
+              AND NOT EXISTS (SELECT 1 FROM plugin_context_source_tombstones
+                WHERE environment_id = ${environmentId} AND project_id = ${projectId}
+                  AND thread_id = ${threadId} AND plugin_id = ${pluginId})
+            ) AS available`;
+          return row?.available === 1;
+        },
+        Effect.mapError(storageError),
+      ),
       checkSources: Effect.fn("ContextDeliveryStore.checkSources")(
         function* (sources, isCurrent = Effect.succeed(true), deliveryId) {
           // Only host-owned database reads enter this transaction; never plugin code or provider I/O.

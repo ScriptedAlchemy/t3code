@@ -9,10 +9,11 @@ import {
   ThreadId,
   type PluginOperationScope,
 } from "@t3tools/contracts";
-import type {
-  FeatureContextDeclaration,
-  FeatureContextImplementation,
-  FeatureContextItem,
+import {
+  FeatureContextInvocation,
+  type FeatureContextDeclaration,
+  type FeatureContextImplementation,
+  type FeatureContextItem,
 } from "@t3tools/plugin-api/feature-context";
 import {
   FeatureEvidence,
@@ -136,19 +137,31 @@ const isolated = <A, E>(
 ) => setup.pipe(Effect.andThen(effect), Effect.scoped, Effect.provide(Layer.fresh(database)));
 
 /** Synthetic evidence whose revisions come from the same SQL final delivery checks. */
-const syntheticEvidence = (events: OrchestrationEventStore.OrchestrationEventStore["Service"]) =>
+const syntheticEvidence = (
+  events: OrchestrationEventStore.OrchestrationEventStore["Service"],
+  version?: "2" | "3",
+) =>
   FeatureEvidence.of({
     ...unavailableEvidence("unavailable"),
-    readWorkspace: events.scopeRevision({ projectId, threadId }).pipe(
-      Effect.orDie,
-      Effect.map(
-        (sequence) =>
-          ({
-            scope,
-            revision: OrchestrationEventStore.evidenceRevision(sequence, "thread"),
-          }) as unknown as FeatureEvidenceWorkspace,
+    readWorkspace: events
+      .scopeRevision({
+        projectId,
+        threadId,
+        ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
+      })
+      .pipe(
+        Effect.orDie,
+        Effect.map(
+          (sequence) =>
+            ({
+              scope,
+              revision: OrchestrationEventStore.evidenceRevision(
+                sequence,
+                version === "3" ? "execution" : "thread",
+              ),
+            }) as unknown as FeatureEvidenceWorkspace,
+        ),
       ),
-    ),
     readLinkedPullRequest: Effect.fn("syntheticEvidence.readLinkedPullRequest")(function* () {
       const sequence = yield* events
         .linkedPullRequestRevision({ projectId, threadId })
@@ -166,6 +179,8 @@ const syntheticEvidence = (events: OrchestrationEventStore.OrchestrationEventSto
   });
 
 interface SourceOptions {
+  readonly transition?: FeatureContextImplementation["transition"];
+  readonly version?: "2" | "3";
   readonly pluginId: string;
   readonly policy?: FeatureContextDeclaration["policy"];
   readonly order?: number;
@@ -193,9 +208,11 @@ const registrationFor = (
     policy: options.policy ?? "required",
     maxTokens: 4_096,
     phases: ["start"],
+    ...(options.transition ? { sessionTransition: "1" as const } : {}),
   };
   const implementation: FeatureContextImplementation = {
     declaration,
+    ...(options.transition ? { transition: options.transition } : {}),
     collect: () =>
       Effect.gen(function* () {
         const evidence = yield* FeatureEvidence;
@@ -212,11 +229,27 @@ const registrationFor = (
     pluginId: options.pluginId,
     releaseId: "context-v1",
     generation: `generation:${options.pluginId}`,
-    evidenceVersion: "2",
+    evidenceVersion: options.version ?? "2",
     declaration,
     implementation,
-    invocation: () => ({}) as never,
-    evidence: () => syntheticEvidence(events),
+    invocation: () => ({
+      scope,
+      readNativeSession: Effect.die("unexpected session read"),
+      readDeliveries: Effect.succeed([]),
+      queryDeliveries: () => Effect.die("unexpected delivery query"),
+      readDeliveryObservations: () => Effect.die("unexpected delivery observations"),
+      readDomainSnapshot: (domainId: string) =>
+        Effect.succeed({
+          pluginId: options.pluginId,
+          domainId,
+          scope,
+          stateVersion: 1,
+          revision: 1,
+          state: { enabled: true },
+          relations: [],
+        }),
+    }),
+    evidence: () => syntheticEvidence(events, options.version),
     isCurrent: options.isCurrent ?? (() => true),
   };
 };
@@ -257,6 +290,7 @@ const boot = Effect.fn("ContextCoordinator.test.boot")(function* (
           },
         },
         contexts: [registration.declaration],
+        evidence: { version: registration.evidenceVersion ?? "2" },
       },
     })),
   };
@@ -596,4 +630,189 @@ describe("final plugin context delivery", () => {
       ),
     );
   }
+});
+
+const seedTransitionHistory = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO orchestration_v2_projection_runs
+    (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
+    VALUES ('past', ${threadId}, 1, 'fixture', 'pt', 'completed', '2026-12-18', '2026-12-18', '{"userMessageId":"prompt"}')`;
+  yield* sql`INSERT INTO orchestration_v2_projection_messages
+    (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+    VALUES ('prompt', ${threadId}, 'past', 'user', 0, '2026-12-18', '2026-12-18', '{}')`;
+  yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+    (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+    VALUES ('past-item', ${threadId}, 'past', 1, 'user_message', 'completed', '2026-12-18', '{"messageId":"prompt"}')`;
+});
+
+const transitionInput = {
+  turn: { ...turn(), nativeThreadId: "native-before" },
+  coverage: Effect.succeed({ fromRunOrdinal: 1, throughRunOrdinal: 1 }),
+  budgetBytes: 8,
+};
+const restart = ({
+  coverage,
+}: Parameters<NonNullable<FeatureContextImplementation["transition"]>>[0]) =>
+  Effect.succeed({ action: "restart" as const, coverage, summary: "summary" });
+
+describe("session transition admission", () => {
+  it.effect(
+    "binds a scoped callback to v3 evidence, host writes, erasure and release lifetime",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          yield* seedTransitionHistory;
+          const sql = yield* SqlClient.SqlClient;
+          const pluginId = "example/context";
+          let isolatedCallback = false;
+          const { coordinator, close } = yield* boot([
+            {
+              pluginId,
+              version: "3",
+              transition: (request) =>
+                Effect.gen(function* () {
+                  isolatedCallback = Option.isNone(
+                    yield* Effect.serviceOption(SqlClient.SqlClient),
+                  );
+                  const workspace = yield* (yield* FeatureEvidence).readWorkspace;
+                  if (
+                    request.maxSummaryBytes !== 8 ||
+                    request.coverage.revision !== workspace.revision ||
+                    request.turn.scope.threadId !== threadId ||
+                    request.turn.nativeThreadId !== "native-before"
+                  )
+                    return { action: "continue" as const };
+                  return yield* restart(request);
+                }),
+            },
+          ]);
+          expect(yield* coordinator.hasSessionTransitions).toBe(true);
+          const prepare = coordinator.prepareSessionTransition(transitionInput);
+          const selected = Option.getOrThrow(yield* prepare);
+          expect(isolatedCallback).toBe(true);
+          expect(selected).toMatchObject({
+            pluginId,
+            releaseId: "context-v1",
+            contributorId: "context",
+            summary: "summary",
+          });
+          yield* applyChange("unrelated-thread");
+          expect(yield* selected.isCurrent()).toBe(true);
+          yield* applyChange("foreign-owner");
+          expect(yield* selected.isCurrent()).toBe(false);
+          const refreshed = Option.getOrThrow(yield* prepare);
+          yield* appendThreadEvent(threadId, "context-handoff.updated");
+          const [event] = yield* sql<{
+            sequence: number;
+          }>`SELECT MAX(sequence) AS sequence FROM orchestration_events`;
+          expect(yield* refreshed.isCurrent()).toBe(false);
+          expect(yield* refreshed.isCurrent(event!.sequence)).toBe(true);
+          yield* sql`INSERT INTO plugin_context_erased_threads VALUES (${threadId})`;
+          expect(yield* refreshed.isCurrent(event!.sequence)).toBe(false);
+          expect(Option.isNone(yield* prepare)).toBe(true);
+          yield* close(pluginId);
+          expect(refreshed.isGenerationCurrent()).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect("withdrawal of the consent read by a transition invalidates the prepared handoff", () =>
+    isolated(
+      Effect.gen(function* () {
+        yield* seedTransitionHistory;
+        const sql = yield* SqlClient.SqlClient;
+        const pluginId = "example/context";
+        yield* sql`INSERT INTO plugin_domain_namespaces (plugin_id, domain_id) VALUES (${pluginId}, 'permissions')`;
+        yield* sql`INSERT INTO plugin_domain_aggregates (plugin_id, domain_id, thread_id, state_version, revision, snapshot_json)
+        VALUES (${pluginId}, 'permissions', ${threadId}, 1, 1, '{"enabled":true}')`;
+        const { coordinator } = yield* boot([
+          {
+            pluginId,
+            transition: (request) =>
+              Effect.gen(function* () {
+                yield* (yield* FeatureContextInvocation).readDomainSnapshot("permissions");
+                return yield* restart(request);
+              }),
+          },
+        ]);
+        const selected = Option.getOrThrow(
+          yield* coordinator.prepareSessionTransition(transitionInput),
+        );
+        expect(yield* selected.isCurrent()).toBe(true);
+        yield* sql`UPDATE plugin_domain_aggregates SET revision = 2, snapshot_json = '{"enabled":false}'
+        WHERE plugin_id = ${pluginId} AND domain_id = 'permissions' AND thread_id = ${threadId}`;
+        expect(yield* selected.isCurrent()).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("never calls a contributor for missing, partial or replayed history", () =>
+    isolated(
+      Effect.gen(function* () {
+        let calls = 0;
+        const { coordinator, store } = yield* boot([
+          {
+            pluginId: "example/context",
+            transition: (request) => {
+              calls++;
+              return restart(request);
+            },
+          },
+        ]);
+        const prepare = coordinator.prepareSessionTransition(transitionInput);
+        expect(Option.isNone(yield* prepare)).toBe(true);
+        yield* seedTransitionHistory;
+        expect(
+          Option.isNone(
+            yield* coordinator.prepareSessionTransition({
+              ...transitionInput,
+              coverage: Effect.succeed({ fromRunOrdinal: 1, throughRunOrdinal: 2 }),
+            }),
+          ),
+        ).toBe(true);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+          VALUES ('answer', ${threadId}, 'past', 'assistant', 0, '2026-12-18', '2026-12-18', '{}')`;
+        expect(Option.isNone(yield* prepare)).toBe(true);
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+          VALUES ('answer-item', ${threadId}, 'past', 2, 'assistant_message', 'completed', '2026-12-18', '{"messageId":"answer"}')`;
+        const id = yield* store.begin({ ...transitionInput.turn, scope }, []);
+        expect(Option.isNone(yield* prepare)).toBe(true);
+        yield* store.settle(id, "accepted");
+        expect(Option.isNone(yield* prepare)).toBe(true);
+        expect(calls).toBe(0);
+      }),
+    ),
+  );
+
+  it.effect.each(["wrong-range", "oversized", "revoked", "failed"] as const)(
+    "rejects a %s required transition",
+    (failure) =>
+      isolated(
+        Effect.gen(function* () {
+          yield* seedTransitionHistory;
+          let current = true;
+          const { coordinator } = yield* boot([
+            {
+              pluginId: "example/context",
+              isCurrent: () => current,
+              transition: ({ coverage }) => {
+                if (failure === "failed") return Effect.die("callback defect");
+                if (failure === "revoked") current = false;
+                return Effect.succeed({
+                  action: "restart",
+                  coverage:
+                    failure === "wrong-range" ? { ...coverage, throughRunOrdinal: 2 } : coverage,
+                  summary: failure === "oversized" ? "界界界" : "summary",
+                });
+              },
+            },
+          ]);
+          const error = yield* Effect.flip(coordinator.prepareSessionTransition(transitionInput));
+          expect(error.reason).toBe(failure === "revoked" ? "stale" : "invalid-source");
+        }),
+      ),
+  );
 });

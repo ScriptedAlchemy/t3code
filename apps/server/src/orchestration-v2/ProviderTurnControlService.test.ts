@@ -1149,6 +1149,8 @@ it.effect.each(["deliver", "stale", "already-delivered", "target-moved"] as cons
       let runAttemptId: RunAttemptId = attemptId;
       const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
       const coordinator: ContextCoordinator.ContextCoordinator["Service"] = {
+        hasSessionTransitions: Effect.succeed(false),
+        prepareSessionTransition: () => Effect.succeedNone,
         hasContributors: () => Effect.succeed(true),
         checkReplay: () =>
           mode === "already-delivered"

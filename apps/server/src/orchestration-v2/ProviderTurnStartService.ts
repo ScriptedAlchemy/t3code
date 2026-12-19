@@ -102,6 +102,7 @@ import {
   REPLACEMENT_HANDOFF_TOKEN_CAP,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { transitionCoverage } from "./ContextSessionTransition.ts";
 import { contextRestartDue, contextRestartRefusal } from "./ContextRestart.ts";
 import {
   ContextHandoffEvidenceChangedError,
@@ -2281,6 +2282,17 @@ export const layer: Layer.Layer<
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
       let contextRestart: OrchestrationV2ContextRestart | undefined;
+      let transition: ContextCoordinator.ContextSessionTransition | undefined;
+      let transitionSequence: number | undefined;
+      const transitionGuard = () =>
+        transition === undefined
+          ? {}
+          : {
+              contextTransition: {
+                isCurrent: transition.isCurrent(transitionSequence),
+                isGenerationCurrent: transition.isGenerationCurrent,
+              },
+            };
       let recordForkMemory: Effect.Effect<void> = Effect.void;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
@@ -2892,11 +2904,73 @@ export const layer: Layer.Layer<
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
           );
           const restartDue = fits ? yield* dueContextRestart : undefined;
-          if (fits && restartDue === undefined) return resumed.success;
+          const ordinaryResume = fits && restartDue === undefined;
+          // Keep the common resume path free of fresh-session history and budget work.
+          if (
+            ordinaryResume &&
+            (Option.isNone(featureContext) || !(yield* featureContext.value.hasSessionTransitions))
+          )
+            return resumed.success;
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = handoffContextForThread(freshThread, REPLACEMENT_HANDOFF_TOKEN_CAP);
+          if (ordinaryResume && Option.isSome(featureContext)) {
+            if (
+              manualResume ||
+              slashCommand ||
+              isSlashCommandMessage(providerMessage) ||
+              isNativeMaintenanceCommand(providerMessage) ||
+              parseNativeGoalCommand(providerMessage) !== null ||
+              turnContext !== "" ||
+              rewoundHandoff !== undefined ||
+              handoffs.length !== 0 ||
+              resumedRetryHandoff.handoffs.length !== 0 ||
+              !providerThread.nativeThreadRef.nativeId ||
+              resumed.success.nativeThreadRef?.nativeId !==
+                providerThread.nativeThreadRef.nativeId ||
+              resumed.success.appThreadId !== threadId ||
+              resumed.success.id !== providerThread.id ||
+              resumed.success.providerInstanceId !== run.providerInstanceId ||
+              resumed.success.providerSessionId !== providerSessionId ||
+              resumed.success.driver !== providerThread.driver
+            )
+              return resumed.success;
+            const turn: ContextCoordinator.ContextTurn = {
+              threadId,
+              projectId: projection.thread.projectId,
+              runId,
+              attemptId: attempt.id,
+              messageId: message.id,
+              providerThreadId: providerThread.id,
+              nativeThreadId: providerThread.nativeThreadRef.nativeId,
+              phase: "start",
+              text: message.text,
+            };
+            if (
+              !transitionCoverage(projection, turn) ||
+              (yield* hasPendingWork(resumed.success)) ||
+              (yield* conversationSummaries.hasPendingPass({ threadId }))
+            )
+              return resumed.success;
+            const proposed = yield* featureContext.value.prepareSessionTransition({
+              turn,
+              budgetBytes: Math.max(0, (yield* freshContext.budget) - 4096),
+              coverage: projectionStore.getTurnStartContext(threadId, runId).pipe(
+                Effect.map((current) => transitionCoverage(current, turn)),
+                Effect.orElseSucceed(() => undefined),
+              ),
+            });
+            if (Option.isNone(proposed)) return resumed.success;
+            transition = proposed.value;
+          }
           const handoff = rewoundHandoff ?? (yield* recoveryHandoff).handoff;
+          if (
+            transition &&
+            (handoff.coveredRunOrdinals.from !== transition.coverage.fromRunOrdinal ||
+              handoff.coveredRunOrdinals.to !== transition.coverage.throughRunOrdinal)
+          )
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
           const freshDelivery = yield* deliverContextHandoffs({
+            ...(transition === undefined ? {} : { transitionSummary: transition.summary }),
             refreshSources,
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
@@ -2908,9 +2982,12 @@ export const layer: Layer.Layer<
             Effect.asSome,
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeedNone }),
           );
-          if (Option.isNone(freshDelivery)) return resumed.success;
+          if (Option.isNone(freshDelivery)) {
+            transition = undefined;
+            return resumed.success;
+          }
           const pendingBackgroundWork = yield* hasPendingWork(resumed.success);
-          if (restartDue !== undefined) {
+          if (restartDue !== undefined || transition !== undefined) {
             const refusal = contextRestartRefusal({
               controlMessage:
                 isNativeMaintenanceCommand(providerMessage) ||
@@ -2929,6 +3006,7 @@ export const layer: Layer.Layer<
                 runId,
                 refusal,
               });
+              transition = undefined;
               return resumed.success;
             }
             contextRestart = restartDue;
@@ -2955,27 +3033,37 @@ export const layer: Layer.Layer<
           runId,
           reason: uncertainDelivery
             ? "uncertain_history_delivery"
-            : contextRestart !== undefined
-              ? "context_restart"
-              : nativeSessionLacksKeptTurns
-                ? "native_session_lacks_kept_turns"
-                : rejectedHistory
-                  ? "rejected_native_history"
-                  : resumed._tag === "Success"
-                    ? "handoff_budget_exhausted"
-                    : "resume_failed",
-          errorTag: resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
+            : transition !== undefined
+              ? "plugin_context_transition"
+              : contextRestart !== undefined
+                ? "context_restart"
+                : nativeSessionLacksKeptTurns
+                  ? "native_session_lacks_kept_turns"
+                  : rejectedHistory
+                    ? "rejected_native_history"
+                    : resumed._tag === "Success"
+                      ? "handoff_budget_exhausted"
+                      : "resume_failed",
+          ...(transition === undefined
+            ? {
+                errorTag:
+                  resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
+              }
+            : {}),
         });
         // Until a replacement starts, a retry must not resume or prompt the abandoned native
         // session, even when opening the replacement fails (an initialize timeout).
-        if (providerThread.status !== "error") {
+        const transitionRecords = transition === undefined ? undefined : yield* recoveryRecords();
+        if (providerThread.status !== "error" || transitionRecords !== undefined) {
           const abandonedAt = yield* DateTime.now;
           const abandoned = yield* eventSink.writeIfRunCurrent({
+            ...transitionGuard(),
             threadId: projection.thread.id,
             runId: run.id,
             activeAttemptId: attempt.id,
             expectedStatus: "starting",
             events: [
+              ...(transitionRecords?.events ?? []),
               {
                 id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
                 type: "provider-thread.updated",
@@ -2987,7 +3075,12 @@ export const layer: Layer.Layer<
               },
             ],
           });
-          if (!abandoned.committed) return undefined;
+          if (!abandoned.committed) {
+            if (transition && (yield* isCurrentAttemptInStatus("starting")))
+              return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+            return undefined;
+          }
+          transitionSequence = abandoned.storedEvents.at(-1)?.sequence;
         }
         yield* providerSessions.forgetLoadedProviderThread({
           providerSessionId: session.providerSessionId,
@@ -3012,6 +3105,15 @@ export const layer: Layer.Layer<
           }),
         );
         if (replacement === undefined) return undefined;
+        if (
+          transition &&
+          (!replacement.nativeThreadRef?.nativeId ||
+            replacement.appThreadId !== threadId ||
+            replacement.providerInstanceId !== run.providerInstanceId ||
+            replacement.providerSessionId !== providerSessionId ||
+            replacement.driver !== providerThread.driver)
+        )
+          return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
         if (
           replacement.nativeThreadRef?.nativeId != null &&
           replacement.nativeThreadRef.driver === providerThread.nativeThreadRef?.driver &&
@@ -3041,15 +3143,17 @@ export const layer: Layer.Layer<
           handoff,
           turnItem: handoffTurnItem,
           events: recoveryEventList,
-        } = yield* recoveryRecords();
-        const replacementWrite = yield* eventSink.writeIfRunCurrent({
-          threadId: projection.thread.id,
-          runId: run.id,
-          activeAttemptId: attempt.id,
-          expectedStatus: "starting",
-          events: recoveryEventList,
-        });
-        if (!replacementWrite.committed) return undefined;
+        } = transitionRecords ?? (yield* recoveryRecords());
+        if (transitionRecords === undefined) {
+          const replacementWrite = yield* eventSink.writeIfRunCurrent({
+            threadId: projection.thread.id,
+            runId: run.id,
+            activeAttemptId: attempt.id,
+            expectedStatus: "starting",
+            events: recoveryEventList,
+          });
+          if (!replacementWrite.committed) return undefined;
+        }
         effectiveHandoffs = withRecoveryHandoff(handoff);
         resumeFellBack = true;
         recoveryTurnItem = handoffTurnItem;
@@ -3307,6 +3411,7 @@ export const layer: Layer.Layer<
         }
       }
       const runningWrite = yield* eventSink.writeIfRunCurrent({
+        ...transitionGuard(),
         threadId: projection.thread.id,
         runId: run.id,
         activeAttemptId: attempt.id,
@@ -3314,8 +3419,11 @@ export const layer: Layer.Layer<
         events,
       });
       if (!runningWrite.committed) {
+        if (transition && (yield* isCurrentAttemptInStatus("starting")))
+          return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
         return;
       }
+      transitionSequence = runningWrite.storedEvents.at(-1)?.sequence;
       return yield* Effect.gen(function* () {
         // The fork must belong to this thread before its inherited facts count as seen.
         yield* recordForkMemory;
@@ -3448,21 +3556,28 @@ export const layer: Layer.Layer<
           handoff: OrchestrationV2ContextHandoff,
         ) {
           const updatedAt = yield* DateTime.now;
-          yield* eventSink.write({
-            events: [
-              {
-                id: yield* idAllocator.allocate.event({
-                  threadId: projection.thread.id,
-                }),
-                type: "context-handoff.updated",
-                threadId: projection.thread.id,
-                runId: run.id,
-                providerInstanceId: run.providerInstanceId,
-                occurredAt: updatedAt,
-                payload: { ...handoff, updatedAt },
-              },
-            ],
-          });
+          const updated: OrchestrationV2DomainEvent = {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "context-handoff.updated",
+            threadId,
+            runId,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: updatedAt,
+            payload: { ...handoff, updatedAt },
+          };
+          if (transition && handoff.delivery?.status === "pending") {
+            const pending = yield* eventSink.writeIfRunCurrent({
+              ...transitionGuard(),
+              threadId,
+              runId,
+              activeAttemptId: attempt.id,
+              expectedStatus: "running",
+              events: [updated],
+            });
+            if (!pending.committed)
+              return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+            transitionSequence = pending.storedEvents.at(-1)?.sequence;
+          } else yield* eventSink.write({ events: [updated] });
         });
         let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
         let promptDroppedOnTerminal = false;
@@ -3560,7 +3675,22 @@ export const layer: Layer.Layer<
             let historicalKnowledge:
               | Effect.Success<ReturnType<typeof deliveredKnowledgeForHistory>>
               | undefined;
+            if (
+              transition &&
+              (!coordinator ||
+                !hasFeatureContext ||
+                !transition.isGenerationCurrent() ||
+                turnInput.threadId !== threadId ||
+                turnInput.runId !== runId ||
+                turnInput.attemptId !== attempt.id ||
+                turnInput.message.messageId !== message.id ||
+                turnInput.providerThread.id !== targetThread.id ||
+                turnInput.providerThread.nativeThreadRef?.nativeId !==
+                  targetThread.nativeThreadRef?.nativeId)
+            )
+              return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
             const delivery = yield* deliverContextHandoffs({
+              ...(transition === undefined ? {} : { transitionSummary: transition.summary }),
               refreshSources,
               handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
               deferInline: compact || slashCommand,
@@ -3785,7 +3915,11 @@ export const layer: Layer.Layer<
                         0,
                         (yield* deliveryTarget.budget) - Buffer.byteLength(builtinContext) - 32,
                       ),
-                      isCurrent: featureTargetIsCurrent(targetThread),
+                      ...(transition && { transitionCurrent: transition.isGenerationCurrent }),
+                      isCurrent: Effect.gen(function* () {
+                        if (!(yield* featureTargetIsCurrent(targetThread))) return false;
+                        return transition ? yield* transition.isCurrent(transitionSequence) : true;
+                      }),
                       onPrepared: (deliveryId) => {
                         featureDeliveryId = deliveryId;
                       },

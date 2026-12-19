@@ -1,5 +1,7 @@
 import type { ProjectId, ThreadId } from "@t3tools/contracts";
 import {
+  type FeatureContextCoverage,
+  FeatureContextTransition,
   FeatureContextInvocation,
   FeatureContextItems,
   FeatureContextItem,
@@ -23,6 +25,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { evidenceRevision } from "../persistence/OrchestrationEventStore.ts";
 import { canonicalJson } from "./canonicalIdentity.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
@@ -59,8 +62,26 @@ export interface ContextDeliveryInput {
   readonly budgetBytes: number;
   /** Host database reads only: it runs inside the transaction that checks every cited source. */
   readonly isCurrent: Effect.Effect<boolean>;
+  readonly transitionCurrent?: () => boolean;
   readonly onPrepared?: (deliveryId: string) => void;
 }
+interface ContextTransitionInput {
+  readonly turn: ContextTurn;
+  readonly budgetBytes: number;
+  readonly coverage: Effect.Effect<Omit<FeatureContextCoverage, "revision"> | undefined>;
+}
+
+export interface ContextSessionTransition {
+  readonly summary: string;
+  readonly coverage: FeatureContextCoverage;
+  readonly pluginId: string;
+  readonly contributorId: string;
+  readonly releaseId: string;
+  readonly isGenerationCurrent: () => boolean;
+  /** Only advance past the host's own guarded handoff and run writes. */
+  readonly isCurrent: (committedSequence?: number) => Effect.Effect<boolean>;
+}
+
 export type ContextDeliveryFailure =
   | ContextPreparationError
   | ContextDeliveryStore.ContextDeliveryError;
@@ -68,6 +89,10 @@ export type ContextDeliveryFailure =
 export class ContextCoordinator extends Context.Service<
   ContextCoordinator,
   {
+    readonly hasSessionTransitions: Effect.Effect<boolean>;
+    readonly prepareSessionTransition: (
+      input: ContextTransitionInput,
+    ) => Effect.Effect<Option.Option<ContextSessionTransition>, ContextPreparationError>;
     readonly hasContributors: (phase: FeatureContextRequest["phase"]) => Effect.Effect<boolean>;
     /** Fails `already-delivered` or `uncertain` when this exact turn message already left the host. */
     readonly checkReplay: (turn: ContextTurn) => Effect.Effect<void, ContextDeliveryFailure>;
@@ -428,7 +453,13 @@ export const layer = Layer.effect(
             return yield* new ContextPreparationError({ reason: "invalid-input" });
           const request = yield* makeRequest(input.turn);
           // A disabled or empty catalog must not bypass a prior accepted or uncertain delivery.
-          if (!hasContributorsFor(request.phase) && !(yield* deliveries.hasPrior(request)))
+          if (input.transitionCurrent && !input.transitionCurrent())
+            return yield* new ContextPreparationError({ reason: "stale" });
+          if (
+            !input.transitionCurrent &&
+            !hasContributorsFor(request.phase) &&
+            !(yield* deliveries.hasPrior(request))
+          )
             return yield* send("");
           let valid = yield* selectItems(yield* collect(request), input.budgetBytes);
           // Each retry removes at least one optional contributor before writing a replacement receipt.
@@ -540,6 +571,8 @@ export const layer = Layer.effect(
                     return Option.none<A>();
                   }
                   // No plugin work follows the final source check. Later edits belong to a later turn.
+                  if (input.transitionCurrent && !input.transitionCurrent())
+                    return yield* new ContextPreparationError({ reason: "stale" });
                   dispatched = true;
                   return Option.some(yield* send(render(valid)));
                 }),
@@ -562,7 +595,170 @@ export const layer = Layer.effect(
         }),
     );
 
+    const prepareSessionTransition = Effect.fn("ContextCoordinator.prepareSessionTransition")(
+      function* (input: ContextTransitionInput) {
+        yield* ready;
+        if (
+          input.turn.phase !== "start" ||
+          !input.turn.nativeThreadId ||
+          !Number.isFinite(input.budgetBytes) ||
+          input.budgetBytes < 1
+        )
+          return Option.none<ContextSessionTransition>();
+        const request = yield* makeRequest(input.turn);
+        const range = yield* input.coverage;
+        if (!range || range.fromRunOrdinal < 1 || range.throughRunOrdinal < range.fromRunOrdinal)
+          return Option.none<ContextSessionTransition>();
+        let selected: ContextSessionTransition | undefined;
+        for (const entry of registry.declarations()) {
+          if (
+            entry.declaration.sessionTransition !== "1" ||
+            !entry.declaration.phases.includes("start")
+          )
+            continue;
+          const { pluginId, releaseId, declaration } = entry;
+          const registration = registry.get(pluginId, declaration.localId);
+          const prepare = Effect.gen(function* () {
+            if (
+              !registration ||
+              registration.releaseId !== releaseId ||
+              registration.declaration.version !== declaration.version ||
+              registration.declaration.sessionTransition !== "1" ||
+              registration.implementation.transition === undefined ||
+              !registration.evidence
+            )
+              return yield* new ContextPreparationError({ reason: "unavailable", pluginId });
+            const workspace = yield* registration.evidence(request.scope).readWorkspace.pipe(
+              Effect.tapError((error) =>
+                Effect.logDebug("Session transition evidence unavailable", {
+                  pluginId,
+                  reason: error.reason,
+                }),
+              ),
+              Effect.mapError(
+                () => new ContextPreparationError({ reason: "unavailable", pluginId }),
+              ),
+            );
+            if (
+              workspace.projectArchived ||
+              workspace.threadArchived ||
+              workspace.projectDeleted ||
+              workspace.threadDeleted ||
+              canonicalJson(workspace.scope) !== canonicalJson(request.scope)
+            )
+              return undefined;
+            const coverage = Object.freeze({ ...range, revision: workspace.revision });
+            const maxSummaryBytes = Math.min(MAX_CONTEXT_BYTES, Math.floor(input.budgetBytes));
+            const source = {
+              pluginId,
+              scope: request.scope,
+              evidenceVersion: registration.evidenceVersion ?? "1",
+              revision: coverage.revision,
+            };
+            const key = ContextDeliveryStore.contextSourceKey(source);
+            const reads = new Map<string, ContextDeliveryStore.ContextSourceRevision>([
+              [key, source],
+            ]);
+            const inconsistent = { value: false };
+            const isGenerationCurrent = () =>
+              registration.isCurrent() && registry.declarations().includes(entry);
+            const isCurrent = Effect.fn("ContextCoordinator.isTransitionCurrent")(function* (
+              committedSequence?: number,
+            ) {
+              if (!isGenerationCurrent() || inconsistent.value) return false;
+              const sources = new Map(reads);
+              if (committedSequence !== undefined) {
+                sources.set(key, {
+                  ...source,
+                  revision: evidenceRevision(
+                    committedSequence,
+                    source.evidenceVersion === "3" ? "execution" : "thread",
+                  ),
+                });
+              }
+              // Both source checks share one SQLite snapshot. Read its history only once.
+              const current = yield* Effect.cached(
+                Effect.gen(function* () {
+                  if (!isGenerationCurrent()) return false;
+                  if (committedSequence === undefined) {
+                    const latest = yield* input.coverage;
+                    if (
+                      latest?.fromRunOrdinal !== range.fromRunOrdinal ||
+                      latest.throughRunOrdinal !== range.throughRunOrdinal
+                    )
+                      return false;
+                    if (!(yield* deliveries.assertReplayable(request).pipe(Effect.isSuccess)))
+                      return false;
+                  }
+                  return yield* deliveries
+                    .transitionHistoryAvailable(request, pluginId, coverage)
+                    .pipe(Effect.orElseSucceed(() => false));
+                }),
+              );
+              const changes = yield* deliveries
+                .checkSources([...sources.values()], current)
+                .pipe(Effect.result);
+              return (
+                changes._tag === "Success" && changes.success.length === 0 && isGenerationCurrent()
+              );
+            });
+            if (!(yield* isCurrent())) return undefined;
+            const proposal = yield* call(
+              { registration, reads, inconsistent },
+              request,
+              invoke(
+                registration.implementation.transition.bind(registration.implementation),
+                Object.freeze({ turn: request, coverage, maxSummaryBytes }),
+              ).pipe(
+                Effect.flatMap(Schema.decodeEffect(FeatureContextTransition)),
+                Effect.mapError((cause) => new ContextCallbackError({ cause })),
+              ),
+            );
+            if (proposal.action === "continue") return undefined;
+            if (
+              canonicalJson(proposal.coverage) !== canonicalJson(coverage) ||
+              !proposal.summary.trim() ||
+              byteLength(proposal.summary) > maxSummaryBytes
+            )
+              return yield* new ContextPreparationError({ reason: "invalid-source", pluginId });
+            if (!(yield* isCurrent()))
+              return yield* new ContextPreparationError({ reason: "stale", pluginId });
+            return Object.freeze({
+              summary: proposal.summary,
+              coverage,
+              pluginId,
+              releaseId,
+              contributorId: declaration.localId,
+              isCurrent,
+              isGenerationCurrent,
+            });
+          });
+          const result = yield* Effect.result(prepare);
+          if (result._tag === "Failure") {
+            if (declaration.policy === "required") return yield* result.failure;
+            continue;
+          }
+          if (!result.success) continue;
+          if (selected) return yield* new ContextPreparationError({ reason: "invalid-source" });
+          selected = result.success;
+        }
+        return Option.fromUndefinedOr(selected);
+      },
+    );
+
     return ContextCoordinator.of({
+      hasSessionTransitions: ready.pipe(
+        Effect.map(() =>
+          registry
+            .declarations()
+            .some(
+              ({ declaration }) =>
+                declaration.sessionTransition === "1" && declaration.phases.includes("start"),
+            ),
+        ),
+        Effect.orElseSucceed(() => false),
+      ),
+      prepareSessionTransition,
       // A catalog that never finished loading routes the turn through deliver, which fails closed.
       hasContributors: Effect.fn("ContextCoordinator.hasContributors")((phase) =>
         ready.pipe(
