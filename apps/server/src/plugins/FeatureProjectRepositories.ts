@@ -110,7 +110,10 @@ const make = Effect.gen(function* () {
     if (stat.type !== "Directory" || Option.isNone(stat.ino)) {
       return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
     }
-    return { path: canonical, identity: [stat.dev, stat.ino.value].join(":") };
+    // Linux filesystems reuse a freed inode at once, so a removed and re-added worktree would
+    // keep its dev:ino. Birth time tells the two generations apart.
+    const born = Option.match(stat.birthtime, { onNone: () => "", onSome: (at) => at.getTime() });
+    return { path: canonical, identity: [stat.dev, stat.ino.value, born].join(":") };
   });
 
   const resolveCheckout = Effect.fn("FeatureProjectRepositories.resolveCheckout")(function* (
