@@ -249,14 +249,14 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           pattern: desktop-{mac,linux,win}-{x64,arm64}
-          path: assets
+          path: release-assets
           merge-multiple: true
 
       - name: Download CLI archives
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           pattern: cli-*
-          path: assets
+          path: release-assets
           merge-multiple: true
 
       - name: Prepare updater metadata and checksums
@@ -265,10 +265,10 @@ jobs:
           VERSION: ${{ needs.bundle.outputs.version }}
         run: |
           set -euo pipefail
-          node scripts/build-release-metadata.ts --version "$VERSION" --output-dir assets
-          node scripts/merge-update-manifests.ts --platform mac assets/nightly-mac.yml assets/nightly-mac-x64.yml
-          node scripts/merge-update-manifests.ts --platform win assets/nightly-win-x64.yml assets/nightly-win-arm64.yml assets/nightly.yml
-          cd assets
+          node scripts/build-release-metadata.ts --version "$VERSION" --output-dir release-assets
+          node scripts/merge-update-manifests.ts --platform mac release-assets/nightly-mac.yml release-assets/nightly-mac-x64.yml
+          node scripts/merge-update-manifests.ts --platform win release-assets/nightly-win-x64.yml release-assets/nightly-win-arm64.yml release-assets/nightly.yml
+          cd release-assets
           rm nightly-mac-x64.yml nightly-win-x64.yml nightly-win-arm64.yml
           required=(
             nightly.yml nightly-mac.yml nightly-linux.yml nightly-linux-arm64.yml
@@ -349,8 +349,8 @@ jobs:
           RELEASE_PUBLISHED: ${{ steps.existing.outputs.published }}
         run: |
           set -euo pipefail
-          (cd assets && sha256sum --check --strict ../release.sha256)
-          verify=(gh attestation verify assets/SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          (cd release-assets && sha256sum --check --strict ../release.sha256)
+          verify=(gh attestation verify release-assets/SHA256SUMS --repo "$GITHUB_REPOSITORY"
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/fork-release.yml"
             --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners --format json)
           if [[ "$RELEASE_PUBLISHED" != true ]]; then
@@ -388,7 +388,7 @@ jobs:
           EOF
           release_assets=()
           while IFS= read -r entry; do
-            release_assets+=("assets/${entry#*  }")
+            release_assets+=("release-assets/${entry#*  }")
           done < release.sha256
           release_tag="v${VERSION}"
           if [[ "$RELEASE_PUBLISHED" != true ]]; then
