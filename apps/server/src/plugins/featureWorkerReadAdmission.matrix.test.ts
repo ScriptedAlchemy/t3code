@@ -26,8 +26,17 @@ const fullScopes: ReadonlyArray<AuthEnvironmentScope> = [
 const project: AdmissionProject = {
   projectId,
   workspaceRoot: "/repo-matrix",
+  createdAt: "2026-01-01T00:00:00.000Z",
   archivedAt: null,
   deletedAt: null,
+};
+
+const operation = {
+  pluginId: "example/matrix",
+  releaseId: "matrix-v1",
+  generation: "generation-matrix",
+  operationId: "inspect",
+  operationVersion: "1",
 };
 
 interface NodeSpec {
@@ -36,14 +45,36 @@ interface NodeSpec {
   readonly patch?: Partial<AdmissionThread>;
 }
 
-/** Builds plain thread records keyed by id; the ancestry lookup is the returned Map. */
+/** The top of a spec's parent chain, or one shared id for every chain that enters a cycle. */
+function declaredRoot(specs: ReadonlyArray<NodeSpec>, spec: NodeSpec): string {
+  const byId = new Map(specs.map((entry) => [entry.id, entry]));
+  const seen = new Set<string>();
+  let node = spec;
+  while (node.parent !== null) {
+    if (seen.has(node.id)) return "cycle-root";
+    seen.add(node.id);
+    const parent = byId.get(node.parent);
+    if (parent === undefined) return node.parent;
+    node = parent;
+  }
+  return node.id;
+}
+
+/** Builds subagent thread records keyed by id; the ancestry lookup is the returned Map. */
 function buildMap(specs: ReadonlyArray<NodeSpec>): Map<ThreadId, AdmissionThread> {
   const map = new Map<ThreadId, AdmissionThread>();
   for (const spec of specs) {
     const thread: AdmissionThread = {
       id: ThreadId.make(spec.id),
       projectId,
-      lineage: { parentThreadId: spec.parent === null ? null : ThreadId.make(spec.parent) },
+      lineage: {
+        parentThreadId: spec.parent === null ? null : ThreadId.make(spec.parent),
+        relationshipToParent: spec.parent === null ? null : "subagent",
+        rootThreadId: ThreadId.make(declaredRoot(specs, spec)),
+      },
+      forkedFrom: null,
+      createdAt: { epochMilliseconds: 0 },
+      branch: null,
       archivedAt: null,
       deletedAt: null,
       worktreePath: null,
@@ -72,6 +103,7 @@ const admitWith = (
     project,
     invoking,
     target,
+    consent: { hop: "local", admitted: operation, requested: operation, declared: true },
     ancestry: (id) => map.get(id),
   });
 
