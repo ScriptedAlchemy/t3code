@@ -13,6 +13,7 @@ import { federationManifest } from "./FederationMigrations.ts";
 import { BUILD_MIGRATION_HEAD, runMigrations } from "./Migrations.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
+import * as Fixtures from "./testing/evidenceMigrationFixtures.ts";
 
 const projectId = ProjectId.make("project:metadata-revisions");
 const thread = {
@@ -55,54 +56,52 @@ interface SeededSequences {
 }
 
 let eventCounter = 0;
-const append = (streamId: string, eventType: string, payload: Record<string, unknown>) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const id = ++eventCounter;
-    const [row] = yield* sql<{ sequence: number }>`INSERT INTO orchestration_events (
-        event_id, aggregate_kind, stream_id, stream_version, event_type,
-        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-      ) VALUES (${`event:${id}`}, 'thread', ${streamId}, ${id}, ${eventType},
-        '2026-12-01T00:00:00.000Z', 'system', ${JSON.stringify(payload)}, '{}', 2)
-      RETURNING sequence`;
-    return row!.sequence;
-  });
 
 /** v2 history and the projection a v2 server left behind, before migration 150. */
 const seed = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
   const streamMax = {} as Record<keyof typeof thread, number>;
-  const on = (key: keyof typeof thread, eventType: string, payload: Record<string, unknown>) =>
-    append(thread[key], eventType, payload).pipe(
-      Effect.tap((sequence) => Effect.sync(() => (streamMax[key] = sequence))),
-    );
+  const track = (key: keyof typeof thread) =>
+    Effect.tap((sequence: number) => Effect.sync(() => (streamMax[key] = sequence)));
+  const eventId = () => `event:${++eventCounter}`;
+  const selectOn = (key: keyof typeof thread, activeProviderThreadId: string) =>
+    Fixtures.threadMetadataUpdated(thread[key], {
+      projectId,
+      activeProviderThreadId,
+      eventId: eventId(),
+    }).pipe(track(key));
   const providerEvent = (
     stream: keyof typeof thread,
-    id: string,
+    providerThreadId: string,
     appThreadId: string | null,
     ownerNodeId: string | null = null,
-  ) => on(stream, "provider-thread.updated", { id, appThreadId, ownerNodeId, status: "active" });
+  ) =>
+    Fixtures.providerThreadUpdated(thread[stream], {
+      providerThreadId,
+      appThreadId,
+      ownerNodeId,
+      status: "active",
+      eventId: eventId(),
+    }).pipe(track(stream));
+  const nodeEvent = (stream: keyof typeof thread, nodeId: string) =>
+    Fixtures.nodeUpdated(thread[stream], { nodeId, eventId: eventId() }).pipe(track(stream));
 
   for (const key of Object.keys(thread) as Array<keyof typeof thread>) {
-    yield* on(key, "thread.created", { id: thread[key], projectId, activeProviderThreadId: null });
+    yield* Fixtures.threadCreated(thread[key], { projectId, eventId: eventId() }).pipe(track(key));
   }
-  yield* on("x", "thread.metadata-updated", { id: thread.x, activeProviderThreadId: provider.p });
+  yield* selectOn("x", provider.p);
   const ownedByA = yield* providerEvent("a", provider.p, thread.a);
   const unrelatedOwned = yield* providerEvent("unrelated", provider.unrelated, thread.unrelated);
   yield* providerEvent("e", provider.r, thread.e);
-  yield* on("d", "thread.metadata-updated", { id: thread.d, activeProviderThreadId: provider.q });
-  yield* on("unknown", "thread.metadata-updated", {
-    id: thread.unknown,
-    activeProviderThreadId: provider.q2,
-  });
+  yield* selectOn("d", provider.q);
+  yield* selectOn("unknown", provider.q2);
   yield* providerEvent("c", provider.q, null, node.n);
   yield* providerEvent("c", provider.q2, null, node.n2);
   const move = yield* providerEvent("c", provider.p, thread.b);
-  const nodeArrival = yield* on("c", "node.updated", { id: node.n });
+  const nodeArrival = yield* nodeEvent("c", node.n);
   const detach = yield* providerEvent("c", provider.r, null);
   const returned = yield* providerEvent("c", provider.r, thread.e);
   const newerSelection = yield* providerEvent("c", provider.p2, thread.a);
-  const lastExecution = yield* on("c", "node.updated", { id: node.m });
+  const lastExecution = yield* nodeEvent("c", node.m);
 
   const selections: Record<keyof typeof thread, string | null> = {
     a: provider.p2,
@@ -115,12 +114,11 @@ const seed = Effect.gen(function* () {
     unrelated: provider.unrelated,
   };
   for (const key of Object.keys(thread) as Array<keyof typeof thread>) {
-    yield* sql`INSERT INTO orchestration_v2_projection_threads
-      (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-       active_provider_thread_id, created_at, updated_at, payload_json)
-      VALUES (${thread[key]}, ${projectId}, ${key}, 'codex', 'full-access', 'default',
-        ${selections[key]}, '2026-12-01', '2026-12-01',
-        ${JSON.stringify({ id: thread[key], activeProviderThreadId: selections[key] })})`;
+    yield* Fixtures.upsertThreadProjection({
+      threadId: thread[key],
+      projectId,
+      activeProviderThreadId: selections[key],
+    });
   }
   const providerRows: ReadonlyArray<readonly [string, string | null, string | null]> = [
     [provider.p, thread.b, null],
@@ -130,15 +128,22 @@ const seed = Effect.gen(function* () {
     [provider.r, thread.e, null],
     [provider.unrelated, thread.unrelated, null],
   ];
-  for (const [id, threadId, ownerNodeId] of providerRows) {
-    yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
-      (provider_thread_id, thread_id, owner_node_id, provider, status, updated_at, payload_json)
-      VALUES (${id}, ${threadId}, ${ownerNodeId}, 'codex', 'active', '2026-12-01', ${JSON.stringify({ id })})`;
+  for (const [providerThreadId, threadId, ownerNodeId] of providerRows) {
+    yield* Fixtures.upsertProviderThreadProjection({
+      providerThreadId,
+      threadId,
+      ownerNodeId,
+      status: "active",
+    });
   }
-  for (const id of [node.n, node.m]) {
-    yield* sql`INSERT INTO orchestration_v2_projection_nodes
-      (node_id, thread_id, root_node_id, kind, status, payload_json)
-      VALUES (${id}, ${thread.c}, ${id}, 'agent', 'completed', ${JSON.stringify({ id })})`;
+  for (const nodeId of [node.n, node.m]) {
+    yield* Fixtures.upsertNodeProjection({
+      nodeId,
+      threadId: thread.c,
+      rootNodeId: nodeId,
+      kind: "assistant_message",
+      status: "completed",
+    });
   }
   return {
     ownedByA,
