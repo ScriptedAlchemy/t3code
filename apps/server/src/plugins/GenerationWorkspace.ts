@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 
 import type * as VcsProcess from "../vcs/VcsProcess.ts";
 
-export const maxFileBytes = 16_384;
+const maxFileBytes = 16_384;
 
 const encodeFile = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Struct({ path: Schema.String, text: Schema.String })),

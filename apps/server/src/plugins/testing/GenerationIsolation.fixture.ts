@@ -78,7 +78,7 @@ export class GenerationIsolationHarness extends Context.Service<
   }
 >()("t3/plugins/testing/GenerationIsolation.fixture/GenerationIsolationHarness") {}
 
-export const PROJECT_ROOT = "/generation-project-root";
+const PROJECT_ROOT = "/generation-project-root";
 type SourceThread = Pick<
   OrchestrationV2ThreadShell,
   "projectId" | "deletedAt" | "worktreePath" | "updatedAt"
