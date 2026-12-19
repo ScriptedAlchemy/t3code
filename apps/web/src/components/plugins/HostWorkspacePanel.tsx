@@ -64,6 +64,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
 import { useProjectNavigation } from "./useProjectNavigation";
+import { followedFile } from "./useFollowWorkspacePanel";
 import { createWorkspaceSourceAction } from "./workspaceSource";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
@@ -113,6 +114,7 @@ function WorkspacePanelInstance(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectId: ProjectId;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  readonly followSession?: object | undefined;
   readonly connection: object | null;
 }) {
   const gt = useGT();
@@ -265,7 +267,7 @@ function WorkspacePanelInstance(props: {
         );
       };
       return {
-        reveal: () => panels.openThread(props.threadRef, target.threadId),
+        reveal: () => panels.openThread(props.threadRef, target.threadId, origin?.id),
         isCurrent,
         // Report the failure even after the dialog returned to the origin, but only move
         // the panel back while it still shows the side chat this request opened.
@@ -300,7 +302,8 @@ function WorkspacePanelInstance(props: {
       open: () => {
         if (ownThread) panels.close(props.threadRef);
         else if (popout) revealThreadPopout(target);
-        else if (destination.inPanel) panels.openThread(props.threadRef, target.threadId);
+        else if (destination.inPanel)
+          panels.openThread(props.threadRef, target.threadId, origin?.id);
         else
           void navigate({
             to: "/$environmentId/$threadId",
@@ -512,7 +515,11 @@ function WorkspacePanelInstance(props: {
         resource.kind !== "url" &&
         resource.kind !== "pull-request"
       ) {
-        panels.openThread(props.threadRef, sourceRef.threadId);
+        panels.openThread(
+          props.threadRef,
+          sourceRef.threadId,
+          selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef)?.id,
+        );
         return { status: "completed" };
       }
       switch (resource.kind) {
@@ -553,7 +560,11 @@ function WorkspacePanelInstance(props: {
         case "thread":
           if (!resourceAllowed({ ...resource, threadId: resource.targetThreadId }))
             return { status: "refused", reason: "scope-mismatch" };
-          panels.openThread(props.threadRef, resource.targetThreadId as ThreadId);
+          panels.openThread(
+            props.threadRef,
+            resource.targetThreadId as ThreadId,
+            selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef)?.id,
+          );
           return { status: "completed" };
         case "pull-request":
           if (
@@ -584,6 +595,8 @@ function WorkspacePanelInstance(props: {
   const panelProps: WorkspacePanelProps = {
     scope,
     ...(projectNavigation && { projectNavigation }),
+    ...(props.entry.followActiveThread &&
+      props.followSession && { followSession: props.followSession }),
     activity: owner.controller,
     parts: { ResourceView: WorkspaceResourceView, ActionButton: WorkspaceActionButton },
     actions: {
@@ -618,6 +631,23 @@ function WorkspacePanelInstance(props: {
   };
   // Retained panel props must stop exposing signals as soon as the owner changes.
   Object.defineProperties(panelProps, {
+    followFile: {
+      enumerable: true,
+      get: () =>
+        props.entry.followActiveThread &&
+        props.followSession &&
+        canReadFiles &&
+        canReadScreens &&
+        signalsAreCurrent() &&
+        readEnvironmentScope(environmentId, AuthFilesystemReadScope)
+          ? followedFile(
+              props.threadRef,
+              props.entry.id,
+              readThread(props.threadRef)?.thread.worktreePath ??
+                readProject(scopeProjectRef(environmentId, props.projectId))?.workspaceRoot,
+            )
+          : undefined,
+    },
     operatorPresence: {
       enumerable: true,
       get: () =>
@@ -677,6 +707,8 @@ export function HostWorkspacePanel(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectId: ProjectId;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  /** Opaque continuity identity for one chat view, kept across thread changes. */
+  readonly followSession?: object | undefined;
 }) {
   const panels = useWorkspacePanels(useUiComposition());
   const entry = panels.find((candidate) => candidate.id === props.contributionId);

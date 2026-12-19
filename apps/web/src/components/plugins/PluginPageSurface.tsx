@@ -7,7 +7,9 @@ import { T } from "gt-react";
 import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { getUiComposition } from "../../federation/uiComposition";
 import { pluginPageLink } from "./pluginPageNavigation";
+import { usePluginPageRequestActions } from "./usePluginPageRequestActions";
 import { useProjectNavigation } from "./useProjectNavigation";
+import { WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
 
 function usePluginPages() {
   const registry = getUiComposition();
@@ -61,6 +63,7 @@ export function PluginPageSurface({
     scope,
     originIsCurrent: () => router.latestLocation.href === href,
   });
+  const { actions, sourceHost } = usePluginPageRequestActions(page, scope, href);
   // Project travel remounts the page below, so keep only a presentation identity across it.
   const owner = page
     ? JSON.stringify([page.instanceId, page.id, scope.environmentId, scope.threadId])
@@ -95,6 +98,7 @@ export function PluginPageSurface({
       openPluginView={openPluginView}
       pageInstance={presentation.identity}
       {...(projectNavigation && { projectNavigation })}
+      {...(actions && { actions })}
     />
   );
   return (
@@ -117,6 +121,7 @@ export function PluginPageSurface({
           content
         )}
       </Suspense>
+      <WorkspaceSourceDialog host={sourceHost} />
     </PageBoundary>
   );
 }

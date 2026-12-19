@@ -1,6 +1,15 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
-import type { ScopedThreadRef, ServerConfig } from "@t3tools/contracts";
+import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
+import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ServerConfig,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
   ActivityScope,
@@ -8,13 +17,44 @@ import type {
   WorkspaceResource,
 } from "@t3tools/plugin-api/ui";
 import type { RegisteredWorkspacePanel } from "@t3tools/plugin-api/ui-registry";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
+import { connectionAtomRuntime } from "~/connection/runtime";
 import type { WorkspaceFocusTarget } from "~/lib/workspaceFocus";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
+import { environmentThreadDetails } from "~/state/threads";
 
 export type RuntimeRequestResource = Extract<WorkspaceResource, { kind: "runtime-request" }>;
 
 type RequestContribution = Pick<RegisteredWorkspacePanel, "pluginId" | "releaseId">;
-type LiveRequest = NonNullable<ReturnType<typeof resolveWorkspaceRuntimeRequest>>;
+export type LiveRuntimeRequest = NonNullable<ReturnType<typeof resolveWorkspaceRuntimeRequest>>;
+type LiveRequest = LiveRuntimeRequest;
+
+export function readRuntimeRequestSession(environmentId: EnvironmentId) {
+  return Option.getOrNull(
+    AsyncResult.getOrElse(
+      appAtomRegistry.get(environmentSession.transportSessionAtom(environmentId)),
+      () => Option.none(),
+    ),
+  );
+}
+export type RuntimeRequestSession = NonNullable<ReturnType<typeof readRuntimeRequestSession>>;
+
+/**
+ * A project page has no panel: another thread's request opens in that thread's pop-out if it has
+ * one, otherwise in the page's own window by route.
+ */
+export function pageRequestDestination(input: {
+  readonly popout: Window | null | undefined;
+  readonly view: Window;
+}) {
+  const destination = input.popout ?? input.view;
+  return { window: destination, otherWindow: destination !== input.view, inPanel: false };
+}
 
 export function requestDestination(input: {
   readonly ownThread: boolean;
@@ -123,4 +163,115 @@ export function workspaceRuntimeRequestGeneration(
     plugin.hostApiVersion === featureHostCompatibility.hostApiVersion
     ? (plugin.generation ?? null)
     : null;
+}
+
+const readThreadMembership = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:workspace-runtime-request:thread-membership",
+  tag: ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+});
+
+/** The server reads and live thread detail a project-wide request lookup uses. */
+const appProjectRequestIo = {
+  membership: (
+    environmentId: EnvironmentId,
+    threadIds: ReadonlyArray<ThreadId>,
+  ): Effect.Effect<
+    Readonly<Record<string, { readonly projectId: ProjectId | null } | undefined>>
+  > =>
+    readThreadMembership
+      .run(appAtomRegistry, {
+        environmentId,
+        input: { threadIds: [...threadIds] },
+      })
+      .pipe(Effect.orElseSucceed(() => ({}))),
+  holdOwner: (target: ScopedThreadRef) =>
+    appAtomRegistry.mount(environmentThreadDetails.stateAtom(target)),
+  owner: (target: ScopedThreadRef): EnvironmentThreadState =>
+    appAtomRegistry.get(environmentThreadDetails.stateAtom(target)),
+  ownerChanges: (target: ScopedThreadRef): Stream.Stream<EnvironmentThreadState> =>
+    AtomRegistry.toStream(appAtomRegistry, environmentThreadDetails.stateAtom(target)),
+};
+export type ProjectRuntimeRequestIo = typeof appProjectRequestIo;
+
+/**
+ * Finds a pending request in a project thread the page may not have loaded: the server confirms
+ * that the page thread and the owner belong to the project, the owner's live detail loads, and
+ * only then is the request resolved. `reveal` runs at most once, with a check that the same
+ * request is still pending.
+ */
+export function revealProjectRuntimeRequest(
+  input: {
+    readonly projectId: ProjectId;
+    readonly target: ScopedThreadRef;
+    readonly requestId: RuntimeRequestResource["requestId"];
+    readonly entry: RequestContribution;
+    readonly sourceThreadId?: ThreadId;
+    readonly session: Pick<RuntimeRequestSession, "initialConfig">;
+    readonly generation: string;
+    readonly isCurrent: () => boolean;
+    readonly reveal: (request: LiveRequest, stillPending: () => boolean) => void;
+    readonly signal: AbortSignal;
+  },
+  io: ProjectRuntimeRequestIo = appProjectRequestIo,
+) {
+  const { projectId, target, signal } = input;
+  const scope = { ...target, projectId };
+  const resource = { kind: "runtime-request", ...target, requestId: input.requestId } as const;
+  const source = input.sourceThreadId ?? target.threadId;
+  const threadIds = source === target.threadId ? [source] : [source, target.threadId];
+  const belongsToProject = Effect.map(io.membership(target.environmentId, threadIds), (rows) =>
+    threadIds.every((threadId) => rows[threadId]?.projectId === projectId),
+  );
+  const holdLiveDetail = Effect.acquireRelease(
+    Effect.sync(() => io.holdOwner(target)),
+    (release) => Effect.sync(release),
+  );
+  const readRequest = () => {
+    const current = io.owner(target);
+    const owner = Option.getOrNull(current.data);
+    if (owner?.thread.projectId !== projectId || Option.isSome(current.error)) return null;
+    return resolveWorkspaceRuntimeRequest({
+      scope,
+      resource,
+      root: owner,
+      rootStatus: current.status,
+      sourceThreadIds: [target.threadId],
+      owner,
+      ownerStatus: current.status,
+    });
+  };
+  const current = Effect.sync(() => !signal.aborted && input.isCurrent());
+  const resolve = Effect.gen(function* () {
+    const host = yield* input.session.initialConfig;
+    if (
+      workspaceRuntimeRequestGeneration(host, scope, input.entry) !== input.generation ||
+      !(yield* current) ||
+      !(yield* belongsToProject) ||
+      !(yield* current)
+    )
+      return false;
+    yield* holdLiveDetail;
+    const loaded = yield* io.ownerChanges(target).pipe(
+      Stream.filter(
+        (state) =>
+          state.status === "live" || state.status === "deleted" || Option.isSome(state.error),
+      ),
+      Stream.runHead,
+    );
+    // Membership is read again: the owner may have moved while its detail loaded.
+    if (
+      Option.getOrUndefined(loaded)?.status !== "live" ||
+      !(yield* current) ||
+      !(yield* belongsToProject) ||
+      !(yield* current)
+    )
+      return false;
+    const request = readRequest();
+    if (request === null) return false;
+    input.reveal(request, () => readRequest()?.id === request.id);
+    return true;
+  });
+  return Effect.runPromiseExit(Effect.scoped(resolve).pipe(Effect.timeout("5 seconds")), {
+    signal,
+  });
 }

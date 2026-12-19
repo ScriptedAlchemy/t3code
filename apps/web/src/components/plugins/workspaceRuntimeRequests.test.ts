@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   focusRuntimeRequest,
+  pageRequestDestination,
   requestDestination,
   type RuntimeRequestFocusController,
 } from "./workspaceRuntimeRequests";
@@ -80,6 +81,24 @@ describe("runtime request destination", () => {
     expect(
       requestDestination({ ownThread: false, popout: undefined, view: mainWindow, mainWindow }),
     ).toEqual({ window: mainWindow, otherWindow: false, inPanel: true });
+  });
+});
+
+describe("project page request destination", () => {
+  it("opens another thread in the page's window by route, outside any panel", () => {
+    expect(pageRequestDestination({ popout: undefined, view: mainWindow })).toEqual({
+      window: mainWindow,
+      otherWindow: false,
+      inPanel: false,
+    });
+  });
+
+  it("opens a popped-out thread in its window and keeps the page's focus", () => {
+    expect(pageRequestDestination({ popout: popoutWindow, view: mainWindow })).toEqual({
+      window: popoutWindow,
+      otherWindow: true,
+      inPanel: false,
+    });
   });
 });
 

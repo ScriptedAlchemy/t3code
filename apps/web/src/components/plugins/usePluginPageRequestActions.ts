@@ -1,0 +1,216 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useRouter } from "@tanstack/react-router";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  AuthOrchestrationReadScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import type { PluginPageProps, PluginPageScope } from "@t3tools/plugin-api/ui";
+import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { useGT } from "gt-react";
+import { useLayoutEffect, useRef, useState } from "react";
+
+import { getUiComposition } from "~/federation/uiComposition";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { randomUUID } from "~/lib/utils";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "~/rightPanelLayout";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readProject } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
+import {
+  readEnvironmentScope,
+  readPreparedConnection,
+  useEnvironmentScope,
+  usePreparedConnection,
+} from "~/state/session";
+import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { buildThreadRouteParams } from "~/threadRoutes";
+import { toastManager } from "../ui/toast";
+import { createPageRequestAction, type PageThreadRoute } from "./pluginPageActions";
+import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
+import {
+  readRuntimeRequestSession,
+  workspaceRuntimeRequestGeneration,
+} from "./workspaceRuntimeRequests";
+import { createWorkspaceSourceAction } from "./workspaceSource";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    workspaceActivation?: string;
+  }
+}
+
+const isEnvironmentId = Schema.is(EnvironmentId);
+const isProjectId = Schema.is(ProjectId);
+const isThreadId = Schema.is(ThreadId);
+const focusPort = createRuntimeRequestFocusPort();
+
+// Opening a request by route unmounts the page, so its focus phase is kept per page outside it.
+const pageFocus = new Map<string, AbortController>();
+function startPageFocus(key: string) {
+  pageFocus.get(key)?.abort();
+  const controller = new AbortController();
+  pageFocus.set(key, controller);
+  const finish = () => {
+    if (pageFocus.get(key) === controller) pageFocus.delete(key);
+  };
+  controller.signal.addEventListener("abort", finish, { once: true });
+  return { signal: controller.signal, finish };
+}
+
+/**
+ * Project page actions for a page whose release has a current server feature in the page's
+ * environment. Sources open over the page, so closing one returns to the page's own selection.
+ */
+export function usePluginPageRequestActions(
+  page: RegisteredPluginPage | undefined,
+  scope: PluginPageScope,
+  href: string,
+): { readonly actions: PluginPageProps["actions"]; readonly sourceHost: object } {
+  const gt = useGT();
+  const router = useRouter();
+  const environmentId = isEnvironmentId(scope.environmentId) ? scope.environmentId : null;
+  const projectId = isProjectId(scope.projectId) ? scope.projectId : null;
+  const sourceThreadId = scope.threadId;
+  const environment = page && projectId ? environmentId : null;
+  const connection = Option.getOrNull(usePreparedConnection(environment));
+  const canRead = useEnvironmentScope(environment, AuthOrchestrationReadScope);
+  const generation = useAtomValue(serverEnvironment.configValueAtom(environment), (config) =>
+    page && environment
+      ? workspaceRuntimeRequestGeneration(config, { environmentId: environment }, page)
+      : null,
+  );
+  const [sourceHost] = useState(() => ({}));
+  const navigation = useRef<AbortController | null>(null);
+  const mounted = useRef<{ instanceId: number; href: string } | null>(null);
+  const instanceId = page?.instanceId;
+  const isPageMounted = useStableCallback(
+    (instanceId: number, href: string) =>
+      mounted.current?.instanceId === instanceId &&
+      mounted.current.href === href &&
+      router.latestLocation.href === href,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fences in-flight request lookups when the page, its location or its host binding changes
+  useLayoutEffect(() => {
+    if (instanceId === undefined || !connection || !generation || !canRead) return;
+    mounted.current = { instanceId, href };
+    return () => {
+      mounted.current = null;
+      navigation.current?.abort();
+    };
+  }, [instanceId, href, connection, generation, canRead]);
+
+  if (
+    !page ||
+    !environmentId ||
+    !projectId ||
+    !connection ||
+    !generation ||
+    !canRead ||
+    (sourceThreadId !== undefined && !isThreadId(sourceThreadId))
+  )
+    return { actions: undefined, sourceHost };
+
+  const hostIsCurrent = () => {
+    const project = readProject(scopeProjectRef(environmentId, projectId));
+    return (
+      project !== null &&
+      project.archivedAt == null &&
+      readPreparedConnection(environmentId) === connection &&
+      readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
+      getUiComposition()
+        .getSnapshot()
+        .pages.some((entry) => entry.id === page.id && entry.instanceId === page.instanceId) &&
+      workspaceRuntimeRequestGeneration(
+        appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+        { environmentId },
+        page,
+      ) === generation
+    );
+  };
+  const pageIsCurrent = () => isPageMounted(page.instanceId, href);
+  const threadRoute = (target: ScopedThreadRef): PageThreadRoute => {
+    const origin = router.history.location;
+    const activation = randomUUID();
+    const route = {
+      to: "/$environmentId/$threadId" as const,
+      params: buildThreadRouteParams(target),
+      state: { workspaceActivation: activation },
+    };
+    const destination = router.buildLocation(route).href;
+    return {
+      reveal: () => router.navigate(route),
+      atOrigin: () => router.history.location === origin,
+      isCurrent: () => {
+        const location = router.history.location;
+        return (
+          location.href === destination &&
+          location.state.__TSR_index === origin.state.__TSR_index + 1 &&
+          location.state.workspaceActivation === activation
+        );
+      },
+      back: () => router.history.back(),
+    };
+  };
+  const reportUnavailable = () => toastManager.add({ type: "error", title: gt`Unavailable` });
+  const openRuntimeRequest = createPageRequestAction({
+    environmentId,
+    projectId,
+    ...(sourceThreadId !== undefined && { sourceThreadId }),
+    entry: page,
+    generation,
+    view: window,
+    navigation: () => navigation,
+    startFocus: () =>
+      startPageFocus(JSON.stringify([page.instanceId, environmentId, projectId, sourceThreadId])),
+    hostIsCurrent,
+    canRead: () => readEnvironmentScope(environmentId, AuthOrchestrationReadScope),
+    pageIsCurrent,
+    readSession: () => readRuntimeRequestSession(environmentId),
+    threadRoute,
+    popout: threadPopoutWindow,
+    revealPopout: revealThreadPopout,
+    prepareThread: (target) => {
+      const panels = useRightPanelStore.getState();
+      const panel = selectThreadRightPanelState(panels.byThreadKey, target);
+      if (!panel.isOpen) return;
+      panels.consumeMaximizeRequest(target);
+      if (panel.maximized) panels.setMaximized(target, false);
+      // A narrow-screen panel is a modal sheet that would trap focus away from the request.
+      if (
+        rightPanelHostRef(target) === target &&
+        window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches
+      )
+        panels.close(target);
+    },
+    focus: focusPort,
+    reportUnavailable,
+  });
+  const { openSource } = createWorkspaceSourceAction({
+    environmentId,
+    projectId,
+    entry: page,
+    hostIsCurrent,
+    originIsCurrent: pageIsCurrent,
+    allowed: hostIsCurrent,
+    navigation: () => navigation,
+    surface: sourceHost,
+    view: window,
+    destination: () => ({
+      reveal: () => undefined,
+      isCurrent: pageIsCurrent,
+      onUnavailable: reportUnavailable,
+    }),
+  });
+  return { actions: { openRuntimeRequest, openSource }, sourceHost };
+}

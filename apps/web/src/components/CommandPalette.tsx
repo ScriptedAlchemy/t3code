@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
+import { useWorkspacePanelActions } from "./plugins/useFollowWorkspacePanel";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -958,6 +959,13 @@ function OpenCommandPaletteDialog(props: {
     currentProjectEnvironmentId,
     currentProjectId,
   );
+  const workspacePanels = useWorkspacePanelActions(
+    activeThread &&
+      currentProject &&
+      !isScratchProject(currentProject, scratchWorkspaceRootFor(currentProject.environmentId))
+      ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+      : undefined,
+  );
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
@@ -1837,6 +1845,16 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    for (const panel of workspacePanels) {
+      actionItems.push({
+        kind: "action",
+        value: `plugin-panel:${panel.id}`,
+        searchTerms: [panel.title, "workspace", "panel"],
+        title: panel.title,
+        icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+        run: async () => panel.onOpen(),
+      });
+    }
     const hasSubagents =
       activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
       (activeThread.runningSubagentCount ?? 0) > 0 ||

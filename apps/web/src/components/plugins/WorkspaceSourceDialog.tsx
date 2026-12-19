@@ -6,13 +6,13 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
 } from "@t3tools/contracts";
-import type { WorkspaceSourceResult } from "@t3tools/plugin-api/ui";
+import type { WorkspaceSourceLocation, WorkspaceSourceResult } from "@t3tools/plugin-api/ui";
 import { VirtualizedFile } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
 import { lazy, Suspense, use, useLayoutEffect, useRef } from "react";
 import { create } from "zustand";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSubscribe } from "@effect/atom-react";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -33,18 +33,28 @@ interface Source {
   path: string;
   line: number | undefined;
   text: string;
+  /** Present for a reviewed revision of a linked PR rather than the owner's checkout. */
+  review?: Pick<
+    Extract<WorkspaceSourceLocation, { kind: "review" }>,
+    "host" | "repository" | "number" | "side" | "commit"
+  >;
   view: Window;
   isCurrent: () => boolean;
+  /** Recorded when the request was made, before its reads; otherwise recorded on reveal. */
+  origin?: SourceOrigin;
+  /** Shows the source in the `WorkspaceSourceDialog` mounted with this host, such as a page. */
+  host?: object;
 }
 
-/** Where the request came from: the panel the user was in and the control they used. */
-interface Origin {
+/** Where the request came from: the panel the user was in, if any, and the control they used. */
+export interface SourceOrigin {
   view: Window;
-  panel: ScopedThreadRef;
+  panel: ScopedThreadRef | null;
   projectId: ProjectId;
   surfaceId: string | null;
   invoker: HTMLElement | null;
 }
+type Origin = SourceOrigin;
 
 /**
  * `dismissed` and `unavailable` close the view and return to the origin. `superseded` hands the
@@ -65,27 +75,48 @@ type Destination = Source & {
 const useDestination = create<{ source: Destination | null }>(() => ({ source: null }));
 let nextDestinationId = 0;
 
-function captureOrigin(source: Source): Origin {
-  const panel = source.parentId
-    ? scopeThreadRef(source.target.environmentId, source.parentId)
-    : source.target;
-  const active = source.view.document.activeElement;
+/**
+ * Records the panel tab and the focused control at the moment of the request. Call it before any
+ * read: by the time the source arrives, focus or the panel may have moved for other reasons.
+ */
+export function captureSourceOrigin(input: {
+  view: Window;
+  projectId: ProjectId;
+  /** The thread whose right panel made the request; null for a surface without a panel. */
+  panel: ScopedThreadRef | null;
+}): SourceOrigin {
+  const { view, panel } = input;
+  const active = view.document.activeElement;
   return {
-    view: source.view,
+    view,
     panel,
-    projectId: source.projectId,
-    surfaceId:
-      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panel)?.id ?? null,
+    projectId: input.projectId,
+    surfaceId: panel
+      ? (selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panel)?.id ??
+        null)
+      : null,
     invoker:
-      active && active !== source.view.document.body && "focus" in active
-        ? (active as HTMLElement)
-        : null,
+      active && active !== view.document.body && "focus" in active ? (active as HTMLElement) : null,
   };
+}
+
+function captureOrigin(source: Source): Origin {
+  return captureSourceOrigin({
+    view: source.view,
+    projectId: source.projectId,
+    panel:
+      source.host !== undefined
+        ? null
+        : source.parentId
+          ? scopeThreadRef(source.target.environmentId, source.parentId)
+          : source.target,
+  });
 }
 
 function originIsCurrent(source: Destination) {
   const { origin } = source;
   if (origin.view.closed) return false;
+  if (origin.panel === null) return true;
   if (appAtomRegistry.get(environmentThreadDetails.statusAtom(origin.panel)) === "deleted")
     return false;
   const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(origin.panel))
@@ -108,7 +139,7 @@ function originIsCurrent(source: Destination) {
 function returnToOrigin(source: Destination) {
   if (!originIsCurrent(source)) return;
   const { origin } = source;
-  if (origin.surfaceId !== null) {
+  if (origin.panel !== null && origin.surfaceId !== null) {
     const panels = useRightPanelStore.getState();
     const active = selectActiveRightPanelSurface(panels.byThreadKey, origin.panel);
     // Not a new user action: the user is going back, and focus goes to the control below.
@@ -130,7 +161,9 @@ export function revealWorkspaceSource(source: Source, reveal: () => void | Promi
     const previous = useDestination.getState().source;
     // A source opened over another one replaces it; the way back stays the first one's.
     const origin =
-      previous && previous.origin.view === source.view ? previous.origin : captureOrigin(source);
+      previous && previous.origin.view === source.view
+        ? previous.origin
+        : (source.origin ?? captureOrigin(source));
     previous?.settle("superseded");
     const timeout = source.view.setTimeout(() => settle("unavailable"), 5000);
     let pending = true;
@@ -179,32 +212,44 @@ export function revealWorkspaceSource(source: Source, reveal: () => void | Promi
   });
 }
 
-export function WorkspaceSourceDialog(props: {
-  threadRef: ScopedThreadRef;
-  projectId: ProjectId;
-  cwd: string;
-  parentId: ThreadId | undefined;
-}) {
+export function WorkspaceSourceDialog(
+  props:
+    | {
+        threadRef: ScopedThreadRef;
+        projectId: ProjectId;
+        cwd: string;
+        parentId: ThreadId | undefined;
+      }
+    | { host: object },
+) {
   const view = useOwnerWindow();
   const hidden = use(HiddenThreadContext);
-  const source = useDestination(({ source }) =>
-    !hidden &&
-    source?.view === view &&
-    source.target.environmentId === props.threadRef.environmentId &&
-    source.target.threadId === props.threadRef.threadId &&
-    source.parentId === props.parentId &&
-    source.projectId === props.projectId &&
-    source.cwd === props.cwd
+  const source = useDestination(({ source }) => {
+    if (hidden || source?.view !== view) return null;
+    if ("host" in props) return source.host === props.host ? source : null;
+    return source.host === undefined &&
+      source.target.environmentId === props.threadRef.environmentId &&
+      source.target.threadId === props.threadRef.threadId &&
+      source.parentId === props.parentId &&
+      source.projectId === props.projectId &&
+      source.cwd === props.cwd
       ? source
-      : null,
-  );
+      : null;
+  });
   return source ? <SourceDialog source={source} /> : null;
 }
 
 function SourceDialog({ source }: { source: Destination }) {
   const gt = useGT();
-  useAtomValue(environmentSession.transportSessionAtom(source.target.environmentId));
-  useAtomValue(serverEnvironment.configValueAtom(source.target.environmentId));
+  // The destination object stays the same across a reconnect or a plugin replacement.
+  const revalidate = () => {
+    if (!source.isCurrent()) source.settle("unavailable");
+  };
+  useAtomSubscribe(
+    environmentSession.transportSessionAtom(source.target.environmentId),
+    revalidate,
+  );
+  useAtomSubscribe(serverEnvironment.configValueAtom(source.target.environmentId), revalidate);
   const readFiles = useEnvironmentScope(source.target.environmentId, AuthFilesystemReadScope);
   const readThreads = useEnvironmentScope(source.target.environmentId, AuthOrchestrationReadScope);
   const mounted = useRef<Destination | null>(null);
@@ -225,7 +270,7 @@ function SourceDialog({ source }: { source: Destination }) {
     };
   }, [source, available]);
   if (!available) return null;
-  const { line } = source;
+  const { line, review } = source;
   const revealLine: FileOptions<unknown, undefined>["onPostRender"] = (node, instance, phase) => {
     if (phase === "unmount") return;
     if (line === undefined) {
@@ -275,7 +320,10 @@ function SourceDialog({ source }: { source: Destination }) {
         <div className="px-4 py-3 pr-12">
           <DialogTitle>
             <span className="block truncate">
-              {gt`Read-only`} · {source.path}
+              {gt`Read-only`} ·{" "}
+              {review &&
+                `${review.host}/${review.repository}#${review.number} · ${review.side}@${review.commit.slice(0, 12)} · `}
+              {source.path}
               {line ? `:${line}` : ""}
             </span>
           </DialogTitle>

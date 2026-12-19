@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
+import type { OperatorActivity } from "./plugins/operatorActivity";
+import { useWorkspacePanelActions } from "./plugins/useFollowWorkspacePanel";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
@@ -23,6 +25,7 @@ import type {
   ProjectId,
   PullRequestState,
   ResolvedKeybindingsConfig,
+  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -55,6 +58,7 @@ import {
   Globe2,
   MessagesSquare,
   Plus,
+  Puzzle,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -150,6 +154,8 @@ export interface RightPanelTabsProps {
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
   selectionScope?: string | null;
+  operatorOwnerProjectId?: ProjectId | undefined;
+  pluginThreadRef?: ScopedThreadRef | undefined;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
   activeSurfaceId: string | null;
@@ -367,6 +373,7 @@ function SurfaceMenuItem(props: {
 }
 
 function RightPanelEmptyState(props: {
+  pluginPanels: ReturnType<typeof useWorkspacePanelActions>;
   open: boolean;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
@@ -649,17 +656,43 @@ function RightPanelEmptyState(props: {
               />
             ),
           )}
+          {props.pluginPanels.map((panel) => (
+            <Button key={panel.id} variant="ghost" size="sm" onClick={panel.onOpen}>
+              <Puzzle />
+              <span className="min-w-0 flex-1 truncate text-start" dir={textDirection(panel.title)}>
+                {panel.title}
+              </span>
+            </Button>
+          ))}
         </div>
       </div>
     </div>
   );
 }
 
+const operatorActivityBySurface = {
+  preview: "preview",
+  terminal: "terminal",
+  files: "file",
+  file: "file",
+  diff: "diff",
+  "pull-request": "pr",
+  issue: "issue",
+  device: "device",
+  subagents: "subagent",
+  "plugin-panel": undefined,
+  "pull-requests": undefined,
+  thread: undefined,
+  "linked-thread": undefined,
+  "workflow-run": undefined,
+} satisfies Record<RightPanelSurface["kind"], OperatorActivity["kind"] | undefined>;
+
 function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
   resolve: MessageResolver = mSource,
+  pluginPanels: ReturnType<typeof useWorkspacePanelActions> = [],
 ): string {
   switch (surface.kind) {
     case "diff":
@@ -689,6 +722,10 @@ function surfaceTitle(
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
+    case "plugin-panel":
+      return (
+        pluginPanels.find((panel) => panel.id === surface.contributionId)?.title ?? surface.title
+      );
     case "workflow-run":
       return surface.title;
     case "linked-thread":
@@ -756,6 +793,8 @@ function SurfaceIcon({
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
 }) {
   switch (surface.kind) {
+    case "plugin-panel":
+      return <Puzzle className="size-3 shrink-0" />;
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
@@ -1133,6 +1172,9 @@ function RightPanelTab(
           ? "needs input"
           : "running";
   const tabActivityState = sideChatState ?? subagentsTabState;
+  const isSubagentTab = useAtomValue(sideChatShellAtom, selectIsSubagentTab);
+  const subagentThreadId =
+    surface.kind === "thread" && isSubagentTab ? surface.threadId : undefined;
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
@@ -1249,6 +1291,17 @@ function RightPanelTab(
   );
   return (
     <div
+      data-operator-activity={
+        subagentThreadId ? "subagent" : operatorActivityBySurface[surface.kind]
+      }
+      data-operator-thread-id={subagentThreadId}
+      data-operator-number={
+        surface.kind === "pull-request"
+          ? surface.number
+          : surface.kind === "issue" && /^[1-9]\d*$/.test(surface.key)
+            ? surface.key
+            : undefined
+      }
       data-active-tab={props.active}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
@@ -1285,6 +1338,7 @@ function RightPanelTab(
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
+  const pluginPanels = useWorkspacePanelActions(props.pluginThreadRef);
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
@@ -1444,7 +1498,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
-  const canAddSurface = addSurfaceActions.some((action) => action.available);
+  const canAddSurface =
+    pluginPanels.length > 0 || addSurfaceActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
@@ -1715,6 +1770,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 props.previewSessions,
                 props.terminalLabelsById,
                 messages,
+                pluginPanels,
               ),
             }}`
           : gt`Workspace panel`
@@ -1746,6 +1802,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
+        data-operator-owner-thread-key={
+          props.operatorOwnerProjectId ? props.selectionScope : undefined
+        }
+        data-operator-owner-project-id={props.operatorOwnerProjectId}
         data-right-panel-tabbar
       >
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">
@@ -1794,6 +1854,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         props.previewSessions,
                         props.terminalLabelsById,
                         messages,
+                        pluginPanels,
                       )}
                       audio={tabAudioState(
                         previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
@@ -1909,6 +1970,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    {pluginPanels.map((panel) => (
+                      <MenuItem key={panel.id} onClick={panel.onOpen}>
+                        <Puzzle />
+                        <span className="min-w-0 truncate" dir={textDirection(panel.title)}>
+                          {panel.title}
+                        </span>
+                      </MenuItem>
+                    ))}
                   </MenuPopup>
                 </Menu>
               ) : null}
@@ -1974,9 +2043,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div
+        className="flex min-h-0 flex-1 flex-col"
+        data-right-panel-surface-content
+        data-operator-owner-thread-key={
+          props.operatorOwnerProjectId ? props.selectionScope : undefined
+        }
+        data-operator-owner-project-id={props.operatorOwnerProjectId}
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
+            pluginPanels={pluginPanels}
             open={props.open ?? true}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}

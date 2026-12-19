@@ -4,6 +4,7 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   ORCHESTRATION_V2_WS_METHODS,
+  PullRequestRevisionFileInput,
   ThreadId,
   WS_METHODS,
   type EnvironmentId,
@@ -12,6 +13,8 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { sha256 as hash } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import type {
   WorkspaceResource,
   WorkspaceSourceLocation,
@@ -30,7 +33,7 @@ import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import { threadPopoutWindow } from "~/threadPopoutStore";
-import { revealWorkspaceSource } from "./WorkspaceSourceDialog";
+import { captureSourceOrigin, revealWorkspaceSource } from "./WorkspaceSourceDialog";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
 const readOwner = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -41,6 +44,11 @@ const readFile = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:workspace-source:file",
   tag: WS_METHODS.projectsReadFile,
 });
+const readReview = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:workspace-source:review",
+  tag: WS_METHODS.pullRequestsReadRevisionFile,
+});
+const isReviewInput = Schema.is(PullRequestRevisionFileInput);
 const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 const isDigest = Schema.is(Digest);
 // The owning server hashes the canonical checkout root and the file bytes it read. Only that
@@ -51,6 +59,7 @@ const refused = (reason: Extract<WorkspaceSourceResult, { status: "refused" }>["
   ({ status: "refused", reason }) as const;
 
 type WorkspaceLocation = Extract<WorkspaceSourceLocation, { kind: "workspace" }>;
+type ReviewLocation = Extract<WorkspaceSourceLocation, { kind: "review" }>;
 type ActivityFile = Extract<WorkspaceResource, { kind: "file" }>;
 
 /** The app state and environment RPCs a source request reads. */
@@ -77,6 +86,9 @@ const appSourceIo = {
     readOwner.run(appAtomRegistry, { environmentId, input: { threadId, fields: [] } }),
   readFile: (environmentId: EnvironmentId, input: ProjectReadFileInput) =>
     readFile.run(appAtomRegistry, { environmentId, input }),
+  readReview: (environmentId: EnvironmentId, input: PullRequestRevisionFileInput) =>
+    readReview.run(appAtomRegistry, { environmentId, input }),
+  captureOrigin: captureSourceOrigin,
   reveal: revealWorkspaceSource,
 };
 export type WorkspaceSourceIo = typeof appSourceIo;
@@ -91,6 +103,8 @@ export function createWorkspaceSourceAction(
     allowed: (target: ScopedThreadRef) => boolean;
     navigation: () => { current: AbortController | null };
     parent?: ScopedThreadRef;
+    /** A surface without a right panel, such as a project page, that mounts its own dialog. */
+    surface?: object;
     view: Window;
     /** Called once per request, before it awaits, so the destination keeps the invoking origin. */
     destination: (target: ScopedThreadRef) =>
@@ -109,16 +123,34 @@ export function createWorkspaceSourceAction(
   const readSession = () => io.session(environmentId);
   const generation = readGeneration();
   const session = readSession();
-  const open = async (input: WorkspaceLocation | ActivityFile): Promise<WorkspaceSourceResult> => {
+  const open = async (
+    input: WorkspaceLocation | ReviewLocation | ActivityFile,
+  ): Promise<WorkspaceSourceResult> => {
     const { threadId, path, line } = input;
     const workspace = input.kind === "workspace" ? input : undefined;
-    const sha256 = workspace?.sha256;
-    if (input.environmentId !== environmentId || (workspace && workspace.projectId !== projectId))
+    const review = input.kind === "review" ? input : undefined;
+    const sha256 = input.kind === "file" ? undefined : input.sha256;
+    if (
+      input.environmentId !== environmentId ||
+      (input.kind !== "file" && input.projectId !== projectId)
+    )
       return refused("scope-mismatch");
+    // The server reads the reviewed blob only for these exact fields; nothing else may ride along.
+    const reviewFields = review && {
+      projectId,
+      threadId: review.threadId,
+      host: review.host,
+      repository: review.repository,
+      number: review.number,
+      side: review.side,
+      commit: typeof review.commit === "string" ? review.commit.toLowerCase() : review.commit,
+      path,
+    };
     if (
       "revision" in input ||
-      "commit" in input ||
-      "side" in input ||
+      (!review && ("commit" in input || "side" in input)) ||
+      (review &&
+        ("checkoutDigest" in review || !isReviewInput(reviewFields) || !isDigest(sha256))) ||
       "ref" in input ||
       !isThreadId(threadId) ||
       (workspace && !isDigest(workspace.checkoutDigest)) ||
@@ -132,6 +164,7 @@ export function createWorkspaceSourceAction(
       (sha256 !== undefined && !isDigest(sha256))
     )
       return refused("unavailable");
+    const reviewInput = isReviewInput(reviewFields) ? reviewFields : undefined;
     const target = scopeThreadRef(environmentId, threadId);
     const projectRef = scopeProjectRef(environmentId, projectId);
     const root = io.workspaceRoot(projectRef);
@@ -150,7 +183,8 @@ export function createWorkspaceSourceAction(
       if (!io.canRead(environmentId)) return refused("permission-denied");
       if (!root || io.workspaceRoot(projectRef) !== root || !host.allowed(target))
         return refused("scope-mismatch");
-      if (io.poppedOut(target)) return refused("unavailable");
+      // A thread's own dialog cannot show in a window that no longer shows the thread.
+      if (!host.surface && io.poppedOut(target)) return refused("unavailable");
       return null;
     };
     const check = () => {
@@ -170,6 +204,12 @@ export function createWorkspaceSourceAction(
     if (!host.originIsCurrent()) return refused("inactive");
     const denied = check();
     if (denied || !session) return denied ?? refused("inactive");
+    // The way back is the control and panel tab of this request, not wherever focus is later.
+    const origin = io.captureOrigin({
+      view: host.view,
+      projectId,
+      panel: host.surface ? null : (host.parent ?? target),
+    });
     const destination = host.destination(target);
     const navigation = host.navigation();
     navigation.current?.abort();
@@ -195,6 +235,23 @@ export function createWorkspaceSourceAction(
       const afterOwner = current();
       if (afterOwner) return afterOwner;
       if (!cwd || cwd !== checkoutPath) return refused("scope-mismatch");
+      if (reviewInput) {
+        const reviewed = yield* io.readReview(environmentId, reviewInput);
+        const afterReview = current();
+        if (afterReview) return afterReview;
+        if (
+          !("text" in reviewed) ||
+          reviewed.reviewed.side !== reviewInput.side ||
+          reviewed.reviewed.commit.toLowerCase() !== reviewInput.commit ||
+          reviewed.reviewed.path !== path
+        )
+          return refused("unavailable");
+        if (bytesToHex(hash(new TextEncoder().encode(reviewed.text))) !== sha256)
+          return refused("source-changed");
+        if ((yield* checkout) !== cwd) return refused("scope-mismatch");
+        const { host, repository, number, side, commit } = reviewInput;
+        return { text: reviewed.text, cwd, review: { host, repository, number, side, commit } };
+      }
       const request = {
         cwd,
         relativePath: path,
@@ -217,9 +274,11 @@ export function createWorkspaceSourceAction(
       if ((yield* checkout) !== cwd) return refused("scope-mismatch");
       return { text: file.contents, cwd };
     });
-    const exit = await Effect.runPromiseExit(load.pipe(Effect.timeout("5 seconds")), {
-      signal: controller.signal,
-    });
+    // A reviewed revision may be fetched from the code host; a checkout read is local.
+    const exit = await Effect.runPromiseExit(
+      load.pipe(Effect.timeout(review ? "30 seconds" : "5 seconds")),
+      { signal: controller.signal },
+    );
     if (navigation.current === controller) navigation.current = null;
     const stale = current();
     if (stale) return stale;
@@ -235,7 +294,10 @@ export function createWorkspaceSourceAction(
         path,
         line,
         view: host.view,
-        parentId: host.parent?.threadId === threadId ? undefined : host.parent?.threadId,
+        parentId:
+          host.surface || host.parent?.threadId === threadId ? undefined : host.parent?.threadId,
+        origin,
+        ...(host.surface && { host: host.surface }),
         isCurrent: () => (destination?.isCurrent() ?? host.originIsCurrent()) && !check(),
       },
       () => destination?.reveal(),
@@ -251,8 +313,7 @@ export function createWorkspaceSourceAction(
   return {
     openSource: (source: WorkspaceSourceLocation) => {
       const location = { ...source };
-      // Review sources need a revision-file read that this host does not serve.
-      return location.kind === "workspace"
+      return location.kind === "workspace" || location.kind === "review"
         ? open(location)
         : Promise.resolve(refused("unavailable"));
     },

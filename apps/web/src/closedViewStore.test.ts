@@ -53,6 +53,13 @@ describe("closedViewStore", () => {
       surface: { id: "side-chat:side", kind: "side-chat", threadId: "side" } as never,
     });
     const publicId = store.remember(diff(refA));
+    const panel = {
+      kind: "plugin-panel",
+      id: "plugin-panel:example%2Finspect",
+      contributionId: "example/inspect",
+      title: "Inspect",
+    } as const;
+    const panelId = store.remember({ kind: "panel-tab", threadRef: refA, surface: panel });
     const browserId = store.remember({
       kind: "browser",
       threadRef: refA,
@@ -72,6 +79,12 @@ describe("closedViewStore", () => {
           {},
           { kind: "browser" },
           { kind: "browser", snapshot: null },
+          {
+            id: "mismatched",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: { ...panel, id: "plugin-panel:other" },
+          },
           ...useClosedViewStore.getState().entries,
         ] as ClosedViewEntry[],
       },
@@ -81,6 +94,7 @@ describe("closedViewStore", () => {
     expect(useClosedViewStore.persist.hasHydrated()).toBe(true);
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([
       browserId,
+      panelId,
       publicId,
       sideChatId,
     ]);

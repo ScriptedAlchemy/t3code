@@ -25,7 +25,11 @@ import { environmentSession } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import { makeThreadProjectionFixture } from "~/test-fixtures";
 import { PortalContainerContext } from "../ui/portal-container";
-import { WorkspaceSourceDialog, revealWorkspaceSource } from "./WorkspaceSourceDialog";
+import {
+  WorkspaceSourceDialog,
+  captureSourceOrigin,
+  revealWorkspaceSource,
+} from "./WorkspaceSourceDialog";
 
 const parent = {
   environmentId: EnvironmentId.make("workspace-source-dialog-test"),
@@ -156,19 +160,21 @@ it("returns to the invoking panel tab and button after Escape, Close, or source 
   await using screen = await render(fixture.ui(workspace()));
   const invoker = screen.getByRole("button", { name: "Inspect source" });
   await userEvent.click(invoker);
+  // Resolved now: a closing modal still hides the page from role queries for a moment.
+  const invokerElement = invoker.element();
 
   const first = await requestSource();
   await expect.element(firstDialog()).toBeVisible();
   await expect(first.result).resolves.toEqual({ status: "completed" });
   expect(activeSurface()).toBe(`thread:${child.threadId}`);
   await userEvent.keyboard("{Escape}");
-  await expectReturned(invoker.element());
+  await expectReturned(invokerElement);
 
   const second = await requestSource();
   await expect(second.result).resolves.toEqual({ status: "completed" });
   expect(activeSurface()).toBe(`thread:${child.threadId}`);
   await userEvent.click(firstDialog().getByRole("button", { name: "Close" }));
-  await expectReturned(invoker.element());
+  await expectReturned(invokerElement);
 
   let current = true;
   const third = await requestSource(source({ isCurrent: () => current }));
@@ -178,7 +184,7 @@ it("returns to the invoking panel tab and button after Escape, Close, or source 
     current = false;
     fixture.revalidateSource();
   });
-  await expectReturned(invoker.element());
+  await expectReturned(invokerElement);
 });
 
 it("restores the panel but not focus when the invoking button has unmounted", async () => {
@@ -329,4 +335,61 @@ it("refuses a stale source without showing it and leaves the panel and focus at 
   expect(anyDialog().query()).toBeNull();
   expect(activeSurface()).toBe("files");
   await expect.element(invoker).toHaveFocus();
+});
+
+it("returns to the origin recorded at the request, not where focus moved during the read", async () => {
+  using fixture = setup();
+  await getSyntaxHighlighterPromise("text");
+  await using screen = await render(fixture.ui(workspace()));
+  const invoker = screen.getByRole("button", { name: "Inspect source" });
+  await userEvent.click(invoker);
+  // Recorded synchronously when the request is made, before the owner and file reads.
+  const origin = captureSourceOrigin({ view: window, projectId, panel: parent });
+
+  // While the read is in flight the user moves to another control and panel tab.
+  await userEvent.click(screen.getByRole("button", { name: "Other control" }));
+  await act(() => useRightPanelStore.getState().open(parent, "diff"));
+  await act(() => useRightPanelStore.getState().open(parent, "files"));
+
+  const { result } = await requestSource(source({ origin }));
+  await expect(result).resolves.toEqual({ status: "completed" });
+  await userEvent.click(firstDialog().getByRole("button", { name: "Close" }));
+  await expectReturned(invoker.element());
+});
+
+it("shows a page source only in its own host and returns focus to the page control", async () => {
+  using fixture = setup();
+  await getSyntaxHighlighterPromise("text");
+  const host = {};
+  await using screen = await render(
+    fixture.ui(
+      <>
+        <style>{appCss}</style>
+        <button type="button">Inspect on page</button>
+        <WorkspaceSourceDialog host={host} />
+        {/* The thread's own dialog stays empty for a page source of the same thread. */}
+        <WorkspaceSourceDialog
+          threadRef={child}
+          projectId={projectId}
+          cwd={cwd}
+          parentId={undefined}
+        />
+      </>,
+    ),
+  );
+  const invoker = screen.getByRole("button", { name: "Inspect on page" });
+  await userEvent.click(invoker);
+  const origin = captureSourceOrigin({ view: window, projectId, panel: null });
+  const panels = useRightPanelStore.getState().byThreadKey;
+
+  const { result } = await requestSource(
+    source({ host, origin, parentId: undefined }),
+    () => undefined,
+  );
+  await expect(result).resolves.toEqual({ status: "completed" });
+  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(anyDialog()).not.toBeInTheDocument();
+  await expect.element(invoker).toHaveFocus();
+  expect(useRightPanelStore.getState().byThreadKey).toBe(panels);
 });

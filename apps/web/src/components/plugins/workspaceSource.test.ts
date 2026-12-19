@@ -4,12 +4,15 @@ import {
   ProjectId,
   ThreadId,
   type ProjectReadFileInput,
+  type PullRequestRevisionFileInput,
   type ProjectReadFileResult,
   type ScopedThreadRef,
   type ServerConfig,
 } from "@t3tools/contracts";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type { WorkspaceSourceLocation } from "@t3tools/plugin-api/ui";
+import { sha256 as hash } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -76,6 +79,17 @@ function setup() {
   const reveals: Parameters<WorkspaceSourceIo["reveal"]>[0][] = [];
   const ownerReads: ScopedThreadRef[] = [];
   const fileReads: { environmentId: EnvironmentId; input: ProjectReadFileInput }[] = [];
+  // Order of origin captures and reads, to prove the way back is recorded first.
+  const events: string[] = [];
+  const origins: Parameters<WorkspaceSourceIo["captureOrigin"]>[0][] = [];
+  let poppedOut = false;
+  const reviewReads: { environmentId: EnvironmentId; input: PullRequestRevisionFileInput }[] = [];
+  const review = {
+    commit: "e".repeat(40),
+    text: "reviewed\nsource\n",
+    reportedCommit: undefined as string | undefined,
+    status: undefined as "unavailable" | "too-large" | undefined,
+  };
   const remoteReadStarted = Promise.withResolvers<void>();
   const findProjection = (target: ScopedThreadRef) => {
     const projection = environments.get(target.environmentId)?.projection;
@@ -90,10 +104,11 @@ function setup() {
     ownerThread: (ref) =>
       ref.environmentId === local.environmentId ? findProjection(ref)?.thread : undefined,
     ownerDeleted: (ref) => !findProjection(ref),
-    poppedOut: () => false,
+    poppedOut: () => poppedOut,
     readOwner: (environmentId, threadId) =>
       Effect.sync(() => {
         const ref = scopeThreadRef(environmentId, threadId);
+        events.push("owner");
         ownerReads.push(ref);
         const projection = findProjection(ref);
         if (!projection) throw new Error("Unexpected projection request");
@@ -101,6 +116,7 @@ function setup() {
       }),
     readFile: (environmentId, input) =>
       Effect.promise(() => {
+        events.push("file");
         fileReads.push({ environmentId, input });
         const server = environments.get(environmentId);
         if (server === remote) remoteReadStarted.resolve();
@@ -108,6 +124,30 @@ function setup() {
           throw new Error("File not in the requested checkout");
         return server.response;
       }),
+    readReview: (environmentId, input) =>
+      Effect.sync(() => {
+        reviewReads.push({ environmentId, input });
+        if (review.status) return { status: review.status };
+        return {
+          text: review.text,
+          reviewed: {
+            side: input.side,
+            commit: review.reportedCommit ?? input.commit,
+            path: input.path,
+          },
+        };
+      }),
+    captureOrigin: (input) => {
+      events.push("origin");
+      origins.push(input);
+      return {
+        view: input.view,
+        panel: input.panel,
+        projectId: input.projectId,
+        surfaceId: null,
+        invoker: null,
+      };
+    },
     reveal: async (source, navigate) => {
       reveals.push(source);
       await navigate();
@@ -117,32 +157,35 @@ function setup() {
     },
   };
   const target = scopeThreadRef(remote.environmentId, threadId);
-  const action = createWorkspaceSourceAction(
-    {
-      environmentId: remote.environmentId,
-      projectId,
-      entry,
-      hostIsCurrent: () => environments.has(remote.environmentId),
-      originIsCurrent: () => origin.active,
-      allowed: (ref) => findProjection(ref)?.thread.projectId === projectId,
-      navigation: () => navigation,
-      parent: scopeThreadRef(remote.environmentId, ThreadId.make("active-thread")),
-      view: {} as Window,
-      destination: (ref) => {
-        origin.captured.push(ref);
-        return {
-          isCurrent: () => opened.at(-1) === ref,
-          reveal: () => {
-            opened.push(ref);
-          },
-          onUnavailable: () => {
-            origin.restored = true;
-          },
-        };
+  const parent = scopeThreadRef(remote.environmentId, ThreadId.make("active-thread"));
+  const createAction = (surface?: object) =>
+    createWorkspaceSourceAction(
+      {
+        environmentId: remote.environmentId,
+        projectId,
+        entry,
+        hostIsCurrent: () => environments.has(remote.environmentId),
+        originIsCurrent: () => origin.active,
+        allowed: (ref) => findProjection(ref)?.thread.projectId === projectId,
+        navigation: () => navigation,
+        ...(surface ? { surface } : { parent }),
+        view: {} as Window,
+        destination: (ref) => {
+          origin.captured.push(ref);
+          return {
+            isCurrent: () => opened.at(-1) === ref,
+            reveal: () => {
+              opened.push(ref);
+            },
+            onUnavailable: () => {
+              origin.restored = true;
+            },
+          };
+        },
       },
-    },
-    io,
-  );
+      io,
+    );
+  const action = createAction();
   const location = {
     kind: "workspace",
     ...target,
@@ -161,8 +204,32 @@ function setup() {
     return { result, finish: () => reply.resolve(remote.file) };
   }
 
+  const reviewLocation = {
+    kind: "review",
+    ...target,
+    projectId,
+    host: "github.example",
+    repository: "fixture/repo",
+    number: 1,
+    side: "head",
+    commit: review.commit.toUpperCase(),
+    path,
+    line: 2,
+    sha256: bytesToHex(hash(new TextEncoder().encode(review.text))),
+  } satisfies WorkspaceSourceLocation;
+
   return {
     action,
+    createAction,
+    review,
+    reviewLocation,
+    reviewReads,
+    events,
+    origins,
+    parent,
+    popOut: () => {
+      poppedOut = true;
+    },
     fileReads,
     local,
     location,
@@ -221,6 +288,38 @@ describe("workspace source routing", () => {
     expect(reveals).toHaveLength(1);
   });
 
+  it("records the panel origin before reading and hands it to the reveal", async () => {
+    const { action, events, location, origins, parent, reveals } = setup();
+
+    expect(await action.openSource(location)).toEqual({ status: "completed" });
+    expect(events).toEqual(["origin", "owner", "file", "owner"]);
+    expect(origins).toEqual([expect.objectContaining({ panel: parent, projectId })]);
+    expect(reveals[0]).toMatchObject({ origin: { panel: parent }, parentId: parent.threadId });
+    expect(reveals[0]).not.toHaveProperty("host");
+  });
+
+  it("opens a page source in the page's own dialog without a panel origin", async () => {
+    const { createAction, location, origins, popOut, reveals } = setup();
+    const surface = {};
+    const page = createAction(surface);
+    // A pop-out shows the thread, not the page: it does not affect where a page source opens.
+    popOut();
+
+    expect(await page.openSource(location)).toEqual({ status: "completed" });
+    expect(origins).toEqual([expect.objectContaining({ panel: null })]);
+    expect(reveals).toEqual([
+      expect.objectContaining({ host: surface, parentId: undefined, origin: expect.anything() }),
+    ]);
+  });
+
+  it("refuses a panel source while its thread is popped out", async () => {
+    const { action, location, popOut, reveals } = setup();
+    popOut();
+
+    expect(await action.openSource(location)).toEqual({ status: "refused", reason: "unavailable" });
+    expect(reveals).toEqual([]);
+  });
+
   it("refuses a file response without a server source identity", async () => {
     const { action, location, remote, reveals } = setup();
     const { sourceIdentity: _identity, ...unidentified } = remote.file;
@@ -272,25 +371,79 @@ describe("workspace source routing", () => {
     expect(reveals).toEqual([]);
   });
 
-  it("refuses review sources without issuing an RPC", async () => {
-    const { action, fileReads, ownerReads, reveals, target } = setup();
+  it("reveals a reviewed revision only when the server reports the same side, commit and bytes", async () => {
+    const { action, fileReads, remote, reviewReads, reveals, review, reviewLocation, target } =
+      setup();
 
-    expect(
-      await action.openSource({
-        kind: "review",
-        ...target,
-        projectId,
-        host: "github.example",
-        repository: "fixture/repo",
-        number: 1,
-        side: "head",
-        commit: "e".repeat(40),
-        path,
-        sha256,
+    expect(await action.openSource(reviewLocation)).toEqual({ status: "completed" });
+    expect(reviewReads).toEqual([
+      {
+        environmentId: remote.environmentId,
+        input: {
+          projectId,
+          threadId,
+          host: "github.example",
+          repository: "fixture/repo",
+          number: 1,
+          side: "head",
+          commit: review.commit,
+          path,
+        },
+      },
+    ]);
+    expect(fileReads).toEqual([]);
+    expect(reveals).toEqual([
+      expect.objectContaining({
+        target,
+        text: review.text,
+        review: {
+          host: "github.example",
+          repository: "fixture/repo",
+          number: 1,
+          side: "head",
+          commit: review.commit,
+        },
       }),
-    ).toEqual({ status: "refused", reason: "unavailable" });
+    ]);
+  });
+
+  it("refuses a reviewed revision whose bytes or reported commit differ", async () => {
+    const { action, reveals, review, reviewLocation } = setup();
+
+    review.text = "changed\n";
+    expect(await action.openSource(reviewLocation)).toEqual({
+      status: "refused",
+      reason: "source-changed",
+    });
+    review.text = "reviewed\nsource\n";
+    review.reportedCommit = "f".repeat(40);
+    expect(await action.openSource(reviewLocation)).toEqual({
+      status: "refused",
+      reason: "unavailable",
+    });
+    review.reportedCommit = undefined;
+    review.status = "too-large";
+    expect(await action.openSource(reviewLocation)).toEqual({
+      status: "refused",
+      reason: "unavailable",
+    });
+    expect(reveals).toEqual([]);
+  });
+
+  it("refuses a review location without a blob hash or for another project without an RPC", async () => {
+    const { action, fileReads, ownerReads, reviewReads, reveals, reviewLocation } = setup();
+    const { sha256: _sha, ...unhashed } = reviewLocation;
+
+    expect(await action.openSource(unhashed as typeof reviewLocation)).toEqual({
+      status: "refused",
+      reason: "unavailable",
+    });
+    expect(
+      await action.openSource({ ...reviewLocation, projectId: ProjectId.make("elsewhere") }),
+    ).toEqual({ status: "refused", reason: "scope-mismatch" });
     expect(ownerReads).toEqual([]);
     expect(fileReads).toEqual([]);
+    expect(reviewReads).toEqual([]);
     expect(reveals).toEqual([]);
   });
 });
