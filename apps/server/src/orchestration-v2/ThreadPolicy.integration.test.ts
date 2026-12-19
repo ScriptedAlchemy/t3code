@@ -151,6 +151,16 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
     const custom = create("policy-custom", selection);
     yield* orchestrator.dispatch(ordinary);
     yield* orchestrator.dispatch(custom);
+    // The configuration stays in the policy history, out of every full thread payload.
+    assert.deepEqual((yield* orchestrator.getThreadProjection(custom.threadId)).thread.policy, {
+      kind: selection.kind,
+      configVersion: selection.configVersion,
+      revision: 1,
+    });
+    assert.deepEqual((yield* orchestrator.getThreadPolicy({ threadId: custom.threadId })).binding, {
+      ...selection,
+      revision: 1,
+    });
     assert.deepEqual(
       (yield* orchestrator.getThreadPolicy({ threadId: ordinary.threadId })).binding,
       BUILTIN_CHAT_POLICY_BINDING,

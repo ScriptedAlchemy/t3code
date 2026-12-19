@@ -49,7 +49,7 @@ export const ThreadKindDeclaration = Schema.Struct({
 });
 export type ThreadKindDeclaration = typeof ThreadKindDeclaration.Type;
 
-const ThreadPolicyConfiguration = Schema.Json.check(
+export const ThreadPolicyConfiguration = Schema.Json.check(
   Schema.makeFilter(
     (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 65_536,
     { message: "Thread policy configuration exceeds the size limit." },
@@ -77,6 +77,17 @@ export const ThreadPolicyBinding = Schema.Struct({
 });
 export type ThreadPolicyBinding = typeof ThreadPolicyBinding.Type;
 
+/**
+ * What a thread carries: its configuration stays in the policy history so full thread payloads
+ * and events never ship a plugin's configuration.
+ */
+export const ThreadPolicySummary = Schema.Struct({
+  kind: ThreadKindIdentity,
+  configVersion: PositiveInt,
+  revision: PositiveInt,
+});
+export type ThreadPolicySummary = typeof ThreadPolicySummary.Type;
+
 export const BUILTIN_CHAT_POLICY_BINDING: ThreadPolicyBinding = Object.freeze({
   kind: Object.freeze({ pluginId: "t3.chat", localId: "chat", contractVersion: "1" }),
   configVersion: 1,
@@ -84,9 +95,33 @@ export const BUILTIN_CHAT_POLICY_BINDING: ThreadPolicyBinding = Object.freeze({
   revision: 1,
 });
 
-export const threadPolicyBindingOf = (thread: {
-  readonly policyBinding?: ThreadPolicyBinding | undefined;
-}): ThreadPolicyBinding => thread.policyBinding ?? BUILTIN_CHAT_POLICY_BINDING;
+export const isBuiltinChatPolicy = (policy: { readonly kind: ThreadKindIdentity }): boolean =>
+  policy.kind.pluginId === BUILTIN_CHAT_POLICY_BINDING.kind.pluginId;
+
+export const threadPolicySummaryOf = (policy: {
+  readonly kind: ThreadKindIdentity;
+  readonly configVersion: number;
+  readonly revision: number;
+}): ThreadPolicySummary => ({
+  kind: policy.kind,
+  configVersion: policy.configVersion,
+  revision: policy.revision,
+});
+
+/** Threads written before policies existed use built-in chat. */
+export const threadPolicyOf = (thread: {
+  readonly policy?: ThreadPolicySummary | undefined;
+}): ThreadPolicySummary => thread.policy ?? threadPolicySummaryOf(BUILTIN_CHAT_POLICY_BINDING);
+
+/** A thread's revision changes with every selection, so it identifies the whole binding. */
+export const sameThreadPolicy = (
+  left: { readonly kind: ThreadKindIdentity; readonly revision: number },
+  right: { readonly kind: ThreadKindIdentity; readonly revision: number },
+): boolean =>
+  left.revision === right.revision &&
+  left.kind.pluginId === right.kind.pluginId &&
+  left.kind.localId === right.kind.localId &&
+  left.kind.contractVersion === right.kind.contractVersion;
 
 export const ThreadPolicyHistoryEntry = Schema.Struct({
   binding: ThreadPolicyBinding,

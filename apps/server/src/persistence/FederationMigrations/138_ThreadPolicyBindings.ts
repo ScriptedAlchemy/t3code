@@ -1,19 +1,20 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-const builtin = JSON.stringify({
+const policy = {
   kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
   configVersion: 1,
-  config: {},
   revision: 1,
-});
+};
+const summary = JSON.stringify(policy);
+const binding = JSON.stringify({ ...policy, config: {} });
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
     UPDATE orchestration_v2_projection_threads
-    SET payload_json = json_set(payload_json, '$.policyBinding', json(${builtin}))
-    WHERE json_valid(payload_json) AND json_type(payload_json, '$.policyBinding') IS NULL
+    SET payload_json = json_set(payload_json, '$.policy', json(${summary}))
+    WHERE json_valid(payload_json) AND json_type(payload_json, '$.policy') IS NULL
   `;
   yield* sql`
     CREATE TABLE orchestration_v2_thread_policy_history (
@@ -26,8 +27,7 @@ export default Effect.gen(function* () {
   `;
   yield* sql`
     INSERT INTO orchestration_v2_thread_policy_history (thread_id, revision, binding_json, selected_at)
-    SELECT thread_id, json_extract(payload_json, '$.policyBinding.revision'),
-      json_extract(payload_json, '$.policyBinding'), created_at
+    SELECT thread_id, 1, ${binding}, created_at
     FROM orchestration_v2_projection_threads
     WHERE deleted_at IS NULL AND json_valid(payload_json)
   `;

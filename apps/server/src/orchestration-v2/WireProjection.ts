@@ -678,6 +678,11 @@ export function projectThreadProjectionForWire(
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
+  if (event.type === "thread.policy-bound") {
+    // Clients only need the summary; a policy's configuration is read on demand.
+    const { config: _config, ...payload } = event.payload;
+    return { ...event, payload };
+  }
   return event.type === "turn-item.updated"
     ? { ...event, payload: projectTurnItemForWire(event.payload) }
     : event.type === "context-handoff.updated"

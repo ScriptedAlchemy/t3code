@@ -1,4 +1,4 @@
-import { CommandId, threadPolicyBindingOf, type RunId } from "@t3tools/contracts";
+import { CommandId, type RunId } from "@t3tools/contracts";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -200,7 +200,11 @@ export const layerExecutor: Layer.Layer<
         ? Effect.void
         : projectionStore.findThread(effect.threadId).pipe(
             Effect.flatMap((thread) =>
-              thread === null ? Effect.void : threadPolicies.resolve(threadPolicyBindingOf(thread)),
+              thread === null
+                ? Effect.void
+                : projectionStore
+                    .getThreadPolicyBinding(thread)
+                    .pipe(Effect.flatMap((binding) => threadPolicies.resolve(binding))),
             ),
             Effect.mapError(
               (cause) =>

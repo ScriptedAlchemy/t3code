@@ -1,5 +1,5 @@
 import {
-  threadPolicyBindingOf,
+  threadPolicyOf,
   ContextTransferId,
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
@@ -116,7 +116,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         // A fork keeps its source's kind and configuration and starts its own binding history.
-        policyBinding: { ...threadPolicyBindingOf(input.sourceProjection.thread), revision: 1 },
+        policy: { ...threadPolicyOf(input.sourceProjection.thread), revision: 1 },
         ...(input.group === undefined ? {} : { group: input.group }),
         // PR context follows the conversation; watching remains the source thread's responsibility.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(

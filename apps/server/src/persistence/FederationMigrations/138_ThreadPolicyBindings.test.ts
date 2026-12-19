@@ -43,13 +43,13 @@ it.effect("fills 138 on an install whose federation ledger already recorded late
     );
     const builtin = { pluginId: "t3.chat", localId: "chat", contractVersion: "1" };
     const threads = yield* sql<{ readonly id: string; readonly binding: string }>`
-        SELECT thread_id AS id, json_extract(payload_json, '$.policyBinding') AS binding
+        SELECT thread_id AS id, json_extract(payload_json, '$.policy') AS binding
         FROM orchestration_v2_projection_threads ORDER BY thread_id`;
     assert.deepEqual(
       threads.map(({ id, binding }) => [id, JSON.parse(binding)]),
       [
-        ["thread-deleted", { kind: builtin, configVersion: 1, config: {}, revision: 1 }],
-        ["thread-live", { kind: builtin, configVersion: 1, config: {}, revision: 1 }],
+        ["thread-deleted", { kind: builtin, configVersion: 1, revision: 1 }],
+        ["thread-live", { kind: builtin, configVersion: 1, revision: 1 }],
       ],
     );
     assert.deepEqual(

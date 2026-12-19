@@ -29,7 +29,8 @@ import {
 import {
   BUILTIN_CHAT_POLICY_BINDING,
   ThreadPolicyRefusal,
-  threadPolicyBindingOf,
+  isBuiltinChatPolicy,
+  threadPolicySummaryOf,
   type ThreadPolicyBinding,
   type ThreadPolicyHistoryInput,
   type ThreadPolicyState,
@@ -1974,6 +1975,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (cause: ThreadPolicyRegistry.ThreadPolicyResolutionError) =>
         new ThreadPolicyRefusal({ threadId, reason: cause.reason }),
     );
+  const loadPolicy = (thread: OrchestrationV2AppThread) =>
+    projectionStore
+      .getThreadPolicyBinding(thread)
+      .pipe(
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
+      );
   const resolveThreadPolicy = (threadId: ThreadId, binding: ThreadPolicyBinding) =>
     ThreadPolicyRegistry.resolveThreadPolicy(binding, threadPolicies).pipe(
       toPolicyRefusal(threadId),
@@ -4799,7 +4806,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? command.group
         : undefined;
     const thread: OrchestrationV2AppThread = {
-      policyBinding,
+      policy: threadPolicySummaryOf(policyBinding),
       createdBy: command.createdBy,
       creationSource: command.creationSource,
       id: command.threadId,
@@ -4847,6 +4854,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: thread,
     });
+    if (!isBuiltinChatPolicy(policyBinding)) {
+      yield* emitEvent({
+        type: "thread.policy-bound",
+        threadId: command.threadId,
+        occurredAt: now,
+        payload: {
+          previousRevision: 0,
+          policy: threadPolicySummaryOf(policyBinding),
+          config: policyBinding.config,
+        },
+      });
+    }
     if (command.importedNativeThread !== undefined) {
       const providerThreadId = nativeImportProviderThreadId(
         command.modelSelection.instanceId,
@@ -7237,6 +7256,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: targetThread,
     });
+    if (targetThread.policy !== undefined && !isBuiltinChatPolicy(targetThread.policy)) {
+      const { config } = yield* loadPolicy(sourceProjection.thread);
+      yield* emitEvent({
+        type: "thread.policy-bound",
+        threadId: command.targetThreadId,
+        occurredAt: now,
+        payload: { previousRevision: 0, policy: targetThread.policy, config },
+      });
+    }
     if (madeGroup !== undefined) {
       yield* emitEvent({
         type: "thread.tags-updated",
@@ -18498,7 +18526,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "thread.policy-bound",
           threadId: command.threadId,
           occurredAt: yield* DateTime.now,
-          payload: { previousBinding, binding: selectedPolicy },
+          payload: {
+            previousRevision: previousBinding.revision,
+            policy: threadPolicySummaryOf(selectedPolicy),
+            config: selectedPolicy.config,
+          },
         });
         break;
       }
@@ -19219,8 +19251,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
     ) {
       const thread = yield* findThread(command.threadId);
-      if (thread !== null)
-        yield* resolveThreadPolicy(command.threadId, threadPolicyBindingOf(thread));
+      if (thread !== null) yield* resolveThreadPolicy(command.threadId, yield* loadPolicy(thread));
     }
 
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.

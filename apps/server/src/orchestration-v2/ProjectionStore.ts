@@ -6,9 +6,12 @@ import {
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
   ProviderRequestKind,
-  threadPolicyBindingOf,
+  BUILTIN_CHAT_POLICY_BINDING,
+  isBuiltinChatPolicy,
+  threadPolicyOf,
   THREAD_POLICY_HISTORY_MAX_BYTES,
   ThreadPolicyBinding,
+  ThreadPolicySummary,
   ThreadPolicyHistoryEntry,
   ThreadPolicyRefusal,
   type ThreadPolicyHistoryInput,
@@ -923,11 +926,15 @@ export interface ProjectionStoreV2Shape {
     { readonly binding: ThreadPolicyBinding; readonly history: ThreadPolicyHistoryPage },
     ProjectionStoreV2Error
   >;
-  /** The current binding, when it is at `expectedBindingRevision` and the thread has no unfinished work. */
+  /** The current policy, when it is at `expectedBindingRevision` and the thread has no unfinished work. */
   readonly assertThreadPolicyRebindAllowed: (
     threadId: ThreadId,
     expectedBindingRevision: number,
-  ) => Effect.Effect<ThreadPolicyBinding, ProjectionStoreV2Error | ThreadPolicyRefusal>;
+  ) => Effect.Effect<ThreadPolicySummary, ProjectionStoreV2Error | ThreadPolicyRefusal>;
+  /** The thread's current policy with its configuration, which only the policy history holds. */
+  readonly getThreadPolicyBinding: (
+    thread: OrchestrationV2AppThread,
+  ) => Effect.Effect<ThreadPolicyBinding, ProjectionStoreV2Error>;
   /** Like getThread, but a missing thread is null, so an expected miss is not an error span. */
   readonly findThread: (
     threadId: ThreadId,
@@ -1425,14 +1432,12 @@ function canActivateProviderThread(
   );
 }
 
-/** Only `thread.policy-bound` changes a binding; a snapshot event cannot carry a stale one back. */
+/** Only `thread.policy-bound` changes a policy; a snapshot event cannot carry a stale one back. */
 function keepPolicyBinding(
   current: OrchestrationV2AppThread,
   next: OrchestrationV2AppThread,
 ): OrchestrationV2AppThread {
-  return current.policyBinding === undefined
-    ? next
-    : { ...next, policyBinding: current.policyBinding };
+  return current.policy === undefined ? next : { ...next, policy: current.policy };
 }
 
 export function applyToProjection(
@@ -1453,7 +1458,7 @@ export function applyToProjection(
 
   switch (event.type) {
     case "thread.policy-bound":
-      return { ...base, thread: { ...base.thread, policyBinding: event.payload.binding } };
+      return { ...base, thread: { ...base.thread, policy: event.payload.policy } };
     case "thread.pull-request-link-updated":
       return {
         ...projection,
@@ -1814,6 +1819,7 @@ const encodeThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
 const encodeThreadPolicyBinding = Schema.encodeEffect(Schema.fromJsonString(ThreadPolicyBinding));
+const encodeThreadPolicySummary = Schema.encodeEffect(Schema.fromJsonString(ThreadPolicySummary));
 const decodeThreadPolicyBinding = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ThreadPolicyBinding),
 );
@@ -3160,15 +3166,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           switch (event.type) {
             case "thread.policy-bound": {
               if (writes.length > 0) yield* sql.batch(writes.splice(0));
-              const { previousBinding, binding } = event.payload;
-              const bindingJson = yield* encodeThreadPolicyBinding(binding);
+              const { previousRevision, policy, config } = event.payload;
+              const policyJson = yield* encodeThreadPolicySummary(policy);
+              const bindingJson = yield* encodeThreadPolicyBinding({
+                ...policy,
+                config: config ?? {},
+              });
               const selectedAt = yield* encodePayloadTimestamp(event.occurredAt);
+              // A new thread's first policy repeats the summary its creation already stored.
               const updated = yield* sql<{ readonly thread_id: string }>`
                 UPDATE orchestration_v2_projection_threads
-                SET payload_json = json_set(payload_json, '$.policyBinding', json(${bindingJson}))
+                SET payload_json = json_set(payload_json, '$.policy', json(${policyJson}))
                 WHERE thread_id = ${event.threadId} AND deleted_at IS NULL
-                  AND json_extract(payload_json, '$.policyBinding.revision') = ${previousBinding.revision}
-                  AND ${binding.revision} = ${previousBinding.revision} + 1
+                  AND COALESCE(json_extract(payload_json, '$.policy.revision'), 1)
+                    = ${previousRevision === 0 ? policy.revision : previousRevision}
+                  AND ${policy.revision} = ${Math.max(previousRevision, 0)} + 1
                 RETURNING thread_id
               `;
               if (updated.length !== 1)
@@ -3177,12 +3189,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   cause: new ThreadPolicyRefusal({
                     threadId: event.threadId,
                     reason: "stale-binding",
-                    expectedRevision: previousBinding.revision,
+                    expectedRevision: previousRevision,
                   }),
                 });
               writes.push(sql`
                 INSERT INTO orchestration_v2_thread_policy_history (thread_id, revision, binding_json, selected_at)
-                VALUES (${event.threadId}, ${binding.revision}, ${bindingJson}, ${selectedAt})
+                VALUES (${event.threadId}, ${policy.revision}, ${bindingJson}, ${selectedAt})
               `);
               break;
             }
@@ -3341,18 +3353,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 archived_at = excluded.archived_at,
                 deleted_at = excluded.deleted_at,
                 payload_json = CASE
-                  WHEN json_type(orchestration_v2_projection_threads.payload_json, '$.policyBinding') IS NOT NULL
-                  THEN json_set(excluded.payload_json, '$.policyBinding',
-                    json_extract(orchestration_v2_projection_threads.payload_json, '$.policyBinding'))
+                  WHEN json_type(orchestration_v2_projection_threads.payload_json, '$.policy') IS NOT NULL
+                  THEN json_set(excluded.payload_json, '$.policy',
+                    json_extract(orchestration_v2_projection_threads.payload_json, '$.policy'))
                   ELSE excluded.payload_json
                 END
             `);
-              if (event.type === "thread.created" && event.payload.deletedAt === null) {
-                const binding = threadPolicyBindingOf(event.payload);
+              // Any other kind's configuration arrives in the `thread.policy-bound` event that follows.
+              const createdPolicy = threadPolicyOf(event.payload);
+              if (
+                event.type === "thread.created" &&
+                event.payload.deletedAt === null &&
+                isBuiltinChatPolicy(createdPolicy)
+              ) {
                 writes.push(sql`
                   INSERT INTO orchestration_v2_thread_policy_history (thread_id, revision, binding_json, selected_at)
-                  VALUES (${event.threadId}, ${binding.revision},
-                    ${yield* encodeThreadPolicyBinding(binding)}, ${stringField(payload, "createdAt")})
+                  VALUES (${event.threadId}, ${createdPolicy.revision},
+                    ${yield* encodeThreadPolicyBinding({ ...BUILTIN_CHAT_POLICY_BINDING, revision: createdPolicy.revision })},
+                    ${stringField(payload, "createdAt")})
                   ON CONFLICT(thread_id, revision) DO NOTHING
                 `);
               }
@@ -8279,6 +8297,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       "ProjectionStore.findThread",
     )(selectThread);
 
+    const loadThreadPolicyBinding = Effect.fn("ProjectionStore.loadThreadPolicyBinding")(function* (
+      thread: OrchestrationV2AppThread,
+    ) {
+      const policy = threadPolicyOf(thread);
+      if (isBuiltinChatPolicy(policy))
+        return { ...BUILTIN_CHAT_POLICY_BINDING, revision: policy.revision };
+      const rows = yield* sql<{ readonly binding_json: string }>`
+        SELECT binding_json FROM orchestration_v2_thread_policy_history
+        WHERE thread_id = ${thread.id} AND revision = ${policy.revision}
+      `;
+      if (rows[0] === undefined)
+        return yield* new ProjectionStoreReadError({
+          threadId: thread.id,
+          cause: new Error("The thread's policy history has no entry for its current revision."),
+        });
+      return yield* decodeThreadPolicyBinding(rows[0].binding_json);
+    });
+
+    const getThreadPolicyBinding: ProjectionStoreV2Shape["getThreadPolicyBinding"] = Effect.fn(
+      "ProjectionStore.getThreadPolicyBinding",
+    )(
+      function* (thread) {
+        return yield* loadThreadPolicyBinding(thread);
+      },
+      (effect, thread) =>
+        effect.pipe(
+          Effect.mapError((cause) =>
+            isProjectionStoreReadError(cause)
+              ? cause
+              : new ProjectionStoreReadError({ threadId: thread.id, cause }),
+          ),
+        ),
+    );
+
     const getThreadPolicyHistory: ProjectionStoreV2Shape["getThreadPolicyHistory"] = Effect.fn(
       "ProjectionStore.getThreadPolicyHistory",
     )(
@@ -8312,7 +8364,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           pageBytes += entryBytes;
         }
         return {
-          binding: threadPolicyBindingOf(thread),
+          binding: yield* loadThreadPolicyBinding(thread),
           history: {
             entries,
             nextBeforeRevision: hasMore ? (entries.at(-1)?.binding.revision ?? null) : null,
@@ -8337,7 +8389,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const thread = yield* getThread(threadId);
           if (thread.deletedAt !== null)
             return yield* new ProjectionStoreThreadNotFoundError({ threadId });
-          const binding = threadPolicyBindingOf(thread);
+          const binding = threadPolicyOf(thread);
           if (binding.revision !== expectedBindingRevision)
             return yield* new ThreadPolicyRefusal({
               threadId,
@@ -13734,6 +13786,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThread: readOnReader(getThread),
       getThreadPolicyHistory: readOnReader(getThreadPolicyHistory),
       assertThreadPolicyRebindAllowed: readOnReader(assertThreadPolicyRebindAllowed),
+      getThreadPolicyBinding: readOnReader(getThreadPolicyBinding),
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),

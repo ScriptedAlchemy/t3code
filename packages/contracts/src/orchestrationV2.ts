@@ -58,11 +58,12 @@ import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
 import {
-  ThreadPolicyBinding,
+  ThreadPolicyConfiguration,
   ThreadPolicyHistoryInput,
   ThreadPolicyRefusal,
   ThreadPolicySelection,
   ThreadPolicyState,
+  ThreadPolicySummary,
 } from "./threadPolicy.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -596,7 +597,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
   /** Absent on threads written before policies existed; those use built-in chat. */
-  policyBinding: Schema.optional(ThreadPolicyBinding),
+  policy: Schema.optional(ThreadPolicySummary),
   title: TrimmedNonEmptyString,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
@@ -2490,9 +2491,14 @@ const OrchestrationV2EventBase = Schema.Struct({
   occurredAt: Schema.DateTimeUtc,
 });
 
+/**
+ * `previousRevision` 0 captures a new thread's first policy. `config` is stored with the event
+ * and omitted on the wire, where clients only need the summary.
+ */
 const ThreadPolicyBoundPayload = Schema.Struct({
-  previousBinding: ThreadPolicyBinding,
-  binding: ThreadPolicyBinding,
+  previousRevision: NonNegativeInt,
+  policy: ThreadPolicySummary,
+  config: Schema.optionalKey(ThreadPolicyConfiguration),
 });
 
 export const OrchestrationV2DomainEvent = Schema.Union([

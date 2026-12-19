@@ -338,6 +338,22 @@ describe("orchestration V2 wire projection", () => {
     expect(event.payload.output).toBe(output);
     expect(projectDomainEventForWire(projected)).toEqual(projected);
   });
+
+  it("keeps a thread policy's configuration out of live events", () => {
+    const policy = {
+      kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      revision: 2,
+    };
+    const projected = projectDomainEventForWire({
+      id: EventId.make("policy-event"),
+      type: "thread.policy-bound",
+      threadId: base.threadId,
+      occurredAt: base.updatedAt,
+      payload: { previousRevision: 1, policy, config: { prompt: "PRIVATE_CONFIG" } },
+    });
+    expect(projected.payload).toEqual({ previousRevision: 1, policy });
+  });
 });
 
 describe("live body deduper", () => {

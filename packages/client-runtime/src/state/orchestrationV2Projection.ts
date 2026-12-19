@@ -349,7 +349,7 @@ export function applyOrchestrationV2ProjectionEvent(
   const base = event.cleanup === true ? projection : { ...projection, updatedAt: event.occurredAt };
   switch (event.type) {
     case "thread.policy-bound":
-      return { ...base, thread: { ...projection.thread, policyBinding: event.payload.binding } };
+      return { ...base, thread: { ...projection.thread, policy: event.payload.policy } };
     case "thread.pull-request-link-updated":
       return {
         ...projection,
