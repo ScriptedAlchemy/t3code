@@ -492,6 +492,9 @@
   "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
   "a5d0450a81e31cfa": "Cole o segredo",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
+  "00a4005ffdca4a10": "Usado pelo agente",
+  "529c1788b5185f6f": "Expirado. Peça novamente",
+  "a21e711d7c0fed69": "Revogado. Peça novamente",
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponível neste servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
@@ -18933,23 +18936,28 @@
   "a8fad08ceff4e04f": "Tarefas desativadas continuam salvas, mas não são executadas.",
   "defe064067aaf23a": "Segredo armazenado, informe um novo valor para substituir",
   "baae238d32303934": "Não definido",
-  "7b421fa00833aeca": "Informe um nome.",
-  "ee817488b5716bc0": "Informe a conta do 1Password.",
+  "404143c662c1ff95": "Este provedor de segredos não está disponível.",
+  "151ffb2effbfae74": "Digite um nome com até 64 caracteres.",
   "75302d75e5939d6a": "Já existe um provedor de segredos com este nome.",
+  "8fc8d35b92066614": ["Digite ", ["field"], "."],
+  "0f5a9c8bfcb0f1d9": ["Use no máximo ", ["count"], " caracteres."],
+  "a51c46df95ade69e": "Verifique este valor.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
-  "a6163bffd6001d73": "Adicionar um provedor 1Password",
+  "7a7f558757613071": "Adicionar um provedor de segredos",
+  "f08a2066601d507f": "Tipo de provedor de segredos",
+  "30bc625b0f991ee2": [["label"], " (indisponível)"],
   "bb3d45845cb2f870": "Pessoal",
   "bfea440b9c1f4c9d": "Salvar alterações",
-  "8fce5b783b71ed3f": [
-    "As variáveis de provedor em ",
+  "3849de4ae23475eb": [
+    "Os segredos são lidos pelo provedor selecionado em ",
     {
       "i": 1,
       "v": "v"
     },
-    " podem ler valores dele pelo nome. Os valores são lidos com o CLI op nesse servidor quando um provedor inicia."
+    ". As configurações salvas mantêm uma referência ao valor."
   ],
+  "9c3cadd160139f46": "O provedor não foi salvo. Verifique as configurações e tente novamente.",
   "daf8daec701f0863": "Conta",
-  "c3d6c8494c7d4b8f": "O atalho da conta, o endereço de login sem https:// ou o ID que op account list mostra.",
   "455cb08bf8dff9c6": "Valor",
   "d80eb0fbe8db13df": ["Origem de ", ["label"]],
   "d9f3b43b0caae8f3": "Não foi possível acessar o servidor",
@@ -18961,11 +18969,15 @@
   "da2f9537da3bbaf5": [["label"], " resolvido"],
   "efb19324bb4104ae": ["Referência de ", ["label"]],
   "7b4a7b001b62dc5e": ["Verificar ", ["label"]],
+  "a4a2e0534e01bf2c": "Este provedor de segredos não está disponível. A referência salva é mantida.",
   "5207923ffaa3ba45": ["Voz · ", ["provider"]],
   "f4c41486b4a774b1": "Nenhum provedor de segredos configurado.",
-  "64f4418aeb64d5dc": "Adicione uma conta do 1Password e escolha-a como origem de uma variável de provedor.",
+  "bb644a3fc607b175": "Adicione um provedor de segredos disponível e escolha-o como origem de uma variável do provedor.",
   "89f807b5e63060fe": "Alternar visibilidade da conta",
-  "c65abbd37077ac5b": ["Provedor sem suporte (", ["kind"], ")"],
+  "43c07ab78793ade7": [
+    ["label"],
+    " não está disponível. A configuração e as referências salvas são mantidas."
+  ],
   "4894cdf29cd39a41": [
     "Atualize o T3 Code em ",
     {
