@@ -20,7 +20,7 @@ import type {
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { PullRequestCheckFailure } from "@t3tools/contracts";
-import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
+import { ProjectId, PullRequestOperationError, ThreadId } from "@t3tools/contracts";
 
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/server/driver";
@@ -2236,6 +2236,111 @@ it.effect("isolates routed caches for two credentials belonging to the same acco
       }
       assert.strictEqual(calls, 3);
     }
+  }),
+);
+
+it.effect("binds reviewed source to the linked project, checkout and verified credential", () =>
+  Effect.gen(function* () {
+    const owning = project({
+      id: "owner",
+      title: "Owner",
+      workspaceRoot: "/root",
+      repository: "acme/web",
+    });
+    const unrelated = project({
+      id: "unrelated",
+      title: "Other",
+      workspaceRoot: "/other",
+      repository: "acme/other",
+    });
+    const threadId = ThreadId.make("thread:review-source");
+    const ref = { host: "github.com", repository: "acme/web", number: 7 };
+    const input = {
+      ...ref,
+      projectId: owning.id,
+      threadId,
+      path: "src/index.ts",
+      side: "head" as const,
+      commit: "A".repeat(40),
+      expectedAccountId: "101",
+    };
+    const link = {
+      ...ref,
+      url: "https://github.com/acme/web/pull/7",
+      source: "manual" as const,
+      linkedAt: "2026-07-02T00:00:00Z",
+      snapshot: null,
+      stack: null,
+    };
+    const original = {
+      id: threadId,
+      projectId: owning.id,
+      worktreePath: "/worktree",
+      deletedAt: null,
+      pullRequests: [link],
+    };
+    let thread: typeof original | null = original;
+    let moveInsideRead = false;
+    const reads: unknown[] = [];
+    const service = yield* makeService({
+      projects: [owning, unrelated],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(cwd === "/worktree" ? (owning.repositoryIdentity ?? null) : null),
+      providers: [
+        fakePullRequestProvider("github", {
+          withVerifiedCredential: (credentialRef, use) =>
+            Effect.suspend(() => {
+              expect(credentialRef).toEqual({
+                cwd: "/worktree",
+                host: ref.host,
+                repository: ref.repository,
+              });
+              return use({
+                accountId: "101",
+                viewer: "reader",
+                credentialFingerprint: "synthetic",
+              });
+            }),
+          getReviewedFile: (input) =>
+            Effect.sync(() => {
+              reads.push(input);
+              if (moveInsideRead) thread = { ...original, worktreePath: "/other" };
+              return { text: "export const reviewed = true;\n" };
+            }),
+        }),
+      ],
+    });
+    const readThread = Effect.sync(() => thread);
+    const reviewed = { side: input.side, commit: input.commit.toLowerCase(), path: input.path };
+    expect(yield* service.readRevisionFile(input, readThread)).toEqual({
+      text: "export const reviewed = true;\n",
+      reviewed,
+    });
+    expect(reads).toEqual([{ ...ref, cwd: original.worktreePath, ...reviewed }]);
+
+    for (const patch of [
+      { projectId: unrelated.id },
+      { threadId: ThreadId.make("thread:other") },
+      { host: "gitlab.com" },
+      { repository: "acme/other" },
+      { number: 8 },
+      { path: "../src/index.ts" },
+      { expectedAccountId: "999" },
+    ]) {
+      expect(yield* service.readRevisionFile({ ...input, ...patch }, readThread)).toEqual({
+        status: "unavailable",
+      });
+    }
+    thread = { ...original, worktreePath: "/other" };
+    expect(yield* service.readRevisionFile(input, readThread)).toEqual({ status: "unavailable" });
+    thread = null;
+    expect(yield* service.readRevisionFile(input, readThread)).toEqual({ status: "unavailable" });
+    expect(reads).toHaveLength(1);
+
+    thread = original;
+    moveInsideRead = true;
+    expect(yield* service.readRevisionFile(input, readThread)).toEqual({ status: "unavailable" });
+    expect(reads).toHaveLength(2);
   }),
 );
 

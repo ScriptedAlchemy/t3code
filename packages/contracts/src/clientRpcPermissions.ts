@@ -135,6 +135,16 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (
+    method === WS_METHODS.pullRequestsReadRevisionFile ||
+    (method === WS_METHODS.projectsReadFile &&
+      input !== null &&
+      typeof input === "object" &&
+      "includeSourceIdentity" in input &&
+      input.includeSourceIdentity === true)
+  ) {
+    return [AuthOrchestrationReadScope, AuthFilesystemReadScope];
+  }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)
