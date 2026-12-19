@@ -104,6 +104,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         headRefName: "feature",
         baseRefName: "main",
         headRefOid: "abc123",
+        baseRefOid: "def456",
         state: "OPEN",
         createdAt: "2026-07-01T00:00:00Z",
         updatedAt: "2026-07-02T00:00:00Z",
@@ -588,6 +589,7 @@ const checkContextsPage = (
       repository: {
         pullRequest: {
           headRefOid,
+          baseRefOid: "def456",
           headRefName: "feat/page",
           headRepositoryOwner: { __typename: "User", login: "octocat" },
           isCrossRepository: true,
@@ -596,6 +598,7 @@ const checkContextsPage = (
             nodes: [
               {
                 commit: {
+                  oid: "abc123",
                   statusCheckRollup: {
                     contexts: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
                   },
@@ -3231,6 +3234,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   nodes: [
                     {
                       commit: {
+                        oid: "abc123",
                         statusCheckRollup: {
                           contexts: {
                             nodes: [
@@ -3398,6 +3402,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                     nodes: [
                       {
                         commit: {
+                          oid: "abc123",
                           statusCheckRollup: {
                             contexts: {
                               nodes: [checkRun({ name: "first", conclusion: "SUCCESS" })],
