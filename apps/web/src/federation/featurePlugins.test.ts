@@ -124,6 +124,66 @@ describe("feature UI startup", () => {
     }
   });
 
+  it("registers a feature's browser surfaces and keeps its origin rules without a remote", async () => {
+    const browser = {
+      ...feature,
+      format: 29,
+      pluginId: "example/browser",
+      contributions: [
+        { localId: "navigate", kind: "browser.toolbar", order: 0 },
+        { localId: "reload", kind: "browser.menu", order: 0 },
+        { localId: "title", kind: "browser.panel", order: 0 },
+        {
+          localId: "policy",
+          kind: "browser.navigation.deny",
+          order: 0,
+          origins: ["https://blocked.example"],
+        },
+      ],
+    } satisfies FeaturePluginRelease;
+    const module = {
+      uiPlugin: {
+        ...moduleFor(projectBrowserFeatures(select(browser)).plugins[0]!.release).uiPlugin,
+        contributions: [
+          { localId: "navigate", kind: "browser.toolbar", Component: () => null },
+          { localId: "reload", kind: "browser.menu", Component: () => null },
+          { localId: "title", kind: "browser.panel", Component: () => null },
+          { localId: "policy", kind: "browser.navigation.deny" },
+        ],
+      },
+    };
+    const loaded = await initializeFederatedFeaturePlugins(
+      undefined,
+      select(browser),
+      async () => module,
+    );
+    try {
+      const snapshot = getUiComposition().getSnapshot();
+      expect(snapshot.diagnostics).toEqual([]);
+      expect(
+        [snapshot.browserToolbar, snapshot.browserMenu, snapshot.browserPanels].map((entries) =>
+          entries.map(({ id }) => id),
+        ),
+      ).toEqual([
+        ["example/browser/navigate"],
+        ["example/browser/reload"],
+        ["example/browser/title"],
+      ]);
+      expect(getUiComposition().deniesPreviewNavigation("https://blocked.example/a")).toBe(true);
+    } finally {
+      loaded.dispose();
+    }
+    const failed = await initializeFederatedFeaturePlugins(undefined, select(browser), async () => {
+      throw new Error("remote unavailable");
+    });
+    try {
+      expect(getUiComposition().getSnapshot().browserToolbar).toEqual([]);
+      expect(getUiComposition().deniesPreviewNavigation("https://blocked.example/a")).toBe(true);
+    } finally {
+      failed.dispose();
+    }
+  });
+
   it("combines feature and UI-only contributions in the existing ordered registry", async () => {
     const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(select(ui), select(feature), loader);
@@ -144,7 +204,9 @@ describe("feature UI startup", () => {
       ...feature,
       format: 29,
       pluginId: "example/unsupported",
-      contributions: [{ localId: "unsupported", kind: "browser.toolbar", order: 0 }],
+      contributions: [
+        { localId: "unsupported", kind: "settings.page", title: "Unsupported", order: 0 },
+      ],
     } satisfies FeaturePluginRelease;
     const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(
@@ -447,7 +509,7 @@ describe("feature browser contributions", () => {
       ...traceDecay,
       contributions: [
         ...traceDecay.contributions,
-        { kind: "browser.toolbar" as const, localId: "editor", order: 1 },
+        { kind: "settings.page" as const, localId: "editor", title: "Editor", order: 1 },
       ],
     };
     expect(projectBrowserFeatures(select(unsupported)).plugins).toEqual([]);

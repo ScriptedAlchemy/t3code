@@ -75,7 +75,17 @@ export const UiContextCodecDeclaration = Schema.Struct({
 export const BrowserUiContributionDeclaration = Schema.Union([
   ...UiContributionDeclaration.members,
   Schema.Struct({ ...orderFields, kind: Schema.Literal("view.contribution"), surface: UiViewName }),
-  Schema.Struct({ ...orderFields, kind: Schema.Literal("search.source") }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literals(["search.source", "browser.toolbar", "browser.menu", "browser.panel"]),
+  }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("browser.navigation.deny"),
+    origins: Schema.NonEmptyArray(Schema.String.check(Schema.isMaxLength(512))).check(
+      Schema.isMaxLength(64),
+    ),
+  }),
   UiContextCodecDeclaration,
 ]);
 export type BrowserUiContributionDeclaration = typeof BrowserUiContributionDeclaration.Type;
@@ -92,6 +102,10 @@ export const BROWSER_UI_CONTRIBUTION_KINDS: ReadonlySet<string> = new Set([
   "view.contribution",
   "search.source",
   "composer.context.codec",
+  "browser.toolbar",
+  "browser.menu",
+  "browser.panel",
+  "browser.navigation.deny",
 ] satisfies ReadonlyArray<BrowserUiContributionDeclaration["kind"]>);
 
 export const UiPluginRelease = Schema.Struct({
@@ -190,6 +204,49 @@ function validateSelection<Selection extends BrowserUiPluginSelection>(
     ...(keepEditor ? { selectedEditor } : {}),
   } as Selection;
 }
+
+const MAX_DENIED_ORIGINS = 1024;
+
+/**
+ * Compiles the deny-only origin rules of the enabled releases once, so each host evaluates a
+ * destination locally. Rules apply before a remote loads and survive its activation failure.
+ */
+export function compileBrowserOriginPolicy(
+  plugins: ReadonlyArray<{
+    readonly enabled: boolean;
+    readonly release: {
+      readonly contributions: ReadonlyArray<{
+        readonly kind: string;
+        readonly origins?: ReadonlyArray<string>;
+      }>;
+    };
+  }>,
+) {
+  const origins = new Set<string>();
+  for (const { enabled, release } of plugins) {
+    if (!enabled) continue;
+    for (const contribution of release.contributions) {
+      if (contribution.kind !== "browser.navigation.deny") continue;
+      for (const origin of contribution.origins ?? []) {
+        const parsed = URL.parse(origin);
+        if (!parsed || !["http:", "https:"].includes(parsed.protocol) || parsed.origin !== origin)
+          throw new Error("A browser navigation rule needs a canonical HTTP(S) origin.");
+        origins.add(origin);
+      }
+      if (origins.size > MAX_DENIED_ORIGINS)
+        throw new Error("The distribution exceeds the browser navigation origin limit.");
+    }
+  }
+  return Object.freeze({
+    active: origins.size !== 0,
+    denies: (url: string | null | undefined) => {
+      if (origins.size === 0 || !url) return false;
+      const origin = URL.parse(url)?.origin;
+      return origin !== undefined && origins.has(origin);
+    },
+  });
+}
+export type BrowserOriginPolicy = ReturnType<typeof compileBrowserOriginPolicy>;
 
 export interface UiHostCompatibility {
   readonly hostApiVersion: string;

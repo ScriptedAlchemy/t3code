@@ -46,6 +46,7 @@ export function validateUiPluginIdentity(
       }
       continue;
     }
+    if (declared.kind === "browser.navigation.deny") continue;
     if (declared.kind === "search.source") {
       if (typeof contribution.search !== "function")
         throw new Error("A UI search source must export a search function.");
