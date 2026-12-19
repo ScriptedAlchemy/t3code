@@ -19,6 +19,7 @@ import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-stora
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
+  projectServerFeatures,
   isHostedFeatureRelease,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
@@ -1245,15 +1246,17 @@ export const layer = Layer.unwrap(
     const environment = yield* HostProcess.Environment;
     const configured = environment.T3CODE_FEATURE_PLUGINS?.trim();
     const installation = yield* InstalledFeatures;
+    const installedSelection = installation && projectServerFeatures(installation.selection);
     const selection = configured
       ? yield* decodeSelectionJson(configured).pipe(
           Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
         )
-      : installation?.nodeFiles.size
-        ? yield* serveInstalledNode(installation).pipe(
-            Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
-          )
-        : installation?.selection;
+      : installation?.nodeFiles.size && installedSelection
+        ? yield* serveInstalledNode({
+            selection: installedSelection,
+            nodeFiles: installation.nodeFiles,
+          }).pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })))
+        : installedSelection;
     const providerCatalog = yield* ProviderDriverCatalog.ProviderDriverCatalog;
     return layerFromSelection(
       selection ?? { format: 1, plugins: [] },

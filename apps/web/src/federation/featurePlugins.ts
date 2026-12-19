@@ -60,6 +60,7 @@ function loadFeatures(
   // UI-only releases were decoded with the narrow schema above; only projected features may carry
   // feature contribution kinds into the merged browser selection.
   const selection = decodeBrowserUiPluginSelection({
+    ...(features.selectedEditor === undefined ? {} : { selectedEditor: features.selectedEditor }),
     ...ui,
     plugins: [...ui.plugins, ...features.plugins],
   });

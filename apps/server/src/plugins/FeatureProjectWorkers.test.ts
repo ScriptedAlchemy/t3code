@@ -15,6 +15,7 @@ import {
   type FeatureProjectWorkerDeclaration,
   type FeatureProjectWorkerImplementation,
 } from "@t3tools/plugin-api/feature-project-workers";
+import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import type { FeatureState } from "@t3tools/plugin-api/feature-state";
@@ -80,10 +81,14 @@ const fixture = Effect.gen(function* () {
   );
   yield* installer.enable(seed, seedPin);
   const installation = yield* readFeatureInstallation(stateDir);
-  const selected = installation?.selection.plugins.find(
-    ({ release, enabled }) =>
-      enabled && release.pluginId === identity.pluginId && release.releaseId === identity.releaseId,
-  );
+  const selected =
+    installation &&
+    projectServerFeatures(installation.selection).plugins.find(
+      ({ release, enabled }) =>
+        enabled &&
+        release.pluginId === identity.pluginId &&
+        release.releaseId === identity.releaseId,
+    );
   const declaration = selected?.release.projectWorkers?.find(
     ({ localId }) => localId === "project",
   );

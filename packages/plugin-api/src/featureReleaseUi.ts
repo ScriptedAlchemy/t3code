@@ -136,13 +136,7 @@ export const FeatureUiContributionDeclaration = Schema.Union([
   }),
   Schema.Struct({
     ...orderFields,
-    kind: Schema.Literals([
-      "browser.toolbar",
-      "browser.menu",
-      "browser.panel",
-      "composer.editor",
-      "search.source",
-    ]),
+    kind: Schema.Literals(["browser.toolbar", "browser.menu", "browser.panel", "search.source"]),
   }),
 ]);
 
@@ -210,6 +204,7 @@ export function projectBrowserUiContribution(
   contribution: FeatureUiContributionDeclaration,
 ): BrowserUiContributionDeclaration | undefined {
   switch (contribution.kind) {
+    case "composer.editor":
     case "toolbar":
     case "decorator":
     case "search.source":

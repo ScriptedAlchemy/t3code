@@ -5,6 +5,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { defineFeatureOperation } from "./feature.ts";
 import {
   decodeFeaturePluginSelection,
+  decodeInstalledFeatureSelection,
+  projectServerFeatures,
   type FeaturePluginRelease,
   toFeatureUiRelease,
   validateFeatureReleaseCompatibility,
@@ -128,7 +130,7 @@ describe("format 29 feature declarations", () => {
       ...declaresWorker,
       contributions: [
         ...declaresWorker.contributions,
-        { kind: "composer.editor" as const, localId: "editor", order: 1 },
+        { kind: "browser.toolbar" as const, localId: "editor", order: 1 },
       ],
     };
     expect(decode(unavailable)).toEqual(selection(unavailable));
@@ -379,6 +381,13 @@ describe("paired feature release admission", () => {
     const stateful: FeaturePluginRelease = { ...release, format: 2, state };
     const selection = { format: 1, plugins: [{ enabled: true, release: stateful }] };
     expect(decodeFeaturePluginSelection(selection)).toEqual(selection);
+    const other = { ...stateful, pluginId: "example/other" };
+    expect(() =>
+      decodeInstalledFeatureSelection({
+        ...selection,
+        plugins: [...selection.plugins, { enabled: true, release: other }],
+      }),
+    ).toThrow(/namespace/);
     expect(toFeatureUiRelease(stateful)).toEqual({
       format: 1,
       pluginId: "example/thread-context",
@@ -609,6 +618,32 @@ describe("paired feature release admission", () => {
       const withinLimit = [0, 1, 2, 3].map((index) => plugin(index, { [field]: 32 }));
       expect(decode(withinLimit).plugins).toHaveLength(4);
       expect(() => decode([...withinLimit, plugin(4, { [field]: 1 })])).toThrow(limit);
+    }
+  });
+
+  it("admits a locked UI-only release without accepting partial paired metadata", () => {
+    const ui = toFeatureUiRelease(release);
+    const browser = { ...ui, effectVersion: release.effectVersion };
+    const select = (descriptor: unknown) => ({
+      format: 1,
+      plugins: [{ enabled: false, release: descriptor }],
+    });
+
+    const installed = decodeInstalledFeatureSelection(select(browser));
+    expect(installed).toEqual(select(browser));
+    expect(projectServerFeatures(installed).plugins).toEqual([]);
+    expect(() => decodeFeaturePluginSelection(select(browser))).toThrow();
+    for (const invalid of [
+      select(ui),
+      select({ ...browser, operations: release.operations }),
+      select({ ...browser, artifacts: release.artifacts }),
+      select({
+        ...browser,
+        artifacts: { web: { ...browser.artifacts.web, unknown: true } },
+      }),
+      { ...select(browser), selectedReplacement: "example/thread-context/append" },
+    ]) {
+      expect(() => decodeInstalledFeatureSelection(invalid)).toThrow();
     }
   });
 

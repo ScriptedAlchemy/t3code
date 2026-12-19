@@ -250,7 +250,9 @@ vp run dev --home-dir /tmp/t3-composer-plugin-pilot
 
 Use a fresh temporary home. The selection enables the layout's `frame` decorator and `compact` replacement, plus a toolbar action and a validator from a second plugin. Choose **Insert fixture draft** in an editable composer. Add `[fixture-block]` to reject a send, then remove it to allow the message. Add `[fixture-crash]` to trigger a render failure in the decorator. The editor, attachments, send controls, toolbar action and validator stay available.
 
-Only trusted plugins should run here. The browser checks the declared UI API and React versions before loading a remote. Each remote consumes the host’s React, JSX runtime and composer controller. Replacements must declare both auxiliary controls and toolbar slots. If a view is missing or incompatible, the composer uses the remaining contributions and falls back to its built-in footer. The host retains the editor, Send, Stop, and authorization checks.
+Only trusted plugins should run here. The browser checks the declared UI API and React versions before loading a remote. Each remote consumes the host’s React, JSX runtime and composer controller. Replacements must declare both auxiliary controls and toolbar slots. If a view is missing or incompatible, the composer uses the remaining contributions and falls back to its built-in footer. The host owns the draft, Send, Stop, and authorization checks. The built-in editor stays active unless you explicitly select an editor contribution.
+
+To try the plain-text editor in the staged example, set `selectedEditor` to `t3/composer-layout/plain-editor` in the UI selection. Remove that field to return to the built-in editor. Attachments, inline references and pending answers use the built-in editor. If the remote fails or unloads, the draft stays in the composer.
 
 The synchronous `composer.intent.validate` hook checks new drafts before dispatch, including drafts submitted to the queue and dictation that finishes after navigation. A missing required validator, an exception, or an asynchronous result blocks the send and keeps the draft. Pending answers, Resume with an empty draft, and dispatch of previously queued work stay under host control.
 
@@ -264,6 +266,28 @@ vp test run --config test/composer-ui.vite.config.ts
 ```
 
 The Chromium check uses the real browser loader and verifies that a corrected draft dispatches once. The packaged Linux job adds `--composer-plugins` to its available Grok launch to check the independent JavaScript and CSS requests, desktop script policy, keyboard and button validation, and draft and attachment retention after a view fails.
+
+## Install a browser-only plugin
+
+The feature installer also accepts one browser-only release. The [PR Lens instructions](../../packages/plugin-pr-lens/README.md#install-on-a-stock-host) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.
+
+Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. Use the build-time UI selection to choose a footer replacement.
+
+### Choose an installed editor
+
+An installed plugin can offer a plain-text editor. Installing it leaves the built-in editor in place. To select the example on a stock self-hosted server or desktop, run these commands from the repository root against the T3 home you want to change.
+
+```sh
+work=$(mktemp -d)
+vp run --filter @t3tools/plugin-composer-layout build:federation
+node --input-type=module -e 'import { composerLayoutRelease } from "./packages/plugin-composer-layout/src/release.ts"; console.log(JSON.stringify({format: 1, plugins: [{enabled: true, release: composerLayoutRelease()}]}))' > "$work/editor.json"
+pin=$(node scripts/pack-feature-plugin.ts "$work/editor.json" packages/plugin-composer-layout/dist/federation "$work/editor")
+t3 plugins feature add "$work/editor" --lock-sha256 "$pin"
+t3 plugins feature editor t3/composer-layout/plain-editor
+rm -rf "$work"
+```
+
+Restart the server and reload the page, or quit and reopen desktop. Use **Send** to submit from the plain-text editor. Run `t3 plugins feature editor default` and restart to restore the built-in editor. A custom build's explicit `selectedEditor` takes precedence.
 
 ## Scoped feature queries
 
@@ -287,9 +311,15 @@ vp run dev --no-seed --home-dir "$work/home"
 
 Open a saved thread and choose **Insert thread context**. The project and thread titles appear in the draft. The server reads its installed copy, so you can move the distribution after installation.
 
-To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. Format 29 remains inactive until the host supports its capabilities.
+To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. To add or update the verified companion, run `t3 plugins feature enable <directory> --manifest-sha256 <digest>` with the same digest. Other installed features stay selected. The host refuses unsupported capabilities before loading any code from the release.
 
-For an existing installation, run `t3 plugins feature install <directory> --lock-sha256 <digest>` against the same T3 home as the app. Installing another distribution replaces the feature selection and retains one previous selection. Provider plugins have separate history. Use `t3 plugins feature status` to inspect the saved selection and see whether a previous one exists, `t3 plugins feature disable` to turn it off and `t3 plugins feature rollback` to restore the previous selection. Rollback preserves feature data and respects its minimum reader version.
+For an existing installation, run the CLI against the same T3 home as the app. Provider plugins have separate history.
+
+- `t3 plugins feature add <directory> --lock-sha256 <digest>` installs or updates one feature by plugin ID, re-enables it if it was disabled, and keeps the others. To run [PR Lens](../../packages/plugin-pr-lens/README.md#install-on-a-stock-host) alongside a paired feature, use `add`.
+- `t3 plugins feature install <directory> --lock-sha256 <digest>` replaces the entire feature selection.
+- `t3 plugins feature status` shows the saved selection and whether a previous one exists.
+- `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
+- `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
 
@@ -348,4 +378,4 @@ Disabling a feature, removing it or losing its artifact preserves the document a
 
 ## Remaining limits
 
-The installer supports providers and paired local features. Standalone composer plugins still require explicit selections. Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.
+Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.

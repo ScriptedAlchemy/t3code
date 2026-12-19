@@ -97,7 +97,7 @@ describe("feature UI startup", () => {
       ...feature,
       format: 29,
       pluginId: "example/unsupported",
-      contributions: [{ localId: "editor", kind: "composer.editor", order: 0 }],
+      contributions: [{ localId: "unsupported", kind: "browser.toolbar", order: 0 }],
     } satisfies FeaturePluginRelease;
     const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(
@@ -400,7 +400,7 @@ describe("feature browser contributions", () => {
       ...traceDecay,
       contributions: [
         ...traceDecay.contributions,
-        { kind: "composer.editor" as const, localId: "editor", order: 1 },
+        { kind: "browser.toolbar" as const, localId: "editor", order: 1 },
       ],
     };
     expect(projectBrowserFeatures(select(unsupported)).plugins).toEqual([]);

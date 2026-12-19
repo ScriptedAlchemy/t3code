@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { ParseOptions } from "effect/SchemaAST";
+import * as Struct from "effect/Struct";
 import * as SchemaParser from "effect/SchemaParser";
 
 import { ProviderPluginRelease } from "./release.ts";
@@ -38,6 +39,8 @@ import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./feat
 import {
   UiContributionDeclaration,
   BROWSER_UI_CONTRIBUTION_KINDS,
+  UiPluginRelease,
+  UiPluginSelection,
   decodeBrowserUiPluginSelection,
   type BrowserUiPluginRelease,
 } from "./uiMetadata.ts";
@@ -226,10 +229,38 @@ export const FeaturePluginSelection = Schema.Struct({
 });
 export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 
-const decodeSelection = Schema.decodeUnknownSync(FeaturePluginSelection);
+export const PackableFeatureSelection = Schema.Union([
+  FeaturePluginSelection,
+  UiPluginSelection.mapFields(Struct.omit(["selectedReplacement", "selectedEditor"])),
+]);
 
-export function toFeatureUiRelease(release: FeaturePluginRelease): BrowserUiPluginRelease {
-  if (!isHostedFeatureRelease(release)) {
+export const BrowserFeatureRelease = Schema.Struct({
+  ...UiPluginRelease.fields,
+  effectVersion: releaseFields.effectVersion,
+});
+export type BrowserFeatureRelease = typeof BrowserFeatureRelease.Type;
+
+export const InstalledFeatureSelection = Schema.Struct({
+  format: Schema.Literal(1),
+  plugins: Schema.Array(
+    Schema.Struct({
+      enabled: Schema.Boolean,
+      release: Schema.Union([FeaturePluginRelease, BrowserFeatureRelease]),
+    }),
+  ),
+});
+export type InstalledFeatureSelection = typeof InstalledFeatureSelection.Type;
+export type ActiveFeatureSelection = InstalledFeatureSelection &
+  Pick<UiPluginSelection, "selectedEditor">;
+export type InstalledFeatureRelease = InstalledFeatureSelection["plugins"][number]["release"];
+
+const decodeSelection = Schema.decodeUnknownSync(FeaturePluginSelection);
+const decodeInstalledSelection = Schema.decodeUnknownSync(InstalledFeatureSelection, {
+  onExcessProperty: "error",
+});
+
+export function toFeatureUiRelease(release: InstalledFeatureRelease): BrowserUiPluginRelease {
+  if ("operations" in release && !isHostedFeatureRelease(release)) {
     throw new Error(`Feature manifest format ${release.format} is unsupported by this host.`);
   }
   const browser = projectFeatureUiRelease(release);
@@ -242,8 +273,36 @@ export function decodeFeaturePluginSelection(
   options?: ParseOptions,
 ): FeaturePluginSelection {
   const selection = decodeSelection(input, options);
+  validateSelectedFeatures(selection);
+  return selection;
+}
+
+export function decodeInstalledFeatureSelection(input: unknown): InstalledFeatureSelection {
+  const selection = decodeInstalledSelection(input);
+  validateSelectedFeatures(selection);
+  return selection;
+}
+
+export function projectServerFeatures(selection: InstalledFeatureSelection) {
+  return {
+    format: 1 as const,
+    plugins: selection.plugins.flatMap(({ enabled, release }) => {
+      if (!("operations" in release)) return [];
+      const { node, web } = release.artifacts;
+      if (web === undefined) {
+        throw new Error("Installed Node features require a browser artifact.");
+      }
+      return [{ enabled, release: { ...release, artifacts: { node, web } } }];
+    }),
+  };
+}
+
+function validateSelectedFeatures(selection: InstalledFeatureSelection): void {
   const total = (count: (release: FeaturePluginRelease) => number) =>
-    selection.plugins.reduce((sum, { release }) => sum + count(release), 0);
+    selection.plugins.reduce(
+      (sum, { release }) => sum + ("operations" in release ? count(release) : 0),
+      0,
+    );
   if (
     total(
       (release) =>
@@ -258,12 +317,21 @@ export function decodeFeaturePluginSelection(
   if (total((release) => release.threadKinds?.length ?? 0) > 128)
     throw new Error("A feature selection exceeds the thread kind limit.");
   const pluginIds = new Set<string>();
-  for (const { release } of selection.plugins) {
-    validateFeatureReleaseState(release);
+  const namespaces = new Set<string>();
+  for (const { enabled, release } of selection.plugins) {
     if (pluginIds.has(release.pluginId)) {
       throw new Error(`Feature plugin '${release.pluginId}' has more than one selected release.`);
     }
     pluginIds.add(release.pluginId);
+    if (!("operations" in release)) continue;
+    validateFeatureReleaseState(release);
+    if (enabled && release.state) {
+      const { namespace } = release.state;
+      if (namespaces.has(namespace)) {
+        throw new Error(`Feature state namespace '${namespace}' has more than one owner.`);
+      }
+      namespaces.add(namespace);
+    }
     const operationIds = new Set<string>();
     for (const operation of release.operations) {
       if (operationIds.has(operation.localId)) {
@@ -277,12 +345,12 @@ export function decodeFeaturePluginSelection(
   decodeBrowserUiPluginSelection({
     format: 1,
     plugins: selection.plugins.flatMap(({ enabled, release }) =>
-      isHostedFeatureRelease(release) && release.contributions.length > 0
+      (!("operations" in release) || isHostedFeatureRelease(release)) &&
+      release.contributions.length > 0
         ? [{ enabled, release: toFeatureUiRelease(release) }]
         : [],
     ),
   });
-  return selection;
 }
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {

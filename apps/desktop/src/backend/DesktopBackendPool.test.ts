@@ -150,12 +150,15 @@ function layerPool(
           resourcesPath: "/missing/resources",
           runningUnderArm64Translation: false,
         }).pipe(
-          Layer.provide(
-            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ T3CODE_HOME: "/test-home" })),
+          Layer.provide(DesktopConfig.layerTest({ T3CODE_HOME: "/test-home" })),
+          Layer.provideMerge(
+            Layer.merge(
+              Path.layer,
+              FileSystem.layerNoop(options.fileSystem ?? { exists: () => Effect.succeed(true) }),
+            ),
           ),
           Layer.orDie,
         ),
-        Path.layer,
         options.backend?.layer ??
           Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
