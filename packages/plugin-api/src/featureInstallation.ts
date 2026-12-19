@@ -14,6 +14,7 @@ import {
   ProviderInstallationError,
   WEB_INSTALLED_PREFIX,
   assertArtifactPath,
+  invalidFederationManifest,
   parseJson,
   readPluginFile,
   requireDirectory,
@@ -252,7 +253,7 @@ const verifyCompanionManifests = Effect.fn("FeatureInstallation.verifyCompanionM
           validateManifest(bytes, entry, artifact.expose, files, "feature");
         }
       },
-      catch: invalid("Invalid or unconfined federation manifest."),
+      catch: invalidFederationManifest,
     });
   },
 );

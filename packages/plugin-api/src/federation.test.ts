@@ -83,6 +83,16 @@ describe("installed federation manifests", () => {
         files,
         kind,
       );
+    const flat = (name: string) =>
+      validateManifest(
+        bytes({ ...parent, remotes: [], shared: [{ name, singleton: true, fallback: "" }] }),
+        "node/mf-manifest.json",
+        "./feature",
+        files,
+        "feature",
+      );
+    flat("@t3tools/plugin-api/feature-server");
+    expect(() => flat("@t3tools/plugin-api/feature-thread-policy")).toThrow("does not provide");
     check("feature-server", "feature");
     check("release", "provider");
     expect(() => check("feature-server", "provider")).toThrow("does not provide");

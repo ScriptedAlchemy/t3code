@@ -124,18 +124,28 @@ const isHostSingleton = Schema.is(
   }),
 );
 
-function validateNestedShares(shared: readonly unknown[], shares: readonly string[]) {
+function validateShares(shared: readonly unknown[], shares: readonly string[], nested: boolean) {
   for (const item of shared) {
     const share = object(item);
     if (!share || typeof share.name !== "string") throw new Error("Invalid federation share.");
     const key = share.name;
+    // A root remote can also import a host API that has since been retired.
+    // Reject it before changing activation, even when the manifest has no children.
+    const api = key.startsWith("@t3tools/plugin-api/");
+    if (!nested && !api) continue;
     const required = featureShareConfig(key).requiredVersion;
     if (!shares.includes(key) && !(shares.includes("effect/") && key.startsWith("effect/"))) {
-      if (required || key.startsWith("@t3tools/plugin-api/")) {
-        throw new Error(`This host does not provide federation share '${key}'.`);
+      if (api || required) {
+        const label = /^[a-zA-Z0-9@._/-]{1,128}$/.test(key)
+          ? `'${key}'`
+          : "required by this plugin";
+        throw new ProviderInstallationError({
+          problem: `This host does not provide federation share ${label}.`,
+        });
       }
       continue;
     }
+    if (!nested) continue;
     if (
       !isHostSingleton(share) ||
       (required && (share.version !== required || share.requiredVersion !== required))
@@ -144,6 +154,14 @@ function validateNestedShares(shared: readonly unknown[], shares: readonly strin
     }
   }
 }
+
+export const invalidFederationManifest = (cause: unknown) =>
+  isProviderInstallationError(cause)
+    ? cause
+    : new ProviderInstallationError({
+        problem: "Invalid or unconfined federation manifest.",
+        cause,
+      });
 
 export function validateManifest(
   bytes: Uint8Array,
@@ -164,7 +182,8 @@ export function validateManifest(
     if (known) return known;
     const result = checkManifest(contents, path, files);
     const { name, remotes } = result;
-    if (path !== manifest || remotes.length) validateNestedShares(result.shared, shares);
+    const nested = path !== manifest || remotes.length > 0;
+    if (nested || kind === "feature") validateShares(result.shared, shares, nested);
     if (typeof name === "string") {
       if (name === appRemoteName || containers.has(name)) {
         throw new Error("Federation container names must be unique.");

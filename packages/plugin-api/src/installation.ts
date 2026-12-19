@@ -18,6 +18,7 @@ import {
   ProviderInstallationError,
   WEB_INSTALLED_PREFIX,
   assertArtifactPath,
+  invalidFederationManifest,
   isProviderInstallationError,
   parseJson,
   readArtifactFiles,
@@ -210,11 +211,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
         validateBrowserEffectVersion(web, release.effectVersion);
       }
     },
-    catch: (cause) =>
-      new ProviderInstallationError({
-        problem: "Invalid or unconfined federation manifest.",
-        cause,
-      }),
+    catch: invalidFederationManifest,
   });
   return { digest: inventorySha256, inventoryBytes, files };
 });
