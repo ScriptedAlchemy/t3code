@@ -54,7 +54,9 @@ class T3LanDiscoveryModule : Module() {
       }
     val discovery = object : NsdManager.DiscoveryListener {
       override fun onDiscoveryStarted(type: String) = Unit
+
       override fun onDiscoveryStopped(type: String) = Unit
+
       override fun onStartDiscoveryFailed(type: String, code: Int) {
         main.post {
           if (listener === this) {
@@ -62,7 +64,9 @@ class T3LanDiscoveryModule : Module() {
           }
         }
       }
+
       override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
+
       override fun onServiceFound(service: NsdServiceInfo) {
         main.post {
           if (generation != current || listener !== this) return@post
@@ -73,6 +77,7 @@ class T3LanDiscoveryModule : Module() {
           resolveNext()
         }
       }
+
       override fun onServiceLost(service: NsdServiceInfo) {
         main.post {
           if (generation != current || listener !== this) return@post
@@ -119,6 +124,7 @@ class T3LanDiscoveryModule : Module() {
             resolveNext()
           }
         }
+
         override fun onServiceResolved(info: NsdServiceInfo) {
           main.post {
             resolving = false
