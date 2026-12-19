@@ -97,6 +97,26 @@ t3 plugins install ./store --lock-sha256 "$TRUSTED_LOCK_SHA256"
 
 Reinstall a trusted distribution to upgrade or repair damaged files or an unreadable selection.
 
+### Import another remote from a plugin
+
+Declare dependencies in the plugin's Module Federation build. For example, a feature plugin can import the running app's API and a child bundled with its distribution.
+
+```ts
+const remotes = {
+  t3_api: "t3_api@t3:plugin-api",
+  tools: "example_tools@./tools/mf-manifest.json",
+};
+```
+
+```ts
+import { defineFeatureOperation } from "t3_api/feature";
+import { read } from "tools/read";
+```
+
+T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/contracts` for `@t3tools/contracts` or `t3_api/<name>` for the target's shared `@t3tools/plugin-api/<name>` modules. A provider can import `t3_api/release`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
+
+Build `example_tools` with an expose named `./read`. Put its manifest, entry and chunks in `tools/` beside the importing manifest and include them in the same target's inventory. Each `./` path resolves from the manifest that declares it. Give every container a unique name. Local installs reject cycles, external child URLs, missing exports and files outside the verified tree.
+
 ## Run the environment-based pilot with Grok Build
 
 [Grok Build](../../packages/provider-cursor) (`cursor`) replaces the built-in implementation and keeps the same accounts. This development pilot pairs it with the fixture. Use an isolated checkout and the [pinned development toolchain](./00_development.md).

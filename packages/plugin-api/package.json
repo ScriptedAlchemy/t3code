@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./federation": {
+      "types": "./src/federation.ts",
+      "import": "./src/federation.ts"
+    },
     "./provider-preparation": {
       "types": "./src/providerPreparation.ts",
       "import": "./src/providerPreparation.ts"
@@ -133,6 +137,7 @@
     "react": "catalog:"
   },
   "devDependencies": {
+    "@module-federation/runtime": "2.9.4",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "vite-plus": "catalog:"

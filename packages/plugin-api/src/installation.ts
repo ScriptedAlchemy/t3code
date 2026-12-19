@@ -191,7 +191,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
         const entry = inventory.targets[target];
         const bytes = files.get(entry);
         if (!bytes) throw new Error("Artifact is missing its federation manifest.");
-        validateManifest(bytes, entry, release.artifacts[target].expose, files);
+        validateManifest(bytes, entry, release.artifacts[target].expose, files, kind);
       }
     },
     catch: (cause) =>

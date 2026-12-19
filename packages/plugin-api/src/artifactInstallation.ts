@@ -5,7 +5,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-export const WEB_INSTALLED_PREFIX = "/federation/installed/";
+import { appRemoteEntry, appRemoteName, appShareKey } from "./federation.ts";
+import { featureClientShareKeys, featureNodeShareKeys } from "./featureSharing.ts";
+import { providerClientShareKeys, providerNodeShareKeys } from "./sharing.ts";
+
+export { WEB_INSTALLED_PREFIX } from "./federation.ts";
 export const MAX_METADATA_BYTES = 8 * 1024 * 1024;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -97,10 +101,74 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+const isNestedRemote = Schema.is(
+  Schema.Struct({
+    federationContainerName: Schema.NonEmptyString,
+    entry: Schema.NonEmptyString,
+    moduleName: Schema.NonEmptyString,
+    version: Schema.optionalKey(Schema.Never),
+  }),
+);
+
 export function validateManifest(
   bytes: Uint8Array,
   manifest: string,
   expose: string,
+  files: ReadonlyMap<string, Uint8Array>,
+  kind: "feature" | "provider",
+) {
+  const shares: readonly string[] = manifest.startsWith("web/")
+    ? [...featureClientShareKeys, ...providerClientShareKeys]
+    : kind === "provider"
+      ? providerNodeShareKeys
+      : featureNodeShareKeys;
+  const checked = new Map<string, ReturnType<typeof checkManifest>>();
+  const containers = new Set<string>();
+  function visit(path: string, contents: Uint8Array) {
+    const known = checked.get(path);
+    if (known) return known;
+    const result = checkManifest(contents, path, files);
+    const { name, remotes } = result;
+    if (typeof name === "string") {
+      if (name === appRemoteName || containers.has(name)) {
+        throw new Error("Federation container names must be unique.");
+      }
+      containers.add(name);
+    }
+    const base = path.slice(0, path.lastIndexOf("/") + 1);
+    for (const remote of remotes) {
+      if (!isNestedRemote(remote)) throw new Error("Invalid nested federation remote.");
+      const { federationContainerName: container, entry, moduleName } = remote;
+      if (container === appRemoteName && entry === appRemoteEntry) {
+        if (!shares.includes(appShareKey(moduleName))) {
+          throw new Error(`This host does not provide T3 API export './${moduleName}'.`);
+        }
+        continue;
+      }
+      if (!entry.startsWith("./") || !entry.endsWith(".json")) {
+        throw new Error("Nested federation manifests must be relative to their parent.");
+      }
+      const relative = entry.slice(2);
+      assertArtifactPath(relative);
+      const childPath = base + relative;
+      const childBytes = files.get(childPath);
+      if (!childBytes) throw new Error("Nested federation manifest is absent from inventory.");
+      const child = visit(childPath, childBytes);
+      if (child.name !== container || !child.exports.has(moduleName)) {
+        throw new Error("Nested federation container or export does not match its manifest.");
+      }
+    }
+    checked.set(path, result);
+    return result;
+  }
+  if (!visit(manifest, bytes).exports.has(expose.slice(2))) {
+    throw new Error("Federation manifest is missing the declared export.");
+  }
+}
+
+function checkManifest(
+  bytes: Uint8Array,
+  manifest: string,
   files: ReadonlyMap<string, Uint8Array>,
 ) {
   const value = object(parseJson(bytes));
@@ -113,7 +181,7 @@ export function validateManifest(
       metadata.publicPath !== undefined) ||
     (metadata.ssrPublicPath !== undefined && metadata.ssrPublicPath !== "") ||
     (metadata.getPublicPath !== undefined && metadata.getPublicPath !== "") ||
-    (value.remotes !== undefined && (!Array.isArray(value.remotes) || value.remotes.length > 0))
+    (value.remotes !== undefined && !Array.isArray(value.remotes))
   ) {
     throw new Error("Federation manifests must resolve within the verified artifact tree.");
   }
@@ -133,11 +201,7 @@ export function validateManifest(
   };
   checkEntry(metadata.remoteEntry);
   if (metadata.ssrRemoteEntry !== undefined) checkEntry(metadata.ssrRemoteEntry);
-  if (
-    !Array.isArray(value.shared) ||
-    !Array.isArray(value.exposes) ||
-    !value.exposes.some((entry: unknown) => object(entry)?.name === expose.slice(2))
-  ) {
+  if (!Array.isArray(value.shared) || !Array.isArray(value.exposes)) {
     throw new Error("Federation manifest is missing the declared export.");
   }
   const pending: unknown[] = [value.exposes, value.shared];
@@ -158,6 +222,19 @@ export function validateManifest(
       }
     }
   }
+  const remotes: unknown[] = value.remotes ?? [];
+  const name = metadata.globalName;
+  if (
+    remotes.length &&
+    (typeof name !== "string" || !name.trim() || (value.name !== undefined && name !== value.name))
+  ) {
+    throw new Error("A nested remote requires a named parent container.");
+  }
+  return {
+    name,
+    remotes,
+    exports: new Set(value.exposes.map((entry: unknown) => object(entry)?.name)),
+  };
 }
 
 export const readArtifactFiles = Effect.fn("PluginInstallation.readArtifactFiles")(function* (

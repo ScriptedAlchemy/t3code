@@ -225,7 +225,7 @@ const verifyCompanionManifests = Effect.fn("FeatureInstallation.verifyCompanionM
           if (artifact === undefined) continue;
           const bytes = files.get(entry);
           if (!bytes) throw new Error("Artifact is missing its federation manifest.");
-          validateManifest(bytes, entry, artifact.expose, files);
+          validateManifest(bytes, entry, artifact.expose, files, "feature");
         }
       },
       catch: invalid("Invalid or unconfined federation manifest."),
