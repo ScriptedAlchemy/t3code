@@ -26,6 +26,7 @@ on:
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
+      - apps/server/scripts/check-federated-onepassword.ts
       - apps/server/src/binCli.ts
       - apps/server/src/cli/plugins.ts
       - apps/server/src/feedback/FeedbackReport*
@@ -283,6 +284,10 @@ jobs:
       - name: Verify the emitted vault, settings, and real credential consumer
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-secret-provider.ts
+
+      - name: Verify 1Password release selection through T3CODE_SECRET_PROVIDER_PLUGINS
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-federated-onepassword.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
