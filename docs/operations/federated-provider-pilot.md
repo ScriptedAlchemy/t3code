@@ -376,6 +376,20 @@ The host commits the document and its migration records in one SQLite transactio
 
 Disabling a feature, removing it or losing its artifact preserves the document and namespace. An import requires an explicit mapping to a versioned snapshot. Stop the feature before using the host's cleanup service because each activation holds an immutable snapshot. Cleanup clears the document and migration records but retains ownership and the import receipt to prevent takeover or accidental reimport.
 
+## Preview browser extensions
+
+A format 29 feature release can declare `browser.toolbar`, `browser.menu` and `browser.panel` contributions. They appear in the preview's address row, its extensions menu and a panel region above the page, on web and desktop for both native and streamed tabs. Each one receives a controller scoped to the current tab lifetime. It exposes the observed state plus navigation and reload. The host rechecks the tab, connection, operate permission and control lease when an action runs, and shows every result itself. Native mobile clients do not load these contributions.
+
+A release can also declare `browser.navigation.deny` with canonical HTTP(S) origins (64 per rule, 1,024 per distribution). The rules apply as soon as the release is selected, even if its remote fails to load. Disabled releases contribute none. They supplement the host's own authorization and control checks; they are not a sandbox. Each process reads its own selection: the renderer from the selection it loaded, the desktop main process and the server from their `T3CODE_FEATURE_PLUGINS` or installed features. When a client previews a remote environment, configure the environment that runs the browser.
+
+| Execution site                | Enforced behavior                                                                                                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preview renderer              | Refuses address-bar submissions and extension navigation before dispatch.                                                                                              |
+| Desktop Electron guest        | Refuses direct navigation, page and frame navigation, server redirects and popup destinations. Permission requests from a denied origin fail. Denied downloads cancel. |
+| Server-owned headless browser | Aborts navigation requests to denied origins. Closes popups opened at a denied origin. Cancels and deletes denied downloads before they are kept.                      |
+
+Headless routing sees the first request of a redirect chain, not later hops, and does not see requests a service worker handles or browser permission decisions.
+
 ## Remaining limits
 
 Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.
