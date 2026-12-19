@@ -9,6 +9,7 @@ import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 
 
 import { getUiComposition, hasUiComposition } from "../../federation/uiComposition";
 import { HostFeatureClientProvider } from "../../federation/featureClient";
+import { registerComposerCommandTarget } from "../../federation/uiCommands";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { ComposerControl } from "./ComposerControl";
@@ -142,6 +143,11 @@ export function ComposerExtensionSurface({
   }, [owner]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed host state to federated consumers without transferring draft ownership
   useLayoutEffect(() => owner.publish(snapshot), [owner, snapshot]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers this draft to composer-scoped plugin commands while the footer is mounted
+  useLayoutEffect(
+    () => (surface === "footer" ? registerComposerCommandTarget(owner.controller) : undefined),
+    [owner, surface],
+  );
 
   const registry = getUiComposition();
   const composition = (

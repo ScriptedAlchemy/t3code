@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { mSource, useMessages } from "gt-react";
-import { SettingsIcon } from "lucide-react";
+import { mSource, useGT, useMessages } from "gt-react";
+import { PuzzleIcon, SettingsIcon } from "lucide-react";
 
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
@@ -9,6 +9,8 @@ import {
   SETTINGS_SECTION_LABELS,
 } from "./settings/settingsSearch";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
+import { useSettingsPages } from "./plugins/PluginSettingsPage";
+import { pluginSettingsPageLink } from "./plugins/pluginPageSettings";
 
 const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 
@@ -24,8 +26,23 @@ export function useCommandPaletteSettingsItems(
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
+  const settingsPages = useSettingsPages();
+  const gt = useGT();
   if (!searching) return NO_SETTINGS_ITEMS;
-  return settingsForThisPlatform(availableSettingsSearchItems).map((item) => ({
+  const pluginItems = settingsPages.map<CommandPaletteActionItem>((page) => ({
+    kind: "action",
+    value: `plugin-settings:${page.id}`,
+    searchTerms: [page.title, ...page.searchTerms],
+    title: page.title,
+    description: gt`Extensions`,
+    icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate(pluginSettingsPageLink(page));
+    },
+  }));
+  const builtIn = settingsForThisPlatform(
+    availableSettingsSearchItems,
+  ).map<CommandPaletteActionItem>((item) => ({
     kind: "action",
     value: `setting:${item.id}`,
     // Matches the English and the displayed language, like the settings search.
@@ -49,4 +66,5 @@ export function useCommandPaletteSettingsItems(
       });
     },
   }));
+  return [...builtIn, ...pluginItems];
 }

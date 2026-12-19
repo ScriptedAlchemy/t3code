@@ -170,6 +170,11 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
+import {
+  orderSidebarThreadSections,
+  selectSidebarThreadCollection,
+} from "../federation/sidebarCollection";
+import { useUiComposition } from "../federation/uiComposition";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import {
@@ -596,21 +601,6 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
-  const partition = partitionSidebarThreads({
-    threads,
-    scopedProjectKeys,
-    hidden,
-    delegatedUnderParent,
-    serverConfigs,
-    connectedEnvironmentIds,
-    optimisticDrop,
-    workingShelfEnabled,
-    sortActiveBySend: folderGroups !== null,
-    clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
-  });
-
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -627,6 +617,35 @@ function useSidebarThreads(input: {
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
+  const composition = useUiComposition();
+  const collectionPolicies = useSyncExternalStore(
+    composition.subscribe,
+    () => composition.getSnapshot().sidebarCollections,
+  );
+  const collection = selectSidebarThreadCollection({
+    threads,
+    policies: collectionPolicies,
+    protectedKeys: routeRowThreadKey === null ? [] : [routeRowThreadKey],
+    hasUnloadedSettledThreads:
+      collectionPolicies.length > 0 && olderSettledShelf.unloadedCount(threads) > 0,
+  });
+  const partition = orderSidebarThreadSections(
+    partitionSidebarThreads({
+      threads: collection.threads,
+      scopedProjectKeys,
+      hidden,
+      delegatedUnderParent,
+      serverConfigs,
+      connectedEnvironmentIds,
+      optimisticDrop,
+      workingShelfEnabled,
+      sortActiveBySend: folderGroups !== null,
+      clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
+    }),
+    collection.orderedKeys,
+  );
+  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
+    partition;
   const shelves = deriveThreadListShelves({
     workingThreads,
     snoozedThreads,
@@ -638,7 +657,10 @@ function useSidebarThreads(input: {
     parkedRouteThreadKey: shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
-    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+    // A hiding policy only sees loaded rows, so an unloaded count would describe the wrong list.
+    unloadedSettledCount: collection.filtersVisibility
+      ? 0
+      : olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
   const olderSettledFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,

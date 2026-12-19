@@ -11,12 +11,18 @@ import {
   type ProjectReadFileInput,
   type ThreadId,
 } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import { useState } from "react";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import type { PluginPageProps, PluginSearchRequest } from "@t3tools/plugin-api/ui";
+import type {
+  PluginPageProps,
+  PluginSearchRequest,
+  SidebarCollectionInput,
+  UiCommandInvocation,
+} from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as DateTime from "effect/DateTime";
@@ -32,9 +38,11 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import "~/components/ChatView";
 import { installUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { isMacPlatform } from "~/lib/utils";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentProjects } from "~/state/projects";
+import { serverEnvironment } from "~/state/server";
 import { getRouter } from "~/router";
 import { environmentThreadDetails, environmentThreadShells } from "~/state/threads";
 import { closeThreadPopout, openThreadPopout } from "~/threadPopoutStore";
@@ -397,4 +405,144 @@ it("travels to a project with no threads and returns to its originating result",
   await act(() => router.history.back());
   await expect.element(heading).toBeVisible();
   expect(router.history.location.href).toBe(path);
+});
+
+it("registers extension settings pages, palette commands and sidebar collections", async () => {
+  await using stack = new AsyncDisposableStack();
+  await page.viewport(1360, 900);
+  const kept = threadWithHistory("kept", 1);
+  const hidden = threadWithHistory("hidden", 1);
+  const settingsPage = {
+    kind: "settings.page",
+    localId: "preferences",
+    title: "Draft preferences",
+    order: 0,
+    fields: [
+      {
+        id: "strict",
+        kind: "boolean",
+        label: "Strict drafts",
+        scopes: ["environment"],
+        default: false,
+      },
+      { id: "limit", kind: "number", label: "Draft limit", scopes: ["environment"], default: 3 },
+    ],
+  } as const;
+  const command = {
+    kind: "command",
+    localId: "check",
+    title: "Check draft",
+    scope: "thread",
+    order: 0,
+    shortcut: { code: "Digit7", shift: true, alt: false },
+  } as const;
+  const collection = {
+    kind: "sidebar.collection",
+    localId: "focus",
+    order: 0,
+    fields: ["visibility"],
+  } as const;
+  const kinds = {
+    ...release,
+    pluginId: "example/kinds",
+    contributions: [settingsPage, command, collection],
+  } as const;
+  const preferencesId = `${kinds.pluginId}/${settingsPage.localId}`;
+  const limitKey = JSON.stringify([preferencesId, "limit", null]);
+  stack.use(
+    installFakeEnvironment([kept, hidden], { settings: { extensionSettings: { [limitKey]: 7 } } }),
+  );
+  const patches: unknown[] = [];
+  stack.use(
+    answerRpc(WS_METHODS.serverUpdateSettings, ({ patch }: { patch: ServerSettingsPatch }) => {
+      patches.push(patch);
+      const settings = appAtomRegistry.get(
+        serverEnvironment.configValueAtom(ENVIRONMENT_ID),
+      )!.settings;
+      return Effect.succeed(applyServerSettingsPatch(settings, patch));
+    }),
+  );
+  const executed = vi.fn<(invocation: UiCommandInvocation) => void>();
+  const presented = vi.fn<(props: PluginPageProps) => void>();
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release: kinds }],
+  });
+  registry.register(kinds, {
+    uiPlugin: {
+      ...kinds,
+      target: "web",
+      contributions: [
+        {
+          ...settingsPage,
+          Component: (props: PluginPageProps) => {
+            presented(props);
+            return <h1>Draft preferences page</h1>;
+          },
+        },
+        { ...command, execute: executed },
+        {
+          ...collection,
+          select: ({ threads }: SidebarCollectionInput) => ({
+            hiddenKeys: threads
+              .filter((thread) => thread.threadId === hidden.id)
+              .map((thread) => thread.key),
+          }),
+        },
+      ],
+    },
+  });
+  stack.defer(installUiComposition(registry));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${kept.id}`] }),
+  );
+  stack.defer(startWorkspaceFocus(router));
+  await router.load();
+  const screen = stack.use(
+    await render(<AppRoot router={router} />, {
+      container: Object.assign(document.createElement("div"), { id: "root" }),
+      router: false,
+    }),
+  );
+  await expect.element(screen.getByText(kept.title).first()).toBeVisible();
+  await expect.element(screen.getByText(hidden.title)).not.toBeInTheDocument();
+
+  openCommandPalette({ query: "Check draft" });
+  await page.getByRole("option", { name: /Check draft/ }).click();
+  const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: kept.id };
+  await vi.waitFor(() => expect(executed).toHaveBeenCalledTimes(1));
+  expect(executed.mock.lastCall![0].scope).toEqual(scope);
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{Shift>}7{/Shift}{/${mod}}`);
+  await vi.waitFor(() => expect(executed).toHaveBeenCalledTimes(2));
+
+  await act(() =>
+    router.navigate({ to: "/settings/extensions/$", params: { _splat: preferencesId } }),
+  );
+  await expect.element(page.getByRole("heading", { name: "Draft preferences page" })).toBeVisible();
+  await expect.element(page.getByRole("group", { name: "Extensions" })).toBeVisible();
+  const settings = presented.mock.lastCall![0].settings!;
+  expect(presented.mock.lastCall![0].scope).toEqual({ environmentId: ENVIRONMENT_ID });
+  expect(settings.get("strict")).toEqual({ value: false, source: "default" });
+  expect(settings.get("limit")).toEqual({ value: 7, source: "environment" });
+  expect(settings.get("undeclared")).toBeNull();
+  await expect(settings.set("strict", "yes")).resolves.toBe(false);
+  await expect(settings.set("strict", true)).resolves.toBe(true);
+  await expect(settings.reset("limit")).resolves.toBe(true);
+  expect(patches).toEqual([
+    { extensionSettings: { [JSON.stringify([preferencesId, "strict", null])]: true } },
+    { extensionSettings: { [limitKey]: null } },
+  ]);
+
+  await act(() => installUiComposition(createComposerUiRegistry({ format: 1, plugins: [] })));
+  await expect
+    .element(page.getByRole("heading", { name: "Draft preferences page" }))
+    .not.toBeInTheDocument();
+  await expect(settings.set("strict", false)).resolves.toBe(false);
+  await expect.element(screen.getByText(hidden.title).first()).toBeInTheDocument();
 });
