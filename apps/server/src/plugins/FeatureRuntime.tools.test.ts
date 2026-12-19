@@ -335,9 +335,10 @@ const setup = Effect.fn("test.featureTools")(function* () {
           }
           if (input.action === "worker") {
             if (!invocation.queryProjectWorker) return yield* unavailable();
-            return yield* invocation
-              .queryProjectWorker("worker", "inspect", {})
-              .pipe(Effect.mapError(unavailable));
+            return yield* invocation.queryProjectWorker("worker", "inspect", {}).pipe(
+              Effect.mapError(unavailable),
+              Effect.tap(() => state.during),
+            );
           }
           yield* state.during;
           if (input.action === "error") return yield* Effect.fail("private");
@@ -518,6 +519,25 @@ describe("feature tool dispatch", () => {
         expect(yield* Effect.flip(runtime.invokeTool(call, reader))).toMatchObject({
           code: "unavailable",
         });
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect.each(["worker", "expand"])(
+    "withholds %s data when file access is revoked after the worker returns",
+    (action) =>
+      Effect.gen(function* () {
+        const { runtime, request, state } = yield* setup();
+        const caller = { ...files, scopes: [...files.scopes] };
+        state.during = Effect.sync(() => {
+          caller.scopes.splice(caller.scopes.indexOf(AuthFilesystemReadScope), 1);
+        });
+        expect(
+          yield* Effect.flip(runtime.invokeTool(request("local", action), caller)),
+        ).toMatchObject({
+          code: "unavailable",
+        });
+        expect(state.workers).toHaveLength(1);
+        expect(caller.scopes).not.toContain(AuthFilesystemReadScope);
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 

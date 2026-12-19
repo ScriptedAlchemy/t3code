@@ -1,3 +1,5 @@
+import { ComposerContextActions } from "./ComposerContextActions";
+import { resolveComposerContext } from "./composerContextAction";
 import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -982,8 +984,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const prompt = composerDraft.prompt;
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
+  const extensionContext = attachmentDraft.extensionContext;
+  const extensionScope =
+    routeKind === "server" &&
+    activeProjectId &&
+    activeThreadId &&
+    !isEditingQueuedMessage &&
+    !questionAttachmentTarget &&
+    typeof composerDraftTarget !== "string" &&
+    composerDraftTarget.environmentId === environmentId &&
+    composerDraftTarget.threadId === activeThreadId
+      ? { environmentId, projectId: activeProjectId, threadId: activeThreadId }
+      : null;
   const composerAttachmentCount =
-    composerImages.length + composerFiles.length + (activeEditingQueuedAttachments?.length ?? 0);
+    composerImages.length +
+    composerFiles.length +
+    (activeEditingQueuedAttachments?.length ?? 0) +
+    (extensionContext ? 1 : 0);
   const composerScopeKey = JSON.stringify([environmentId, attachmentTargetKey]);
   const inlineFileIdSet = (() => {
     if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
@@ -1534,7 +1551,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerPreviewAnnotations.length +
       composerReviewComments.length +
       composerThreadContexts.length +
-      composerEnvironmentContexts.length,
+      composerEnvironmentContexts.length +
+      (extensionContext ? 1 : 0),
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const slashCommandAtPromptStart =
@@ -2678,6 +2696,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const auxiliaryControls = (
     <>
+      {extensionScope &&
+      extensionSnapshot?.canEdit &&
+      !extensionSnapshot.isRunning &&
+      !showPlanFollowUpPrompt &&
+      !isSendBusy &&
+      !voiceInputActive &&
+      !composerDraftHasUserContent(composerDraft) &&
+      !messageHasPreparingImages &&
+      pendingUserInputs.length === 0 &&
+      pendingApprovals.length === 0 ? (
+        <ComposerContextActions scope={extensionScope} />
+      ) : null}
       {speechControls}
       <VoiceInputSetup
         environmentId={speechInput.transcriptionEnvironmentId}
@@ -3059,6 +3089,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           dispatchMode: resolvedDispatchMode,
         }
       : undefined;
+    if (
+      extensionContext !== getComposerDraft(attachmentDraftTarget)?.extensionContext ||
+      (extensionContext &&
+        (!extensionScope ||
+          voiceInputActive ||
+          options?.afterDictation ||
+          !resolveComposerContext(extensionScope, extensionContext)))
+    ) {
+      event?.preventDefault();
+      toastManager.add({
+        type: "error",
+        title: gt`This context is no longer available. Remove it or attach it again.`,
+      });
+      return false;
+    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -3182,15 +3227,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     let submittedAttachmentCount = composerAttachmentCount;
     const submission = submitComposerDraft({
       resolve: m,
-      prompt: promptRef.current,
+      prompt: extensionContext?.command ?? promptRef.current,
       submissionTarget,
       event,
       extension,
       readAttachmentCount: () => {
         const draft = useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget);
         submittedAttachmentCount =
-          (draft ? draft.images.length + draft.files.length : 0) +
-          (activeEditingQueuedAttachments?.length ?? 0);
+          (draft
+            ? draft.images.length + draft.files.length + (draft.extensionContext ? 1 : 0)
+            : 0) + (activeEditingQueuedAttachments?.length ?? 0);
         return submittedAttachmentCount;
       },
       onSend: (sendEvent) => {
@@ -4019,6 +4065,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       origin.draftKey !== attachmentTargetKey ||
       !canOperateThread ||
       !extensionSnapshot?.canSubmit ||
+      getComposerDraft(attachmentDraftTarget)?.extensionContext ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       return false;
@@ -4969,6 +5016,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {extensionScope && extensionContext ? (
+            <ComposerContextActions scope={extensionScope} draft={extensionContext} />
+          ) : null}
           <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>

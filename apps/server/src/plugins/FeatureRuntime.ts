@@ -582,6 +582,7 @@ function peerEvidence(evidence: FeatureEvidence["Service"]): FeatureEvidence["Se
 interface DescendantCall {
   readonly invoking: AdmissionThread;
   readonly admitted: WorkerOperationRef;
+  readonly requireFileAccess: () => void;
   readonly current: () => boolean;
 }
 
@@ -664,8 +665,16 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                   ),
                 ),
               );
+    // A plugin may use a worker even if its operation can also answer without one.
+    // Carry that dependency through result and error encoding, including delegated reads.
+    let needsFiles = false;
+    const requireFileAccess = () => {
+      needsFiles = true;
+      descendant?.requireFileAccess();
+    };
     const isCurrent = () =>
       !isClosed() &&
+      (!needsFiles || principal.scopes.includes(AuthFilesystemReadScope)) &&
       activation.scope.state._tag !== "Closed" &&
       activations.get(request.pluginId) === activation &&
       principal.sessionId === sessionId &&
@@ -730,6 +739,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                     principal.scopes.includes(AuthFilesystemReadScope),
                   serviceUnavailable,
                 ),
+                Effect.tap(() => Effect.sync(requireFileAccess)),
               ),
               checkouts: checkouts.value,
               repositories: repositories.value,
@@ -903,7 +913,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                 scope: threadScope,
                 workspaceRoot: project.workspaceRoot,
                 worktreePath: thread.worktreePath,
-                verifyScope: verifyWorker,
+                verifyScope: verifyWorker.pipe(Effect.tap(() => Effect.sync(requireFileAccess))),
                 checkouts: checkouts.value,
                 repositories: repositories.value,
               })
@@ -985,7 +995,12 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                 },
                 principal,
                 undefined,
-                { invoking: thread, admitted, current: () => active() && binding.isCurrent() },
+                {
+                  invoking: thread,
+                  admitted,
+                  requireFileAccess,
+                  current: () => active() && binding.isCurrent(),
+                },
               ).pipe(
                 Effect.updateContext<never, never>(() => Context.empty()),
                 Effect.mapError(unavailable),
