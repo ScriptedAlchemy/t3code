@@ -9,6 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 type Source = ContextDeliveryStore.ContextSourceRevision;
 
@@ -22,6 +23,22 @@ const layer = Layer.mergeAll(ContextDeliveryStore.layer, OrchestrationEventStore
 const environmentId = EnvironmentId.make("environment:citation");
 const pluginId = "example/citations";
 const linkKey = { host: "github.com", repository: "example/repo", number: 11 };
+const link = {
+  ...linkKey,
+  url: `https://github.com/example/repo/pull/${linkKey.number}`,
+  linkedAt: "2026-12-01T00:00:00.000Z",
+  source: "manual" as const,
+  stack: null,
+  snapshot: null,
+};
+const binding = (projectId: ProjectId) => ({
+  workspaceRoot: `/work/${projectId}`,
+  branch: null,
+  worktreePath: null,
+  linkedAt: link.linkedAt,
+  url: link.url,
+  source: link.source,
+});
 
 let eventCounter = 0;
 const appendEvent = (
@@ -59,7 +76,7 @@ const fixture = (name: string) =>
         (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
          interaction_mode, active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json)
         VALUES (${threadId}, ${home}, ${threadId}, 'fixture', 'fixture', 'full-access', 'default',
-          NULL, '2026-12-01', '2026-12-01', NULL, NULL, '{}')`;
+          NULL, '2026-12-01', '2026-12-01', NULL, NULL, ${JSON.stringify({ id: threadId, projectId: home, branch: null, worktreePath: null, pullRequests: [link] })})`;
       yield* appendEvent("thread", threadId, "thread.created", { projectId: home });
       yield* appendEvent("thread", threadId, "thread.pull-request-link-updated", { linked: true });
     }
@@ -100,6 +117,7 @@ const linkedPullRequestSource = (projectId: ProjectId, threadId: ThreadId) =>
       pluginId,
       scope: scopeOf(projectId, threadId),
       linkKey,
+      binding: binding(projectId),
       revision: OrchestrationEventStore.evidenceRevision(sequence, "linked-pr"),
     } satisfies Source;
   });
@@ -202,14 +220,41 @@ const deliveryStatus = (deliveryId: string) =>
 
 describe("stale source citations at final delivery", () => {
   it.layer(layer)((it) => {
+    it.effect.each(["missing", "changed"] as const)(
+      "refuses a pending receipt with a %s source revision",
+      (change) =>
+        Effect.gen(function* () {
+          const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+          const sql = yield* SqlClient.SqlClient;
+          const { home, threads } = yield* fixture(change);
+          const turn = yield* projectContextTurn(request(scopeOf(home, threads[0]), change));
+          const id = yield* store.begin(turn, [
+            planEntry("instructions", [
+              { sourceId: "source:one", revision: "revision:1" },
+              { sourceId: "source:two", revision: "revision:2" },
+            ]),
+          ]);
+          expect(yield* store.checkSources([], undefined, id)).toEqual([]);
+          if (change === "missing")
+            yield* sql`DELETE FROM plugin_context_sources WHERE delivery_id = ${id} AND source_id = 'source:one'`;
+          else
+            yield* sql`UPDATE plugin_context_sources SET source_revision = 'revision:2'
+            WHERE delivery_id = ${id} AND source_id = 'source:one'`;
+          expect(yield* Effect.flip(store.checkSources([], undefined, id))).toMatchObject({
+            reason: "stale",
+          });
+        }),
+    );
+
     it.effect("refuses a delivery whose generation stops being current during the check", () =>
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
         const { home, threads } = yield* fixture("current");
         const source = yield* threadSource(home, threads[0]);
-        const deliveryId = yield* store.begin(request(scopeOf(home, threads[0]), "current"), [
-          planEntry("instructions", [{ sourceId: "source:current", revision: source.revision }]),
-        ]);
+        const deliveryId = yield* store.begin(
+          yield* projectContextTurn(request(scopeOf(home, threads[0]), "current")),
+          [planEntry("instructions", [{ sourceId: "source:current", revision: source.revision }])],
+        );
 
         // Current for the first look, then superseded before the check can commit.
         const looks = yield* Ref.make(0);
@@ -330,7 +375,7 @@ describe("stale source citations at final delivery", () => {
         const { home, threads } = yield* fixture("erased");
         const scope = scopeOf(home, threads[0]);
         const source = yield* threadSource(home, threads[0]);
-        const deliveryId = yield* store.begin(request(scope, "erased"), [
+        const deliveryId = yield* store.begin(yield* projectContextTurn(request(scope, "erased")), [
           planEntry("policy", [{ sourceId: "source:policy", revision: source.revision }]),
           planEntry("notes", [{ sourceId: "source:notes", revision: source.revision }]),
         ]);
@@ -349,6 +394,7 @@ describe("stale source citations at final delivery", () => {
         ]);
         expect(yield* deliveryStatus(deliveryId)).toBe("pending");
         // A new reservation citing an erased source is refused before it is recorded.
+        yield* projectContextTurn(request(scope, "erased-again"));
         const refused = yield* store
           .begin(request(scope, "erased-again"), [
             planEntry("policy", [{ sourceId: "source:policy", revision: source.revision }]),
@@ -458,10 +504,11 @@ describe("context source keys", () => {
         relations: [{ localId: "a", targetThreadId: "t" }],
       }),
     ).toBe(key(domain));
-    const pr = { pluginId, scope, linkKey, revision: "core:3" };
+    const pr = { pluginId, scope, linkKey, revision: "core:3", binding: binding(project) };
     expect(
       key({
         revision: "core:4",
+        binding: binding(project),
         linkKey: { number: linkKey.number, repository: linkKey.repository, host: linkKey.host },
         scope,
         pluginId,
@@ -473,9 +520,21 @@ describe("context source keys", () => {
     const sources: ReadonlyArray<Source> = [
       { evidenceVersion: "2", pluginId, scope, revision: "r" },
       { evidenceVersion: "3", pluginId, scope, revision: "r" },
-      { pluginId, scope, linkKey, revision: "r" },
-      { pluginId, scope, linkKey: { ...linkKey, number: linkKey.number + 1 }, revision: "r" },
-      { pluginId, scope, linkKey: { ...linkKey, repository: "example/other" }, revision: "r" },
+      { pluginId, scope, linkKey, revision: "r", binding: binding(project) },
+      {
+        pluginId,
+        scope,
+        binding: binding(project),
+        linkKey: { ...linkKey, number: linkKey.number + 1 },
+        revision: "r",
+      },
+      {
+        pluginId,
+        scope,
+        binding: binding(project),
+        linkKey: { ...linkKey, repository: "example/other" },
+        revision: "r",
+      },
       { evidenceVersion: "2", pluginId: "example/other", scope, revision: "r" },
       {
         evidenceVersion: "2",

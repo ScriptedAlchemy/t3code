@@ -58,8 +58,8 @@ export interface ContextTurn extends Omit<FeatureContextRequest, "scope"> {
 }
 export interface ContextDeliveryInput {
   readonly turn: ContextTurn;
-  /** Remaining UTF-8 bytes after the prompt and the host's own context. */
-  readonly budgetBytes: number;
+  /** Remaining UTF-8 bytes after prompt and handoffs. Live budgets use host database reads only. */
+  readonly budgetBytes: number | Effect.Effect<number>;
   /** Host database reads only: it runs inside the transaction that checks every cited source. */
   readonly isCurrent: Effect.Effect<boolean>;
   readonly transitionCurrent?: () => boolean;
@@ -220,6 +220,16 @@ export const layer = Layer.effect(
       return effect.pipe(
         Effect.provideService(FeatureContextInvocation, {
           ...invocation,
+          readNativeSession: invocation.readNativeSession.pipe(
+            Effect.tap((session) =>
+              Effect.sync(() =>
+                record({
+                  pluginId: registration.pluginId,
+                  nativeSession: { ...session },
+                }),
+              ),
+            ),
+          ),
           readDomainSnapshot: (domainId) =>
             invocation.readDomainSnapshot(domainId).pipe(
               Effect.tap((snapshot) =>
@@ -449,7 +459,10 @@ export const layer = Layer.effect(
       ): Effect.Effect<A, E | ContextDeliveryFailure, R> =>
         Effect.gen(function* () {
           yield* ready;
-          if (!Number.isFinite(input.budgetBytes) || input.budgetBytes < 0)
+          if (
+            typeof input.budgetBytes === "number" &&
+            (!Number.isFinite(input.budgetBytes) || input.budgetBytes < 0)
+          )
             return yield* new ContextPreparationError({ reason: "invalid-input" });
           const request = yield* makeRequest(input.turn);
           // A disabled or empty catalog must not bypass a prior accepted or uncertain delivery.
@@ -461,8 +474,17 @@ export const layer = Layer.effect(
             !(yield* deliveries.hasPrior(request))
           )
             return yield* send("");
-          let valid = yield* selectItems(yield* collect(request), input.budgetBytes);
-          // Each retry removes at least one optional contributor before writing a replacement receipt.
+          yield* deliveries.assertReplayable(request);
+          const collected = yield* collect(request);
+          const budget =
+            typeof input.budgetBytes === "number"
+              ? Effect.succeed(input.budgetBytes)
+              : input.budgetBytes;
+          const limit = collected.some(({ items }) => items.length > 0) ? yield* budget : 0;
+          if (!Number.isFinite(limit) || limit < 0)
+            return yield* new ContextPreparationError({ reason: "invalid-input" });
+          let valid = yield* selectItems(collected, limit);
+          // Each retry removes at least one optional item or contributor from the receipt.
           while (true) {
             let dispatched = false;
             const outcome: Option.Option<A> = yield* Effect.acquireUseRelease(
@@ -523,10 +545,27 @@ export const layer = Layer.effect(
                   }
                   // One host database snapshot checks the turn target and every cited source after
                   // the last plugin callback. A link or thread change since collection lands here.
+                  let available = limit;
+                  const needsBudget =
+                    typeof input.budgetBytes !== "number" &&
+                    admitted.some(({ items }) => items.length > 0);
+                  // The two currency checks share one database snapshot. Read usage once per reservation.
+                  const recheckBudget = yield* Effect.cached(
+                    Effect.gen(function* () {
+                      if (!needsBudget) return true;
+                      const current = yield* budget;
+                      if (!Number.isFinite(current) || current < 0) return false;
+                      available = Math.min(limit, current);
+                      return true;
+                    }),
+                  );
+                  const target = input.isCurrent.pipe(
+                    Effect.flatMap((current) => (current ? recheckBudget : Effect.succeed(false))),
+                  );
                   const changed = yield* deliveries
                     .checkSources(
                       admitted.flatMap(({ reads }) => [...reads.values()]),
-                      input.isCurrent,
+                      target,
                       reservation.success,
                     )
                     .pipe(
@@ -566,8 +605,12 @@ export const layer = Layer.effect(
                       });
                   }
                   // The receipt must name exactly what is sent, so an omission writes a new one.
-                  if (final.length !== valid.length) {
-                    valid = final;
+                  const selected = available < limit ? yield* selectItems(final, available) : final;
+                  if (
+                    selected.length !== valid.length ||
+                    selected.some(({ items }, index) => items.length !== valid[index]!.items.length)
+                  ) {
+                    valid = selected;
                     return Option.none<A>();
                   }
                   // No plugin work follows the final source check. Later edits belong to a later turn.

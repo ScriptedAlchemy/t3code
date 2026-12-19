@@ -278,7 +278,7 @@ describe("canonical linked pull request evidence", () => {
           record: (source) => observed.push(source),
         }),
       );
-      const iso = (millis: number) => new Date(millis).toISOString();
+      const iso = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
       // Without a host-named head the detail reports none, and no part infers a base.
       expect(metadata).toMatchObject({
         part: "detail",
@@ -310,13 +310,23 @@ describe("canonical linked pull request evidence", () => {
         value: checks,
       });
       expect(status!.value).not.toHaveProperty("headSha");
-      expect(new Set([metadata!.observedAt, conversation!.observedAt, status!.observedAt]).size).toBe(3);
+      expect(
+        new Set([metadata!.observedAt, conversation!.observedAt, status!.observedAt]).size,
+      ).toBe(3);
       expect(status!.value).not.toHaveProperty("baseSha");
       expect(observed).toEqual(
         [metadata, conversation, status].map(() => ({
           scope,
           linkKey,
           revision: workspace.linkedPullRequestRevision,
+          binding: {
+            workspaceRoot: detail.workspaceRoot,
+            worktreePath: thread.worktreePath,
+            branch: thread.branch,
+            linkedAt: link.linkedAt,
+            url: link.url,
+            source: link.source,
+          },
         })),
       );
     }).pipe(

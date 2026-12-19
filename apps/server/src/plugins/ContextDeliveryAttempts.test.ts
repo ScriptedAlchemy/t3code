@@ -22,6 +22,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 // Contract depth for attempt retry chains, interleaved runs, settle races and restart.
 // Every case runs against a fully migrated SQLite schema (the projection ownership tables
@@ -119,30 +120,33 @@ describe("context delivery attempt chains", () => {
         return id;
       };
 
-      const attempt1 = request({ attempt: "one" });
+      const attempt1 = yield* projectContextTurn(request({ attempt: "one" }));
       expect(yield* store.hasPrior(attempt1)).toBe(false);
       const delivery1 = track(yield* store.begin(attempt1, plan()), attempt1);
       expect(yield* store.hasPrior(attempt1)).toBe(true);
       yield* store.settle(delivery1, "unsent");
 
-      const attempt2 = request({ attempt: "two" });
+      const attempt2 = yield* projectContextTurn(request({ attempt: "two" }));
       expect(yield* store.hasPrior(attempt2)).toBe(false);
       const delivery2 = track(yield* store.begin(attempt2, plan("revision:2")), attempt2);
       expect(delivery2).not.toBe(delivery1);
       expect(yield* store.hasPrior(attempt2)).toBe(true);
       yield* store.settle(delivery2, "accepted");
 
-      const attempt3 = request({ attempt: "three" });
+      const attempt3 = yield* projectContextTurn(request({ attempt: "three" }));
       expect(yield* store.hasPrior(attempt3)).toBe(false);
       const delivery3 = track(yield* store.begin(attempt3, plan("revision:3")), attempt3);
       expect(delivery3).not.toBe(delivery1);
       expect(delivery3).not.toBe(delivery2);
       expect(yield* store.hasPrior(attempt3)).toBe(true);
 
-      // The same attempt/message under a different run is a different request chain.
-      expect(
-        yield* store.hasPrior({ ...attempt1, runId: RunId.make("run:other") }),
-      ).toBe(false);
+      const other = yield* projectContextTurn(request({ run: "other", attempt: "other" }));
+      expect(yield* store.hasPrior(other)).toBe(false);
+      expect(yield* Effect.flip(store.hasPrior({ ...attempt1, runId: other.runId }))).toMatchObject(
+        {
+          reason: "invalid-query",
+        },
+      );
 
       // Attempt 2 was accepted: neither a replay check nor a second begin may admit it.
       expect(yield* Effect.flip(store.assertReplayable(attempt2))).toMatchObject({
@@ -223,7 +227,7 @@ describe("context delivery attempt chains", () => {
     }).pipe(Effect.provide(memoryLayer)),
   );
 
-  it.effect("interleaves two runs and both phases without cross-run status or receipt changes", () =>
+  it.effect("isolates status and receipts across interleaved runs and phases", () =>
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       const expectedRequest = new Map<string, FeatureContextRequest>();
@@ -247,6 +251,7 @@ describe("context delivery attempt chains", () => {
         phase: "steer",
       });
 
+      for (const turn of [aStart, bStart, aSteer, bSteer]) yield* projectContextTurn(turn);
       const dAStart = track(yield* store.begin(aStart, plan("revision:a-start")), aStart);
       const dBStart = track(yield* store.begin(bStart, plan("revision:b-start")), bStart);
       // Both runs are pending; settling A must not touch B.
@@ -276,8 +281,7 @@ describe("context delivery attempt chains", () => {
         [dBSteer, "accepted"],
       ] as const)
         expect(statusById.get(id)).toBe(status);
-      for (const row of rows)
-        assertAttribution(row.request, expectedRequest.get(row.deliveryId)!);
+      for (const row of rows) assertAttribution(row.request, expectedRequest.get(row.deliveryId)!);
 
       const queryA = yield* store.query(scope, pluginId, { messageId: aStart.messageId });
       const queryB = yield* store.query(scope, pluginId, { messageId: bStart.messageId });
@@ -298,9 +302,7 @@ describe("context delivery attempt chains", () => {
       expect(queryB.items.every((item) => item.receipt.messageId === "message:message-b")).toBe(
         true,
       );
-      expect(
-        queryA.items.map((item) => item.receipt.phase).sort(),
-      ).toEqual(["start", "steer"]);
+      expect(queryA.items.map((item) => item.receipt.phase).sort()).toEqual(["start", "steer"]);
 
       const observations = yield* store.observations(scope, pluginId, {});
       expect(observations.items).toHaveLength(8);
@@ -312,7 +314,10 @@ describe("context delivery attempt chains", () => {
   it.effect("resolves a conflicting parallel settle race to exactly one terminal outcome", () =>
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
-      const deliveryId = yield* store.begin(request({ attempt: "race" }), plan());
+      const deliveryId = yield* store.begin(
+        yield* projectContextTurn(request({ attempt: "race" })),
+        plan(),
+      );
 
       const outcomes = yield* Effect.all(
         [
@@ -330,9 +335,11 @@ describe("context delivery attempt chains", () => {
       // The winner is whichever status its own result carried; the read must agree.
       const acceptedWon = Result.isSuccess(outcomes[0]!);
       const winnerStatus = acceptedWon ? "accepted" : "unsent";
-      expect((yield* store.read(scope)).find((row) => row.deliveryId === deliveryId)).toMatchObject({
-        status: winnerStatus,
-      });
+      expect((yield* store.read(scope)).find((row) => row.deliveryId === deliveryId)).toMatchObject(
+        {
+          status: winnerStatus,
+        },
+      );
 
       const items = (yield* store.observations(scope, pluginId, {})).items.filter(
         (item) => item.receipt.deliveryId === deliveryId,
@@ -343,16 +350,17 @@ describe("context delivery attempt chains", () => {
       expect(items.filter((item) => item.receipt.status !== "uncertain")).toHaveLength(1);
 
       const page = yield* store.query(scope, pluginId, {});
-      expect(page.items).toMatchObject([
-        { receipt: { deliveryId, status: winnerStatus } },
-      ]);
+      expect(page.items).toMatchObject([{ receipt: { deliveryId, status: winnerStatus } }]);
     }).pipe(Effect.provide(memoryLayer)),
   );
 
   it.effect("both parallel identical settles succeed and append one terminal observation", () =>
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
-      const deliveryId = yield* store.begin(request({ attempt: "same-status" }), plan());
+      const deliveryId = yield* store.begin(
+        yield* projectContextTurn(request({ attempt: "same-status" })),
+        plan(),
+      );
 
       const outcomes = yield* Effect.all(
         [
@@ -363,9 +371,11 @@ describe("context delivery attempt chains", () => {
       );
       expect(outcomes.every(Result.isSuccess)).toBe(true);
 
-      expect((yield* store.read(scope)).find((row) => row.deliveryId === deliveryId)).toMatchObject({
-        status: "accepted",
-      });
+      expect((yield* store.read(scope)).find((row) => row.deliveryId === deliveryId)).toMatchObject(
+        {
+          status: "accepted",
+        },
+      );
       const items = (yield* store.observations(scope, pluginId, {})).items.filter(
         (item) => item.receipt.deliveryId === deliveryId,
       );
@@ -378,12 +388,17 @@ describe("context delivery attempt chains", () => {
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
 
-      expect(yield* Effect.flip(store.settle("delivery:does-not-exist", "accepted"))).toMatchObject({
-        _tag: "ContextDeliveryError",
-        reason: "stale",
-      });
+      expect(yield* Effect.flip(store.settle("delivery:does-not-exist", "accepted"))).toMatchObject(
+        {
+          _tag: "ContextDeliveryError",
+          reason: "stale",
+        },
+      );
 
-      const deliveryId = yield* store.begin(request({ attempt: "conflict" }), plan());
+      const deliveryId = yield* store.begin(
+        yield* projectContextTurn(request({ attempt: "conflict" })),
+        plan(),
+      );
       yield* store.settle(deliveryId, "unsent");
       const before = yield* store.observations(scope, pluginId, {});
 
@@ -391,16 +406,18 @@ describe("context delivery attempt chains", () => {
       expect(error).toMatchObject({ _tag: "ContextDeliveryError" });
       expect(error.reason).toBe("uncertain");
 
-      expect((yield* store.read(scope)).find((row) => row.deliveryId === deliveryId)).toMatchObject({
-        status: "unsent",
-      });
+      expect((yield* store.read(scope)).find((row) => row.deliveryId === deliveryId)).toMatchObject(
+        {
+          status: "unsent",
+        },
+      );
       const after = yield* store.observations(scope, pluginId, {});
       expect(after.items).toEqual(before.items);
       expect(after.watermark).toBe(before.watermark);
     }).pipe(Effect.provide(memoryLayer)),
   );
 
-  it.effect("reopens a fully migrated file with attribution, uncertainty and replay preserved", () =>
+  it.effect("preserves attribution, uncertainty and replay on reopening a migrated file", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -418,6 +435,8 @@ describe("context delivery attempt chains", () => {
 
       const persisted = yield* Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        for (const turn of [pendingRequest, unsentRequest, acceptedRequest])
+          yield* projectContextTurn(turn);
         const pendingId = yield* store.begin(pendingRequest, plan("revision:pending"));
         const unsentId = yield* store.begin(unsentRequest, plan("revision:unsent"));
         const acceptedId = yield* store.begin(acceptedRequest, plan("revision:accepted"));
@@ -451,9 +470,9 @@ describe("context delivery attempt chains", () => {
 
         // The pending delivery settles once after restart; a different late settle is refused.
         yield* store.settle(persisted.pendingId, "accepted");
-        expect(
-          yield* Effect.flip(store.settle(persisted.pendingId, "unsent")),
-        ).toMatchObject({ reason: "already-delivered" });
+        expect(yield* Effect.flip(store.settle(persisted.pendingId, "unsent"))).toMatchObject({
+          reason: "already-delivered",
+        });
         expect(
           (yield* store.read(scope)).find((row) => row.deliveryId === persisted.pendingId),
         ).toMatchObject({ status: "accepted" });
@@ -469,7 +488,10 @@ describe("context delivery attempt chains", () => {
         yield* store.assertReplayable(unsentRequest);
 
         // A fresh attempt of the same run/message still receives a brand-new delivery.
-        const nextId = yield* store.begin(nextRequest, plan("revision:three"));
+        const nextId = yield* store.begin(
+          yield* projectContextTurn(nextRequest),
+          plan("revision:three"),
+        );
         expect(nextId).not.toBe(persisted.acceptedId);
         expect(nextId).not.toBe(persisted.unsentId);
         expect(nextId).not.toBe(persisted.pendingId);

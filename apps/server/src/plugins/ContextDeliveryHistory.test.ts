@@ -30,6 +30,7 @@ import migrateContextDeliveries from "../persistence/FederationMigrations/137_Fe
 import migrateContextHistory from "../persistence/FederationMigrations/143_FeatureContextHistory.ts";
 import { BUILD_MIGRATION_HEAD, runMigrations } from "../persistence/Migrations.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 const scope: PluginOperationScope = {
   environmentId: EnvironmentId.make("environment:context-history"),
@@ -115,9 +116,7 @@ const storageLayer = () =>
           Effect.andThen(migrateContextDeliveries),
           Effect.andThen(migrateContextHistory),
         ),
-      ).pipe(
-        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-      ),
+      ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" }))),
     ),
     Layer.provide(SecureRandom.layerWebCrypto),
   );
@@ -127,7 +126,7 @@ const walk = Effect.fn("walk")(function* (
   owner: PluginOperationScope,
   plugin: string,
   query: Omit<FeatureContextDeliveryQuery, "cursor">,
-  betweenPages: Effect.Effect<void, unknown, never> = Effect.void,
+  betweenPages: Effect.Effect<void, never, SqlClient.SqlClient> = Effect.void,
 ) {
   const store = yield* ContextDeliveryStore.ContextDeliveryStore;
   const pages = [yield* store.query(owner, plugin, query)];
@@ -149,7 +148,9 @@ describe("context delivery history boundaries", () => {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
         const delivered: string[] = [];
         for (let index = 0; index < 5; index++)
-          delivered.push(yield* store.begin(request(`pinned:${index}`), plan()));
+          delivered.push(
+            yield* store.begin(yield* projectContextTurn(request(`pinned:${index}`)), plan()),
+          );
         let round = 0;
         const items = yield* walk(
           scope,
@@ -161,7 +162,7 @@ describe("context delivery history boundaries", () => {
             // a settlement of an already read send, a new send and a native boundary.
             yield* store.settle(delivered[round === 1 ? 1 : 0]!, "accepted");
             yield* store.settle(delivered[4]!, "dropped");
-            yield* store.begin(request(`late:${round}`), plan());
+            yield* store.begin(yield* projectContextTurn(request(`late:${round}`)), plan());
             yield* store.recordHostEvents([
               providerUpdate(round, "native:first", `session:${round}`),
             ]);
@@ -180,7 +181,9 @@ describe("context delivery history boundaries", () => {
         expect(latest.get(delivered[1]!)?.receipt.status).toBe("accepted");
         expect(latest.get(delivered[4]!)?.receipt.status).toBe("dropped");
         expect(
-          fresh.filter((item) => item.kind === "native-boundary").map((item) => item.nativeBoundary?.reason),
+          fresh
+            .filter((item) => item.kind === "native-boundary")
+            .map((item) => item.nativeBoundary?.reason),
         ).toEqual(["replaced", "identified"]);
       }).pipe(Effect.provide(storageLayer())),
   );
@@ -190,27 +193,44 @@ describe("context delivery history boundaries", () => {
     () =>
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        yield* projectContextTurn(request("session"));
         const sessionId = (yield* store.readNativeSession(request("session"))).id;
-        const expected = { revision: [] as string[], epochZero: [] as string[], later: [] as string[] };
+        const expected = {
+          revision: [] as string[],
+          epochZero: [] as string[],
+          later: [] as string[],
+        };
         for (let index = 0; index < 4; index++) {
-          const matching = yield* store.begin(request(`match:${index}`), plan());
+          const matching = yield* store.begin(
+            yield* projectContextTurn(request(`match:${index}`)),
+            plan(),
+          );
           expected.revision.push(matching);
           expected.epochZero.push(matching);
           expected.epochZero.push(
-            yield* store.begin(request(`revision:${index}`), plan("source:policy", "revision:2")),
+            yield* store.begin(
+              yield* projectContextTurn(request(`revision:${index}`)),
+              plan("source:policy", "revision:2"),
+            ),
           );
           expected.epochZero.push(
-            yield* store.begin(request(`other-source:${index}`), plan("source:other")),
+            yield* store.begin(
+              yield* projectContextTurn(request(`other-source:${index}`)),
+              plan("source:other"),
+            ),
           );
           // Another plugin shares the source identity; its rows never satisfy this plugin's filter.
-          yield* store.begin(request(`neighbor:${index}`), [
+          yield* store.begin(yield* projectContextTurn(request(`neighbor:${index}`)), [
             entry(otherPluginId, "source:policy", "revision:1", neighborText),
           ]);
         }
         yield* store.recordHostEvents([providerUpdate(1, "native:a", "session:a")]);
         yield* store.recordHostEvents([providerUpdate(2, "native:b", "session:b")]);
         for (let index = 0; index < 3; index++) {
-          const later = yield* store.begin(request(`after-boundary:${index}`), plan());
+          const later = yield* store.begin(
+            yield* projectContextTurn(request(`after-boundary:${index}`)),
+            plan(),
+          );
           expected.revision.push(later);
           expected.later.push(later);
         }
@@ -262,7 +282,7 @@ describe("context delivery history boundaries", () => {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
         const sql = yield* SqlClient.SqlClient;
         for (let index = 0; index < 4; index++)
-          yield* store.begin(request(`cursor:${index}`), plan());
+          yield* store.begin(yield* projectContextTurn(request(`cursor:${index}`)), plan());
         const sessionId = (yield* store.readNativeSession(request("cursor:0"))).id;
         const filtered = {
           nativeSession: { id: sessionId, continuityEpoch: 0 },
@@ -281,10 +301,20 @@ describe("context delivery history boundaries", () => {
           [scope, { nativeSession: filtered.nativeSession, cursor }],
           [
             scope,
-            { ...filtered, source: { sourceId: "source:policy", sourceRevision: "revision:1" }, cursor },
+            {
+              ...filtered,
+              source: { sourceId: "source:policy", sourceRevision: "revision:1" },
+              cursor,
+            },
           ],
-          [{ ...scope, projectId: ProjectId.make("project:moved") }, { ...filtered, cursor }],
-          [{ ...scope, threadId: ThreadId.make("thread:other") }, { ...filtered, cursor }],
+          [
+            { ...scope, projectId: ProjectId.make("project:moved") },
+            { ...filtered, cursor },
+          ],
+          [
+            { ...scope, threadId: ThreadId.make("thread:other") },
+            { ...filtered, cursor },
+          ],
           [scope, { ...filtered, cursor: feed.cursor }],
           [scope, { ...filtered, cursor: "not-a-cursor" }],
         ];
@@ -292,7 +322,7 @@ describe("context delivery history boundaries", () => {
           expect(yield* store.query(owner, pluginId, query).pipe(Effect.flip)).toMatchObject({
             reason: "invalid-query",
           });
-        for (const bad of [cursor, "not-a-cursor", `${feed.cursor.slice(0, -2)}`])
+        for (const bad of [cursor, "not-a-cursor", feed.cursor.slice(0, -2)])
           expect(yield* store.observations(scope, pluginId, { cursor: bad })).toMatchObject({
             items: [],
             resync: "invalid-cursor",
@@ -301,7 +331,9 @@ describe("context delivery history boundaries", () => {
           yield* store.observations(scope, otherPluginId, { cursor: feed.cursor }),
         ).toMatchObject({ items: [], resync: "invalid-cursor" });
         // The bound cursor still continues while the journal is unchanged.
-        expect(ids((yield* store.query(scope, pluginId, { ...filtered, cursor })).items)).toHaveLength(1);
+        expect(
+          ids((yield* store.query(scope, pluginId, { ...filtered, cursor })).items),
+        ).toHaveLength(1);
 
         // Journal epoch replacement: nothing from the old journal is served, not even partially.
         yield* sql`UPDATE plugin_context_history_epoch SET epoch = 7 WHERE id = 1`;
@@ -312,7 +344,7 @@ describe("context delivery history boundaries", () => {
         });
         const resynced = yield* store.observations(scope, pluginId, { cursor: feed.cursor });
         expect(resynced).toMatchObject({ items: [], hasMore: false, resync: "expired" });
-        const newer = yield* store.begin(request("after-epoch"), plan());
+        const newer = yield* store.begin(yield* projectContextTurn(request("after-epoch")), plan());
         const caughtUp = yield* store.observations(scope, pluginId, { cursor: resynced.cursor });
         expect(caughtUp.resync).toBeUndefined();
         expect(ids(caughtUp.items)).toEqual([newer]);
@@ -324,8 +356,8 @@ describe("context delivery history boundaries", () => {
         expect(
           yield* store.observations(scope, pluginId, { cursor: beforeRollback.cursor }),
         ).toMatchObject({ items: [], resync: "expired" });
-        yield* store.begin(request("after-rollback:0"), plan());
-        yield* store.begin(request("after-rollback:1"), plan());
+        yield* store.begin(yield* projectContextTurn(request("after-rollback:0")), plan());
+        yield* store.begin(yield* projectContextTurn(request("after-rollback:1")), plan());
         const rolledBackPage = yield* store.query(scope, pluginId, { limit: 1 });
         yield* sql`DELETE FROM plugin_context_history WHERE sequence >= ${rolledBackPage.watermark}`;
         expect(
@@ -333,7 +365,7 @@ describe("context delivery history boundaries", () => {
         ).toMatchObject({ items: [], coverage: "expired" });
 
         // Source erasure expires both readers.
-        yield* store.begin(request("before-erasure"), plan());
+        yield* store.begin(yield* projectContextTurn(request("before-erasure")), plan());
         const beforeErasure = yield* store.query(scope, pluginId, { limit: 1 });
         const feedBeforeErasure = yield* store.observations(scope, pluginId, { limit: 1 });
         yield* store.eraseSource(scope, pluginId, "source:policy");
@@ -357,16 +389,17 @@ describe("context delivery history boundaries", () => {
           { ...scope, projectId: ProjectId.make("project:other") },
           { ...scope, threadId: ThreadId.make("thread:other") },
         ];
-        const shared = yield* store.begin(request("shared"), [
+        const shared = yield* store.begin(yield* projectContextTurn(request("shared")), [
           entry(pluginId, "source:policy", "revision:1", sourceText),
           entry(otherPluginId, "source:policy", "revision:1", neighborText),
         ]);
         yield* store.settle(shared, "accepted");
-        const neighborOnly = yield* store.begin(request("neighbor-only"), [
-          entry(otherPluginId, "source:neighbor", "revision:1", neighborText),
-        ]);
+        const neighborOnly = yield* store.begin(
+          yield* projectContextTurn(request("neighbor-only")),
+          [entry(otherPluginId, "source:neighbor", "revision:1", neighborText)],
+        );
         for (const owner of neighbors)
-          yield* store.begin(request("elsewhere", owner), plan());
+          yield* store.begin(yield* projectContextTurn(request("elsewhere", owner)), plan());
 
         const mine = yield* store.observations(scope, pluginId, {});
         expect(mine.items.map((item) => [item.receipt.deliveryId, item.receipt.status])).toEqual([
@@ -395,7 +428,11 @@ describe("context delivery history boundaries", () => {
         expect(rebuilt.items.at(-1)).toMatchObject({
           kind: "erasure",
           contentErased: true,
-          receipt: { deliveryId: shared, status: "accepted", sources: [{ sourceId: "source:policy" }] },
+          receipt: {
+            deliveryId: shared,
+            status: "accepted",
+            sources: [{ sourceId: "source:policy" }],
+          },
         });
         expect((yield* store.query(scope, pluginId, {})).items).toMatchObject([
           { kind: "erasure", contentErased: true },
@@ -430,7 +467,10 @@ describe("context delivery history boundaries", () => {
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
         const moved: PluginOperationScope = { ...scope, projectId: ProjectId.make("project:new") };
-        const earlier = yield* store.begin(request("before-move"), plan());
+        const earlier = yield* store.begin(
+          yield* projectContextTurn(request("before-move")),
+          plan(),
+        );
         yield* store.settle(earlier, "accepted");
         const earlierSession = yield* store.readNativeSession(request("before-move"));
         const earlierPage = yield* store.query(scope, pluginId, {});
@@ -451,6 +491,7 @@ describe("context delivery history boundaries", () => {
         expect(
           yield* store.observations(moved, pluginId, { cursor: earlierFeed.cursor }),
         ).toMatchObject({ items: [], resync: "invalid-cursor" });
+        yield* projectContextTurn(request("after-move", moved));
         const movedSession = yield* store.readNativeSession(request("after-move", moved));
         expect(movedSession.id).not.toBe(earlierSession.id);
         expect(movedSession.continuityEpoch).toBe(0);
@@ -472,7 +513,11 @@ describe("context delivery history boundaries", () => {
 
         const earlierHistory = yield* store.query(scope, pluginId, {});
         expect(new Set(ids(earlierHistory.items))).toEqual(new Set([earlier]));
-        expect(earlierHistory.items[0]?.nativeSession.id).toBe(earlierSession.id);
+        expect(earlierHistory.items).toEqual(earlierPage.items);
+        expect(
+          (yield* store.observations(scope, pluginId, { cursor: earlierFeed.cursor })).items,
+        ).toEqual([]);
+        expect((yield* store.read(scope))[0]?.request.nativeThreadId).toBeUndefined();
         expect(earlierHistory.watermark).toBeGreaterThan(earlierPage.watermark);
         expect(
           yield* store.query(scope, pluginId, { nativeSession: { id: movedSession.id } }),

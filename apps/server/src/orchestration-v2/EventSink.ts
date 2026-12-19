@@ -461,7 +461,8 @@ const layerBase: Layer.Layer<
               takeLane.pipe(Effect.andThen(check?.(result) ?? Effect.void)),
             ),
           ),
-        publish,
+        // A caller may own the outer transaction. A released savepoint is still reversible.
+        (result) => sql.afterCommit(publish(result)),
       );
 
     // A user can answer after terminal normalization reads the pending request.
@@ -678,10 +679,17 @@ const layerBase: Layer.Layer<
           yield* enqueueFinalization;
           yield* sql.afterCommit(effectOutbox.notifyAvailable());
         }
-        if (featureDomains !== undefined && storedEvents.length > 0)
-          yield* featureDomains.bumpCoreRevisions(
-            projectedThreadIds(storedEvents.map(({ event }) => event)),
-          );
+        if (featureDomains !== undefined && storedEvents.length > 0) {
+          // A provider transfer can also clear the selection of a thread absent from the event.
+          const owners = yield* sql<{ thread_id: ThreadId }>`
+            SELECT thread_id FROM orchestration_v2_execution_evidence_changes
+            WHERE sequence BETWEEN ${storedEvents[0]!.sequence} AND ${storedEvents.at(-1)!.sequence}
+          `;
+          yield* featureDomains.bumpCoreRevisions([
+            ...projectedThreadIds(storedEvents.map(({ event }) => event)),
+            ...owners.map((row) => row.thread_id),
+          ]);
+        }
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return { runs: yield* runOutcomes.prepare(storedEvents), scrub: removals.size > 0 };
       });

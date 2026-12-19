@@ -39,6 +39,12 @@ import { requestIdentity } from "../mcp/requestIdentity.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
 
+// Feature reads require the receiver to verify its own identity, even after route discovery.
+export const RetainEnvironmentTarget = Context.Reference<boolean>(
+  "t3/peer/RetainEnvironmentTarget",
+  { defaultValue: () => false },
+);
+
 /**
  * Runs T3 MCP tools in a linked environment for an agent here. The tool's own
  * declaration checks the agent here first; the linked environment then holds
@@ -57,6 +63,7 @@ export class PeerForwarding extends Context.Service<
       tool: T,
       environmentId: EnvironmentId,
       params: Tool.Parameters<T>,
+      admit?: (pairingId: string) => Effect.Effect<boolean>,
     ) => Effect.Effect<Tool.Success<T>, OrchestratorMcpFailure>;
     /** `t3_thread_read` there. */
     readonly readThread: (
@@ -171,12 +178,22 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     params: unknown,
     questionCursor?: string,
+    admit?: (pairingId: string) => Effect.Effect<boolean>,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
-    const { environmentId: _target, ...args } = encoded;
+    const { environmentId: target, ...args } = encoded;
+    if (admit) {
+      if (target !== environmentId) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The linked environment does not match the feature read.",
+        });
+      }
+      args.environmentId = environmentId;
+    }
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {
@@ -195,7 +212,8 @@ const make = Effect.gen(function* () {
     }
     // So a message sent there names the thread that sent it, even to a client that cannot reach here.
     const sender =
-      caller === undefined
+      // A feature read needs no sender metadata and must not disclose the local thread title.
+      caller === undefined || admit !== undefined
         ? undefined
         : {
             environmentId: scope.environmentId,
@@ -207,6 +225,7 @@ const make = Effect.gen(function* () {
       tool: toolName,
       questionCursor,
       arguments: args,
+      ...(admit && { admit }),
       limits,
       ...(sender === undefined ? {} : { sender }),
       success: success as Schema.Decoder<A>,
@@ -273,11 +292,27 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
-  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
+  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params, admit) => {
+    if (Context.get(tool.annotations, RetainEnvironmentTarget) !== (admit !== undefined))
+      return Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Invalid linked read admission.",
+        }),
+      );
     const forwardTool = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+      forward(
+        scope,
+        tool.name,
+        tool.parametersSchema,
+        tool.successSchema,
+        environmentId,
+        args,
+        undefined,
+        admit,
+      );
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,

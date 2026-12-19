@@ -1,6 +1,10 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   EventId,
+  MessageId,
+  RuntimeRequestId,
   NodeId,
   OrchestrationV2AppThreadJson,
   type OrchestrationV2AppThread,
@@ -14,15 +18,23 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as FeatureHostLayers from "../plugins/FeatureHostLayers.ts";
+import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
+  makeMessage,
   makeNode,
+  messageUpdatedEvent,
   makePersistenceLayers,
   makeProviderThread,
   makeThread,
@@ -330,6 +342,7 @@ it.effect(
       });
 
       // P returns to A without a newer run: the ownership move does not override A's newer selection.
+      const selected = (yield* readState).threadRows.find((row) => row.thread_id === threadA);
       const s6 = yield* write(
         providerThreadUpdatedEvent(
           "event:ownership:p-returns-to-a-on-c",
@@ -350,6 +363,12 @@ it.effect(
           [threadU]: rev(su),
         },
       });
+
+      assert.deepEqual(
+        (yield* readState).threadRows.find((row) => row.thread_id === threadA),
+        selected,
+        "an execution-only update must preserve the entire v2 payload",
+      );
 
       const s7 = yield* write(
         snapshotEvent(
@@ -453,21 +472,263 @@ it.effect(
           [providerT]: threadB,
           [providerU]: threadU,
         },
-        changes: [change(threadA, s9, s2), change(threadB, s10, s9), unrelated],
+        changes: [change(threadA, s9, s2), change(threadB, s11, s11), unrelated],
         revisions: {
           [threadA]: rev(s9),
-          [threadB]: rev(s10),
+          [threadB]: rev(s11),
           [threadC]: rev(s11),
           [threadU]: rev(su),
         },
       });
       const rowB = final.threadRows.find((row) => row.thread_id === threadB);
       assert.equal((yield* decodeThread(rowB!.payload_json)).title, staleTitle);
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const window = { afterSequence: s10, throughSequence: s11, limit: 4 };
+      const page = yield* events.readProjectChanges({ ...window, projectId: projectOf(threadB) });
+      assert.deepEqual(
+        page.items.map((item) => item.threadId),
+        [threadB],
+        "a snapshot cannot grant its target project visibility of the source stream",
+      );
+      assert.deepEqual(
+        yield* events.readScopeChanges({
+          ...window,
+          projectId: projectOf(threadC),
+          threadId: threadC,
+        }),
+        [{ sequence: s11, subject: "thread", eventType: "thread.invalidated", entityId: null }],
+      );
 
       // Replaying the same log from empty projections and invalidations reproduces every row.
       yield* sql`DELETE FROM orchestration_v2_execution_evidence_changes`;
       const rebuilt = yield* replay.rebuild;
       assert.isTrue(rebuilt.valid);
       assert.deepEqual(yield* readState, final);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+const layerHost = Layer.mergeAll(
+  RuntimeLayer.layerEventSink,
+  RuntimeLayer.layerEventInfrastructure,
+  RuntimeLayer.layerProjectionMaintenanceProvided,
+).pipe(
+  Layer.provide(FeatureHostLayers.layerEvents),
+  Layer.provideMerge(layerDatabase),
+  Layer.provide(NodeCrypto.layer),
+  Layer.provide(
+    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:ownership")),
+    }),
+  ),
+);
+
+it.effect(
+  "publishes both owners only after the host event, evidence and erasure commit together",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sink.write({
+        events: threads.map((id) => threadCreatedEvent(`host:create:${id}`, makeThread(id, start))),
+      });
+      const before = yield* write(
+        providerThreadUpdatedEvent("host:initial", provider(providerP, threadA, 1)),
+      );
+      const previous = yield* readState;
+      const core = sql<{
+        thread_id: string;
+        revision: number;
+      }>`SELECT thread_id, revision FROM plugin_domain_core_revisions ORDER BY thread_id`;
+      const previousCore = yield* core;
+      assert.deepEqual(
+        previousCore.map((row) => row.thread_id),
+        [...threads],
+      );
+      const erased = sql`SELECT thread_id FROM plugin_context_erased_threads`;
+      const waiting = yield* Effect.forEach([threadA, threadB, threadU], (id) =>
+        Effect.forkChild(
+          events.awaitProjectChange({ projectId: projectOf(id), afterSequence: before }),
+          { startImmediately: true },
+        ),
+      );
+      const change = providerThreadUpdatedEvent(
+        "host:transfer",
+        provider(providerP, threadB, 2),
+        at(2),
+        threadC,
+      );
+      const deletion = {
+        ...threadCreatedEvent(
+          "host:delete",
+          makeThread(threadC, start, { deletedAt: at(3) }),
+          at(3),
+        ),
+        type: "thread.deleted" as const,
+      };
+      const commit = sink.write({ events: [change, deletion] });
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* commit;
+            assert.deepEqual(yield* erased, [{ thread_id: threadC }]);
+            assert.isNull((yield* readState).threadRows[0]?.active_provider_thread_id);
+            return yield* Effect.fail("rollback");
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.deepEqual(yield* readState, previous);
+      assert.deepEqual(yield* core, previousCore);
+      assert.deepEqual(yield* erased, []);
+      yield* Effect.yieldNow;
+      assert.isTrue(
+        waiting.every((waiter) => waiter.pollUnsafe() === undefined),
+        "no rollback wakeups",
+      );
+      const [stored] = yield* sql.withTransaction(commit);
+      assert.deepEqual(yield* erased, [{ thread_id: threadC }]);
+      const nextCore = yield* core;
+      assert.deepEqual(
+        nextCore,
+        previousCore.map((row) => ({
+          ...row,
+          revision: row.revision + (row.thread_id === threadU ? 0 : 1),
+        })),
+      );
+      for (const [index, id] of [threadA, threadB].entries()) {
+        assert.equal(yield* Fiber.join(waiting[index]!), "changed");
+        const page = yield* events.readProjectChanges({
+          projectId: projectOf(id),
+          afterSequence: before,
+          throughSequence: stored!.sequence,
+          limit: 4,
+        });
+        assert.deepEqual(
+          page.items.map((item) => item.threadId),
+          [id],
+        );
+      }
+      assert.isUndefined(waiting[2]!.pollUnsafe());
+
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      yield* maintenance.pruneEventStore();
+      const head = yield* events.latestApplicationSequence;
+      const execution = yield* Effect.forkChild(
+        events.awaitProjectChange({
+          projectId: projectOf(threadU),
+          afterSequence: head,
+          execution: {
+            prunedThrough: yield* events.prunedThroughSequence,
+            coveredAfter: yield* events.executionEvidenceCoveredAfter,
+          },
+        }),
+        { startImmediately: true },
+      );
+      yield* TestClock.adjust("1 day");
+      assert.isUndefined(execution.pollUnsafe());
+      yield* maintenance.pruneEventStore();
+      assert.equal(yield* Fiber.join(execution), "changed");
+      assert.equal(yield* events.prunedThroughSequence, head);
+    }).pipe(Effect.provide(layerHost)),
+);
+
+it.effect(
+  "detaching a direct provider to a node clears selection even when the node arrives later in the same thread",
+  () =>
+    Effect.gen(function* () {
+      yield* write(threadCreatedEvent("node:create", makeThread(threadA, start)));
+      yield* write(providerThreadUpdatedEvent("node:direct", provider(providerP, threadA, 1)));
+      const detached = yield* write(
+        providerThreadUpdatedEvent(
+          "node:detached",
+          provider(providerP, null, 2, { ownerNodeId: ownerNodeN }),
+          at(2),
+          threadC,
+        ),
+      );
+      const state = yield* readState;
+      assert.isNull(state.threadRows[0]!.active_provider_thread_id);
+      assert.deepEqual(state.revisions[threadA], { thread: detached, execution: detached });
+      yield* write(nodeUpdatedEvent("node:arrival", makeNode(threadA, ownerNodeN, at(3))));
+      yield* write(
+        snapshotEvent(
+          "node:stale",
+          makeThread(threadA, start, { activeProviderThreadId: providerP }),
+        ),
+      );
+      const resolved = yield* readState;
+      assert.equal(resolved.providerRows[0]!.evidence_owner_thread_id, threadA);
+      assert.isNull(resolved.threadRows[0]!.active_provider_thread_id);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "invalidates incoming and departing execution records without exposing them to metadata readers",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({
+        events: threads.map((id) =>
+          threadCreatedEvent(`items:create:${id}`, makeThread(id, start)),
+        ),
+      });
+      const node = (id: ThreadId, second: number) => ({
+        ...nodeUpdatedEvent(`items:node:${second}`, makeNode(id, ownerNodeN, at(second))),
+        threadId: threadC,
+      });
+      const initial = yield* readState;
+      const first = yield* write(node(threadA, 1));
+      assert.equal((yield* readState).revisions[threadA]!.execution, first);
+      const moved = yield* write(node(threadB, 2));
+      const state = yield* readState;
+      for (const id of [threadA, threadB]) {
+        assert.deepEqual(state.revisions[id], {
+          thread: initial.revisions[id]!.thread,
+          execution: moved,
+        });
+      }
+      const request = (threadId: ThreadId, second: number) => ({
+        id: EventId.make(`items:request:${second}`),
+        type: "runtime-request.updated" as const,
+        threadId,
+        nodeId: ownerNodeN,
+        occurredAt: at(second),
+        payload: {
+          id: RuntimeRequestId.make("request:items"),
+          nodeId: ownerNodeN,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input" as const,
+          status: "pending" as const,
+          responseCapability: { type: "message" as const },
+          createdAt: start,
+          resolvedAt: null,
+        },
+      });
+      const requested = yield* write(request(threadB, 3));
+      const transferred = yield* write(request(threadA, 4));
+      assert.deepEqual((yield* readState).revisions[threadB], {
+        thread: requested,
+        execution: transferred,
+      });
+      const messageId = MessageId.make("message:transfer");
+      yield* write(messageUpdatedEvent("items:message", makeMessage(threadB, messageId, at(5))));
+      const changed = yield* write({
+        ...messageUpdatedEvent(
+          "items:stream",
+          makeMessage(threadA, messageId, at(6), { streaming: true, text: "fresh" }),
+        ),
+        threadId: threadC,
+      });
+      const messages = yield* readState;
+      for (const id of [threadA, threadB]) {
+        assert.deepEqual(messages.revisions[id], { thread: changed, execution: changed });
+      }
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepEqual(
+        yield* sql`SELECT thread_id, json_extract(payload_json,'$.text') AS text FROM orchestration_v2_projection_messages`,
+        [{ thread_id: threadA, text: "fresh" }],
+      );
+      assert.deepEqual(messages.revisions[threadU], initial.revisions[threadU]);
     }).pipe(Effect.provide(layerTest)),
 );

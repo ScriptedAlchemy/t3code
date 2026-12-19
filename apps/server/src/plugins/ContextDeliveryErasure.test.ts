@@ -17,6 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 // Erasure runs against the fully migrated host schema: project erasure enumerates projected threads.
 const layer = ContextDeliveryStore.layer.pipe(
@@ -78,7 +79,10 @@ const ownerPlan = [
     { sourceId: kept, text: keptText },
   ]),
 ];
-const sharedPlan = [...ownerPlan, entry(neighbour, "notes", [{ sourceId: erased, text: neighbourText }])];
+const sharedPlan = [
+  ...ownerPlan,
+  entry(neighbour, "notes", [{ sourceId: erased, text: neighbourText }]),
+];
 
 const storedText = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -117,12 +121,20 @@ describe("context source erasure", () => {
     () =>
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        yield* projectContextTurn(request("accepted"));
+        yield* projectContextTurn(request("pending"));
         const accepted = yield* store.begin(request("accepted"), sharedPlan);
         yield* store.settle(accepted, "accepted");
         const pending = yield* store.begin(request("pending"), ownerPlan);
-        const siblingDelivery = yield* store.begin(request("sibling", sibling), ownerPlan);
+        const siblingDelivery = yield* store.begin(
+          yield* projectContextTurn(request("sibling", sibling)),
+          ownerPlan,
+        );
         yield* store.settle(siblingDelivery, "accepted");
-        const elsewhereDelivery = yield* store.begin(request("elsewhere", elsewhere), ownerPlan);
+        const elsewhereDelivery = yield* store.begin(
+          yield* projectContextTurn(request("elsewhere", elsewhere)),
+          ownerPlan,
+        );
         yield* store.settle(elsewhereDelivery, "accepted");
 
         yield* store.eraseSource(scope, owner, erased);
@@ -144,7 +156,12 @@ describe("context source erasure", () => {
         const page = yield* store.query(scope, owner, { source: { sourceId: erased } });
         expect(
           page.items
-            .map((item) => [item.receipt.deliveryId, item.kind, item.contentErased, item.receipt.status])
+            .map((item) => [
+              item.receipt.deliveryId,
+              item.kind,
+              item.contentErased,
+              item.receipt.status,
+            ])
             .sort(),
         ).toEqual(
           [
@@ -186,10 +203,12 @@ describe("context source erasure", () => {
   );
 
   it.effect(
-    "settles a send that raced erasure without its content and refuses to resend it",
+    "settles a send that raced erasure without restoring its content or allowing replay",
     () =>
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        yield* projectContextTurn(request("raced"));
+        yield* projectContextTurn(request("unsent"));
         const raced = yield* store.begin(request("raced"), ownerPlan);
         const unsent = yield* store.begin(request("unsent"), ownerPlan);
         yield* store.settle(unsent, "unsent");
@@ -203,7 +222,11 @@ describe("context source erasure", () => {
         const latest = (yield* store.query(scope, owner, { messageId: request("raced").messageId }))
           .items;
         expect(latest).toMatchObject([
-          { kind: "delivery", contentErased: true, receipt: { deliveryId: raced, status: "accepted" } },
+          {
+            kind: "delivery",
+            contentErased: true,
+            receipt: { deliveryId: raced, status: "accepted" },
+          },
         ]);
 
         expect(yield* store.hasPrior(request("raced"))).toBe(true);
@@ -233,7 +256,7 @@ describe("context source erasure", () => {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       yield* projectThreads([scope, sibling, scopeOf("thread:erasure-other", otherProjectId)]);
       for (const key of ["first", "second", "third"]) {
-        const deliveryId = yield* store.begin(request(key), sharedPlan);
+        const deliveryId = yield* store.begin(yield* projectContextTurn(request(key)), sharedPlan);
         yield* store.settle(deliveryId, "accepted");
       }
       yield* store.eraseSource(scope, owner, erased);
@@ -263,8 +286,9 @@ describe("context source erasure", () => {
       expect(
         (yield* store.observations(scope, owner, { cursor: feed.cursor })).resync,
       ).toBeUndefined();
-      expect((yield* store.query(scope, neighbour, {})).items.every((item) => !item.contentErased))
-        .toBe(true);
+      expect(
+        (yield* store.query(scope, neighbour, {})).items.every((item) => !item.contentErased),
+      ).toBe(true);
     }).pipe(Effect.provide(layer)),
   );
 
@@ -276,7 +300,10 @@ describe("context source erasure", () => {
         yield* projectThreads([scope, sibling]);
         for (const at of [scope, sibling]) {
           for (const key of ["first", "second"]) {
-            const deliveryId = yield* store.begin(request(`${at.threadId}:${key}`, at), sharedPlan);
+            const deliveryId = yield* store.begin(
+              yield* projectContextTurn(request(`${at.threadId}:${key}`, at)),
+              sharedPlan,
+            );
             yield* store.settle(deliveryId, "accepted");
           }
         }
@@ -287,7 +314,11 @@ describe("context source erasure", () => {
               feed: (yield* store.observations(at, pluginId, {})).cursor,
             };
           });
-        const expired = (at: PluginOperationScope, pluginId: string, cursor: { page: string; feed: string }) =>
+        const expired = (
+          at: PluginOperationScope,
+          pluginId: string,
+          cursor: { page: string; feed: string },
+        ) =>
           Effect.gen(function* () {
             const page = yield* store.query(at, pluginId, { cursor: cursor.page });
             const feed = yield* store.observations(at, pluginId, { cursor: cursor.feed });

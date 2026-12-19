@@ -83,6 +83,8 @@ const certificateErrorCode = (error: unknown) => {
 
 /** A usable link: where to reach the peer and the token to send there. */
 export interface ResolvedPeerLink {
+  /** Host-local identity rotated on every pairing, even within the same millisecond. */
+  readonly pairingId: string;
   readonly link: PeerLink;
   /** The first address that answered as this peer. */
   readonly url: string;
@@ -120,6 +122,10 @@ export class PeerLinks extends Context.Service<
     readonly get: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<PeerLink>, PeerLinkError>;
+    /** The live pairing identity for admission checks, without probing or loading the token. */
+    readonly currentPairing: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<string | undefined, PeerLinkError>;
     /** Forgets the link here, then asks the peer to end the link's session. */
     readonly unlink: (
       environmentId: EnvironmentId,
@@ -137,6 +143,7 @@ export class PeerLinks extends Context.Service<
     readonly recordExpiry: (
       environmentId: EnvironmentId,
       expiresAt: DateTime.Utc,
+      pairingId?: string,
     ) => Effect.Effect<void>;
   }
 >()("t3/peer/PeerLinks") {}
@@ -752,6 +759,20 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const currentPairing: PeerLinks["Service"]["currentPairing"] = Effect.fn(
+    "PeerLinks.currentPairing",
+  )(function* (environmentId) {
+    if (disabled !== undefined) return undefined;
+    const row = yield* readRow(environmentId);
+    if (
+      Option.isNone(row) ||
+      row.value.fenced !== 1 ||
+      DateTime.isLessThanOrEqualTo(DateTime.makeUnsafe(row.value.expires_at), yield* DateTime.now)
+    )
+      return undefined;
+    return row.value.secret_name;
+  });
+
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
     function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
@@ -900,6 +921,7 @@ const make = Effect.gen(function* () {
         });
       }
       return {
+        pairingId: row.value.secret_name,
         link: yield* withLabel(link, peer.label),
         url: endpoint,
         token: new TextDecoder().decode(stored.value),
@@ -926,10 +948,16 @@ const make = Effect.gen(function* () {
       Effect.ignoreCause({ log: true }),
     );
 
-  const recordExpiry: PeerLinks["Service"]["recordExpiry"] = (environmentId, expiresAt) =>
+  // A late renewal for a previous MCP pairing cannot extend its replacement.
+  const recordExpiry: PeerLinks["Service"]["recordExpiry"] = (
+    environmentId,
+    expiresAt,
+    pairingId,
+  ) =>
     sql`
       UPDATE peer_environment_links SET expires_at = ${DateTime.formatIso(expiresAt)}
       WHERE environment_id = ${environmentId} AND expires_at < ${DateTime.formatIso(expiresAt)}
+        AND secret_name = COALESCE(${pairingId ?? null}, secret_name)
     `.pipe(Effect.asVoid, Effect.ignoreCause({ log: true }));
 
   return PeerLinks.of({
@@ -939,6 +967,7 @@ const make = Effect.gen(function* () {
     list,
     names,
     get,
+    currentPairing,
     unlink,
     resolve,
     recordOutcome,

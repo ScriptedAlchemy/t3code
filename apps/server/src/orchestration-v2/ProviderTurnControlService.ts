@@ -29,6 +29,8 @@ import {
   MessageId,
   type ModelSelection,
   type NodeId,
+  type OrchestrationV2ProviderTurnTokenUsage,
+  type OrchestrationV2ProviderThread,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -50,6 +52,24 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+
+function withTurnUsage(
+  thread: OrchestrationV2ProviderThread,
+  usage: OrchestrationV2ProviderTurnTokenUsage | undefined,
+) {
+  if (!usage) return thread;
+  return {
+    ...thread,
+    contextUsage: {
+      ...thread.contextUsage,
+      usedTokens: usage.usedTokens,
+      ...(usage.maxTokens != null && usage.maxTokens > 0 ? { maxTokens: usage.maxTokens } : {}),
+      ...(usage.autoCompactThreshold === undefined
+        ? {}
+        : { autoCompactThreshold: usage.autoCompactThreshold }),
+    },
+  };
+}
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -216,16 +236,31 @@ export const layer: Layer.Layer<
         const tokenCap = yield* handoffTokenCapConfig.pipe(
           Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
         );
-        const budgetBytes = Math.max(
-          0,
-          handoffBudget({
-            tokenCap,
-            userText: steer.providerText,
-            attachments: steer.attachments,
-            providerThread: loaded.providerThread,
-            nativeContextEstimate: 0,
-          }) - 32,
-        );
+        const budgetBytes = Effect.gen(function* () {
+          const { providerThread, providerTurn } = yield* projections.getProviderControlContext(
+            input.threadId,
+            input,
+          );
+          if (
+            !providerThread ||
+            !providerTurn ||
+            providerThread.id !== turn.providerThreadId ||
+            providerTurn.id !== input.providerTurnId ||
+            providerTurn.providerThreadId !== providerThread.id ||
+            providerTurn.runAttemptId !== attemptId
+          )
+            return 0;
+          return Math.max(
+            0,
+            handoffBudget({
+              tokenCap,
+              userText: steer.providerText,
+              attachments: steer.attachments,
+              providerThread: withTurnUsage(providerThread, providerTurn.tokenUsage),
+              nativeContextEstimate: 0,
+            }) - 32,
+          );
+        }).pipe(Effect.orElseSucceed(() => 0));
         // Host reads only: final plugin context delivery runs this inside its source transaction.
         const isCurrent = Effect.gen(function* () {
           const current = yield* projections.getProviderControlContext(input.threadId, input);
@@ -235,8 +270,11 @@ export const layer: Layer.Layer<
             currentThread.projectId === thread.projectId &&
             current.run?.id === run.id &&
             current.run.activeAttemptId === attemptId &&
-            current.providerTurn?.runAttemptId === attemptId &&
+            current.providerTurn?.id === input.providerTurnId &&
+            current.providerTurn.providerThreadId === loaded.providerThread.id &&
+            current.providerTurn.runAttemptId === attemptId &&
             current.providerTurn.status === "running" &&
+            current.providerThread?.id === loaded.providerThread.id &&
             current.providerThread?.providerSessionId === loaded.providerThread.providerSessionId &&
             (current.providerThread.nativeThreadRef?.nativeId ?? null) === nativeThreadId
           );
@@ -683,21 +721,10 @@ export const layer: Layer.Layer<
                 cause: "The steering run attempt changed while resolving project knowledge.",
               });
             }
-            const providerThread = {
-              ...current.providerThread,
-              ...(current.providerTurn.tokenUsage === undefined
-                ? {}
-                : {
-                    contextUsage: {
-                      ...current.providerThread.contextUsage,
-                      usedTokens: current.providerTurn.tokenUsage.usedTokens,
-                      ...(current.providerTurn.tokenUsage.maxTokens != null &&
-                      current.providerTurn.tokenUsage.maxTokens > 0
-                        ? { maxTokens: current.providerTurn.tokenUsage.maxTokens }
-                        : {}),
-                    },
-                  }),
-            };
+            const providerThread = withTurnUsage(
+              current.providerThread,
+              current.providerTurn.tokenUsage,
+            );
             const tokenCap = yield* handoffTokenCapConfig.pipe(
               Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
             );

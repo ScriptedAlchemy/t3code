@@ -1113,8 +1113,16 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
 );
 
 // A steer carries plugin context only through the coordinator's final source check.
-it.effect.each(["deliver", "stale", "already-delivered", "target-moved"] as const)(
-  "steers with plugin context: %s",
+const pluginSteerCases = [
+  "deliver",
+  "stale",
+  "already-delivered",
+  "target-moved",
+  "full-turn",
+  "budget-exhausted",
+] as const;
+it.effect.each(pluginSteerCases)(
+  "checks the active provider turn and plugin budget before steering (%s)",
   (mode) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -1147,6 +1155,12 @@ it.effect.each(["deliver", "stale", "already-delivered", "target-moved"] as cons
           Effect.sync(() => void steered.push(input)),
       } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
       let runAttemptId: RunAttemptId = attemptId;
+      const fullTurn = {
+        ...projection.providerTurns[0]!,
+        tokenUsage: { usedTokens: 31_500, maxTokens: 32_000, updatedAt: DateTime.formatIso(now) },
+      };
+      let providerTurn = mode === "full-turn" ? fullTurn : projection.providerTurns[0];
+      const budgets: number[] = [];
       const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
       const coordinator: ContextCoordinator.ContextCoordinator["Service"] = {
         hasSessionTransitions: Effect.succeed(false),
@@ -1167,6 +1181,18 @@ it.effect.each(["deliver", "stale", "already-delivered", "target-moved"] as cons
             if (mode === "target-moved") runAttemptId = RunAttemptId.make("run-attempt:other");
             if (!(yield* input.isCurrent))
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+            const budget =
+              typeof input.budgetBytes === "number"
+                ? Effect.succeed(input.budgetBytes)
+                : input.budgetBytes;
+            if (mode === "budget-exhausted") {
+              budgets.push(yield* budget);
+              providerTurn = fullTurn;
+            }
+            const available = yield* budget;
+            budgets.push(available);
+            if (available === 0)
+              return yield* new ContextCoordinator.ContextPreparationError({ reason: "budget" });
             return yield* send("PLUGIN_STEER_CONTEXT");
           }),
         dropped: () => Effect.void,
@@ -1178,7 +1204,7 @@ it.effect.each(["deliver", "stale", "already-delivered", "target-moved"] as cons
               () =>
                 Effect.succeed({
                   providerThread,
-                  providerTurn: projection.providerTurns[0],
+                  providerTurn,
                   attempt: projection.attempts[0],
                   message: {
                     id: messageId,
@@ -1236,6 +1262,11 @@ it.effect.each(["deliver", "stale", "already-delivered", "target-moved"] as cons
         });
         return;
       }
+      if (mode === "budget-exhausted") {
+        assert.isAbove(budgets[0]!, 0);
+        assert.equal(budgets[1], 0);
+      }
+      if (mode === "full-turn") assert.deepEqual(budgets, [0]);
       assert.equal(steered.length, 0);
       assert.equal(Exit.isSuccess(exit), mode === "already-delivered");
       if (mode === "already-delivered") assert.equal(deliveries.length, 0);

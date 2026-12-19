@@ -3586,6 +3586,8 @@ export const layer: Layer.Layer<
         // A turn recovered in a fresh native session delivers to that session instead.
         let deliveryTarget = {
           providerThread: runningProviderThread,
+          modelContextWindow,
+          nativeContextEstimate,
           budget: Effect.gen(function* () {
             return handoffBudget({
               tokenCap: resumeFellBack ? REPLACEMENT_HANDOFF_TOKEN_CAP : tokenCap,
@@ -3904,17 +3906,42 @@ export const layer: Layer.Layer<
               Predicate.isTagged(error, "ContextPreparationError") ||
               Predicate.isTagged(error, "ContextDeliveryError") ||
               refused(error);
+            // Keep historical estimation out of the final SQLite transaction. Charge the actual
+            // outgoing prompt, including replayed attachments, and count the inline handoffs once.
+            const estimate =
+              coordinator !== undefined && targetThread.contextUsage?.usedTokens === undefined
+                ? yield* deliveryTarget.nativeContextEstimate
+                : 0;
+            const remaining = (providerThread: OrchestrationV2ProviderThread) =>
+              handoffBudget({
+                tokenCap: resumeFellBack ? REPLACEMENT_HANDOFF_TOKEN_CAP : tokenCap,
+                modelContextWindow: deliveryTarget.modelContextWindow,
+                userText: turnInput.resume && userText === "" ? RESUME_PROMPT : userText,
+                attachments: [...missedAttachments, ...turnInput.message.attachments],
+                providerThread,
+                nativeContextEstimate: estimate,
+              });
+            const originalBudget = coordinator === undefined ? 0 : remaining(targetThread);
+            const budgetBytes = Effect.gen(function* () {
+              const { providerThreads } = yield* projectionStore.getThreadRecords(
+                threadId,
+                ["providerThreads"],
+                { providerThreadIds: [targetThread.id] },
+              );
+              const current = providerThreads.find((entry) => entry.id === targetThread.id);
+              if (!current) return 0;
+              // The original allowance includes estimated native history when telemetry is absent.
+              // A newer usage report may narrow it, but must never restore already spent bytes.
+              const available = Math.min(originalBudget, remaining(current));
+              return Math.max(0, available - Buffer.byteLength(builtinContext) - 32);
+            }).pipe(Effect.orElseSucceed(() => 0));
             const operation =
               coordinator === undefined
                 ? sendWithContext("")
                 : coordinator.deliver(
                     {
                       turn: featureTurn,
-                      // Bytes left after the prompt and the host's own context.
-                      budgetBytes: Math.max(
-                        0,
-                        (yield* deliveryTarget.budget) - Buffer.byteLength(builtinContext) - 32,
-                      ),
+                      budgetBytes,
                       ...(transition && { transitionCurrent: transition.isGenerationCurrent }),
                       isCurrent: Effect.gen(function* () {
                         if (!(yield* featureTargetIsCurrent(targetThread))) return false;
@@ -4097,6 +4124,8 @@ export const layer: Layer.Layer<
             effectiveHandoffs = withRecoveryHandoff(handoff);
             deliveryTarget = {
               providerThread: recoveredThread,
+              modelContextWindow: freshContext.modelContextWindow,
+              nativeContextEstimate: freshContext.nativeContextEstimate,
               budget: freshContext.budget,
               deliveredItemIds: new Set([
                 ...freshContext.deliveredItemIds,

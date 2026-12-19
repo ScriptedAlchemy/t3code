@@ -1584,6 +1584,19 @@ export function applyToProjection(
         messages: upsertById(base.messages, event.payload),
       };
     case "turn-item.updated":
+      if (event.payload.type === "compaction") {
+        const next = event.payload;
+        const previous = base.turnItems.findLast((item) => item.id === next.id);
+        if (
+          previous?.type === "compaction" &&
+          previous.threadId === next.threadId &&
+          previous.runId === next.runId &&
+          (DateTime.isLessThan(next.updatedAt, previous.updatedAt) ||
+            (!isOrchestrationV2WorkActive(previous.status) &&
+              isOrchestrationV2WorkActive(next.status)))
+        )
+          return base;
+      }
       return withLocalVisibleTurnItems({
         ...base,
         turnItems: upsertById(base.turnItems, event.payload),
@@ -3010,39 +3023,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       { readonly sequence: number; readonly index: TimelineIndex }
     >();
 
-    const invalidateExecutionEvidence = (
+    const invalidateEvidence = (
       event: OrchestrationV2DomainEvent,
       owners: Statement.Fragment,
-    ) => sql`INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence)
-      SELECT owner.thread_id, source.sequence FROM (${owners}) AS owner
+      kind: "thread" | "execution",
+    ) => sql`INSERT INTO orchestration_v2_execution_evidence_changes AS changed
+        (thread_id, sequence, metadata_sequence)
+      SELECT owner.thread_id, source.sequence,
+        ${kind === "thread" ? sql`CASE WHEN owner.thread_id IS NOT source.stream_id THEN source.sequence END` : sql`NULL`}
+      FROM (${owners}) AS owner
       CROSS JOIN orchestration_events AS source
       WHERE source.event_id = ${event.id} AND source.aggregate_kind = 'thread'
         AND source.application_event_version = 2 AND owner.thread_id IS NOT NULL
-      ON CONFLICT(thread_id) DO UPDATE SET sequence = MAX(
-        orchestration_v2_execution_evidence_changes.sequence, excluded.sequence
-      )`;
+      ON CONFLICT(thread_id) DO UPDATE SET sequence = MAX(changed.sequence, excluded.sequence),
+        metadata_sequence = CASE WHEN excluded.metadata_sequence IS NULL THEN changed.metadata_sequence
+          ELSE MAX(COALESCE(changed.metadata_sequence, 0), excluded.metadata_sequence) END`;
 
-    const invalidateThreadMetadata = (
+    // Resolve the old owner before the upsert, on the same writer as prior events in this batch.
+    // The event stream already advances its own revision.
+    const invalidateRecordOwners = (
       event: OrchestrationV2DomainEvent,
-      owners: Statement.Fragment,
-    ) => sql`UPDATE orchestration_v2_execution_evidence_changes AS changed
-      SET metadata_sequence = MAX(COALESCE(changed.metadata_sequence, 0), source.sequence)
-      FROM orchestration_events AS source
-      WHERE source.event_id = ${event.id} AND source.aggregate_kind = 'thread'
-        AND source.application_event_version = 2
-        AND changed.thread_id IS NOT source.stream_id
-        AND changed.thread_id IN (${owners})`;
+      previous: Statement.Fragment,
+      owner: ThreadId,
+      kind: "thread" | "execution",
+    ) =>
+      invalidateEvidence(
+        event,
+        sql`SELECT thread_id FROM (${previous}) WHERE thread_id IS NOT ${event.threadId}
+          ${owner === event.threadId ? sql`` : sql`UNION SELECT ${owner}`}`,
+        kind,
+      );
 
     const clearProviderSelection = (
       event: OrchestrationV2DomainEvent,
       providers: Statement.Fragment,
-      owner: Statement.Fragment,
+      owner: ThreadId | null,
     ) => {
       const selected = sql`SELECT thread_id FROM orchestration_v2_projection_threads
         WHERE thread_id IS NOT ${owner} AND active_provider_thread_id IN (${providers})`;
       return [
-        invalidateExecutionEvidence(event, selected),
-        invalidateThreadMetadata(event, selected),
+        invalidateEvidence(event, selected, "thread"),
         sql`UPDATE orchestration_v2_projection_threads
           SET active_provider_thread_id = NULL,
               payload_json = json_set(payload_json, '$.activeProviderThreadId', NULL)
@@ -3061,9 +3081,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return results[results.length - 1] as ReadonlyArray<Row>;
     });
 
-    // A complete progress mutation inserts the event immediately before its
-    // projection. Reuse that validated payload, including the allocated ordinal.
-    const insertedPayload = sql`(SELECT payload_json FROM orchestration_events WHERE sequence = last_insert_rowid())`;
+    // Invalidation writes can change last_insert_rowid() before the prepared projection runs.
+    const insertedPayload = (event: OrchestrationV2DomainEvent) =>
+      sql`(SELECT payload_json FROM orchestration_events WHERE event_id = ${event.id})`;
     // Both statements bind the row. Cap the extra copy below the worker's large-binding
     // threshold. Reusing the inserted event costs no extra JSON binding at any size.
     const canRepeatPayload = (payload: string | Statement.Fragment) =>
@@ -3151,6 +3171,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
               const { activeProviderThreadId, id } = event.payload;
+              if (id !== event.threadId)
+                writes.push(invalidateEvidence(event, sql`SELECT ${id} AS thread_id`, "thread"));
               // A snapshot can trail a provider move that was written on a different stream.
               if (activeProviderThreadId !== null && writes.length > 0)
                 yield* sql.batch(writes.splice(0));
@@ -3163,8 +3185,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       FROM orchestration_v2_projection_provider_threads AS provider
                       LEFT JOIN orchestration_v2_projection_threads AS current ON current.thread_id = ${id}
                       WHERE provider.provider_thread_id = ${activeProviderThreadId}
-                        AND provider.evidence_owner_thread_id IS NOT ${id}
-                        AND (provider.owner_node_id IS NULL OR provider.evidence_owner_thread_id IS NOT NULL)
+                        AND provider.thread_id IS NOT ${id}
                     `)[0];
               const thread =
                 staleSelection === undefined
@@ -3276,6 +3297,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             case "run.created":
             case "run.updated": {
+              writes.push(
+                invalidateRecordOwners(
+                  event,
+                  sql`SELECT thread_id FROM orchestration_v2_projection_runs WHERE run_id = ${event.payload.id}`,
+                  event.payload.threadId,
+                  "thread",
+                ),
+              );
               const payloadJson = yield* encodeRunPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               writes.push(sql`
@@ -3397,6 +3426,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "node.updated": {
+              writes.push(
+                invalidateRecordOwners(
+                  event,
+                  sql`SELECT thread_id FROM orchestration_v2_projection_nodes WHERE node_id = ${event.payload.id}`,
+                  event.payload.threadId,
+                  "execution",
+                ),
+              );
               const payloadJson = encoded ?? (yield* encodeNodePayload(event.payload));
               const payload = parseEncodedPayload(payloadJson);
               // Node readers use the provider IDs in payload_json. Clear older writers' copies on update.
@@ -3423,8 +3460,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.status},
                 ${nullableStringField(payload, "startedAt")},
                 ${nullableStringField(payload, "completedAt")},
-                ${encoded === undefined ? payloadJson : insertedPayload}
-              ${encoded === undefined ? sql`` : sql`WHERE changes() > 0`}
+                ${encoded === undefined ? payloadJson : insertedPayload(event)}
+              ${encoded === undefined ? sql`` : sql`WHERE EXISTS (SELECT 1 FROM orchestration_events WHERE event_id = ${event.id})`}
               ON CONFLICT(node_id)
               DO UPDATE SET
                 thread_id = excluded.thread_id,
@@ -3450,15 +3487,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id IS NULL AND owner_node_id = ${event.payload.id}
                   AND evidence_owner_thread_id IS NOT ${event.payload.threadId}`;
               writes.push(
-                invalidateExecutionEvidence(
+                invalidateEvidence(
                   event,
                   sql`SELECT evidence_owner_thread_id AS thread_id FROM (${movedProviders})
                     UNION SELECT ${event.payload.threadId} WHERE EXISTS (${movedProviders})`,
+                  "execution",
                 ),
                 ...clearProviderSelection(
                   event,
                   sql`SELECT provider_thread_id FROM (${movedProviders})`,
-                  sql`${event.payload.threadId}`,
+                  null,
                 ),
                 sql`UPDATE orchestration_v2_projection_provider_threads
                   SET evidence_owner_thread_id = ${event.payload.threadId}
@@ -3469,6 +3507,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "subagent.updated": {
+              writes.push(
+                invalidateRecordOwners(
+                  event,
+                  sql`SELECT thread_id FROM orchestration_v2_projection_subagents WHERE subagent_id = ${event.payload.id}`,
+                  event.payload.threadId,
+                  "execution",
+                ),
+              );
               const payloadJson = yield* encodeSubagentPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               writes.push(sql`
@@ -3660,15 +3706,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_provider_threads
                 WHERE provider_thread_id = ${event.payload.id}`;
               writes.push(
-                invalidateExecutionEvidence(
+                invalidateEvidence(
                   event,
                   sql`${previousOwner} UNION SELECT ${evidenceOwner}`,
+                  "execution",
                 ),
                 ...clearProviderSelection(
                   event,
                   sql`SELECT ${event.payload.id}
-                    WHERE ${event.payload.ownerNodeId} IS NULL OR ${evidenceOwner} IS NOT NULL`,
-                  evidenceOwner,
+                    WHERE ${event.payload.ownerNodeId} IS NULL OR ${evidenceOwner} IS NOT NULL
+                      OR EXISTS (SELECT 1 FROM (${previousOwner}) WHERE thread_id IS NOT NULL)`,
+                  event.payload.appThreadId,
                 ),
               );
               writes.push(sql`
@@ -3739,10 +3787,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : thread.activeProviderThreadId,
                   updatedAt: event.cleanup === true ? thread.updatedAt : event.payload.updatedAt,
                 };
-                const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);
-                if (updatedThread.activeProviderThreadId !== thread.activeProviderThreadId) {
-                  writes.push(invalidateThreadMetadata(event, sql`SELECT ${thread.id}`));
+                if (thread.id !== event.threadId) {
+                  // A foreign execution-only update must not rewrite the v2 thread timestamp.
+                  if (updatedThread.activeProviderThreadId === thread.activeProviderThreadId) break;
+                  writes.push(
+                    invalidateEvidence(event, sql`SELECT ${thread.id} AS thread_id`, "thread"),
+                  );
                 }
+                const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);
                 writes.push(sql`
                   UPDATE orchestration_v2_projection_threads
                   SET
@@ -3800,7 +3852,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${providerTurn.status},
                 ${nullableStringField(payload, "startedAt")},
                 ${nullableStringField(payload, "completedAt")},
-                ${encoded === undefined ? payloadJson : insertedPayload}
+                ${encoded === undefined ? payloadJson : insertedPayload(event)}
               )
               ON CONFLICT(provider_turn_id)
               DO UPDATE SET
@@ -3817,6 +3869,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "runtime-request.updated": {
+              writes.push(
+                invalidateRecordOwners(
+                  event,
+                  sql`SELECT thread_id FROM orchestration_v2_projection_runtime_requests WHERE runtime_request_id = ${event.payload.id}`,
+                  event.threadId,
+                  "execution",
+                ),
+              );
               const payloadJson = yield* encodeRuntimeRequestPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               writes.push(sql`
@@ -3856,10 +3916,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "message.updated": {
+              writes.push(
+                invalidateRecordOwners(
+                  event,
+                  sql`SELECT thread_id FROM orchestration_v2_projection_messages WHERE message_id = ${event.payload.id}`,
+                  event.payload.threadId,
+                  "thread",
+                ),
+              );
               const payloadJson = encoded ?? (yield* encodeMessagePayload(event.payload));
               const createdAt = yield* encodePayloadTimestamp(event.payload.createdAt);
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
-              const payload = encoded === undefined ? payloadJson : insertedPayload;
+              const payload = encoded === undefined ? payloadJson : insertedPayload(event);
               const insert = sql`
               INSERT INTO orchestration_v2_projection_messages (
                 message_id,
@@ -3941,7 +4009,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.nodeId},
                 ${event.payload.kind},
                 ${event.payload.status},
-                ${encoded === undefined ? payloadJson : insertedPayload}
+                ${encoded === undefined ? payloadJson : insertedPayload(event)}
               )
               ON CONFLICT(plan_id)
               DO UPDATE SET
@@ -3955,9 +4023,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "turn-item.updated": {
+              writes.push(
+                invalidateRecordOwners(
+                  event,
+                  sql`SELECT thread_id FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${event.payload.id}`,
+                  event.payload.threadId,
+                  "thread",
+                ),
+              );
               const payloadJson = encoded ?? (yield* encodeTurnItemPayload(event.payload));
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
-              const payload = encoded === undefined ? payloadJson : insertedPayload;
+              const payload = encoded === undefined ? payloadJson : insertedPayload(event);
               const insert = sql`
               INSERT INTO orchestration_v2_projection_turn_items (
                 turn_item_id,
@@ -3997,6 +4073,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : 0
                 }
             `;
+              // A delayed progress update must never reopen a finished compaction. Compare on
+              // the writer so earlier updates in this batch count, including for runless items.
+              const compaction = event.payload.type === "compaction";
               const full = sql`
               ON CONFLICT(turn_item_id)
               DO UPDATE SET
@@ -4012,8 +4091,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
+              ${
+                compaction
+                  ? sql`WHERE type <> 'compaction' OR thread_id IS NOT excluded.thread_id
+                OR run_id IS NOT excluded.run_id
+                OR (updated_at <= excluded.updated_at AND (
+                  status IN ('pending', 'running', 'waiting')
+                  OR excluded.status NOT IN ('pending', 'running', 'waiting')
+                ))`
+                  : sql``
+              }
             `;
-              if (isOrchestrationV2WorkActive(event.payload.status) && canRepeatPayload(payload)) {
+              if (
+                !compaction &&
+                isOrchestrationV2WorkActive(event.payload.status) &&
+                canRepeatPayload(payload)
+              ) {
                 // As for messages, changes() must see the guarded upsert immediately before it.
                 writes.push(
                   sql`${insert} VALUES (${row})

@@ -8,9 +8,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 // Final delivery recomputes each cited revision from the fully migrated host schema, inside
-// one transaction, against the same SQL the evidence reads use (#284, #285, #286).
+// one transaction, against the same SQL the evidence reads use.
 const layer = Layer.mergeAll(ContextDeliveryStore.layer, OrchestrationEventStore.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(SecureRandom.layerWebCrypto),
@@ -25,6 +26,22 @@ const threadC = ThreadId.make("thread:revision-c");
 const unrelated = ThreadId.make("thread:revision-unrelated");
 const pluginId = "example/context";
 const linkKey = { host: "github.com", repository: "example/repo", number: 7 };
+const link = {
+  ...linkKey,
+  url: `https://github.com/example/repo/pull/${linkKey.number}`,
+  linkedAt: "2026-12-01T00:00:00.000Z",
+  source: "manual" as const,
+  stack: null,
+  snapshot: null,
+};
+const binding = (projectId: ProjectId) => ({
+  workspaceRoot: `/work/${projectId}`,
+  branch: null,
+  worktreePath: null,
+  linkedAt: link.linkedAt,
+  url: link.url,
+  source: link.source,
+});
 
 const scopeOf = (threadId: ThreadId, projectId = projectA): PluginOperationScope => ({
   environmentId,
@@ -44,7 +61,7 @@ const setup = Effect.gen(function* () {
       (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
        interaction_mode, active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json)
       VALUES (${threadId}, ${projectA}, ${threadId}, 'fixture', 'fixture', 'full-access', 'default',
-        NULL, '2026-12-01', '2026-12-01', NULL, NULL, '{}')`;
+        NULL, '2026-12-01', '2026-12-01', NULL, NULL, ${JSON.stringify({ id: threadId, projectId: projectA, branch: null, worktreePath: null, pullRequests: [link] })})`;
     yield* appendThreadEvent(threadId, "thread.created", { projectId: projectA });
   }
 });
@@ -102,6 +119,7 @@ const linkedPullRequestSource = (threadId: ThreadId) =>
       pluginId,
       scope,
       linkKey,
+      binding: binding(scope.projectId),
       revision: OrchestrationEventStore.evidenceRevision(sequence, "linked-pr"),
     } as ContextDeliveryStore.ContextSourceRevision;
   });
@@ -166,7 +184,7 @@ describe("final context delivery revisions", () => {
       }),
     );
 
-    it.effect("rejects citations after the thread moves project, is deleted, or the floor advances", () =>
+    it.effect("rejects citations after a project move, deletion or pruning", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const moved = yield* threadSource(threadB);
@@ -198,7 +216,7 @@ describe("final context delivery revisions", () => {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
         const source = yield* threadSource(threadA);
         const deliveryId = yield* store.begin(
-          {
+          yield* projectContextTurn({
             scope: scopeOf(threadA),
             runId: "run:revision" as never,
             attemptId: "attempt:revision" as never,
@@ -206,7 +224,7 @@ describe("final context delivery revisions", () => {
             providerThreadId: "provider-thread:revision" as never,
             phase: "start",
             text: "Deliver the cited context.",
-          },
+          }),
           [
             {
               pluginId,

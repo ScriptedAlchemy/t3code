@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -6,6 +7,7 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  SourceControlProviderKind,
   ThreadId,
   type PluginOperationScope,
 } from "@t3tools/contracts";
@@ -15,17 +17,15 @@ import {
   type FeatureContextImplementation,
   type FeatureContextItem,
 } from "@t3tools/plugin-api/feature-context";
-import {
-  FeatureEvidence,
-  type FeatureEvidenceWorkspace,
-  type FeatureLinkedPullRequest,
-} from "@t3tools/plugin-api/feature-evidence";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   FEATURE_PLUGIN_API_VERSION,
   type FeaturePluginSelection,
 } from "@t3tools/plugin-api/feature-release";
+import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -36,16 +36,20 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextCoordinator from "./ContextCoordinator.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
-import { LinkedPullRequestObservation, unavailableEvidence } from "./FeatureEvidenceHost.ts";
+import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
-// Final plugin context delivery fences every cited source against the host database after the
-// last plugin callback. Evidence is synthetic; its revisions use the host's SQL.
+// The real host binds evidence to the same SQLite database the coordinator checks at dispatch.
 const environmentId = EnvironmentId.make("environment:context-coordinator");
 const projectId = ProjectId.make("project:context-coordinator");
 const threadId = ThreadId.make("thread:context-coordinator");
@@ -53,7 +57,47 @@ const otherThreadId = ThreadId.make("thread:context-coordinator-other");
 const scope: PluginOperationScope = { environmentId, projectId, threadId };
 const linkKey = { host: "github.com", repository: "example/repo", number: 7 };
 
-const database = OrchestrationEventStore.layer.pipe(
+const database = FeatureEvidenceHost.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      ProjectStore.layer,
+      ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+      OrchestrationEventStore.layer,
+    ),
+  ),
+  Layer.provide(
+    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(environmentId),
+    }),
+  ),
+  Layer.provide(
+    Layer.unwrap(
+      makePullRequestServiceHarness({
+        providers: [fakePullRequestProvider("github")],
+        projects: [
+          {
+            id: projectId,
+            title: "Project",
+            workspaceRoot: "/work/project",
+            repositoryIdentity: {
+              canonicalKey: "github.com/example/repo",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/example/repo.git",
+              },
+              provider: SourceControlProviderKind.make("github"),
+              displayName: linkKey.repository,
+            },
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-12-18T00:00:00.000Z",
+            updatedAt: "2026-12-18T00:00:00.000Z",
+          },
+        ],
+      }).pipe(Effect.map(({ layer }) => layer)),
+    ),
+  ),
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
@@ -71,17 +115,32 @@ const appendThreadEvent = (stream: ThreadId, eventType: string) =>
 
 const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const now = DateTime.makeUnsafe("2026-12-18T00:00:00.000Z");
+  const timestamp = DateTime.formatIso(now);
   yield* sql`INSERT INTO projection_projects
     (project_id, title, workspace_root, scripts_json, created_at, updated_at)
-    VALUES (${projectId}, 'Project', '/work/project', '[]', '2026-12-18', '2026-12-18')`;
+    VALUES (${projectId}, 'Project', '/work/project', '[]', ${timestamp}, ${timestamp})`;
   for (const id of [threadId, otherThreadId]) {
-    yield* sql`INSERT INTO orchestration_v2_projection_threads
-      (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
-       interaction_mode, active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json)
-      VALUES (${id}, ${projectId}, ${id}, 'fixture', 'fixture', 'full-access', 'default',
-        NULL, '2026-12-18', '2026-12-18', NULL, NULL, '{}')`;
+    const thread = makeThread(id, now, {
+      projectId,
+      pullRequests: [
+        {
+          ...linkKey,
+          url: "https://github.com/example/repo/pull/7",
+          source: "manual",
+          linkedAt: timestamp,
+          snapshot: null,
+          stack: null,
+        },
+      ],
+    });
+    yield* projections.apply(threadCreatedEvent(`created:${id}`, thread));
     yield* appendThreadEvent(id, "thread.created");
   }
+  // Ordinal one belongs to the completed history used by the transition cases.
+  yield* projectContextTurn({ ...turn(), scope });
+  yield* sql`UPDATE orchestration_v2_projection_runs SET ordinal = 2 WHERE thread_id = ${threadId}`;
 });
 
 type Change =
@@ -91,6 +150,12 @@ type Change =
   | "unlink-relink"
   | "worktree-move"
   | "thread-deleted"
+  | "projected-unlink"
+  | "projected-relink"
+  | "projected-worktree"
+  | "project-root"
+  | "compacted"
+  | "execution-only"
   | "foreign-owner";
 
 const applyChange = (change: Change) =>
@@ -113,6 +178,24 @@ const applyChange = (change: Change) =>
         yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-18'
           WHERE thread_id = ${threadId}`;
         return;
+      case "projected-unlink":
+        return yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+          json_set(payload_json, '$.pullRequests', json('[]')) WHERE thread_id = ${threadId}`;
+      case "projected-relink":
+        return yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+          json_set(payload_json, '$.pullRequests[0].linkedAt', '2026-12-18T01:00:00.000Z') WHERE thread_id = ${threadId}`;
+      case "projected-worktree":
+        return yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+          json_set(payload_json, '$.worktreePath', '/work/moved') WHERE thread_id = ${threadId}`;
+      case "project-root":
+        return yield* sql`UPDATE projection_projects SET workspace_root = '/work/moved' WHERE project_id = ${projectId}`;
+      case "compacted":
+        return yield* sql`UPDATE plugin_context_native_sessions SET continuity_epoch = continuity_epoch + 1
+          WHERE thread_id = ${threadId}`;
+      case "execution-only":
+        yield* appendThreadEvent(otherThreadId, "node.updated");
+        return yield* sql`INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence)
+          SELECT ${threadId}, MAX(sequence) FROM orchestration_events`;
       case "foreign-owner": {
         // A provider moved owners through an event on another thread's stream.
         yield* appendThreadEvent(otherThreadId, "provider-thread.updated");
@@ -132,51 +215,12 @@ const isolated = <A, E>(
   effect: Effect.Effect<
     A,
     E,
-    SqlClient.SqlClient | OrchestrationEventStore.OrchestrationEventStore | Scope.Scope
+    | SqlClient.SqlClient
+    | OrchestrationEventStore.OrchestrationEventStore
+    | FeatureEvidenceHost.FeatureEvidenceHost
+    | Scope.Scope
   >,
 ) => setup.pipe(Effect.andThen(effect), Effect.scoped, Effect.provide(Layer.fresh(database)));
-
-/** Synthetic evidence whose revisions come from the same SQL final delivery checks. */
-const syntheticEvidence = (
-  events: OrchestrationEventStore.OrchestrationEventStore["Service"],
-  version?: "2" | "3",
-) =>
-  FeatureEvidence.of({
-    ...unavailableEvidence("unavailable"),
-    readWorkspace: events
-      .scopeRevision({
-        projectId,
-        threadId,
-        ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
-      })
-      .pipe(
-        Effect.orDie,
-        Effect.map(
-          (sequence) =>
-            ({
-              scope,
-              revision: OrchestrationEventStore.evidenceRevision(
-                sequence,
-                version === "3" ? "execution" : "thread",
-              ),
-            }) as unknown as FeatureEvidenceWorkspace,
-        ),
-      ),
-    readLinkedPullRequest: Effect.fn("syntheticEvidence.readLinkedPullRequest")(function* () {
-      const sequence = yield* events
-        .linkedPullRequestRevision({ projectId, threadId })
-        .pipe(Effect.orDie);
-      // The host binding reports the local link revision before any provider request.
-      const observer = yield* Effect.serviceOption(LinkedPullRequestObservation);
-      if (Option.isSome(observer))
-        observer.value.record({
-          scope,
-          linkKey,
-          revision: OrchestrationEventStore.evidenceRevision(sequence, "linked-pr"),
-        });
-      return { part: "detail" } as unknown as FeatureLinkedPullRequest;
-    }),
-  });
 
 interface SourceOptions {
   readonly transition?: FeatureContextImplementation["transition"];
@@ -184,7 +228,8 @@ interface SourceOptions {
   readonly pluginId: string;
   readonly policy?: FeatureContextDeclaration["policy"];
   readonly order?: number;
-  readonly read?: "thread" | "linked-pr" | "none";
+  readonly read?: "thread" | "linked-pr" | "none" | "execution" | "changes" | "mixed" | "session";
+  readonly duringRevalidation?: Effect.Effect<void>;
   readonly pause?: Deferred.Deferred<void>;
   readonly entered?: Deferred.Deferred<void>;
   readonly isCurrent?: () => boolean;
@@ -199,7 +244,8 @@ const item = (localId: string, text: string): FeatureContextItem => ({
 
 const registrationFor = (
   options: SourceOptions,
-  events: OrchestrationEventStore.OrchestrationEventStore["Service"],
+  host: FeatureEvidenceHost.FeatureEvidenceHost["Service"],
+  store: ContextDeliveryStore.ContextDeliveryStore["Service"],
 ): ContextRegistry.ContextRegistrationInput => {
   const declaration: FeatureContextDeclaration = {
     localId: "context",
@@ -217,13 +263,17 @@ const registrationFor = (
       Effect.gen(function* () {
         const evidence = yield* FeatureEvidence;
         if (options.read === "thread") yield* evidence.readWorkspace;
-        if (options.read === "linked-pr")
-          yield* evidence.readLinkedPullRequest({ linkKey, part: "detail" } as never);
+        if (options.read === "linked-pr" || options.read === "mixed")
+          yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" });
+        if (options.read === "execution" || options.read === "mixed")
+          yield* evidence.query({ kind: "node", limit: 1 });
+        if (options.read === "changes") yield* evidence.readChanges({ afterSequence: 0, limit: 1 });
+        if (options.read === "session") yield* (yield* FeatureContextInvocation).readNativeSession;
         if (options.entered) yield* Deferred.succeed(options.entered, undefined);
         if (options.pause) yield* Deferred.await(options.pause);
         return [item("note", `Context from ${options.pluginId}.`)];
       }),
-    revalidate: () => Effect.succeed(true),
+    revalidate: () => (options.duringRevalidation ?? Effect.void).pipe(Effect.as(true)),
   };
   return {
     pluginId: options.pluginId,
@@ -232,9 +282,9 @@ const registrationFor = (
     evidenceVersion: options.version ?? "2",
     declaration,
     implementation,
-    invocation: () => ({
+    invocation: (request) => ({
       scope,
-      readNativeSession: Effect.die("unexpected session read"),
+      readNativeSession: store.readNativeSession(request).pipe(Effect.orDie),
       readDeliveries: Effect.succeed([]),
       queryDeliveries: () => Effect.die("unexpected delivery query"),
       readDeliveryObservations: () => Effect.die("unexpected delivery observations"),
@@ -249,7 +299,8 @@ const registrationFor = (
           relations: [],
         }),
     }),
-    evidence: () => syntheticEvidence(events, options.version),
+    evidence: (scope, isCurrent) =>
+      host.bind({ scope, isCurrent, version: options.version ?? "2" }),
     isCurrent: options.isCurrent ?? (() => true),
   };
 };
@@ -259,7 +310,7 @@ const boot = Effect.fn("ContextCoordinator.test.boot")(function* (
   sources: ReadonlyArray<SourceOptions>,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+  const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
   const built = yield* Layer.build(
     Layer.mergeAll(ContextRegistry.layer, ContextDeliveryStore.layer).pipe(
       Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
@@ -269,7 +320,7 @@ const boot = Effect.fn("ContextCoordinator.test.boot")(function* (
   );
   const registry = Context.get(built, ContextRegistry.ContextRegistry);
   const store = Context.get(built, ContextDeliveryStore.ContextDeliveryStore);
-  const registrations = sources.map((source) => registrationFor(source, events));
+  const registrations = sources.map((source) => registrationFor(source, host, store));
   const selection: FeaturePluginSelection = {
     format: 1,
     plugins: registrations.map((registration) => ({
@@ -405,7 +456,8 @@ describe("final plugin context delivery", () => {
     );
 
     const cases: ReadonlyArray<{
-      readonly read: "thread" | "linked-pr";
+      readonly read: NonNullable<SourceOptions["read"]>;
+      readonly version?: "3";
       readonly change: Change;
       readonly stale: boolean;
     }> = [
@@ -415,6 +467,17 @@ describe("final plugin context delivery", () => {
       { read: "linked-pr", change: "unlink-relink", stale: true },
       { read: "linked-pr", change: "worktree-move", stale: true },
       { read: "linked-pr", change: "thread-deleted", stale: true },
+      { read: "linked-pr", change: "projected-unlink", stale: true },
+      { read: "linked-pr", change: "projected-relink", stale: true },
+      { read: "linked-pr", change: "projected-worktree", stale: true },
+      { read: "linked-pr", change: "project-root", stale: true },
+      { read: "linked-pr", change: "execution-only", stale: false },
+      { read: "session", change: "compacted", stale: true },
+      { read: "session", change: "message", stale: false },
+      { read: "mixed", version: "3", change: "execution-only", stale: true },
+      { read: "execution", version: "3", change: "execution-only", stale: true },
+      { read: "changes", version: "3", change: "execution-only", stale: true },
+      { read: "execution", version: "3", change: "unrelated-thread", stale: false },
       { read: "thread", change: "unrelated-thread", stale: false },
       { read: "thread", change: "message", stale: true },
       { read: "thread", change: "foreign-owner", stale: true },
@@ -422,13 +485,13 @@ describe("final plugin context delivery", () => {
     for (const policy of ["required", "optional"] as const) {
       it.effect.each(cases)(
         `${policy} $read context after $change while another contributor waits`,
-        ({ read, change, stale }) =>
+        ({ read, version, change, stale }) =>
           isolated(
             Effect.gen(function* () {
               const pause = yield* Deferred.make<void>();
               const entered = yield* Deferred.make<void>();
               const { coordinator, store } = yield* boot([
-                { pluginId: "example/reader", read, policy },
+                { pluginId: "example/reader", read, policy, ...(version && { version }) },
                 { pluginId: "example/slow", read: "none", order: 1, pause, entered },
               ]);
               const provider = fakeProvider();
@@ -444,6 +507,12 @@ describe("final plugin context delivery", () => {
                 expect(Exit.isSuccess(exit)).toBe(true);
                 expect(provider.sent[0]).toContain("example/reader");
                 expect(receipts.map((receipt) => receipt.status)).toEqual(["accepted"]);
+                return;
+              }
+              if (change === "thread-deleted") {
+                expect(Exit.isFailure(exit)).toBe(true);
+                expect(provider.sent).toEqual([]);
+                expect(receipts).toEqual([]);
                 return;
               }
               if (policy === "required") {
@@ -486,6 +555,78 @@ describe("final plugin context delivery", () => {
             const exit = yield* Fiber.await(fiber);
             expect(Exit.isSuccess(exit)).toBe(policy === "optional");
             expect(provider.sent.join()).not.toContain("example/replaced");
+          }),
+        ),
+    );
+
+    it.effect.each(["optional", "required"] as const)(
+      "rechecks a shrinking budget after reserving %s context",
+      (policy) =>
+        isolated(
+          Effect.gen(function* () {
+            const { coordinator, store } = yield* boot([
+              { pluginId: "example/base" },
+              { pluginId: "example/extra", policy, order: 1 },
+            ]);
+            const provider = fakeProvider();
+            let available = 1024;
+            const result = yield* coordinator
+              .deliver(
+                input({
+                  budgetBytes: Effect.sync(() => available),
+                  onPrepared: () => {
+                    available = 100;
+                  },
+                }),
+                provider.send,
+                classify,
+              )
+              .pipe(Effect.result);
+            const receipts = yield* store.read(scope);
+            if (policy === "required") {
+              expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "budget" } });
+              expect(provider.sent).toEqual([]);
+              expect(receipts).toMatchObject([{ status: "unsent" }]);
+            } else {
+              expect(result._tag).toBe("Success");
+              expect(provider.sent).toEqual([
+                "[Plugin context: example/base/context/note]\nContext from example/base.",
+              ]);
+              expect(receipts.map(({ status }) => status).sort()).toEqual(["accepted", "unsent"]);
+              const accepted = receipts.find(({ status }) => status === "accepted");
+              expect(
+                accepted?.plan.filter(({ items }) => items.length).map(({ pluginId }) => pluginId),
+              ).toEqual(["example/base"]);
+            }
+          }),
+        ),
+    );
+
+    it.effect.each(["attempt", "compaction"] as const)(
+      "stops dispatch when revalidation overlaps a change to the turn (%s)",
+      (change) =>
+        isolated(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const update =
+              change === "attempt"
+                ? sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE attempt_id = ${turn().attemptId}`
+                : sql`UPDATE plugin_context_native_sessions SET continuity_epoch = continuity_epoch + 1
+              WHERE thread_id = ${threadId}`;
+            const { coordinator, store } = yield* boot([
+              {
+                pluginId: "example/optional",
+                policy: "optional",
+                duringRevalidation: update.pipe(Effect.asVoid, Effect.orDie),
+              },
+            ]);
+            const provider = fakeProvider();
+            const error = yield* coordinator
+              .deliver(input(), provider.send, classify)
+              .pipe(Effect.flip);
+            expect(error).toMatchObject({ reason: "stale" });
+            expect(provider.sent).toEqual([]);
+            expect(yield* store.read(scope)).toMatchObject([{ status: "unsent" }]);
           }),
         ),
     );
@@ -581,6 +722,7 @@ describe("final plugin context delivery", () => {
           yield* first.coordinator.deliver(input(), fakeProvider().send, classify);
           // The process stops after reserving a second turn's receipt, before the provider answers.
           const lost = { ...turn("lost") };
+          yield* projectContextTurn({ ...lost, scope });
           yield* first.store.begin(
             {
               ...lost,

@@ -33,6 +33,7 @@ import migrateContextDeliveries from "../persistence/FederationMigrations/137_Fe
 import migrateContextHistory from "../persistence/FederationMigrations/143_FeatureContextHistory.ts";
 import { BUILD_MIGRATION_HEAD, runMigrations } from "../persistence/Migrations.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("environment:context-deliveries"),
@@ -184,11 +185,11 @@ describe("context delivery journal", () => {
     () =>
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
-        const original = yield* store.begin(request("retained"), plan());
+        const original = yield* store.begin(yield* projectContextTurn(request("retained")), plan());
         yield* store.settle(original, "accepted");
         for (let index = 0; index < 105; index++) {
           const deliveryId = yield* store.begin(
-            request(`unrelated:${index}`),
+            yield* projectContextTurn(request(`unrelated:${index}`)),
             plan().map((entry) => ({
               ...entry,
               pluginId: "example/other",
@@ -226,6 +227,7 @@ describe("context delivery journal", () => {
     () =>
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        for (const key of ["same", "retry", "unrelated"]) yield* projectContextTurn(request(key));
         const { messageId } = request("same");
         const first = yield* store.begin(request("same"), plan());
         yield* store.settle(first, "accepted");
@@ -254,6 +256,8 @@ describe("context delivery journal", () => {
   it.effect("pins history pages while settlement advances the durable observation feed", () =>
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+      for (const key of ["first-page", "second-page", "newer-than-watermark"])
+        yield* projectContextTurn(request(key));
       const first = yield* store.begin(request("first-page"), plan());
       const second = yield* store.begin(request("second-page"), plan());
       const before = yield* store.observations(scope, pluginId, {});
@@ -295,6 +299,8 @@ describe("context delivery journal", () => {
           pluginId: "example/other",
           items: entry.items.map((item) => ({ ...item, text: "Other owner survives." })),
         }));
+        for (const key of ["erased-accepted", "erased-pending", "late-erased-source"])
+          yield* projectContextTurn(request(key));
         const accepted = yield* store.begin(request("erased-accepted"), [...plan(), ...other]);
         yield* store.settle(accepted, "accepted");
         yield* store.begin(request("erased-pending"), plan());
@@ -334,6 +340,8 @@ describe("context delivery journal", () => {
     () =>
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        for (const key of ["native", "current-native", "after-boundary"])
+          yield* projectContextTurn(request(key));
         const deliveryId = yield* store.begin(request("native"), plan());
         yield* store.settle(deliveryId, "accepted");
         yield* store.recordHostEvents([nativeEvent(1, "native:reused")]);
@@ -419,7 +427,7 @@ describe("context delivery journal", () => {
   it.effect("retains exact source revisions and treats an unresolved send as uncertain", () =>
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
-      const original = request();
+      const original = yield* projectContextTurn(request());
       const selected = plan();
       const deliveryId = yield* store.begin(original, selected);
       expect(yield* store.read(scope)).toEqual([
@@ -451,6 +459,7 @@ describe("context delivery journal", () => {
     (status) =>
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        yield* projectContextTurn(request());
         const original = yield* store.begin(request(), plan());
         yield* store.settle(original, status);
         const retry = yield* store.begin(request(), plan("revision:2"));
@@ -474,6 +483,7 @@ describe("context delivery journal", () => {
 
   it.effect("admits only one concurrent attempt for the same persisted turn", () =>
     Effect.gen(function* () {
+      yield* projectContextTurn(request());
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       const firstReady = yield* Deferred.make<void>();
       const secondReady = yield* Deferred.make<void>();
@@ -503,6 +513,7 @@ describe("context delivery journal", () => {
     (order) =>
       Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        yield* projectContextTurn(request());
         const deliveryId = yield* store.begin(request(), plan());
         const waiting = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
@@ -534,12 +545,14 @@ describe("context delivery journal", () => {
       ];
       const deliveryIds: string[] = [];
       for (const owner of owners) {
+        yield* projectContextTurn(request("same-turn", owner));
         const id = yield* store.begin(request("same-turn", owner), plan());
         deliveryIds.push(id);
         yield* store.settle(id, "accepted");
       }
       expect(new Set(deliveryIds).size).toBe(owners.length);
       for (const [index, owner] of owners.entries()) {
+        yield* projectContextTurn(request("same-turn", owner));
         expect(yield* store.read(owner)).toEqual([
           {
             deliveryId: deliveryIds[index],
@@ -567,6 +580,8 @@ describe("context delivery journal", () => {
       const filename = path.join(directory, "deliveries.sqlite");
       const receipts = yield* Effect.gen(function* () {
         const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        for (const key of ["pending", "accepted", "unsent", "dropped"])
+          yield* projectContextTurn(request(key));
         const pending = yield* store.begin(request("pending"), plan("revision:pending"));
         const accepted = yield* store.begin(request("accepted"), plan("revision:accepted"));
         const unsent = yield* store.begin(request("unsent"), plan("revision:unsent"));

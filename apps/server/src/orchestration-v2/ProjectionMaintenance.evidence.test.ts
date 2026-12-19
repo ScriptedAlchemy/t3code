@@ -1,5 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ThreadId, type OrchestrationV2AppThread } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+  type OrchestrationV2AppThread,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -9,6 +14,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   makePersistenceLayers,
+  makeProviderThread,
+  providerThreadUpdatedEvent,
   makeThread,
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
@@ -48,7 +55,7 @@ const remainingSequences = Effect.fn("test.remainingSequences")(function* () {
 });
 
 it.effect.each([false, true])(
-  "retains the owner at each replay boundary (offline=%s)",
+  "retains the owner at each replay boundary and wakes execution readers (offline=%s)",
   (offline) =>
     Effect.gen(function* () {
       const events = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -90,7 +97,10 @@ it.effect.each([false, true])(
       assert.equal(yield* events.latestApplicationSequence, returnedFloor);
       assert.deepEqual(yield* remainingSequences(), [created, moved, returned, returnedFloor]);
 
-      for (const [projectId, membership] of [[p1, "present"], [p2, "removed"]] as const) {
+      for (const [projectId, membership] of [
+        [p1, "present"],
+        [p2, "removed"],
+      ] as const) {
         const page = yield* events.readProjectChanges({
           projectId,
           afterSequence: movedFloor,
@@ -139,12 +149,14 @@ it.effect.each([false, true])(
       const returned = yield* writeThread("evidence:return", "thread.metadata-updated", thread);
       const floor = yield* writeThread("evidence:pin", "thread.pinned", thread);
       yield* prune();
-      assert.isTrue((yield* events.readProjectChanges({
-        projectId: p2,
-        afterSequence: lost,
-        throughSequence: returned,
-        limit: 10,
-      })).resync);
+      assert.isTrue(
+        (yield* events.readProjectChanges({
+          projectId: p2,
+          afterSequence: lost,
+          throughSequence: returned,
+          limit: 10,
+        })).resync,
+      );
 
       const movedAgain = yield* writeThread("evidence:move-again", "thread.metadata-updated", inP2);
       yield* TestClock.adjust("1 day");
@@ -157,7 +169,10 @@ it.effect.each([false, true])(
         limit: 10,
       });
       assert.isFalse(page.resync);
-      assert.deepEqual(page.items.map((item) => item.membership), ["removed"]);
+      assert.deepEqual(
+        page.items.map((item) => item.membership),
+        ["removed"],
+      );
     }).pipe(Effect.provide(Layer.fresh(layer))),
 );
 
@@ -215,4 +230,127 @@ it.effect("repairs an offline database without the federation tables and index",
     assert.isAbove(result.deletedEventCount, 0);
     assert.deepEqual(yield* remainingSequences(), [created, moved, head]);
   }).pipe(Effect.provide(Layer.fresh(layer))),
+);
+
+it.effect.each([false, true])(
+  "preserves cross-project invalidations when the source stream is purged (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sink = yield* EventSink.EventSinkV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const now = yield* DateTime.now;
+      const source = makeThread(threadId, now, { projectId: p2 });
+      const owner = makeThread(ThreadId.make("evidence-prune:owner"), now, { projectId: p1 });
+      yield* writeThread("source:create", "thread.created", source);
+      const before = yield* writeThread("owner:create", "thread.created", owner);
+      const provider = makeProviderThread(owner.id, ProviderThreadId.make("provider:source"), now);
+      const [assigned] = yield* sink.write({
+        events: [providerThreadUpdatedEvent("source:provider", provider, now, source.id)],
+      });
+      const deleted = yield* writeThread("source:delete", "thread.deleted", {
+        ...source,
+        deletedAt: now,
+      });
+      yield* maintenance.pruneEventStore(Effect.void, { offline });
+      assert.deepEqual(
+        yield* sql`SELECT sequence FROM orchestration_events WHERE event_id = 'source:provider'`,
+        [],
+      );
+      for (const execution of [false, true]) {
+        const input = {
+          projectId: p1,
+          afterSequence: before,
+          throughSequence: deleted,
+          limit: 5,
+          ...(execution ? { includeExecutionInvalidations: true as const } : {}),
+        };
+        const page = yield* events.readProjectChanges(input);
+        assert.deepEqual(
+          page.items.map((item) => [item.threadId, item.sequence]),
+          [[owner.id, assigned!.sequence]],
+        );
+        const changes = yield* events.readScopeChanges({ ...input, threadId: owner.id });
+        assert.deepEqual(
+          changes.map((change) => change.sequence),
+          [assigned!.sequence],
+        );
+        assert.equal(
+          yield* events.awaitProjectChange({
+            projectId: p1,
+            afterSequence: before,
+            ...(execution ? { execution: { prunedThrough: 0, coveredAfter: 0 } } : {}),
+          }),
+          "changed",
+        );
+      }
+    }).pipe(Effect.provide(Layer.fresh(layer))),
+);
+
+it.effect("a rolled-back prune does not wake a parked project at the current head", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const head = yield* writeThread(
+      "floor:create",
+      "thread.created",
+      makeThread(threadId, yield* DateTime.now, { projectId: p1 }),
+    );
+    const prune = maintenance.pruneEventStore();
+    yield* prune;
+    yield* TestClock.adjust("1 day");
+    const waiter = yield* Effect.forkChild(
+      events.awaitProjectChange({
+        projectId: p1,
+        afterSequence: head,
+        execution: { prunedThrough: 0, coveredAfter: 0 },
+      }),
+      { startImmediately: true },
+    );
+    yield* sql
+      .withTransaction(prune.pipe(Effect.andThen(Effect.fail("rollback"))))
+      .pipe(Effect.flip);
+    assert.equal(yield* events.prunedThroughSequence, 0);
+    assert.isUndefined(waiter.pollUnsafe());
+    yield* prune;
+    assert.equal(yield* Fiber.join(waiter), "changed");
+    assert.equal(yield* events.prunedThroughSequence, head);
+  }).pipe(Effect.provide(Layer.fresh(layer))),
+);
+
+it.effect.each([false, true])(
+  "resyncs a former project if deletion purges its removal (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const thread = makeThread(threadId, yield* DateTime.now, { projectId: p1 });
+      const prior = yield* writeThread("move:create", "thread.created", thread);
+      const moved = { ...thread, projectId: p2 };
+      yield* writeThread("move:leave", "thread.metadata-updated", moved);
+      const deleted = yield* writeThread("move:deleted", "thread.deleted", {
+        ...moved,
+        deletedAt: yield* DateTime.now,
+      });
+      yield* maintenance.pruneEventStore(Effect.void, { offline });
+      const read = (projectId: ProjectId) =>
+        events.readProjectChanges({
+          projectId,
+          afterSequence: prior,
+          throughSequence: deleted,
+          limit: 10,
+        });
+      assert.isTrue((yield* read(p1)).resync);
+      assert.equal(
+        yield* events.awaitProjectChange({ projectId: p1, afterSequence: prior }),
+        "changed",
+      );
+      assert.isFalse((yield* read(ProjectId.make("unrelated"))).resync);
+      assert.deepEqual(
+        (yield* read(p2)).items.map((row) => row.membership),
+        ["removed"],
+      );
+    }).pipe(Effect.provide(Layer.fresh(layer))),
 );

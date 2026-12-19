@@ -24,8 +24,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import { makePersistenceLayers, makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makePersistenceLayers,
+  makeThread,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 // Final delivery and the erased-thread path driven through the host's own writers: projects
 // through ProjectStoreV2, threads through EventSinkV2 and its projection, and the stored event
@@ -163,6 +168,7 @@ describe("context delivery against the host's project and thread writers", () =>
 
         const scope = scopeOf(threadId);
         const source = yield* threadSource(scope);
+        yield* projectContextTurn(request(scope, "moved"));
         const deliveryId = yield* journal.begin(request(scope, "moved"), plan(source.revision));
         expect(yield* journal.checkSources([source], undefined, deliveryId)).toEqual([]);
 
@@ -174,7 +180,10 @@ describe("context delivery against the host's project and thread writers", () =>
             updatedAt: at(2),
           }),
         );
-        expect(yield* journal.checkSources([source], undefined, deliveryId)).toEqual([source]);
+        expect(yield* journal.checkSources([source])).toEqual([source]);
+        expect(
+          yield* Effect.flip(journal.checkSources([source], undefined, deliveryId)),
+        ).toMatchObject({ reason: "stale" });
 
         // The same thread under its new project is a different, current citation.
         const moved = yield* threadSource(scopeOf(threadId, projectB));
@@ -209,6 +218,9 @@ describe("context delivery against the host's project and thread writers", () =>
         const survivor = scopeOf(survivorId);
         const source = yield* threadSource(scope);
         const survivorSource = yield* threadSource(survivor);
+        for (const key of ["delivered", "reserved", "after-delete"])
+          yield* projectContextTurn(request(scope, key));
+        yield* projectContextTurn(request(survivor, "survivor"));
         const delivered = yield* journal.begin(request(scope, "delivered"), plan(source.revision));
         yield* journal.settle(delivered, "accepted");
         const reserved = yield* journal.begin(request(scope, "reserved"), plan(source.revision));
@@ -243,7 +255,8 @@ describe("context delivery against the host's project and thread writers", () =>
         expect(remaining.length).toBeGreaterThan(0);
         for (const delivery of remaining) {
           expect(delivery.request.text).toBe("");
-          for (const entry of delivery.plan) for (const item of entry.items) expect(item.text).toBe("");
+          for (const entry of delivery.plan)
+            for (const item of entry.items) expect(item.text).toBe("");
         }
         const survivorDeliveries = yield* journal.read(survivor);
         expect(survivorDeliveries.map((delivery) => delivery.deliveryId)).toEqual([kept]);

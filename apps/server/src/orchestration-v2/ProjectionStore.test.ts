@@ -871,6 +871,71 @@ it.effect("finds the thread behind a provider's native thread id", () =>
   ),
 );
 
+it.effect("orders compaction updates per item and never reopens a finished item", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:compaction-order");
+    const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+    yield* store.apply(threadCreatedEvent("compaction-order:created", makeThread(threadId, now)));
+    let memory = yield* store.getThreadProjection(threadId);
+    let sequence = 0;
+    const update = (
+      ordinal: number,
+      seconds: number,
+      status: "running" | "completed" | "failed",
+    ) => {
+      const updatedAt = DateTime.add(now, { seconds });
+      const event = {
+        id: EventId.make(`compaction-order:${++sequence}`),
+        type: "turn-item.updated" as const,
+        threadId,
+        occurredAt: DateTime.add(now, { seconds: 60 + sequence }),
+        payload: {
+          id: TurnItemId.make(`compaction:${ordinal}`),
+          type: "compaction" as const,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          parentItemId: null,
+          nativeItemRef: null,
+          ordinal,
+          driver,
+          status,
+          title: "Compaction",
+          startedAt: now,
+          updatedAt,
+          completedAt: status === "running" ? null : updatedAt,
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      return { sequence, commandId: null, event };
+    };
+    const apply = Effect.fnUntraced(function* (
+      events: Array<ReturnType<typeof update>>,
+      expected: Array<ReturnType<typeof update>>,
+    ) {
+      yield* store.applyStoredEvents(events);
+      for (const { event } of events) memory = ProjectionStore.applyToProjection(memory, event);
+      const stored = yield* store.getThreadProjection(threadId);
+      for (const projection of [stored, memory])
+        assert.deepEqual(
+          projection.turnItems,
+          expected.map(({ event }) => event.payload),
+        );
+    });
+    const first = update(1, 20, "completed");
+    yield* apply([first, update(1, 10, "running")], [first]);
+    yield* apply([update(1, 20, "running"), update(1, 30, "running")], [first]);
+
+    // A new item owns its own clock. Equal timestamps may advance it to a terminal state.
+    const second = update(2, 15, "running");
+    yield* apply([second, update(2, 5, "running")], [first, second]);
+    const end = update(2, 15, "failed");
+    yield* apply([end, update(2, 25, "running")], [first, end]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("idle compaction filters keep the latest run, live work and the newest usage", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -17,6 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 // Attribution is checked against the fully migrated host projection that owns runs and threads.
 const layer = ContextDeliveryStore.layer.pipe(
@@ -99,7 +100,8 @@ const project = Effect.gen(function* () {
   ] as const) {
     yield* sql`INSERT INTO orchestration_v2_projection_runs
       (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
-      VALUES (${runId}, ${threadId}, 1, 'fixture', ${parentProviderThread}, 'running', '2026-12-01', NULL, '{}')`;
+      VALUES (${runId}, ${threadId}, 1, 'fixture', ${parentProviderThread}, 'running', '2026-12-01', NULL,
+        json_object('activeAttemptId', ${attemptId}))`;
     yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
       (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id,
        provider_turn_id, status, payload_json)
@@ -111,7 +113,7 @@ const project = Effect.gen(function* () {
     (subagent_id, thread_id, run_id, parent_node_id, provider, provider_thread_id, child_thread_id,
      origin, status, started_at, completed_at, updated_at, payload_json)
     VALUES ('subagent:attribution', ${canonical}, ${runA}, ${`node:${runA}`}, 'fixture',
-      ${childProviderThread}, ${child}, 'native', 'running', '2026-12-01', NULL, '2026-12-01', '{}')`;
+      ${childProviderThread}, ${child}, 'provider_native', 'running', '2026-12-01', NULL, '2026-12-01', '{}')`;
 });
 
 const journalCounts = Effect.gen(function* () {
@@ -129,6 +131,12 @@ describe("context delivery attribution", () => {
       yield* project;
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       const misattributed = [
+        request(canonical, { runId: RunId.make("run:missing") }),
+        request(canonical, { attemptId: RunAttemptId.make("attempt:missing") }),
+        request(canonical, {
+          runId: RunId.make("run:missing"),
+          attemptId: RunAttemptId.make("attempt:missing"),
+        }),
         // Run A belongs to the canonical thread, not its sibling.
         request(sibling, { attemptId: RunAttemptId.make("attempt:unprojected") }),
         // Attempt B belongs to run B in the sibling thread.
@@ -195,6 +203,36 @@ describe("context delivery attribution", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect.each([
+    "run",
+    "attempt",
+    "superseded",
+    "cancelled",
+    "different-active-attempt",
+  ] as const)("refuses a pending delivery with a stale target (%s)", (missing) =>
+    Effect.gen(function* () {
+      yield* project;
+      const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+      const sql = yield* SqlClient.SqlClient;
+      const id = yield* store.begin(request(canonical), plan());
+      expect(yield* store.checkSources([], undefined, id)).toEqual([]);
+      if (missing === "run")
+        yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = ${runA}`;
+      else if (missing === "attempt")
+        yield* sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE attempt_id = ${attemptA}`;
+      else if (missing === "cancelled")
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE run_id = ${runA}`;
+      else if (missing === "superseded")
+        yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status = 'superseded' WHERE attempt_id = ${attemptA}`;
+      else
+        yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = json_object('activeAttemptId', 'attempt:next')
+          WHERE run_id = ${runA}`;
+      expect(yield* Effect.flip(store.checkSources([], undefined, id))).toMatchObject({
+        reason: "stale",
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("attributes a native child agent's request to the canonical requesting thread", () =>
     Effect.gen(function* () {
       yield* project;
@@ -245,6 +283,7 @@ describe("context delivery attribution", () => {
   it.effect("never merges a conflicting plan into the reserved request", () =>
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+      yield* project;
       const original = request(canonical);
       const deliveryId = yield* store.begin(original, plan(["instructions"]));
       const before = yield* journalCounts;
@@ -268,19 +307,20 @@ describe("context delivery attribution", () => {
       // The other phase of the same message is its own request, not a merge target.
       const steer = yield* store.begin({ ...original, phase: "steer" }, plan(["examples"]));
       expect(steer).not.toBe(deliveryId);
-      expect((yield* store.read(scopeOf(canonical))).map((entry) => entry.request.phase).sort()).toEqual([
-        "start",
-        "steer",
-      ]);
+      expect(
+        (yield* store.read(scopeOf(canonical))).map((entry) => entry.request.phase).sort(),
+      ).toEqual(["start", "steer"]);
     }).pipe(Effect.provide(layer)),
   );
 
   it.effect("rejects settling an unknown or contradicted delivery without moving attribution", () =>
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+      yield* project;
       const first = yield* store.begin(request(canonical), plan());
       yield* store.settle(first, "unsent");
       const retried = request(canonical, { attemptId: RunAttemptId.make("attempt:retry") });
+      yield* projectContextTurn(retried);
       expect(yield* store.hasPrior(retried)).toBe(false);
       const second = yield* store.begin(retried, plan());
       const before = yield* store.observations(scopeOf(canonical), pluginId, {});

@@ -4078,11 +4078,13 @@ const fakeContextCoordinator = (
   options: {
     readonly replay?: ContextDeliveryStore.ContextDeliveryError["reason"];
     readonly failure?: ContextCoordinator.ContextPreparationError;
+    readonly duringPreparation?: () => void;
     readonly transition?: ContextCoordinator.ContextCoordinator["Service"]["prepareSessionTransition"];
   } = {},
 ) => {
   const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
   const dropped: Array<string> = [];
+  const budgets: number[] = [];
   const service: ContextCoordinator.ContextCoordinator["Service"] = {
     hasSessionTransitions: Effect.succeed(options.transition !== undefined),
     prepareSessionTransition: options.transition ?? (() => Effect.succeedNone),
@@ -4101,11 +4103,23 @@ const fakeContextCoordinator = (
           return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
         input.onPrepared?.("delivery:fake");
         if (options.failure !== undefined) return yield* options.failure;
+        const budget =
+          typeof input.budgetBytes === "number"
+            ? Effect.succeed(input.budgetBytes)
+            : input.budgetBytes;
+        if (options.duringPreparation) {
+          budgets.push(yield* budget);
+          options.duringPreparation();
+        }
+        const available = yield* budget;
+        budgets.push(available);
+        if (available === 0)
+          return yield* new ContextCoordinator.ContextPreparationError({ reason: "budget" });
         return yield* send("PLUGIN_CONTEXT_MARKER");
       }),
     dropped: (deliveryId) => Effect.sync(() => void dropped.push(deliveryId)),
   };
-  return { service, deliveries, dropped };
+  return { service, deliveries, dropped, budgets };
 };
 
 const pluginContextHarness = (coordinator: ReturnType<typeof fakeContextCoordinator>) => {
@@ -4261,12 +4275,42 @@ effectIt.effect("dispatches plugin context in the provider prompt after its fina
       phase: "start",
       text: "A plain question",
     });
-    expect(delivery!.budgetBytes).toBeGreaterThan(0);
+    const budget = delivery!.budgetBytes;
+    expect(typeof budget === "number" ? budget : yield* budget).toBeGreaterThan(0);
     // The host target check fails once the attempt is no longer the running one.
     expect(yield* delivery!.isCurrent).toBe(true);
     harness.interruptRun();
     expect(yield* delivery!.isCurrent).toBe(false);
   }),
+);
+
+effectIt.effect(
+  "a budget exhausted during plugin context preparation prevents provider start",
+  () =>
+    Effect.gen(function* () {
+      const coordinator = fakeContextCoordinator({
+        duringPreparation: () => {
+          const projection = harness.projection();
+          harness.setProjection({
+            ...projection,
+            providerThreads: projection.providerThreads.map((thread) => ({
+              ...thread,
+              contextUsage: { usedTokens: 31_500, maxTokens: 32_000 },
+            })),
+          });
+        },
+      });
+      const harness = pluginContextHarness(coordinator);
+      yield* harness.start;
+      const exit = yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]).pipe(
+        Effect.exit,
+      );
+      expect(exit._tag).toBe("Failure");
+      expect(coordinator.deliveries).toHaveLength(1);
+      expect(coordinator.budgets[0]).toBeGreaterThan(0);
+      expect(coordinator.budgets[1]).toBe(0);
+      expect(harness.nativeStart).not.toHaveBeenCalled();
+    }),
 );
 
 effectIt.effect("stale required plugin context keeps the prompt from the provider", () =>

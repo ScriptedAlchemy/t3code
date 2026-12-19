@@ -46,6 +46,7 @@ const peerLayer = (url: string) =>
         resolve: () =>
           Effect.succeed({
             url,
+            pairingId: "test-pairing",
             token: "test-peer-token",
             capabilities: descriptorOf(environmentId, "Peer").capabilities,
             link: {
@@ -278,6 +279,7 @@ const layerFixedPeerLink = (
       list: Effect.succeed([]),
       names: Effect.succeed([]),
       get: () => Effect.succeedNone,
+      currentPairing: () => Effect.succeed("fixture"),
       unlink: () => Effect.die("unused"),
       resolve: () =>
         Effect.succeed({
@@ -292,6 +294,7 @@ const layerFixedPeerLink = (
             lastError: null,
           },
           url: "https://peer.example",
+          pairingId: "fixture",
           token: "fixture",
           capabilities: box.capabilities,
         }),
@@ -305,6 +308,7 @@ const layerFixedPeerLink = (
 const probeThrough = Effect.fn(function* (
   http: HttpClient.HttpClient,
   links: Partial<PeerLinks.PeerLinks["Service"]> = {},
+  admit?: (pairingId: string) => Effect.Effect<boolean>,
 ) {
   const box = descriptorOf("environment-box", "Box");
   const context = yield* Layer.build(
@@ -321,6 +325,7 @@ const probeThrough = Effect.fn(function* (
   return Context.get(context, PeerMcpClient.PeerMcpClient).call({
     environmentId: box.environmentId,
     tool: "probe",
+    ...(admit && { admit }),
     arguments: {},
     limits: { runtimeMode: "approval-required", interactionMode: "plan" },
     success: Result,
@@ -422,15 +427,28 @@ it.effect("keeps the expiry the peer answers with, so a used link outlives its f
         .pipe(
           Effect.map((link) => (Option.isSome(link) ? link.value.expiresAt.epochMilliseconds : 0)),
         );
-      const expiryThere = b.linkedSessions.pipe(
-        Effect.map((sessions) => sessions[0]?.expiresAt.epochMilliseconds),
-      );
+      const [original] = yield* b.linkedSessions;
       const linkedAt = linked.linkedAt.epochMilliseconds;
+      expect(yield* storedExpiry).toBe(linkedAt + 30 * day);
+
+      // Re-pair at the same clock tick. A response from the earlier session cannot renew it.
+      const previous = yield* links.currentPairing(box.environmentId);
+      expect(previous).toBeDefined();
+      yield* linkTo(links, b);
+      expect(yield* links.currentPairing(box.environmentId)).not.toBe(previous);
+      yield* links.recordExpiry(
+        box.environmentId,
+        DateTime.add(linked.expiresAt, { days: 60 }),
+        previous,
+      );
       expect(yield* storedExpiry).toBe(linkedAt + 30 * day);
 
       yield* TestClock.adjust("20 days");
       yield* call;
-      expect(yield* expiryThere).toBe(linkedAt + 50 * day);
+      const renewed = (yield* b.linkedSessions).find(
+        (session) => session.sessionId !== original!.sessionId,
+      );
+      expect(renewed?.expiresAt.epochMilliseconds).toBe(linkedAt + 50 * day);
       expect(yield* storedExpiry).toBe(linkedAt + 50 * day);
 
       yield* TestClock.adjust("20 days");
@@ -617,6 +635,21 @@ it.effect.each([
     expect(failed.code).toBe("orchestration_error");
     for (const said of failure.says) expect(failed.message).toMatch(said);
     // A lost transport says nothing lasting about the link, so the listing stays clean.
+    expect(outcomes).toEqual([]);
+  }),
+);
+
+it.effect("rechecks read admission after a stale MCP session requires a second handshake", () =>
+  Effect.gen(function* () {
+    const checked: string[] = [];
+    const outcomes: Array<string | null> = [];
+    const probe = yield* probeThrough(
+      answering([200, 202, 404, 200, 202]),
+      { recordOutcome: (_, outcome) => Effect.sync(() => outcomes.push(outcome.error)) },
+      (pairingId) => Effect.sync(() => checked.push(pairingId) === 1),
+    );
+    expect((yield* Effect.flip(probe)).code).toBe("capability_denied");
+    expect(checked).toEqual(["fixture", "fixture"]);
     expect(outcomes).toEqual([]);
   }),
 );

@@ -1,5 +1,5 @@
 import { OrchestrationV2ContextHandoffJson, OrchestrationV2TurnItemJson } from "@t3tools/contracts";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -191,6 +191,7 @@ export const layerFromEventStore = Layer.effect(
                     INDEXED BY idx_orchestration_events_thread_project_evidence
                   WHERE owner.aggregate_kind = 'thread' AND owner.application_event_version = 2
                     AND owner.event_type IN ('thread.created', 'thread.metadata-updated')
+                    AND COALESCE(json_extract(owner.payload_json, '$.id'), owner.stream_id) = owner.stream_id
                     AND owner.stream_id = event.stream_id AND owner.sequence <= ${throughSequence}
                 )
                 AND json_extract(event.payload_json, '$.projectId') IS NOT (
@@ -200,6 +201,7 @@ export const layerFromEventStore = Layer.effect(
                   FROM orchestration_events AS first INDEXED BY idx_orchestration_events_thread_project_evidence
                   WHERE first.aggregate_kind = 'thread' AND first.application_event_version = 2
                     AND first.event_type IN ('thread.created', 'thread.metadata-updated')
+                    AND COALESCE(json_extract(first.payload_json, '$.id'), first.stream_id) = first.stream_id
                     AND first.stream_id = event.stream_id
                   ORDER BY first.sequence LIMIT 1
                 ) THEN 0
@@ -297,6 +299,7 @@ export const layerFromEventStore = Layer.effect(
                 FROM orchestration_events
                 WHERE aggregate_kind = 'thread' AND application_event_version = 2
                   AND event_type IN ('thread.created', 'thread.metadata-updated')
+                  AND COALESCE(json_extract(payload_json, '$.id'), stream_id) = stream_id
                   AND sequence <= ${throughSequence}
                 GROUP BY stream_id
               ) AS bounds
@@ -603,7 +606,7 @@ export const layerFromEventStore = Layer.effect(
       contentTables: ReadonlyArray<string> = DELETED_THREAD_CONTENT_TABLES,
     ) =>
       sql<{
-        readonly thread_id: string;
+        readonly thread_id: ThreadId;
       }>`
       WITH RECURSIVE shown(thread_id) AS (
         SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
@@ -703,6 +706,43 @@ export const layerFromEventStore = Layer.effect(
         }
     `.pipe(NodeSqliteClient.readOnly);
 
+    // Purging a deleted thread also drops the move that told a former project to
+    // remove it. Keep only that project's highest lost sequence, never the payload.
+    const recordPurgedRemovals = (threadId: ThreadId, now: string) =>
+      sql<{ projectId: ProjectId; sequence: number }>`
+        WITH membership AS (
+          SELECT sequence, json_extract(payload_json, '$.projectId') AS project_id,
+            LAG(json_extract(payload_json, '$.projectId')) OVER (ORDER BY sequence) AS previous
+          FROM orchestration_events
+          WHERE aggregate_kind = 'thread' AND application_event_version = 2
+            AND stream_id = ${threadId} AND event_type IN ('thread.created', 'thread.metadata-updated')
+            AND COALESCE(json_extract(payload_json, '$.id'), stream_id) = stream_id
+        )
+        INSERT INTO orchestration_v2_projection_metadata
+          (projection_name, schema_version, last_sequence, updated_at)
+        SELECT ${OrchestrationEventStore.PROJECT_REMOVAL_FLOOR_PREFIX} || previous,
+          ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION}, MAX(sequence), ${now}
+        FROM membership
+        WHERE previous IS NOT NULL AND previous <> project_id
+          AND EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL AND project_id <> membership.previous)
+        GROUP BY previous
+        ON CONFLICT(projection_name) DO UPDATE SET
+          last_sequence = excluded.last_sequence, updated_at = excluded.updated_at
+        WHERE orchestration_v2_projection_metadata.last_sequence < excluded.last_sequence
+        RETURNING substr(projection_name, ${OrchestrationEventStore.PROJECT_REMOVAL_FLOOR_PREFIX.length + 1}) AS "projectId",
+          last_sequence AS sequence
+      `.pipe(
+        Effect.tap((rows) =>
+          Effect.forEach(
+            rows,
+            (row) => sql.afterCommit(events.publishPrune(row.sequence, row.projectId)),
+            { discard: true },
+          ),
+        ),
+        Effect.uninterruptible,
+      );
+
     const purgeThreads = Effect.fnUntraced(function* (
       deletedThreadId: ThreadId | undefined,
       betweenPages: Effect.Effect<void>,
@@ -723,6 +763,7 @@ export const layerFromEventStore = Layer.effect(
         }
       });
       for (const { thread_id: threadId } of threads) {
+        yield* recordPurgedRemovals(threadId, now);
         // A re-import restores a deleted thread in one transaction, and each statement here
         // commits on its own, so each checks again that the thread is still deleted.
         const stillDeleted = sql`EXISTS (
@@ -840,9 +881,10 @@ export const layerFromEventStore = Layer.effect(
       const deliveries = yield* sql`
         SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'plugin_context_deliveries'
       `;
-      const contentTables = deliveries.length > 0
-        ? DELETED_THREAD_CONTENT_TABLES
-        : DELETED_THREAD_CONTENT_TABLES.filter((table) => table !== "plugin_context_deliveries");
+      const contentTables =
+        deliveries.length > 0
+          ? DELETED_THREAD_CONTENT_TABLES
+          : DELETED_THREAD_CONTENT_TABLES.filter((table) => table !== "plugin_context_deliveries");
       const threads = yield* purgeableThreads(undefined, contentTables);
       if (threads.length === 0) return 0;
       const now = DateTime.formatIso(yield* DateTime.now);
@@ -850,6 +892,7 @@ export const layerFromEventStore = Layer.effect(
         Effect.gen(function* () {
           let purged = 0;
           for (const { thread_id: threadId } of threads) {
+            yield* recordPurgedRemovals(threadId, now);
             const tombstone = sql`(
               SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
               FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
@@ -1010,7 +1053,9 @@ export const layerFromEventStore = Layer.effect(
               RETURNING last_sequence
             `.pipe(
               Effect.tap((rows) =>
-                rows.length > 0 ? events.publishPrune(throughSequence) : Effect.void,
+                rows.length > 0
+                  ? sql.afterCommit(events.publishPrune(throughSequence))
+                  : Effect.void,
               ),
               Effect.uninterruptible,
             );

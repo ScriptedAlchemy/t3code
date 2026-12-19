@@ -1,4 +1,5 @@
 import {
+  OrchestrationV2AppThreadJson,
   ThreadId,
   type OrchestrationV2StoredEvent,
   type PluginOperationScope,
@@ -19,12 +20,18 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { evidenceRevision, evidenceRevisionSql } from "../persistence/OrchestrationEventStore.ts";
+import {
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+  visibleThreadPullRequests,
+} from "../sourceControl/threadPullRequests.ts";
 import type { LinkedPullRequestSource } from "./FeatureEvidenceHost.ts";
 import { canonicalJson, stableId } from "./canonicalIdentity.ts";
 
@@ -75,6 +82,7 @@ interface ContextEvidenceSourceRevision {
 }
 export type ContextSourceRevision =
   | ContextDomainSourceRevision
+  | { readonly pluginId: string; readonly nativeSession: FeatureContextNativeSession }
   | ProjectStorageSource
   | (LinkedPullRequestSource & { readonly pluginId: string })
   | ContextEvidenceSourceRevision;
@@ -100,9 +108,11 @@ export const contextSourceKey = (source: ContextSourceRevision) =>
           ? [source.linkKey.host, source.linkKey.repository, source.linkKey.number]
           : []),
       ])
-    : "collectionId" in source
-      ? JSON.stringify(["project", source.pluginId, source.projectId, source.collectionId])
-      : JSON.stringify(["domain", source.pluginId, source.threadId, source.domainId]);
+    : "nativeSession" in source
+      ? JSON.stringify(["native", source.pluginId, source.nativeSession.id])
+      : "collectionId" in source
+        ? JSON.stringify(["project", source.pluginId, source.projectId, source.collectionId])
+        : JSON.stringify(["domain", source.pluginId, source.threadId, source.domainId]);
 
 export class ContextDeliveryError extends Schema.TaggedError<
   ContextDeliveryError,
@@ -177,6 +187,43 @@ const JournalRequest = Schema.Struct({
   ...FeatureContextRequest.fields,
   text: Schema.String,
 });
+const decodeLinkedThread = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    OrchestrationV2AppThreadJson.mapFields(
+      ({ id, projectId, branch, worktreePath, linkedPullRequest, pullRequests }) => ({
+        id,
+        projectId,
+        branch,
+        worktreePath,
+        linkedPullRequest,
+        pullRequests,
+      }),
+    ),
+  ),
+);
+function currentLink(source: LinkedPullRequestSource, root: string, payload: string) {
+  const decoded = decodeLinkedThread(payload);
+  if (Option.isNone(decoded)) return false;
+  const thread = decoded.value;
+  const { binding } = source;
+  if (
+    thread.id !== source.scope.threadId ||
+    thread.projectId !== source.scope.projectId ||
+    root !== binding.workspaceRoot ||
+    thread.worktreePath !== binding.worktreePath ||
+    thread.branch !== binding.branch
+  )
+    return false;
+  const link = visibleThreadPullRequests(threadPullRequestsOf(thread)).find((candidate) =>
+    threadPullRequestKeysEqual(candidate, source.linkKey),
+  );
+  return (
+    link !== undefined &&
+    link.linkedAt === binding.linkedAt &&
+    link.url === binding.url &&
+    link.source === binding.source
+  );
+}
 const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(JournalRequest));
 const decodePlan = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -264,35 +311,33 @@ export const layer = Layer.effect(
           AND json_extract(observation_json, '$.kind') = 'erasure' LIMIT 1`.pipe(
         Effect.map((rows) => rows.length > 0),
       );
-    // Ownership comes from the host projection, never from the journal: unrelated scopes may
-    // reuse run and attempt identifiers that the projection does not know.
     const attribute = Effect.fn("ContextDeliveryStore.attribute")(function* (
       request: FeatureContextRequest,
     ) {
       const { scope } = request;
-      // A native child agent works inside its parent's run, so its context belongs to that thread.
-      const [parent] = yield* sql<{ thread_id: string }>`SELECT thread_id
-        FROM orchestration_v2_projection_subagents WHERE provider_thread_id = ${request.providerThreadId}
-          AND ${scope.threadId} IN (thread_id, child_thread_id) LIMIT 1`;
-      const threadId = parent === undefined ? scope.threadId : ThreadId.make(parent.thread_id);
-      const [owner] = yield* sql<{
-        run_thread_id: string | null;
-        attempt_thread_id: string | null;
-        attempt_run_id: string | null;
-        project_id: string | null;
-      }>`SELECT
-        (SELECT thread_id FROM orchestration_v2_projection_runs WHERE run_id = ${request.runId}) AS run_thread_id,
-        (SELECT thread_id FROM orchestration_v2_projection_run_attempts WHERE attempt_id = ${request.attemptId}) AS attempt_thread_id,
-        (SELECT run_id FROM orchestration_v2_projection_run_attempts WHERE attempt_id = ${request.attemptId}) AS attempt_run_id,
-        (SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}) AS project_id`;
-      if (
-        (owner!.run_thread_id ?? threadId) !== threadId ||
-        (owner!.attempt_thread_id ?? threadId) !== threadId ||
-        (owner!.attempt_run_id ?? request.runId) !== request.runId ||
-        (owner!.project_id ?? scope.projectId) !== scope.projectId
-      )
-        return yield* new ContextDeliveryError({ reason: "invalid-query" });
-      return threadId === scope.threadId ? request : { ...request, scope: { ...scope, threadId } };
+      // Only a projected native child may address its parent's run through a different thread.
+      const [owner] = yield* sql<{ thread_id: string; inactive: number }>`
+        SELECT r.thread_id, (t.deleted_at IS NOT NULL OR t.archived_at IS NOT NULL
+          OR p.deleted_at IS NOT NULL OR p.archived_at IS NOT NULL) AS inactive
+        FROM orchestration_v2_projection_runs r
+        JOIN orchestration_v2_projection_run_attempts a
+          ON a.run_id = r.run_id AND a.thread_id = r.thread_id AND a.attempt_id = ${request.attemptId}
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+        JOIN projection_projects p ON p.project_id = t.project_id
+        WHERE r.run_id = ${request.runId} AND t.project_id = ${scope.projectId}
+          AND (r.thread_id = ${scope.threadId} OR EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_subagents child
+            JOIN orchestration_v2_projection_threads c ON c.thread_id = child.child_thread_id
+            WHERE child.thread_id = r.thread_id AND child.run_id = r.run_id AND child.origin = 'provider_native'
+              AND child.provider_thread_id = ${request.providerThreadId}
+              AND c.thread_id = ${scope.threadId} AND c.project_id = t.project_id
+              AND c.deleted_at IS NULL AND c.archived_at IS NULL
+          ))`;
+      if (!owner) return yield* new ContextDeliveryError({ reason: "invalid-query" });
+      if (owner.inactive) return yield* new ContextDeliveryError({ reason: "stale" });
+      return owner.thread_id === scope.threadId
+        ? request
+        : { ...request, scope: { ...scope, threadId: ThreadId.make(owner.thread_id) } };
     });
 
     /** Returns the request attributed to the thread that owns its run. */
@@ -623,19 +668,46 @@ export const layer = Layer.effect(
           const compaction =
             event.type === "turn-item.updated" &&
             event.payload.type === "compaction" &&
-            event.payload.status === "completed"
+            (event.payload.status === "running" || event.payload.status === "completed")
               ? event.payload
               : undefined;
           const providerThreadId = provider?.id ?? compaction?.providerThreadId;
           if (providerThreadId === undefined || providerThreadId === null) continue;
-          const threadId = provider?.appThreadId ?? event.threadId;
-          if (provider !== undefined && provider.appThreadId === null) continue;
-          const sessions = yield* sql<NativeSessionRow>`SELECT * FROM plugin_context_native_sessions
-            WHERE thread_id = ${threadId} AND provider_thread_id = ${providerThreadId}`;
+          const threadId = provider?.appThreadId ?? compaction?.threadId;
+          if (threadId == null) continue;
+          const sessions = yield* sql<NativeSessionRow>`
+            SELECT s.* FROM plugin_context_native_sessions s
+            JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id AND t.project_id = s.project_id
+            JOIN projection_projects p ON p.project_id = t.project_id
+            WHERE s.thread_id = ${threadId} AND s.provider_thread_id = ${providerThreadId}
+              AND t.deleted_at IS NULL AND p.deleted_at IS NULL AND s.core_sequence < ${sequence}
+              AND NOT EXISTS (SELECT 1 FROM plugin_context_erased_threads WHERE thread_id = s.thread_id)`;
           for (const previous of sessions) {
-            if (sequence <= previous.core_sequence) continue;
             let reason: "identified" | "replaced" | "compacted" | "closed" | undefined;
             if (compaction !== undefined) {
+              if (previous.status === "closed") continue;
+              // A delayed completion belongs to the original native session. A replayed start
+              // must not transfer it to a replacement or to a new project after a move.
+              const start = stableId(
+                "compaction-start",
+                previous.environment_id,
+                threadId,
+                providerThreadId,
+                compaction.id,
+              );
+              const owner = stableId(start, previous.session_id, String(previous.continuity_epoch));
+              if (compaction.status === "running") {
+                const first = yield* sql`INSERT OR IGNORE INTO plugin_context_native_boundaries
+                  VALUES (${start}) RETURNING boundary_id`;
+                if (first.length)
+                  yield* sql`INSERT INTO plugin_context_native_boundaries VALUES (${owner})`;
+                continue;
+              }
+              // Some providers report only a completion. Preserve those and deduplicate as before.
+              const foreignStart = yield* sql`SELECT 1 FROM plugin_context_native_boundaries
+                WHERE boundary_id = ${start} AND NOT EXISTS (SELECT 1 FROM plugin_context_native_boundaries
+                  WHERE boundary_id = ${owner})`;
+              if (foreignStart.length) continue;
               const inserted =
                 yield* sql`INSERT OR IGNORE INTO plugin_context_native_boundaries VALUES (${stableId(previous.session_id, compaction.id)}) RETURNING boundary_id`;
               if (inserted.length === 0) continue;
@@ -692,8 +764,9 @@ export const layer = Layer.effect(
       ),
       readNativeSession: Effect.fn("ContextDeliveryStore.readNativeSession")(
         function* (request) {
+          const { scope } = yield* attribute(request);
           return nativeSession(
-            yield* ensureSession(request.scope, request.providerThreadId, request.nativeThreadId),
+            yield* ensureSession(scope, request.providerThreadId, request.nativeThreadId),
           );
         },
         (effect) => sql.withTransaction(effect),
@@ -774,9 +847,35 @@ export const layer = Layer.effect(
             const rows = yield* sql<{ plugin_id: string | null; contributor_id: string | null }>`
               SELECT DISTINCT s.plugin_id, s.contributor_id
               FROM plugin_context_deliveries d
+              JOIN orchestration_v2_projection_threads t ON t.thread_id = d.thread_id AND t.project_id = d.project_id
+                AND t.archived_at IS NULL AND t.deleted_at IS NULL
+              JOIN projection_projects p ON p.project_id = t.project_id
+                AND p.archived_at IS NULL AND p.deleted_at IS NULL
+              JOIN orchestration_v2_projection_runs r ON r.thread_id = t.thread_id
+                AND r.run_id = json_extract(d.request_json, '$.runId')
+              JOIN orchestration_v2_projection_run_attempts a ON a.thread_id = r.thread_id AND a.run_id = r.run_id
+                AND a.attempt_id = json_extract(d.request_json, '$.attemptId')
+                AND a.attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
+                AND r.status IN ('running', 'waiting') AND a.status = 'running'
+              JOIN plugin_context_native_sessions n ON n.session_id = d.native_session_id
+                AND n.continuity_epoch = d.continuity_epoch AND n.status <> 'closed'
+                AND n.thread_id = d.thread_id AND n.project_id = d.project_id AND n.environment_id = d.environment_id
+                AND n.provider_thread_id = json_extract(d.request_json, '$.providerThreadId')
               LEFT JOIN plugin_context_sources s ON s.delivery_id = d.delivery_id AND s.erased = 1
               WHERE d.delivery_id = ${deliveryId} AND d.status = 'pending'
                 AND NOT EXISTS (SELECT 1 FROM plugin_context_erased_threads WHERE thread_id = d.thread_id)
+                AND NOT EXISTS (
+                  SELECT 1 FROM json_each(d.plan_json) entry, json_each(entry.value, '$.items') item
+                  WHERE NOT EXISTS (
+                    SELECT 1 FROM plugin_context_sources citation
+                    WHERE citation.delivery_id = d.delivery_id
+                      AND citation.plugin_id = json_extract(entry.value, '$.pluginId')
+                      AND citation.contributor_id = json_extract(entry.value, '$.contributorId')
+                      AND citation.local_id = json_extract(item.value, '$.localId')
+                      AND citation.source_id = json_extract(item.value, '$.sourceId')
+                      AND citation.source_revision = json_extract(item.value, '$.sourceRevision')
+                  )
+                )
               ORDER BY s.plugin_id, s.contributor_id
             `;
             if (rows.length === 0) return yield* new ContextDeliveryError({ reason: "stale" });
@@ -790,15 +889,37 @@ export const layer = Layer.effect(
             if (changed.has(key)) continue;
             if ("scope" in source) {
               const kind = evidenceKind(source);
-              const [row] = yield* sql<{ revision: number; available: number }>`
-                SELECT ${evidenceRevisionSql(sql, source.scope, kind)} AS revision,
-                EXISTS(SELECT 1 FROM projection_projects AS project
-                  JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id
-                  WHERE project.project_id = ${source.scope.projectId} AND thread.thread_id = ${source.scope.threadId}
-                    AND project.deleted_at IS NULL AND thread.deleted_at IS NULL) AS available
+              const [row] = yield* sql<{
+                revision: number;
+                workspace_root: string;
+                payload_json: string;
+              }>`
+                SELECT ${evidenceRevisionSql(sql, source.scope, kind)} AS revision
+                  ${kind === "linked-pr" ? sql`, project.workspace_root, thread.payload_json` : sql``}
+                FROM projection_projects AS project
+                JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id
+                WHERE project.project_id = ${source.scope.projectId} AND thread.thread_id = ${source.scope.threadId}
+                  AND project.deleted_at IS NULL AND thread.deleted_at IS NULL
+                  AND project.archived_at IS NULL AND thread.archived_at IS NULL
               `;
-              if (row?.available !== 1 || evidenceRevision(row.revision, kind) !== source.revision)
+              if (
+                !row ||
+                evidenceRevision(row.revision, kind) !== source.revision ||
+                ("linkKey" in source && !currentLink(source, row.workspace_root, row.payload_json))
+              )
                 changed.set(key, source);
+              continue;
+            }
+            if ("nativeSession" in source) {
+              const session = source.nativeSession;
+              const rows = yield* sql`SELECT 1 FROM plugin_context_native_sessions n
+                JOIN orchestration_v2_projection_threads t ON t.thread_id = n.thread_id AND t.project_id = n.project_id
+                JOIN projection_projects p ON p.project_id = t.project_id
+                WHERE n.session_id = ${session.id} AND n.continuity_epoch = ${session.continuityEpoch}
+                  AND n.native_thread_id IS ${session.nativeThreadId ?? null} AND n.status <> 'closed'
+                  AND t.archived_at IS NULL AND t.deleted_at IS NULL
+                  AND p.archived_at IS NULL AND p.deleted_at IS NULL`;
+              if (rows.length === 0) changed.set(key, source);
               continue;
             }
             if ("collectionId" in source) {
@@ -807,7 +928,7 @@ export const layer = Layer.effect(
               }>`SELECT collection.revision FROM projection_projects AS project
                 LEFT JOIN plugin_project_collections AS collection ON collection.project_id = project.project_id
                   AND collection.plugin_id = ${source.pluginId} AND collection.collection_id = ${source.collectionId}
-                WHERE project.project_id = ${source.projectId} AND project.deleted_at IS NULL`;
+                WHERE project.project_id = ${source.projectId} AND project.deleted_at IS NULL AND project.archived_at IS NULL`;
               if (row === undefined || (row.revision ?? 0) !== source.revision)
                 changed.set(key, source);
               continue;

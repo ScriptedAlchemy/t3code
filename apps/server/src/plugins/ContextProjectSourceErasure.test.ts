@@ -17,6 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 const layer = ContextDeliveryStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -49,8 +50,16 @@ const request = (scope: PluginOperationScope, key: string): FeatureContextReques
   text: "Use the project notes.",
 });
 
-const source = (revision = 1) => ({ localId: "note", sourceId, sourceRevision: `revision:${revision}` });
-const entry = (pluginId: string, text: string, revision = 1): ContextDeliveryStore.ContextPlanEntry => ({
+const source = (revision = 1) => ({
+  localId: "note",
+  sourceId,
+  sourceRevision: `revision:${revision}`,
+});
+const entry = (
+  pluginId: string,
+  text: string,
+  revision = 1,
+): ContextDeliveryStore.ContextPlanEntry => ({
   pluginId,
   releaseId: `${pluginId}@1`,
   generation: "activation:1",
@@ -86,6 +95,7 @@ const deliver = Effect.fnUntraced(function* (
   plan: ReadonlyArray<ContextDeliveryStore.ContextPlanEntry>,
 ) {
   const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+  yield* projectContextTurn(turn);
   const id = yield* store.begin(turn, plan);
   yield* store.settle(id, "accepted");
   return id;
@@ -99,7 +109,7 @@ const storedBodies = Effect.gen(function* () {
 });
 
 describe("project context source erasure", () => {
-  it.effect("erases the owner's copies across project threads without changing other histories", () =>
+  it.effect("erases the owner's copies across project threads and spares other histories", () =>
     Effect.gen(function* () {
       yield* setup;
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
@@ -134,12 +144,18 @@ describe("project context source erasure", () => {
         const ownerAfter = yield* store.observations(scope, pluginA, {});
         expect(ownerAfter.items.at(-1)).toMatchObject(ownerLeaf);
         expect(ownerAfter.items).toHaveLength(ownerFeed.items.length + (erased ? 1 : 0));
-        const ownerCatchup = yield* store.observations(scope, pluginA, { cursor: ownerFeed.cursor });
+        const ownerCatchup = yield* store.observations(scope, pluginA, {
+          cursor: ownerFeed.cursor,
+        });
         expect(ownerCatchup.items).toEqual([]);
         expect(ownerCatchup.resync).toBe(erased ? "expired" : undefined);
 
         expect((yield* store.query(scope, pluginB, sourceQuery)).items).toMatchObject([
-          { kind: "delivery", contentErased: false, receipt: { deliveryId: id, sources: [source()] } },
+          {
+            kind: "delivery",
+            contentErased: false,
+            receipt: { deliveryId: id, sources: [source()] },
+          },
         ]);
         expect((yield* store.observations(scope, pluginB, {})).items).toEqual(neighbourFeed.items);
         const neighbourCatchup = yield* store.observations(scope, pluginB, {
@@ -151,7 +167,7 @@ describe("project context source erasure", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("erases a moved thread's delivery in its original project without exposing it in the destination", () =>
+  it.effect("erases moved deliveries in the source project without exposing them elsewhere", () =>
     Effect.gen(function* () {
       yield* setup;
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
@@ -164,7 +180,9 @@ describe("project context source erasure", () => {
 
       yield* store.eraseProjectSource(home, pluginA, sourceId);
 
-      expect(yield* store.read(sibling)).toMatchObject([{ deliveryId: id, plan: [entry(pluginA, "")] }]);
+      expect(yield* store.read(sibling)).toMatchObject([
+        { deliveryId: id, plan: [entry(pluginA, "")] },
+      ]);
       expect((yield* store.query(sibling, pluginA, sourceQuery)).items).toMatchObject([
         { kind: "erasure", contentErased: true, receipt: { deliveryId: id } },
       ]);
@@ -175,7 +193,7 @@ describe("project context source erasure", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("admits a destination project's source with the same ID after moving an erased thread", () =>
+  it.effect("admits the same source ID in the new project of a moved, erased thread", () =>
     Effect.gen(function* () {
       yield* setup;
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
@@ -203,8 +221,11 @@ describe("project context source erasure", () => {
           receipt: { deliveryId: newId, status: "accepted", sources: [source(2)] },
         },
       ]);
-      expect((yield* store.observations(moved, pluginA, {})).items.map((item) => item.receipt.deliveryId))
-        .toEqual([newId, newId]);
+      expect(
+        (yield* store.observations(moved, pluginA, {})).items.map(
+          (item) => item.receipt.deliveryId,
+        ),
+      ).toEqual([newId, newId]);
       expect(yield* store.read(sibling)).toMatchObject([
         { deliveryId: oldId, plan: [entry(pluginA, "")] },
       ]);
@@ -212,7 +233,7 @@ describe("project context source erasure", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("reports an erased contributor on a pending send and keeps late acceptance redacted", () =>
+  it.effect("reports pending erasure and keeps a late acceptance redacted", () =>
     Effect.gen(function* () {
       yield* setup;
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
@@ -222,7 +243,7 @@ describe("project context source erasure", () => {
         (plugin_id, collection_id, project_id, revision, schema_version, minimum_reader_version, migrations_json)
         VALUES (${pluginA}, ${collectionId}, ${projectA}, ${cited.revision}, 1, 1, '[]')`;
       const original = "Reserved notes that must not survive erasure.";
-      const turn = request(sibling, "pending");
+      const turn = yield* projectContextTurn(request(sibling, "pending"));
       const id = yield* store.begin(turn, [entry(pluginA, original)]);
       expect(yield* store.checkSources([cited], undefined, id)).toEqual([]);
       expect(yield* storedBodies).toContain(original);
@@ -253,7 +274,7 @@ describe("project context source erasure", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("rejects a new revision of a tombstoned source and does not append another erasure", () =>
+  it.effect("rejects new revisions of a tombstoned source without repeating the erasure", () =>
     Effect.gen(function* () {
       yield* setup;
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
@@ -264,16 +285,20 @@ describe("project context source erasure", () => {
       const page = yield* store.query(sibling, pluginA, sourceQuery);
       const feed = yield* store.observations(sibling, pluginA, {});
 
-      const retry = request(sibling, "recreated");
+      const retry = yield* projectContextTurn(request(sibling, "recreated"));
       yield* store.assertReplayable(retry);
-      expect(yield* store.begin(retry, [entry(pluginA, recreated, 2)]).pipe(Effect.flip)).toMatchObject({
+      expect(
+        yield* store.begin(retry, [entry(pluginA, recreated, 2)]).pipe(Effect.flip),
+      ).toMatchObject({
         reason: "stale",
         erased: erasedContributor,
       });
       expect(yield* store.hasPrior(retry)).toBe(false);
       yield* store.eraseProjectSource(home, pluginA, sourceId);
 
-      expect(yield* store.read(sibling)).toMatchObject([{ deliveryId: id, plan: [entry(pluginA, "")] }]);
+      expect(yield* store.read(sibling)).toMatchObject([
+        { deliveryId: id, plan: [entry(pluginA, "")] },
+      ]);
       expect(page.items).toMatchObject([
         { kind: "erasure", contentErased: true, receipt: { deliveryId: id, sources: [source()] } },
       ]);

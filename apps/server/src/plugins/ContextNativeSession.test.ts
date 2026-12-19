@@ -25,6 +25,7 @@ import migrateContextDeliveries from "../persistence/FederationMigrations/137_Fe
 import migrateContextHistory from "../persistence/FederationMigrations/143_FeatureContextHistory.ts";
 import { BUILD_MIGRATION_HEAD, runMigrations } from "../persistence/Migrations.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("environment:native-session"),
@@ -154,6 +155,7 @@ describe("context native sessions", () => {
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       const turn = request("identity");
+      yield* projectContextTurn(turn);
       const deliveryId = yield* store.begin(turn, plan);
       yield* store.settle(deliveryId, "accepted");
       const initial = yield* store.readNativeSession(turn);
@@ -187,6 +189,7 @@ describe("context native sessions", () => {
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       const turn = { ...request("compactions"), nativeThreadId: "native:compactions" };
+      yield* projectContextTurn(turn);
       const deliveryId = yield* store.begin(turn, plan);
       yield* store.settle(deliveryId, "accepted");
       const initial = yield* store.readNativeSession(turn);
@@ -221,10 +224,39 @@ describe("context native sessions", () => {
     }).pipe(Effect.provide(storageLayer())),
   );
 
+  it.effect.each(["replacement", "close"] as const)(
+    "ignores a compaction completed after a native session %s",
+    (boundary) =>
+      Effect.gen(function* () {
+        const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const turn = { ...request("late"), nativeThreadId: "native:before" };
+        yield* projectContextTurn(turn);
+        const deliveryId = yield* store.begin(turn, plan);
+        yield* store.settle(deliveryId, "accepted");
+        yield* store.recordHostEvents([
+          compactionEvent(1, "late", "running"),
+          boundary === "replacement"
+            ? nativeEvent(2, "native:after")
+            : nativeEvent(2, turn.nativeThreadId, "session:one", "closed"),
+        ]);
+        const current = yield* store.readNativeSession(turn);
+        const before = yield* store.observations(scope, pluginId, {});
+        yield* store.recordHostEvents([
+          compactionEvent(3, "late", "running"),
+          compactionEvent(4, "late"),
+        ]);
+        expect(yield* store.readNativeSession(turn)).toEqual(current);
+        expect(
+          (yield* store.observations(scope, pluginId, { cursor: before.cursor })).items,
+        ).toEqual([]);
+      }).pipe(Effect.provide(storageLayer())),
+  );
+
   it.effect("records a provider session replacement and a subsequent close exactly once", () =>
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       const turn = { ...request("close"), nativeThreadId: "native:unchanged" };
+      yield* projectContextTurn(turn);
       const deliveryId = yield* store.begin(turn, plan);
       yield* store.settle(deliveryId, "accepted");
       yield* store.recordHostEvents([nativeEvent(1, turn.nativeThreadId)]);
@@ -252,6 +284,7 @@ describe("context native sessions", () => {
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       const turn = { ...request("out-of-order"), nativeThreadId: "native:previous" };
+      yield* projectContextTurn(turn);
       yield* store.begin(turn, plan);
       yield* store.recordHostEvents([nativeEvent(10, "native:current")]);
       const current = yield* store.readNativeSession(turn);
@@ -284,12 +317,16 @@ describe("context native sessions", () => {
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       const turn = { ...request("pending"), nativeThreadId: "native:pending" };
+      yield* projectContextTurn(turn);
       const deliveryId = yield* store.begin(turn, plan);
       const receipt = { deliveryId, status: "uncertain" };
       const nativeSession = yield* store.readNativeSession(turn);
       expect(nativeSession.retention).toBe("unknown");
 
       yield* store.recordHostEvents([compactionEvent(1, "pending")]);
+      expect(yield* Effect.flip(store.checkSources([], undefined, deliveryId))).toMatchObject({
+        reason: "stale",
+      });
       const boundary = {
         kind: "native-boundary",
         receipt,
@@ -312,12 +349,14 @@ describe("context native sessions", () => {
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;
       const turn = { ...request("no-deliveries"), nativeThreadId: "native:given" };
+      yield* projectContextTurn(turn);
       const session = yield* store.readNativeSession(turn);
       expect(session).toMatchObject({
         continuityEpoch: 0,
         nativeThreadId: turn.nativeThreadId,
         retention: "unknown",
       });
+      yield* projectContextTurn(request("different-turn"));
       expect(yield* store.readNativeSession(request("different-turn"))).toEqual(session);
 
       const otherThread = { ...turn, scope: { ...scope, threadId: ThreadId.make("thread:other") } };
@@ -332,6 +371,7 @@ describe("context native sessions", () => {
         otherThread,
         otherProvider,
       ]) {
+        yield* projectContextTurn(other);
         const scoped = yield* store.readNativeSession(other);
         expect(scoped).toEqual({ ...session, id: scoped.id });
         sessionIds.push(scoped.id);
@@ -345,6 +385,7 @@ describe("context native sessions", () => {
         nativeThreadId: "native:later",
       });
       for (const other of [otherThread, otherProvider]) {
+        yield* projectContextTurn(other);
         expect(yield* store.readNativeSession(other)).toMatchObject({
           continuityEpoch: 0,
           nativeThreadId: turn.nativeThreadId,

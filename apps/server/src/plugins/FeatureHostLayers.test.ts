@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
+  RunId,
 } from "@t3tools/contracts";
 import { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
 import { defineFeatureTask } from "@t3tools/plugin-api/feature-domain";
@@ -35,6 +36,7 @@ import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ContextCoordinator from "./ContextCoordinator.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import { registerFeatureContributions } from "./FeatureContributions.ts";
@@ -113,7 +115,7 @@ const request = {
     projectId: ProjectId.make("project:finalizations"),
     threadId: run().threadId,
   },
-  runId: run().id,
+  runId: RunId.make("run:context-delivery"),
   attemptId: RunAttemptId.make("attempt:test"),
   providerThreadId: ProviderThreadId.make("provider:test"),
   messageId: MessageId.make("message:test"),
@@ -285,6 +287,7 @@ it.effect(
         worker.runOnce({ lane: "housekeeping" }).pipe(Effect.orDie, Effect.asVoid),
       );
       const coordinator = yield* ContextCoordinator.ContextCoordinator;
+      yield* projectContextTurn(request);
       const { scope, ...turn } = request;
       const deliver = (messageId: MessageId) =>
         coordinator.deliver(

@@ -10,6 +10,7 @@ import {
   ProjectId,
   RunId,
   ThreadId,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
   FeatureCheckoutIdentity,
@@ -226,6 +227,8 @@ export interface LinkedPullRequestSource {
   readonly scope: PluginOperationScope;
   readonly linkKey: FeatureLinkedPullRequest["linkKey"];
   readonly revision: string;
+  readonly binding: Pick<FeatureEvidenceWorkspace, "workspaceRoot" | "worktreePath" | "branch"> &
+    Pick<ThreadPullRequestLink, "linkedAt" | "url" | "source">;
 }
 export class LinkedPullRequestObservation extends Context.Service<
   LinkedPullRequestObservation,
@@ -627,6 +630,8 @@ const make = Effect.gen(function* () {
         );
         const source = yield* read(false, (snapshot) =>
           Effect.gen(function* () {
+            if (snapshot.projectArchived || snapshot.threadArchived)
+              return yield* new FeatureEvidenceError({ reason: "invalid-scope" });
             const thread = yield* projections.findThread(scope.threadId);
             const link =
               thread === null
@@ -650,6 +655,14 @@ const make = Effect.gen(function* () {
             scope,
             linkKey: source.linkKey,
             revision: OrchestrationEventStore.evidenceRevision(source.revision, "linked-pr"),
+            binding: {
+              workspaceRoot: source.snapshot.workspaceRoot,
+              worktreePath: source.snapshot.worktreePath,
+              branch: source.snapshot.branch,
+              linkedAt: source.link.linkedAt,
+              url: source.link.url,
+              source: source.link.source,
+            },
           });
         }
         if (Option.isNone(pullRequests))
@@ -722,6 +735,8 @@ const make = Effect.gen(function* () {
             const revision = yield* events.linkedPullRequestRevision(scope);
             if (
               revision !== source.revision ||
+              snapshot.projectArchived ||
+              snapshot.threadArchived ||
               snapshot.workspaceRoot !== source.snapshot.workspaceRoot ||
               snapshot.cwd !== source.snapshot.cwd ||
               snapshot.branch !== source.snapshot.branch ||
