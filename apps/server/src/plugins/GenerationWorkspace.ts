@@ -20,8 +20,6 @@ const isPlainRelativePath = (path: string) =>
     .split("/")
     .every((part) => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 
-/** Reads committed files with Git plumbing only. HEAD is pinned once so every file has the same
- * revision, and blobs are read by id, which skips symlinks, untracked files, filters and hooks. */
 export const readFiles = Effect.fn("GenerationWorkspace.readFiles")(function* (
   vcs: VcsProcess.VcsProcess["Service"],
   cwd: string,

@@ -90,11 +90,17 @@ export const sourceThread: SourceThread = {
   updatedAt: DateTime.makeUnsafe(0),
 };
 
-/** The claimed thread and project. Callbacks run on every read so a test can move them. */
+type TurnItem = OrchestrationV2ProjectedTurnItem["item"];
+type HistoryItem =
+  | Pick<Extract<TurnItem, { type: "user_message" }>, "type" | "text" | "textOmitted">
+  | Pick<
+      Extract<TurnItem, { type: "assistant_message" | "reasoning" }>,
+      "type" | "text" | "textOmitted" | "streaming"
+    >;
+
 export interface SourceOptions {
   readonly thread?: () => SourceThread | null;
-  /** Turn items, loosely typed so a test can list only the fields the host reads. */
-  readonly messages?: () => ReadonlyArray<object>;
+  readonly messages?: () => ReadonlyArray<HistoryItem>;
   readonly git?: VcsProcess.VcsProcess["Service"]["run"];
 }
 

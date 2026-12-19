@@ -266,7 +266,6 @@ const make = Effect.gen(function* () {
           return yield* stale();
         }
       });
-      /** The newest completed message text that fits, oldest first. */
       const readHistory = Effect.fn("GenerationPort.readHistory")(function* (budget: number) {
         const page = yield* projections.getTimelinePage(threadId, {
           view: "messages",
@@ -388,7 +387,6 @@ const make = Effect.gen(function* () {
           };
           const operation = Effect.gen(function* () {
             let source: Source | undefined;
-            // Context can outlive a deletion, move or workspace switch; recheck it at every send.
             const sourceCurrent = Effect.suspend(() =>
               source === undefined ? Effect.void : sourceUnchanged(source, policy.history),
             );
@@ -444,7 +442,6 @@ const make = Effect.gen(function* () {
             if (source !== undefined && workspaceFiles !== undefined) {
               let files = workspaceFiles;
               if (policy.tools === "read-only") {
-                // The model sees only the declared paths; the host checks every index it returns.
                 const selectionPrompt =
                   taskPrompt +
                   '\n\nSelect the workspace files this task needs. Return only JSON of the form {"readWorkspaceFiles":[0]}, using zero-based indices into this list, or [] to read none. File paths (JSON):\n' +
