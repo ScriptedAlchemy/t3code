@@ -169,6 +169,28 @@ async function withNativeFederation(selection) {
     : shared;
 }
 
+function withoutFederationRuntime(config) {
+  const resolve = config.resolver.resolveRequest;
+  return {
+    ...config,
+    resolver: {
+      ...config.resolver,
+      resolveRequest(context, moduleName, platform) {
+        // Builds without a native selection never load remotes, so the federation
+        // runtime stays out of their graph instead of shipping unused.
+        if (
+          moduleName === "@module-federation/runtime" ||
+          moduleName === "@module-federation/metro/bootstrap"
+        )
+          return { type: "empty" };
+        return resolve(context, moduleName, platform);
+      },
+    },
+  };
+}
+
 // Builds without a native extension selection keep the plain Expo graph.
 const nativeSelection = process.env.EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS?.trim();
-module.exports = nativeSelection ? withNativeFederation(nativeSelection) : styled;
+module.exports = nativeSelection
+  ? withNativeFederation(nativeSelection)
+  : withoutFederationRuntime(styled);

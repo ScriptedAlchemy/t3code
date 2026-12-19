@@ -406,7 +406,7 @@ vp run bundle:federation --platform ios \
   --assets-dest ../../artifacts/native-host/assets
 ```
 
-`expo export` rejects a selected build because the pinned adapter disables federation there. The Metro adapter is pinned to a Module Federation Core preview until a release supports Metro 0.87; keep the Metro peer pins aligned with Expo. Native scoped services (`useNativePage().service`) are not available yet.
+`expo export` rejects a selected build because the pinned adapter disables federation there. The Metro adapter is pinned to a Module Federation Core preview until a release supports Metro 0.87; keep the Metro peer pins aligned with Expo. Its sibling packages resolve to the published 2.9.7 releases through workspace overrides, so exotic subdependencies stay blocked. Native scoped services (`useNativePage().service`) are not available yet.
 
 ## Remaining limits
 

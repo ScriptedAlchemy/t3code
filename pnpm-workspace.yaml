@@ -9,9 +9,6 @@ packages:
   - scripts
   - scripts/fixtures/native-federation
 
-# The pinned Core Metro preview links its sibling packages through pkg.pr.new URLs.
-blockExoticSubdeps: false
-
 # Successor to onlyBuiltDependencies/ignoredBuiltDependencies (pnpm 11+).
 # true = allowed to run build scripts; false mirrors the pnpm 10 behavior
 # where anything outside onlyBuiltDependencies was silently not built.
@@ -122,6 +119,12 @@ catalog:
   unified: 11.0.5
 
 overrides:
+  # No published @module-federation/metro release supports Metro 0.87 yet, so mobile
+  # pins the Core preview for the bundler only. Its sibling packages are the same
+  # 2.9.7 code from the registry, which keeps exotic subdependencies blocked.
+  "@module-federation/metro>@module-federation/dts-plugin": "2.9.7"
+  "@module-federation/metro>@module-federation/runtime": "2.9.7"
+  "@module-federation/metro>@module-federation/sdk": "2.9.7"
   # Blume 2.2.7 uses markdown-satteri 0.4, while MDX 8.2 requires 0.5.
   "blume@2.2.7>@astrojs/mdx": 8.1.6
   # Pin every patched package, including transitive dependencies, so lockfile-free
