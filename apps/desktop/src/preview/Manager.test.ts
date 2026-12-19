@@ -9,6 +9,7 @@ import type {
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
 } from "@t3tools/contracts";
+import { compileBrowserOriginPolicy } from "@t3tools/plugin-api/ui-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
@@ -34,6 +35,7 @@ import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
+import * as PreviewOriginPolicy from "./PreviewOriginPolicy.ts";
 import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
 
 describe("previewWindowOpenAction", () => {
@@ -1058,6 +1060,71 @@ describe("PreviewManager", () => {
         expect(loadURL).toHaveBeenCalledWith("http://localhost:3200/");
       }),
     ),
+  );
+
+  effectIt.effect(
+    "applies the desktop's origin rules to redirects, frames, direct navigation, popups and downloads",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          const windowOpen = vi.fn<Electron.WebContents["setWindowOpenHandler"]>();
+          Object.assign(preview.webContents, { setWindowOpenHandler: windowOpen });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("policy-tab");
+          yield* manager.registerWebview("policy-tab", 42);
+          for (const event of ["will-redirect", "will-frame-navigate"]) {
+            const preventDefault = vi.fn();
+            preview.listeners.get(event)!({
+              url: "https://blocked.example/path",
+              preventDefault,
+            } as never);
+            preview.listeners.get(event)!({
+              url: "https://allowed.example/",
+              preventDefault,
+            } as never);
+            expect(preventDefault).toHaveBeenCalledTimes(1);
+          }
+          yield* manager.getBrowserSession("policy-download");
+          const listener = previewSession.on.mock.calls.find(
+            ([event]) => event === "will-download",
+          )![1] as (event: object, item: object, source: object) => void;
+          const preventDownload = vi.fn();
+          listener(
+            { preventDefault: preventDownload },
+            { getURLChain: () => ["https://blocked.example/a", "https://allowed.example/file"] },
+            {},
+          );
+          expect(preventDownload).toHaveBeenCalledOnce();
+          const blocked = yield* Effect.exit(
+            manager.navigate("policy-tab", "https://blocked.example"),
+          );
+          expect(Exit.isFailure(blocked)).toBe(true);
+          expect(
+            windowOpen.mock.calls[0]![0]({
+              url: "https://blocked.example/popup",
+              frameName: "",
+              features: "",
+              disposition: "new-window",
+              referrer: { url: "", policy: "default" },
+            } as never),
+          ).toEqual({ action: "deny" });
+        }),
+      ).pipe(
+        Effect.provideService(
+          PreviewOriginPolicy.PreviewOriginPolicy,
+          compileBrowserOriginPolicy([
+            {
+              enabled: true,
+              release: {
+                contributions: [
+                  { kind: "browser.navigation.deny", origins: ["https://blocked.example"] },
+                ],
+              },
+            },
+          ]),
+        ),
+      ),
   );
 
   effectIt.effect("preserves postBody on in-place window-open navigations", () =>

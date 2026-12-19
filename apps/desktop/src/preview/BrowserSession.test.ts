@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { compileBrowserOriginPolicy } from "@t3tools/plugin-api/ui-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -78,6 +79,7 @@ vi.mock("electron", () => ({
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as BrowserSession from "./BrowserSession.ts";
+import * as PreviewOriginPolicy from "./PreviewOriginPolicy.ts";
 
 const { showMessageBox, showErrorBox } = vi.hoisted(() => ({
   showMessageBox: vi.fn<
@@ -342,6 +344,38 @@ describe("BrowserSession", () => {
         {},
       );
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("denies a selected origin before existing permission grants or prompts", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const partition = yield* browserSessions.getPartition("policy");
+      yield* browserSessions.getSession("policy");
+      const browserSession = sessions.get(partition);
+      assert.isDefined(browserSession);
+      const check = browserSession.setPermissionCheckHandler.mock.calls[0]![0];
+      const request = browserSession.setPermissionRequestHandler.mock.calls[0]![0];
+      assert.isFalse(check(null, "fullscreen", "https://blocked.example", {}));
+      assert.isTrue(check(null, "fullscreen", "https://allowed.example", {}));
+      const settled = vi.fn();
+      request(null, "fullscreen", settled, { requestingUrl: "https://blocked.example/" });
+      assert.deepStrictEqual(settled.mock.calls, [[false]]);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(
+        PreviewOriginPolicy.PreviewOriginPolicy,
+        compileBrowserOriginPolicy([
+          {
+            enabled: true,
+            release: {
+              contributions: [
+                { kind: "browser.navigation.deny", origins: ["https://blocked.example"] },
+              ],
+            },
+          },
+        ]),
+      ),
+    ),
   );
 
   it.effect("grants preview permissions through both the request and check handlers", () =>

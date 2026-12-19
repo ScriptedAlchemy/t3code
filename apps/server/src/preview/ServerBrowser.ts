@@ -51,6 +51,10 @@ import {
   PREVIEW_TITLE_MAX_LENGTH,
   truncatePreviewTitle,
 } from "@t3tools/contracts";
+import {
+  browserHostOriginPolicy,
+  inactiveBrowserOriginPolicy,
+} from "@t3tools/plugin-api/browser-host-policy";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -89,6 +93,7 @@ import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { FeaturePluginSelectionError, InstalledFeatures } from "../plugins/FeatureRuntime.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -796,6 +801,18 @@ const make = Effect.gen(function* () {
     config.baseDir,
   ]);
   const agentScope = yield* AgentScope;
+  const configuredFeatures = (yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS;
+  const installedFeatures = yield* InstalledFeatures;
+  const originPolicy = yield* Effect.try({
+    try: () => browserHostOriginPolicy(configuredFeatures, installedFeatures?.selection),
+    catch: (cause) => new FeaturePluginSelectionError({ cause }),
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("Cannot read browser origin rules from the feature selection.", {
+        cause,
+      }).pipe(Effect.as(inactiveBrowserOriginPolicy)),
+    ),
+  );
   const launchersDir = NodePath.join(config.stateDir, "server-browser", "launchers");
 
   const tabs = new Map<string, ServerTab>();
@@ -1815,6 +1832,11 @@ const make = Effect.gen(function* () {
   };
 
   const saveDownload = async (tab: ServerTab, download: Download) => {
+    if (originPolicy.denies(download.url())) {
+      await download.cancel().catch(constVoid);
+      await download.delete().catch(constVoid);
+      return;
+    }
     const id = NodeCrypto.randomUUID();
     const path = NodePath.join(downloadDir(tab), id);
     const navigation =
@@ -1990,11 +2012,25 @@ const make = Effect.gen(function* () {
         : Option.some({ path: download.path, fileName: download.fileName });
     });
 
-  const preparedContexts = new WeakSet<BrowserContext>();
-  const prepareContext = async (context: BrowserContext) => {
-    if (preparedContexts.has(context)) return;
-    preparedContexts.add(context);
-    await context.grantPermissions(["clipboard-write"]);
+  const contextPreparation = new WeakMap<BrowserContext, Promise<void>>();
+  const prepareContext = (context: BrowserContext) => {
+    const existing = contextPreparation.get(context);
+    if (existing) return existing;
+    const preparation = (async () => {
+      await context.grantPermissions(["clipboard-write"]);
+      // Routing sees the first request of a redirect chain, not later hops or service workers.
+      if (originPolicy.active)
+        await context.route("**/*", (route) =>
+          route.request().isNavigationRequest() && originPolicy.denies(route.request().url())
+            ? route.abort("blockedbyclient")
+            : route.fallback(),
+        );
+    })().catch((error: unknown) => {
+      contextPreparation.delete(context);
+      throw error;
+    });
+    contextPreparation.set(context, preparation);
+    return preparation;
   };
 
   const recordCopies = async (cdp: CDPSession) => {
@@ -2064,7 +2100,7 @@ const make = Effect.gen(function* () {
   };
 
   const adoptPopup = async (opener: ServerTab, popup: Page) => {
-    if (opener.closing) {
+    if (opener.closing || originPolicy.denies(popup.url())) {
       await popup.close().catch(constVoid);
       return;
     }

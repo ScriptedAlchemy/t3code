@@ -30,7 +30,13 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import {
+  chromium,
+  type Browser,
+  type BrowserContext,
+  type Page,
+  type Route,
+} from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -265,6 +271,7 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     cssViewport,
     newPage: async () => page as unknown as Page,
     grantPermissions: vi.fn(async () => {}),
+    route: vi.fn(async (_pattern: string, _handler: (route: Route) => Promise<void>) => {}),
     newCDPSession: async (_target: unknown) => {
       const session = makeSession(cssViewport);
       const send = session.send.getMockImplementation()!;
@@ -556,6 +563,78 @@ beforeEach(() => {
   releasedDesktopTabs.length = 0;
   desktopConnections.length = 0;
 });
+
+const originPolicyEnvironment = {
+  T3CODE_FEATURE_PLUGINS: JSON.stringify({
+    format: 1,
+    plugins: [
+      {
+        enabled: true,
+        release: {
+          format: 29,
+          pluginId: "example/policy",
+          releaseId: "v1",
+          hostApiVersion: "1",
+          effectVersion: "4.1.6",
+          reactVersion: "19.3.0",
+          operations: [{ localId: "summary", version: "1", scope: "thread", access: "read" }],
+          contributions: [
+            {
+              localId: "deny",
+              order: 0,
+              kind: "browser.navigation.deny",
+              origins: ["https://blocked.example"],
+            },
+          ],
+          artifacts: {
+            node: { entry: "https://plugins.example/node/mf-manifest.json", expose: "./feature" },
+            web: { entry: "/policy/mf-manifest.json", expose: "./ui" },
+          },
+        },
+      },
+    ],
+  }),
+};
+
+it.effect(
+  "applies the server's origin rules to navigation requests, popup adoption and download retention",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* ready;
+        const ctx = contexts[0]!;
+        const handler = ctx.route.mock.calls[0]![1];
+        const abort = vi.fn(async () => {});
+        const fallback = vi.fn(async () => {});
+        const request = (navigation: boolean, url: string) =>
+          ({
+            request: () => ({ isNavigationRequest: () => navigation, url: () => url }),
+            abort,
+            fallback,
+          }) as unknown as Route;
+        yield* Effect.promise(() => handler(request(true, "https://blocked.example/a")));
+        yield* Effect.promise(() => handler(request(false, "https://blocked.example/a")));
+        yield* Effect.promise(() => handler(request(true, "https://allowed.example/a")));
+        expect(abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
+        expect(fallback).toHaveBeenCalledTimes(2);
+        const close = vi.fn(async () => {});
+        ctx.page.emit("popup", { url: () => "https://blocked.example/", close });
+        expect(close).toHaveBeenCalledOnce();
+        const cancel = vi.fn(async () => {});
+        const removed = Promise.withResolvers<void>();
+        ctx.page.emit("download", {
+          url: () => "https://blocked.example/file",
+          cancel,
+          delete: async () => removed.resolve(),
+        });
+        expect(cancel).toHaveBeenCalledOnce();
+        yield* Effect.promise(() => removed.promise);
+      }),
+    ).pipe(
+      Effect.provide(layer),
+      Effect.provideService(HostProcess.Environment, originPolicyEnvironment),
+    ),
+);
 
 it.effect("preview_open reports its navigation timeout instead of the request budget", () =>
   Effect.scoped(
