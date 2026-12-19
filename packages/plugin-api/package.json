@@ -75,6 +75,10 @@
       "types": "./src/featureServices.ts",
       "import": "./src/featureServices.ts"
     },
+    "./feature-dependency-plan": {
+      "types": "./src/featureDependencyPlan.ts",
+      "import": "./src/featureDependencyPlan.ts"
+    },
     "./feature-generation": {
       "types": "./src/featureGeneration.ts",
       "import": "./src/featureGeneration.ts"
