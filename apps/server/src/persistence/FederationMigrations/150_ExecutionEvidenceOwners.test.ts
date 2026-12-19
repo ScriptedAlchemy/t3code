@@ -38,6 +38,20 @@ const migrateToBefore150 = Effect.fn("migrateToBefore150")(function* () {
   yield* migrateFederationBefore(150);
 });
 
+const finishAfter150 = Effect.fn("finishAfter150")(function* (floor: number) {
+  const sql = yield* SqlClient.SqlClient;
+  // Inspect 150 in isolation. Current scope reads also need the metadata column added by 151.
+  assert.deepEqual(
+    yield* sql`SELECT last_sequence FROM orchestration_v2_projection_metadata
+      WHERE projection_name = 'execution-evidence-covered-after'`,
+    [{ last_sequence: floor }],
+  );
+  assert.deepEqual(
+    yield* runMigrations(),
+    federationManifest.filter(([id]) => id > 150),
+  );
+});
+
 const event = Effect.fn("seedEvent")(function* (
   aggregateKind: "project" | "thread",
   streamId: string,
@@ -227,6 +241,7 @@ it.effect(
           ORDER BY thread_id`,
         [B, D, E, N].sort().map((thread_id) => ({ thread_id, sequence: latest })),
       );
+      yield* finishAfter150(latest);
       yield* Effect.gen(function* () {
         const store = yield* OrchestrationEventStore.OrchestrationEventStore;
         assert.equal(yield* store.executionEvidenceCoveredAfter, latest);
@@ -266,10 +281,6 @@ it.effect(
       }).pipe(Effect.provide(OrchestrationEventStore.layer));
 
       // 3. Later federation entries run once; rerunning the migrator changes nothing.
-      assert.deepEqual(
-        yield* runMigrations(),
-        federationManifest.filter(([id]) => id > 150),
-      );
       const settled = yield* evidenceState();
       // Later entries keep the owners and floor 150 recorded.
       assert.deepEqual(
@@ -361,6 +372,7 @@ it.effect("raises the floor to a pruned log so no owner revision falls below los
       yield* sql`SELECT thread_id, sequence FROM orchestration_v2_execution_evidence_changes`,
       [{ thread_id: B, sequence: prunedThrough }],
     );
+    yield* finishAfter150(prunedThrough);
     yield* Effect.gen(function* () {
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
       assert.equal(yield* store.executionEvidenceCoveredAfter, prunedThrough);
