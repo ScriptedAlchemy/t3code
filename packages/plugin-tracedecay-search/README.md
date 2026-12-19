@@ -25,7 +25,9 @@ export T3_TRACEDECAY_PACKAGE_SHA256='<trusted SHA-256>'
 vp run dev --no-seed --home-dir "$work/home"
 ```
 
-The lock digest covers the paired feature. The native worker package still needs its own trusted digest. Leave `T3CODE_FEATURE_PLUGINS` unset. To turn off the installed feature, use `node apps/server/src/bin.ts plugins feature disable example/tracedecay-search --base-dir "$work/home"`, restart the server and reload the client. See [install a paired release](../../docs/operations/federated-provider-pilot.md#install-a-paired-release) for upgrades and rollback.
+Pass the paired **search feature** to `plugins feature add`. Point `T3_TRACEDECAY_PACKAGE_DIR` at the **native companion** and supply its own trusted manifest digest. The search feature reads only the worker resources from the companion. Installing the full TraceDecay workspace as the search feature can fail with `Invalid feature selection`. Leave `T3CODE_FEATURE_PLUGINS` unset.
+
+To turn off the installed feature, use `node apps/server/src/bin.ts plugins feature disable example/tracedecay-search --base-dir "$work/home"`, restart the server and reload the client. See [install a paired release](../../docs/operations/federated-provider-pilot.md#install-a-paired-release) for upgrades and rollback.
 
 ## Run the local pilot
 
@@ -59,8 +61,12 @@ vp run dev --no-seed --home-dir (New-Item -ItemType Directory -Path (Join-Path $
 
 For the original Apple silicon pilot, leave both package variables unset and set `T3_TRACEDECAY_V12_DIR` to the trusted v12 directory with `engine.mjs` and `engine.node.gz`. Setting either package variable disables this fallback.
 
+To migrate a pilot, set both package variables, unset `T3_TRACEDECAY_V12_DIR`, restart the server and check a known declaration. To roll back, unset both package variables, restore the trusted v12 directory setting and restart. Rolling back the paired feature alone leaves the worker selection unchanged.
+
 ## Check the result
 
 Open a saved thread with `orchestration:read` and `filesystem:read` in a Git project. Choose **Find symbol**, enter a declaration name and press Enter. Escape closes the dialog and cancels the search. The plugin runs one worker at a time. A concurrent search, an unsupported checkout or a failed integrity check makes search unavailable.
+
+If a search fails, check the server's debug log for `TraceDecay search unavailable`. The reason distinguishes a busy worker or staging failure from a child process exit, an invalid reply or a worker reporting that it could not answer. A killed process alone does not prove a timeout. The log omits queries, paths and worker output.
 
 To test that state, unset the package and v12 variables and restart the server. For the environment-based pilot, remove this feature from `T3CODE_FEATURE_PLUGINS`, restart the web build and server, and stop the artifact server.
