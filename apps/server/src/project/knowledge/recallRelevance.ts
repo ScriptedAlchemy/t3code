@@ -1,4 +1,3 @@
-import * as NodeSqlite from "node:sqlite";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2MessageProvenance,
@@ -14,6 +13,9 @@ const RECALL_MIN_MESSAGE_COVERAGE = 0.028;
 const RECALL_RESTATED_MIN_TERMS = 4;
 // 40 hid a current fact behind near-duplicates. 100 and 200 delivered the same facts here, and 200 slowed the tail.
 export const RECALL_CANDIDATE_LIMIT = 100;
+
+export const recallMessageText = (message: string) =>
+  message.slice(0, RECALL_MESSAGE_CHARS).toWellFormed();
 
 const RECALL_STOPWORDS = new Set(
   `the and for this that with please help can you could would want need hello there thanks
@@ -48,9 +50,8 @@ export interface RecallFactText {
   readonly entities: ReadonlyArray<string>;
 }
 
-/** Project-local document frequencies of current saved facts. */
-export interface TermStats {
-  readonly tokenize?: (text: string) => Iterable<string>;
+export interface RecallVocabulary {
+  readonly tokenize: (text: string) => Iterable<string>;
   readonly corpusSize: number;
   readonly docs: (term: string) => number;
 }
@@ -61,32 +62,15 @@ export interface RecallMatch<Fact extends RecallFactText> {
   readonly passes: boolean;
 }
 
-/** Standalone adapter; recall batches the same tokenizer on its read-only connection. */
-const tokenizeRecallText = (text: string): ReadonlyArray<string> => {
-  const db = new NodeSqlite.DatabaseSync(":memory:");
-  try {
-    db.exec("CREATE VIRTUAL TABLE tokens USING fts3tokenize(unicode61)");
-    return db
-      .prepare("SELECT token FROM tokens WHERE input = ?")
-      .all(text)
-      .map((row) => String(row.token));
-  } finally {
-    db.close();
-  }
-};
-
-export const recallTokens = (text: string): ReadonlySet<string> =>
-  new Set(tokenizeRecallText(text));
-
 const recallTermSequence = (
   text: string,
-  tokenize: (text: string) => Iterable<string>,
+  tokenize: RecallVocabulary["tokenize"],
 ): ReadonlyArray<string> =>
   [...tokenize(text)].filter((token) => token.length >= 3 && !RECALL_STOPWORDS.has(token));
 
 export const recallTerms = (
   text: string,
-  tokenize: (text: string) => Iterable<string> = tokenizeRecallText,
+  tokenize: RecallVocabulary["tokenize"],
 ): ReadonlySet<string> => new Set(recallTermSequence(text, tokenize));
 
 // This gate recognizes explicit revisions; it neither proves consistency nor supersedes stored facts.
@@ -108,10 +92,10 @@ const idf = (docs: number, corpusSize: number) => Math.log(1 + corpusSize / (1 +
 export const measureRecallCandidates = (
   message: string,
   facts: ReadonlyArray<RecallFactText>,
-  stats: TermStats,
+  stats: RecallVocabulary,
 ) => {
-  const text = message.slice(0, RECALL_MESSAGE_CHARS);
-  const tokenize = stats.tokenize ?? tokenizeRecallText;
+  const text = recallMessageText(message);
+  const { tokenize } = stats;
   const querySequence = recallTermSequence(text, tokenize);
   const queryTerms = new Set(querySequence);
   // Partial overlap loses questions, negation and qualifications that can change the claim.
@@ -154,7 +138,7 @@ export const eligibleForRecall = (candidate: ReturnType<typeof measureRecallCand
 export const rankRecallCandidates = <Fact extends RecallFactText>(
   message: string,
   facts: ReadonlyArray<Fact>,
-  stats: TermStats,
+  stats: RecallVocabulary,
 ): ReadonlyArray<RecallMatch<Fact>> => {
   const ranked = measureRecallCandidates(message, facts, stats).map((candidate, index) => ({
     fact: facts[index]!,
@@ -164,23 +148,4 @@ export const rankRecallCandidates = <Fact extends RecallFactText>(
   // Equal coverage preserves project-local trust and recency order.
   ranked.sort((left, right) => right.relevance - left.relevance);
   return ranked;
-};
-
-const selectRecallMatches = <Fact extends RecallFactText>(
-  message: RecallMessage,
-  facts: ReadonlyArray<Fact>,
-  stats: TermStats,
-): ReadonlyArray<RecallMatch<Fact>> =>
-  rankRecallCandidates(message.text, facts, stats)
-    .filter((match) => match.passes)
-    .slice(0, RECALL_MAX_FACTS);
-
-/** Facts recall would attach for this message. Notices and slash commands attach none. */
-export const recallForMessage = <Fact extends RecallFactText>(
-  message: RecallMessage,
-  facts: ReadonlyArray<Fact>,
-  stats: TermStats,
-): ReadonlyArray<Fact> => {
-  if (!recallTrigger(message).recall) return [];
-  return selectRecallMatches(message, facts, stats).map((match) => match.fact);
 };

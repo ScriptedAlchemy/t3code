@@ -77,6 +77,53 @@ describe("feature UI startup", () => {
     }
   });
 
+  it("loads the operator-selected editor alongside a paired feature without exposing Node entries", async () => {
+    const entry = (digest: string) =>
+      `/federation/installed/${digest.repeat(64)}/web/mf-manifest.json`;
+    const editor = {
+      ...ui,
+      effectVersion: feature.effectVersion,
+      contributions: [{ localId: "plain", kind: "composer.editor", order: 0 }],
+      artifacts: { web: { ...ui.artifacts.web, entry: entry("a") } },
+    } as const;
+    const selection = projectBrowserFeatures({
+      format: 1,
+      selectedEditor: "example/ui/plain",
+      plugins: [
+        { enabled: true, release: editor },
+        {
+          enabled: true,
+          release: {
+            ...feature,
+            artifacts: {
+              ...feature.artifacts,
+              web: { ...feature.artifacts.web, entry: entry("b") },
+            },
+          },
+        },
+      ],
+    });
+    expect(selection.plugins[1]?.release.artifacts).not.toHaveProperty("node");
+    const installed = await initializeInstalledFeatures(undefined, selection, async (release) => {
+      const module = moduleFor(release);
+      return release.pluginId === editor.pluginId
+        ? {
+            uiPlugin: {
+              ...module.uiPlugin,
+              contributions: [{ localId: "plain", kind: "composer.editor", Component: () => null }],
+            },
+          }
+        : module;
+    });
+    try {
+      const snapshot = installed.registry.getSnapshot();
+      expect(snapshot.editor?.id).toBe("example/ui/plain");
+      expect(snapshot.toolbar.map((item) => item.id)).toEqual(["example/feature/action"]);
+    } finally {
+      installed.dispose();
+    }
+  });
+
   it("combines feature and UI-only contributions in the existing ordered registry", async () => {
     const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(select(ui), select(feature), loader);

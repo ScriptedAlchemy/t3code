@@ -144,6 +144,57 @@ it("contains a suspended contribution and resumes it against the retained compos
   await expect.element(screen.getByTestId("retained-host-controls")).toBeVisible();
 });
 
+it("uses the built-in editor for structured drafts and when the selected editor unloads", async () => {
+  createTestFederationHost();
+  const installed = await initializeFederatedUiPlugins({
+    format: 1,
+    selectedEditor: "t3/composer-layout/plain-editor",
+    plugins: [{ enabled: true, release: composerLayoutRelease() }],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("composer-editor-replacement", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot owns the real router.
+    router: false,
+  });
+
+  const editor = page.getByTestId("federated-plain-editor");
+  const builtIn = page.getByTestId("composer-editor");
+  const submit = page.getByRole("button", { name: "Submit message", exact: true });
+  await expect.element(editor).toBeVisible();
+  await expect.element(builtIn).not.toBeInTheDocument();
+  await editor.fill("Review [README.md](./README.md) ");
+  await expect.element(builtIn).toHaveTextContent("Review README.md");
+  await expect.element(editor).not.toBeInTheDocument();
+
+  await act(() => builtIn.element().focus());
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await cdp().send("Input.insertText", { text: "Keep this" });
+  await expect.element(editor).toHaveValue("Keep this");
+  await editor.fill("Keep this draft");
+  await expect.element(editor).toHaveValue("Keep this draft");
+  await expect.element(submit).toBeEnabled();
+  await act(() => installed.dispose());
+  await expect.element(builtIn).toHaveTextContent("Keep this draft");
+  await expect.element(editor).not.toBeInTheDocument();
+
+  await submit.click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([
+      expect.objectContaining({ text: "Keep this draft", attachments: [] }),
+    ]),
+  );
+});
+
 it("composes independent UI artifacts around the real composer without replacing its draft or send owner", async () => {
   createTestFederationHost();
   const installed = await initializeFederatedUiPlugins({

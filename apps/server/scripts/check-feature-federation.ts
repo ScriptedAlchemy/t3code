@@ -13,6 +13,7 @@ import {
 } from "@t3tools/plugin-api/feature-server";
 import {
   FeaturePluginSelection,
+  projectServerFeatures,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
@@ -201,13 +202,17 @@ const verifyInstalled = Effect.fn("FeatureFederationCheck.verifyInstalled")(func
   schemaVersion: number,
 ) {
   const installed = yield* readFeatureInstallation(directory);
-  if (!installed || !installed.selection.plugins[0]?.enabled) {
+  const paired = installed && projectServerFeatures(installed.selection);
+  if (!installed || !paired?.plugins[0]?.enabled) {
     return yield* new FeatureFederationCheckError({
       stage: "artifacts",
       cause: "Missing installed feature.",
     });
   }
-  const selection = yield* serveInstalledNode(installed);
+  const selection = yield* serveInstalledNode({
+    selection: paired,
+    nodeFiles: installed.nodeFiles,
+  });
   const release = selection.plugins[0]!.release;
   yield* assert("identity", () => {
     NodeAssert.equal(release.releaseId, releaseId);

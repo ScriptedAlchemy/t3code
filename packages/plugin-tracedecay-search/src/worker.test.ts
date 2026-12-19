@@ -85,7 +85,12 @@ console.log(JSON.stringify({
     operation: "search",
     checkoutPath: resolve(request.worktreePath ?? initial.project.workspaceRoot),
     coverage: { state: "partial", filesIndexed: 1, resultLimitReached: false },
-    matches: [{ symbol: { name: request.input.projectCode.text, kind: "function", path: "src/main.ts", startLine: 1 } }],
+    matches: [{ symbol: {
+      name: request.input.projectCode.text,
+      kind: process.env.ELECTRON_RUN_AS_NODE === "1" ? "electron-node" : "function",
+      path: "src/main.ts",
+      startLine: 1,
+    } }],
   },
 }));
 `);
@@ -246,6 +251,16 @@ it.live("runs the pinned worker with the selected checkout and removes the priva
           filesIndexed: 1,
           resultLimitReached: false,
         });
+        Object.defineProperty(NodeProcess.versions, "electron", {
+          value: "44.0.0",
+          configurable: true,
+        });
+        const inElectron = yield* createSearchWorker(staged)(
+          "project",
+          { workspaceRoot, worktreePath },
+          "main",
+        ).pipe(Effect.ensuring(Effect.sync(() => delete NodeProcess.versions.electron)));
+        expect(inElectron.symbols[0]?.kind).toBe("electron-node");
         return staged;
       }),
     );
