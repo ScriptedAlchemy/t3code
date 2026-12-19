@@ -29,13 +29,9 @@ import type {
 } from "@t3tools/provider-core/client";
 
 import { decodePreparationOptions, isProviderClientDefinition } from "./clientDefinition";
-import { isInstalledPluginEntry, loadHostRemote, resolveHostRemoteEntry } from "./host";
+import { isInstalledPluginEntry, loadHostRemote } from "./host";
 
 type RemoteLoader = (release: BrowserProviderRelease, index: number) => Promise<unknown>;
-
-export function providerBrowserEntry(entry: string, pageHref: string): string {
-  return resolveHostRemoteEntry(entry, pageHref);
-}
 
 const loadRemoteProvider: RemoteLoader = (release) =>
   loadHostRemote({

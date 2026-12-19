@@ -14,9 +14,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   initializeFederatedProviderClients,
   initializeInstalledProviderClients,
-  providerBrowserEntry,
 } from "./providerClients";
-import { isInstalledPluginEntry } from "./host";
+import { isInstalledPluginEntry, resolveHostRemoteEntry } from "./host";
 
 const fixtureDriver = ProviderDriverKind.make("independentFixture");
 const release: ProviderPluginRelease = {
@@ -335,7 +334,7 @@ it.each([
   ["http://localhost:3773/settings", "http://localhost:3773/plugins/mf-manifest.json"],
   ["http://127.0.0.1:3773/settings", "http://127.0.0.1:3773/plugins/mf-manifest.json"],
 ])("resolves relative provider artifacts from %s", (page, expected) => {
-  expect(providerBrowserEntry("/plugins/mf-manifest.json", page)).toBe(expected);
+  expect(resolveHostRemoteEntry("/plugins/mf-manifest.json", page)).toBe(expected);
 });
 
 it.each([
@@ -346,12 +345,12 @@ it.each([
   "http://plugins.example.test/mf-manifest.json",
   "http://192.168.1.20:3111/mf-manifest.json",
 ])("rejects unsupported or credentialed provider artifacts at %s", (entry) => {
-  expect(() => providerBrowserEntry(entry, "t3code://app/")).toThrow();
+  expect(() => resolveHostRemoteEntry(entry, "t3code://app/")).toThrow();
 });
 
 it("refuses a plain HTTP artifact resolved from a page served on a LAN address", () => {
   expect(() =>
-    providerBrowserEntry("/plugins/mf-manifest.json", "http://192.168.1.20:3773/settings"),
+    resolveHostRemoteEntry("/plugins/mf-manifest.json", "http://192.168.1.20:3773/settings"),
   ).toThrow();
 });
 
@@ -359,7 +358,7 @@ it("loads installed providers on a LAN only from the client's own verified web s
   const origin = "http://192.168.1.20:3773";
   const root = `/federation/installed/${"a".repeat(64)}`;
   const entry = `${root}/web/mf-manifest.json`;
-  expect(providerBrowserEntry(entry, `${origin}/settings`)).toBe(origin + entry);
+  expect(resolveHostRemoteEntry(entry, `${origin}/settings`)).toBe(origin + entry);
   expect(isInstalledPluginEntry(`https://other.example${entry}`)).toBe(false);
   expect(isInstalledPluginEntry(`${root}/web/../node/mf-manifest.json`)).toBe(false);
   expect(isInstalledPluginEntry(`${root}/web/%2e%2e/node/mf-manifest.json`)).toBe(false);
