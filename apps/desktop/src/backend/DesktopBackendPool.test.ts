@@ -247,6 +247,9 @@ function layerPool(
         } satisfies DesktopWindow.DesktopWindow["Service"]),
       ),
     ),
+    Layer.provide(
+      FileSystem.layerNoop(options.fileSystem ?? { exists: () => Effect.succeed(true) }),
+    ),
   );
 }
 

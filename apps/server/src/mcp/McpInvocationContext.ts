@@ -180,6 +180,8 @@ export interface McpInvocationScope {
   readonly capabilities: ReadonlySet<McpCapability>;
   readonly issuedAt: number;
   readonly requestNamespace: string;
+  /** Revalidate the credential admitted by /mcp before disclosing a feature result. */
+  readonly isSessionCurrent?: Effect.Effect<boolean>;
   readonly thread: McpThreadCaller | undefined;
   readonly client: McpClientCaller | undefined;
   /** False while a managed policy turns links off here. */

@@ -12,6 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
+import { federationManifest } from "./FederationMigrations.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
@@ -49,9 +50,10 @@ it.effect("adds federation state to a current fork without rewriting its data or
 
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      assert.deepEqual(yield* sql`SELECT migration_id, name FROM federation_sql_migrations`, [
-        { migration_id: 134, name: "FeaturePluginState" },
-      ]);
+      assert.deepEqual(
+        yield* sql`SELECT migration_id, name FROM federation_sql_migrations ORDER BY migration_id`,
+        federationManifest.map(([migration_id, name]) => ({ migration_id, name })),
+      );
       yield* sql`INSERT INTO plugin_feature_state (namespace, plugin_id, schema_version, value_json)
         VALUES ('example', 'test', 1, '{"saved":true}')`;
     }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath)));

@@ -111,6 +111,53 @@ const handoff: OrchestrationV2ContextHandoff = {
 };
 
 describe("handoff budget", () => {
+  it.effect("never drops an oversized transition or replays its text from a stored handoff", () =>
+    Effect.gen(function* () {
+      const writes: OrchestrationV2ContextHandoff[] = [];
+      const input = {
+        providerThread,
+        handoffs: [handoff],
+        budget: 16_384,
+        alreadyDeliveredItemIds: new Set<string>(),
+        persist: (item: OrchestrationV2ContextHandoff) =>
+          Effect.sync(() => {
+            writes.push(decodeHandoff(item));
+          }),
+      };
+      const oversized = yield* Effect.flip(
+        deliverContextHandoffs({
+          ...input,
+          transitionSummary: "界".repeat(6000),
+        }),
+      );
+      assert.equal(oversized._tag, "ContextHandoffBudgetError");
+      assert.lengthOf(writes, 0);
+      const delivery = yield* deliverContextHandoffs({
+        ...input,
+        transitionSummary: "one-use summary",
+      });
+      assert.include(delivery.context, "one-use summary");
+      assert.notInclude(delivery.context, messages[0]!.text);
+      yield* delivery.delivered;
+      const saved = writes.at(-1)!;
+      assert.deepEqual(
+        saved.delivery?.summarizedItemIds,
+        messages.map((item) => item.itemId),
+      );
+      assert.notInclude(JSON.stringify(writes), "one-use summary");
+      const replay = yield* deliverContextHandoffs({
+        ...input,
+        handoffs: [saved],
+        providerThread: { ...providerThread, nativeThreadRef: null },
+      });
+      assert.notInclude(replay.context, "one-use summary");
+      assert.deepEqual(
+        replay.messages.map((item) => item.itemId),
+        messages.map((item) => item.itemId),
+      );
+    }),
+  );
+
   it("measures a native conversation by the turns still in it", () => {
     const report = (
       ordinal: number,

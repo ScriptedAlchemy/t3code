@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { createInstance } from "@module-federation/runtime";
+import { enableNestedRemotes } from "@t3tools/plugin-api/federation";
 import { validateManifestUrl } from "@t3tools/plugin-api/release";
 
 interface NodePluginArtifact {
@@ -64,7 +65,7 @@ export async function loadNodePluginArtifact(
   shared: NonNullable<Parameters<typeof createInstance>[0]["shared"]>,
 ): Promise<unknown> {
   validateNodePluginArtifact(input.artifact);
-  const { createInstance } = await import("@module-federation/runtime");
+  const { createInstance, registerGlobalPlugins } = await import("@module-federation/runtime");
   const { identity, alias, afterResolve } = nodePluginRegistration(input);
   const federation = createInstance({
     name: `t3_plugin_host_${identity}`,
@@ -78,5 +79,6 @@ export async function loadNodePluginArtifact(
       },
     ],
   });
+  enableNestedRemotes(federation, registerGlobalPlugins);
   return federation.loadRemote(`${alias}/${input.artifact.expose.slice(2)}`);
 }

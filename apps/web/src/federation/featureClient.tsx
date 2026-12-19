@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
+  createFeatureCommandTransport,
+  executeFeatureCommand,
+  resolveFeatureCommand,
+} from "@t3tools/client-runtime/rpc/feature-commands";
+import {
   invokeFeatureOperation,
   resolveFeatureOperation,
 } from "@t3tools/client-runtime/rpc/feature-operations";
@@ -20,9 +25,8 @@ import {
 import {
   FeatureClientProvider,
   type FeatureClient,
-  type FeatureScope,
+  type FeatureReadScope,
 } from "@t3tools/plugin-api/feature-client";
-import type { ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -34,26 +38,57 @@ import { useInsertionEffect, useLayoutEffect, useState, type ReactNode } from "r
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
-import { useEnvironmentScope } from "../state/session";
-import { createFeatureClientLifetime } from "./featureClientLifetime";
+import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { createFeatureClientLifetime, type FeatureClientLifetime } from "./featureClientLifetime";
 
-function createHostFeatureClient(
-  owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">,
+/** A project owner has no thread; it admits only `{ type: "project" }` scopes for its project. */
+export interface HostFeatureScope {
+  readonly environmentId: string;
+  readonly projectId?: string | null;
+  readonly threadId?: string | null;
+}
+
+const pluginsInvokeScope = CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsInvoke];
+const pluginsCommandScope = CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsCommand];
+const featureCommandTransport = createFeatureCommandTransport(connectionAtomRuntime);
+
+const readConnection = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(environmentConnectionAtom(connectionAtomRuntime, environmentId));
+
+const connectedSession = (value: ReturnType<typeof readConnection>): RpcSession | null => {
+  const connection = AsyncResult.getOrElse(value, () => null);
+  return connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+};
+
+export function createHostFeatureClient(
+  owner: HostFeatureScope,
   session: RpcSession | null,
   config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
   canRead: boolean,
   canReadFiles: boolean,
-  lifetime: ReturnType<typeof createFeatureClientLifetime>,
+  lifetime: FeatureClientLifetime,
+  canOperate = false,
 ): FeatureClient {
-  const ownsScope = (scope: FeatureScope) =>
+  const projectId = owner.projectId ?? null;
+  const threadId = owner.threadId ?? null;
+  const ownsProject = (scope: FeatureReadScope) =>
+    projectId !== null &&
     scope.environmentId === owner.environmentId &&
-    scope.projectId === owner.projectId &&
-    scope.threadId === owner.threadId;
+    scope.projectId === projectId;
+  const ownsThread = (scope: FeatureReadScope) =>
+    threadId !== null &&
+    ownsProject(scope) &&
+    "threadId" in scope &&
+    scope.threadId === threadId &&
+    (!("type" in scope) || scope.type === undefined || scope.type === "thread");
   const availability = (
     ...[identity, operation, scope]: Parameters<FeatureClient["availability"]>
   ): ReturnType<typeof resolveFeatureOperation> => {
     if (!lifetime.isActive()) return { available: false, code: "unavailable" };
-    if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
+    // A panel may read its containing project without sending its thread to a project handler.
+    const projectRead = "type" in scope && scope.type === "project" && !("threadId" in scope);
+    if (!(projectRead ? ownsProject(scope) : ownsThread(scope)))
+      return { available: false, code: "invalid-scope" };
     if (session === null) return { available: false, code: "unavailable" };
     if (!canRead || (operation.requiresCheckout && !canReadFiles))
       return { available: false, code: "forbidden" };
@@ -91,7 +126,9 @@ function createHostFeatureClient(
     );
     const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
     lifetimeRequest.release();
-    if (lifetimeRequest.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
+    // A disconnect or downgrade may settle the request before React replaces this client.
+    if (lifetimeRequest.signal.aborted || !lifetime.isActive())
+      return { ok: false, code: "cancelled", retryable: false };
     if (Exit.isSuccess(result)) return result.value;
     return {
       ok: false,
@@ -99,28 +136,98 @@ function createHostFeatureClient(
       retryable: false,
     };
   };
-  return { availability, invoke };
+  const commandAvailability = (
+    ...[identity, domainId, definition, scope]: Parameters<FeatureClient["commandAvailability"]>
+  ): ReturnType<typeof resolveFeatureCommand> => {
+    if (!lifetime.isActive() || session === null) return { available: false, code: "unavailable" };
+    if (!ownsThread(scope)) return { available: false, code: "invalid-scope" };
+    if (!canOperate) return { available: false, code: "forbidden" };
+    return resolveFeatureCommand(config, identity, domainId, definition, scope);
+  };
+  const command: FeatureClient["command"] = async (
+    identity,
+    domainId,
+    definition,
+    input,
+    options,
+  ) => {
+    const { commandId } = options;
+    const failure = (
+      code: "cancelled" | "invalid-scope" | "unavailable" | "forbidden",
+      uncertain = false,
+    ) => ({
+      ok: false as const,
+      commandId,
+      code,
+      retryable: code === "unavailable" || uncertain,
+      uncertain,
+    });
+    if (!lifetime.isActive() || options.signal?.aborted) return failure("cancelled");
+    const scope = { ...options.scope };
+    if (session === null) return failure("unavailable");
+    const selected = commandAvailability(identity, domainId, definition, scope);
+    if (!selected.available && (selected.code === "invalid-scope" || selected.code === "forbidden"))
+      return failure(selected.code);
+    const lifetimeRequest = lifetime.begin(options.signal);
+    if (lifetimeRequest === null) return failure("cancelled");
+    const environmentId = EnvironmentId.make(owner.environmentId);
+    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
+      Effect.flatMap((registry) =>
+        registry.run(
+          environmentId,
+          executeFeatureCommand(identity, domainId, definition, input, {
+            scope,
+            commandId,
+            requestId: SecureRandom.uuidV4Unsafe(),
+            expectedSession: session,
+            expectedGeneration: selected.available ? selected.generation : null,
+            send: (expectedSession, payload) =>
+              featureCommandTransport.run(appAtomRegistry, {
+                environmentId,
+                input: { ...payload, expectedSession },
+              }),
+            ...(options.expectedRevision === undefined
+              ? {}
+              : { expectedRevision: options.expectedRevision }),
+            ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+          }),
+        ),
+      ),
+      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    );
+    const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
+    lifetimeRequest.release();
+    if (lifetimeRequest.signal.aborted || !lifetime.isActive()) return failure("cancelled", true);
+    if (Exit.isSuccess(result)) return result.value;
+    return failure(Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable", true);
+  };
+  return { availability, invoke, commandAvailability, command };
 }
 
 export function HostFeatureClientProvider(props: {
-  readonly snapshot: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
+  readonly scope: HostFeatureScope;
   readonly children?: ReactNode;
 }) {
-  const { environmentId: ownerEnvironment, projectId, threadId } = props.snapshot;
-  const environmentId = EnvironmentId.make(ownerEnvironment);
-  const connection = useAtomValue(
+  const projectId = props.scope.projectId ?? null;
+  const threadId = props.scope.threadId ?? null;
+  const environmentId = EnvironmentId.make(props.scope.environmentId);
+  const session = useAtomValue(
     environmentConnectionAtom(connectionAtomRuntime, environmentId),
-    (value) => AsyncResult.getOrElse(value, () => null),
+    connectedSession,
   );
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const canRead = useEnvironmentScope(
-    environmentId,
-    CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsInvoke],
-  );
+  const canRead = useEnvironmentScope(environmentId, pluginsInvokeScope);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  const canOperate = useEnvironmentScope(environmentId, pluginsCommandScope);
   const bind = () => {
-    const lifetime = createFeatureClientLifetime();
+    // Downgrades and disconnects revoke this client before the replacement render commits.
+    const lifetime = createFeatureClientLifetime(
+      () =>
+        connectedSession(readConnection(environmentId)) === session &&
+        (!canRead || readEnvironmentScope(environmentId, pluginsInvokeScope)) &&
+        (!canOperate || readEnvironmentScope(environmentId, pluginsCommandScope)) &&
+        (!canReadFiles || readEnvironmentScope(environmentId, AuthFilesystemReadScope)),
+    );
     const featureClient = createHostFeatureClient(
       { environmentId, projectId, threadId },
       session,
@@ -128,22 +235,31 @@ export function HostFeatureClientProvider(props: {
       canRead,
       canReadFiles,
       lifetime,
+      canOperate,
     );
     return {
       lifetime,
       featureClient,
+      environmentId,
+      projectId,
+      threadId,
       session,
       canRead,
       canReadFiles,
+      canOperate,
       environment: config?.environment.environmentId,
       plugins: config?.featurePlugins,
     };
   };
   const [binding, setBinding] = useState(bind);
   if (
+    binding.environmentId !== environmentId ||
+    binding.projectId !== projectId ||
+    binding.threadId !== threadId ||
     binding.session !== session ||
     binding.canRead !== canRead ||
     binding.canReadFiles !== canReadFiles ||
+    binding.canOperate !== canOperate ||
     binding.environment !== config?.environment.environmentId ||
     binding.plugins !== config?.featurePlugins
   )
@@ -151,10 +267,24 @@ export function HostFeatureClientProvider(props: {
   const { featureClient, lifetime } = binding;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke the previous client's requests before replacement consumers run layout effects
   useInsertionEffect(() => lifetime.dispose, [lifetime]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- own cancellation through Strict Mode disconnect and reconnect
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- own cancellation through Strict Mode disconnect and reconnect, and on paired-session loss
   useLayoutEffect(() => {
     lifetime.resume();
-    return lifetime.dispose;
-  }, [lifetime]);
+    const revoke = () => {
+      if (!lifetime.isActive()) lifetime.dispose();
+    };
+    const stops = [
+      appAtomRegistry.subscribe(
+        environmentConnectionAtom(connectionAtomRuntime, binding.environmentId),
+        revoke,
+      ),
+      appAtomRegistry.subscribe(environmentSession.sessionStateAtom(binding.environmentId), revoke),
+    ];
+    revoke();
+    return () => {
+      for (const stop of stops) stop();
+      lifetime.dispose();
+    };
+  }, [lifetime, binding.environmentId]);
   return <FeatureClientProvider client={featureClient}>{props.children}</FeatureClientProvider>;
 }

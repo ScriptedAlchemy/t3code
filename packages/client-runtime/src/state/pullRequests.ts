@@ -2004,6 +2004,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         readonly cacheHeadSha?: string;
       }) => loadDiff(input),
     }),
+    readRevisionFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:read-revision-file",
+      tag: WS_METHODS.pullRequestsReadRevisionFile,
+    }),
     diffFileContents: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:diff-file-contents",
       tag: WS_METHODS.pullRequestsDiffFileContents,

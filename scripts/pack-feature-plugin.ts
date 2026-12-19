@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { canonicalizeJson } from "@t3tools/contracts";
 import {
   decodeInstalledFeatureSelection,
+  isBundledFeatureRelease,
   PackableFeatureSelection,
 } from "@t3tools/plugin-api/feature-release";
 import {
@@ -82,6 +83,11 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
     return yield* new PackFeaturePluginError({ message: "Expected a federation build directory." });
   }
   const descriptor = selected.release;
+  if ("operations" in descriptor && !isBundledFeatureRelease(descriptor)) {
+    return yield* new PackFeaturePluginError({
+      message: "This packer requires a web-only release or a bundled Node and web release.",
+    });
+  }
   const paired = "operations" in descriptor;
   const targets = paired ? { node: nodeManifest, web: webManifest } : { web: webManifest };
   const pending = Object.keys(targets);

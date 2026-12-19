@@ -36,7 +36,12 @@ export default defineConfig(() => {
     },
     test: {
       name: "composer-federation",
-      include: ["test/composer-ui.browser.test.tsx"],
+      include: [
+        "test/composer-ui.browser.test.tsx",
+        "test/composer-context.browser.test.tsx",
+        "test/plugin-navigation.browser.test.tsx",
+        "test/workspace-source.browser.test.tsx",
+      ],
       setupFiles: ["./test/browserSetup.ts"],
       hookTimeout: 15_000,
       testTimeout: 15_000,

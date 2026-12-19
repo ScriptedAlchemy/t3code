@@ -29,6 +29,8 @@ import type {
   PullRequestReactionContent,
   PullRequestReviewCommentDraft,
   PullRequestReviewDecision,
+  PullRequestRevisionFileInput,
+  PullRequestRevisionFileResult,
   PullRequestThreadCommentsResult,
   PullRequestReviewVerdict,
   PullRequestReviewerCandidateList,
@@ -321,6 +323,13 @@ export interface ProviderDiffSlice {
   readonly withheldFilesReadable?: boolean;
 }
 
+export type ProviderReviewedFileInput = ProviderRepositoryRef &
+  Pick<PullRequestRevisionFileInput, "number" | "side" | "commit" | "path">;
+
+export type ProviderReviewedFileResult =
+  | { readonly text: string }
+  | Exclude<PullRequestRevisionFileResult, { readonly text: string }>;
+
 export interface ProviderDiffFileContents {
   readonly oldContents: string;
   readonly newContents: string;
@@ -568,6 +577,11 @@ export interface PullRequestProviderApi {
       readonly newPath: string;
     },
   ) => Effect.Effect<ProviderDiffFileContents, PullRequestProviderError>;
+
+  /** A changed regular file on the exact side of the current comparison. */
+  readonly getReviewedFile?: (
+    input: ProviderReviewedFileInput,
+  ) => Effect.Effect<ProviderReviewedFileResult, PullRequestProviderError>;
 
   readonly getFilesViewed?: (
     input: ProviderRepositoryRef & { readonly number: number },

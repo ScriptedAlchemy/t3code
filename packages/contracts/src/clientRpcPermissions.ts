@@ -21,6 +21,7 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pluginsInvoke]: AuthOrchestrationReadScope,
+  [WS_METHODS.pluginsCommand]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectCodeQuery]: AuthFilesystemReadScope,
   [WS_METHODS.projectCodeFileHistory]: AuthOrchestrationReadScope,
   [WS_METHODS.projectKnowledgeMutate]: AuthOrchestrationOperateScope,
@@ -135,6 +136,16 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (
+    method === WS_METHODS.pullRequestsReadRevisionFile ||
+    (method === WS_METHODS.projectsReadFile &&
+      input !== null &&
+      typeof input === "object" &&
+      "includeSourceIdentity" in input &&
+      input.includeSourceIdentity === true)
+  ) {
+    return [AuthOrchestrationReadScope, AuthFilesystemReadScope];
+  }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

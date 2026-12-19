@@ -1,4 +1,8 @@
 import {
+  ComposerContextDraft,
+  isComposerContextDraft,
+} from "./components/chat/composerContextDraft";
+import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
   rememberComposerImageBytes,
@@ -432,6 +436,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   previewAnnotations: Schema.optionalKey(Schema.Array(PreviewAnnotationPayloadSchema)),
   reviewComments: Schema.optionalKey(Schema.Array(ReviewCommentContextSchema)),
   threadContexts: Schema.optionalKey(Schema.Array(ThreadContextRecord)),
+  extensionContext: Schema.optionalKey(ComposerContextDraft),
   knowledgeContexts: Schema.optionalKey(Schema.Array(ProjectKnowledgeContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
@@ -569,6 +574,7 @@ export interface ComposerThreadDraftState {
   previewAnnotations: PreviewAnnotationPayload[];
   reviewComments: ReviewCommentContext[];
   threadContexts: ThreadContextRecord[];
+  extensionContext?: ComposerContextDraft | undefined;
   knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
   environmentContexts: EnvironmentContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
@@ -593,6 +599,7 @@ export function composerDraftHasNonPromptContent(
     draft.terminalContexts.length > 0 ||
     draft.previewAnnotations.length > 0 ||
     draft.reviewComments.length > 0 ||
+    draft.extensionContext !== undefined ||
     (draft.knowledgeContexts?.length ?? 0) > 0 ||
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
@@ -766,6 +773,7 @@ interface ComposerDraftStoreState {
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
+  setExtensionContext: (target: ScopedThreadRef, context: ComposerContextDraft | null) => boolean;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
     threadRef: ComposerThreadTarget,
@@ -1170,6 +1178,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.terminalContexts.length === 0 &&
     draft.previewAnnotations.length === 0 &&
     draft.reviewComments.length === 0 &&
+    !draft.extensionContext &&
     (draft.knowledgeContexts?.length ?? 0) === 0 &&
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
@@ -2314,6 +2323,16 @@ function normalizePersistedDraftsByThreadId(
       continue;
     }
     const draftCandidate = draftValue as PersistedComposerThreadDraftState;
+    const extensionContext =
+      isComposerContextDraft(draftCandidate.extensionContext) &&
+      scopedThreadKey(
+        scopeThreadRef(
+          draftCandidate.extensionContext.scope.environmentId,
+          draftCandidate.extensionContext.scope.threadId,
+        ),
+      ) === threadKeyOrId
+        ? draftCandidate.extensionContext
+        : undefined;
     const promptCandidate = typeof draftCandidate.prompt === "string" ? draftCandidate.prompt : "";
     const attachments = Array.isArray(draftCandidate.attachments)
       ? draftCandidate.attachments.flatMap((entry) => {
@@ -2458,6 +2477,7 @@ function normalizePersistedDraftsByThreadId(
       terminalContexts.length === 0 &&
       previewAnnotations.length === 0 &&
       reviewComments.length === 0 &&
+      !extensionContext &&
       knowledgeContexts.length === 0 &&
       threadContexts.length === 0 &&
       environmentContexts.length === 0 &&
@@ -2488,6 +2508,7 @@ function normalizePersistedDraftsByThreadId(
       ...(previewAnnotations.length > 0 ? { previewAnnotations } : {}),
       ...(reviewComments.length > 0 ? { reviewComments } : {}),
       ...(threadContexts.length > 0 ? { threadContexts } : {}),
+      ...(extensionContext && { extensionContext }),
       ...(knowledgeContexts.length > 0 ? { knowledgeContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
       ...(replyTo ? { replyTo: replyTo as DeepMutable<ResponseContextRecord> } : {}),
@@ -2514,6 +2535,7 @@ function persistedComposerDraftHasUserContent(draft: PersistedComposerThreadDraf
     (draft.terminalContexts?.length ?? 0) > 0 ||
     (draft.previewAnnotations?.length ?? 0) > 0 ||
     (draft.reviewComments?.length ?? 0) > 0 ||
+    draft.extensionContext !== undefined ||
     (draft.knowledgeContexts?.length ?? 0) > 0 ||
     (draft.threadContexts?.length ?? 0) > 0 ||
     (draft.environmentContexts?.length ?? 0) > 0 ||
@@ -2629,6 +2651,7 @@ export function partializeComposerDraftStoreState(
       draft.terminalContexts.length === 0 &&
       draft.previewAnnotations.length === 0 &&
       draft.reviewComments.length === 0 &&
+      !draft.extensionContext &&
       (draft.knowledgeContexts?.length ?? 0) === 0 &&
       draft.threadContexts.length === 0 &&
       draft.environmentContexts.length === 0 &&
@@ -2685,6 +2708,7 @@ export function partializeComposerDraftStoreState(
             reviewComments: draft.reviewComments.map((comment) => ({ ...comment })),
           }
         : {}),
+      ...(draft.extensionContext && { extensionContext: draft.extensionContext }),
       ...((draft.knowledgeContexts?.length ?? 0) > 0
         ? {
             knowledgeContexts:
@@ -3022,6 +3046,7 @@ function toHydratedThreadDraft(
       persistedDraft.previewAnnotations?.map((annotation) => ({ ...annotation })) ?? [],
     reviewComments: persistedDraft.reviewComments?.map((comment) => ({ ...comment })) ?? [],
     threadContexts: persistedDraft.threadContexts?.map((record) => ({ ...record })) ?? [],
+    ...(persistedDraft.extensionContext && { extensionContext: persistedDraft.extensionContext }),
     knowledgeContexts: persistedDraft.knowledgeContexts ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
@@ -3599,6 +3624,39 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
+        },
+        setExtensionContext: (target, context) => {
+          const key = scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId));
+          if (
+            resolveComposerDraftKey(
+              get(),
+              scopeThreadRef(target.environmentId, target.threadId),
+            ) !== key
+          )
+            return false;
+          const existing = get().draftsByThreadKey[key];
+          if (
+            context &&
+            (!isComposerContextDraft(context) ||
+              context.scope.environmentId !== target.environmentId ||
+              context.scope.threadId !== target.threadId ||
+              composerDraftHasUserContent(existing))
+          )
+            return false;
+          if (!context && !existing?.extensionContext) return false;
+          const next = {
+            ...(existing ?? createEmptyThreadDraft()),
+            extensionContext: context ?? undefined,
+          };
+          const draftsByThreadKey = { ...get().draftsByThreadKey };
+          if (shouldRemoveDraft(next)) {
+            composerDraftClearedKeys.add(key);
+            delete draftsByThreadKey[key];
+          } else {
+            draftsByThreadKey[key] = next;
+          }
+          set({ draftsByThreadKey });
+          return true;
         },
         setPrompt: (threadRef, prompt) => {
           const current = get();
@@ -4837,6 +4895,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const nextDraft: ComposerThreadDraftState = {
             ...current,
             ...composerDraftContent(createEmptyThreadDraft()),
+            extensionContext: undefined,
             knowledgeContexts: [],
           };
           set((state) => {
@@ -4913,7 +4972,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           set((state) => {
             const source = state.draftsByThreadKey[fromKey];
             const destination = state.draftsByThreadKey[toKey] ?? createEmptyThreadDraft();
-            if (!source || composerDraftHasUserContent(destination)) {
+            if (!source || source.extensionContext || composerDraftHasUserContent(destination)) {
               return state;
             }
             const destinationEnvironmentId =

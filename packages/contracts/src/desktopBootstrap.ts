@@ -16,17 +16,31 @@ export const LocalProviderInstallPointer = Schema.Struct({
 });
 export type LocalProviderInstallPointer = typeof LocalProviderInstallPointer.Type;
 
-export const LocalFeatureInstallPointer = Schema.Struct({
+const FeatureDistributionPointer = Schema.Struct({
   format: Schema.Literal(1),
   lockSha256: LocalProviderInstallPointer.fields.lockSha256,
   environment: Schema.Struct({ T3CODE_FEATURE_PLUGINS: Schema.String }),
 });
+
+export const LocalFeatureInstallPointer = Schema.Union([
+  FeatureDistributionPointer,
+  Schema.Struct({
+    format: Schema.Literal(2),
+    lockSha256: LocalProviderInstallPointer.fields.lockSha256,
+    enabled: Schema.Boolean,
+    entries: Schema.optionalKey(Schema.Never),
+    selectedEditor: Schema.optionalKey(Schema.Never),
+  }),
+]);
 export type LocalFeatureInstallPointer = typeof LocalFeatureInstallPointer.Type;
 
+// Format 2 was also issued for a single pinned companion. Only a selection has entries.
 export const FeatureInstallPointer = Schema.Union([
   LocalFeatureInstallPointer,
   Schema.Struct({
     format: Schema.Literal(2),
+    lockSha256: Schema.optionalKey(Schema.Never),
+    enabled: Schema.optionalKey(Schema.Never),
     entries: Schema.NonEmptyArray(LocalFeatureInstallPointer).check(Schema.isMaxLength(128)),
     selectedEditor: Schema.optionalKey(TrimmedNonEmptyString),
   }),

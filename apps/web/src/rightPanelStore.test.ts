@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -42,6 +42,69 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("retains a missing contribution across reload but rejects malformed panel metadata", async () => {
+    const saved = {
+      kind: "plugin-panel",
+      id: "plugin-panel:example%2Fpane",
+      contributionId: "example/pane",
+      title: "Inspect",
+    };
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        [scopedThreadKey(refA)]: {
+          isOpen: true,
+          activeSurfaceId: saved.id,
+          surfaces: [
+            { kind: "diff", id: "diff" },
+            saved,
+            { ...saved, contributionId: "" },
+            { ...saved, contributionId: "other", title: " " },
+            { ...saved, contributionId: "\ud800" },
+          ],
+        },
+      },
+    });
+    useRightPanelStore.setState(migrated);
+    await reloadRightPanelStore();
+    const { byThreadKey } = useRightPanelStore.getState();
+    expect(selectActiveRightPanelSurface(byThreadKey, refA)).toEqual(saved);
+    expect(selectThreadRightPanelState(byThreadKey, refA).surfaces).toHaveLength(2);
+    useRightPanelStore.getState().reconcileFileSurfaces(refA, false);
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
+  });
+
+  it("only returns to the opening workspace panel while its child stays in front", async () => {
+    const store = useRightPanelStore.getState();
+    const child = ThreadId.make("child");
+    const active = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id;
+    const origin = store.openPluginPanel(refA, "example/pane", "Inspect")!;
+    store.openFile(refA, "src/math.ts");
+    const reveal = () => {
+      store.activateSurface(refA, origin.id);
+      store.openThread(refA, child, origin.id);
+    };
+    reveal();
+    store.closeSurface(refA, "thread:child");
+    expect(active()).toBe(origin.id);
+
+    reveal();
+    store.activateSurface(refA, "file:src/math.ts");
+    store.activateSurface(refA, "thread:child");
+    store.closeSurface(refA, "thread:child");
+    expect(active()).toBe("file:src/math.ts");
+
+    reveal();
+    await reloadRightPanelStore();
+    store.closeSurface(refA, "thread:child");
+    expect(active()).toBe("file:src/math.ts");
+
+    reveal();
+    store.closeSurface(refA, origin.id);
+    store.closeSurface(refA, "thread:child");
+    expect(active()).toBe("file:src/math.ts");
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

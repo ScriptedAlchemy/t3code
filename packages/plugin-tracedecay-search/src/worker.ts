@@ -26,19 +26,6 @@ import {
 } from "./artifacts.ts";
 import { limit, SymbolLocation } from "./operation.ts";
 
-const legacyEngine = {
-  size: 78676,
-  sha256: "e39340eba5ed2663a54dc1a3211bdb98fa7b8662f75bb60e915680f5ce0afa78",
-};
-const legacyAddon = {
-  size: 18347416,
-  sha256: "01b3300c0e020b90244e16e05371003ddf8b7893afc39e6fcde56d026a584ce1",
-  gzip: {
-    size: 144516320,
-    sha256: "8f9f3751bd2271fcce498eea0d51e830f54fd41f9c5b8252c08ed0d86cdbdaac",
-  },
-};
-
 const encodeFrame = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 type SearchFailureReason =
@@ -102,22 +89,8 @@ function hostTarget(): HostTarget {
 
 async function resourcePins(signal: AbortSignal) {
   if (NodeSea.isSea()) throw new Error("A Node executable is required");
-  const {
-    T3_TRACEDECAY_PACKAGE_DIR: source,
-    T3_TRACEDECAY_PACKAGE_SHA256: digest,
-    T3_TRACEDECAY_V12_DIR: legacy,
-  } = NodeProcess.env;
-  if (source === undefined && digest === undefined) {
-    if (
-      !legacy ||
-      !NodePath.isAbsolute(legacy) ||
-      NodeProcess.platform !== "darwin" ||
-      NodeProcess.arch !== "arm64"
-    ) {
-      throw new Error("Missing TraceDecay package");
-    }
-    return { source: legacy, engine: legacyEngine, addon: legacyAddon };
-  }
+  const { T3_TRACEDECAY_PACKAGE_DIR: source, T3_TRACEDECAY_PACKAGE_SHA256: digest } =
+    NodeProcess.env;
   if (!source || !NodePath.isAbsolute(source) || !isSha256(digest)) {
     throw new Error("Missing TraceDecay package directory or pin");
   }

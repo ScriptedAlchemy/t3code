@@ -156,10 +156,14 @@ const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
 );
 
-export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+export const reads = <P, A, E, R>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+  remoteHandle?: (params: P) => Effect.Effect<A, E, R>,
+) =>
   declare(
     (params: P) => handle(params),
     () => Effect.void,
+    remoteHandle,
   );
 
 /** Checks here before forwarding, then again there: a peer credential cannot add caller access. */
@@ -234,13 +238,16 @@ export const writes = <P, A, E, R>(
 export const writesOwnerWork = <P, A, E, R>(
   what: string,
   handle: (params: P) => Effect.Effect<A, E, R>,
+  /** Threads the work acts on, each held to the caller's modes and link like `writesThreads`. */
+  threads?: (params: P) => ReadonlyArray<ThreadId | undefined>,
 ) => {
   const check = orchestratingCaller.pipe(
     Effect.tap((caller) => assertNotLinked(caller, what)),
     Effect.tap((caller) => assertBroadestAccess(caller, what)),
   );
+  const checked = threads === undefined ? handle : checkedHandler(writesThreads(threads, handle));
   return declare(
-    (params: P) => check.pipe(Effect.flatMap(() => handle(params))),
+    (params: P) => check.pipe(Effect.flatMap(() => checked(params))),
     () => check,
   );
 };
@@ -538,11 +545,15 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const here = handlers[name] as (
       params: object,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
+    const retainTarget = Context.get(tool.annotations, PeerForwarding.RetainEnvironmentTarget);
     handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
-        if (target === undefined) return yield* here(params);
+        if (target === undefined)
+          return yield* here(
+            retainTarget && environmentId !== undefined ? { ...params, environmentId } : params,
+          );
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         const remoteHandle = remoteHandlerOf(declaration) as typeof here | undefined;

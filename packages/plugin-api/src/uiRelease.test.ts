@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { projectFeatureUiRelease } from "./featureReleaseUi.ts";
 import {
+  decodeBrowserUiPluginSelection,
   decodeUiPluginSelection,
   validateUiPluginIdentity,
   validateUiReleaseCompatibility,
+  type BrowserUiPluginRelease,
   type UiPluginRelease,
 } from "./uiRelease.ts";
 
@@ -75,6 +78,9 @@ describe("UI release selection", () => {
       ],
     },
     { artifacts: { node: { entry: "/node.js", expose: "./ui" } } },
+    { contributions: [{ localId: "pane", kind: "workspace.panel", order: 0 }] },
+    { contributions: [{ localId: "pane", kind: "workspace.panel", order: 0, title: "   " }] },
+    { contributions: [{ localId: "page", kind: "navigation.page", order: 0, title: " Page" }] },
   ])("rejects malformed declarations before activation: %j", (overrides) => {
     expect(() =>
       decodeUiPluginSelection({
@@ -146,5 +152,204 @@ describe("UI release selection", () => {
         release(),
       ),
     ).toThrow(Error);
+  });
+
+  it("accepts only declared workspace panels that follow the active thread with literal true", () => {
+    const panelRelease = release({
+      pluginId: "example/workspace",
+      contributions: [
+        { localId: "pane", kind: "workspace.panel", title: "Inspection", order: 0 },
+        { localId: "page", kind: "navigation.page", title: "Overview", order: 1 },
+      ],
+    });
+    const remote = (pane: Record<string, unknown>) => ({
+      uiPlugin: {
+        pluginId: "example/workspace",
+        releaseId: "v1",
+        hostApiVersion: "1",
+        target: "web",
+        contributions: [
+          { localId: "pane", kind: "workspace.panel", Component: () => null, ...pane },
+          { localId: "page", kind: "navigation.page", Component: () => null },
+        ],
+      },
+    });
+    expect(
+      validateUiPluginIdentity(remote({ followActiveThread: true }), panelRelease),
+    ).toMatchObject({ contributions: [{ localId: "pane", followActiveThread: true }, {}] });
+    expect(() => validateUiPluginIdentity(remote({}), panelRelease)).not.toThrow();
+    for (const followActiveThread of [false, "true", 1, null]) {
+      expect(() => validateUiPluginIdentity(remote({ followActiveThread }), panelRelease)).toThrow(
+        "invalid contribution implementation",
+      );
+    }
+    for (const pane of [{ kind: "navigation.page" }, { kind: "toolbar" }, { localId: "other" }]) {
+      expect(() => validateUiPluginIdentity(remote(pane), panelRelease)).toThrow(
+        "undeclared contribution",
+      );
+    }
+    expect(() =>
+      validateUiPluginIdentity(
+        remote({}),
+        release({
+          pluginId: "example/workspace",
+          contributions: [
+            { localId: "pane", kind: "toolbar", order: 0 },
+            { localId: "page", kind: "navigation.page", title: "Overview", order: 1 },
+          ],
+        }),
+      ),
+    ).toThrow("undeclared contribution");
+  });
+});
+
+// The exact browser declarations TraceDecay publishes in plugin/t3/src/release.ts at 7da43d3050.
+const traceDecayContributions = [
+  { kind: "workspace.panel", localId: "agents", title: "TraceDecay Agents", order: 30 },
+  {
+    kind: "view.contribution",
+    surface: "file.preview.actions",
+    localId: "file-relationships",
+    order: 30,
+  },
+  { kind: "navigation.page", localId: "squad", title: "TraceDecay Squad", order: 30 },
+  { kind: "search.source", localId: "background-consumers", order: 40 },
+  { kind: "composer.context.codec", localId: "background-context", order: 40, schemaVersion: 1 },
+] as const;
+const traceDecayFeature = {
+  pluginId: "tracedecay/workspace",
+  releaseId: "r1",
+  hostApiVersion: "1",
+  reactVersion: "19.3.0",
+  contributions: traceDecayContributions,
+  artifacts: { web: { entry: "/federation/installed/a/web/mf-manifest.json", expose: "./ui" } },
+};
+const traceDecayModule = (contributions: ReadonlyArray<Record<string, unknown>> = []) => ({
+  uiPlugin: {
+    pluginId: "tracedecay/workspace",
+    releaseId: "r1",
+    hostApiVersion: "1",
+    target: "web",
+    contributions: [
+      {
+        kind: "workspace.panel",
+        localId: "agents",
+        Component: () => null,
+        followActiveThread: true,
+      },
+      {
+        kind: "view.contribution",
+        surface: "file.preview.actions",
+        localId: "file-relationships",
+        Component: () => null,
+      },
+      { kind: "navigation.page", localId: "squad", Component: () => null },
+      {
+        kind: "search.source",
+        localId: "background-consumers",
+        search: async () => ({ results: [] }),
+      },
+      {
+        kind: "composer.context.codec",
+        localId: "background-context",
+        codec: {
+          schemaVersion: 1,
+          decode: (value: unknown) => value,
+          prepare: () => ({ text: "", sources: [] }),
+        },
+      },
+    ].map((entry) => ({
+      ...entry,
+      ...contributions.find((override) => override.localId === entry.localId),
+    })),
+  },
+});
+
+describe("feature browser projection", () => {
+  it("projects the exact TraceDecay contributions without widening UI-only releases", () => {
+    const projected = projectFeatureUiRelease(traceDecayFeature);
+    expect(projected).toEqual({
+      format: 1,
+      pluginId: "tracedecay/workspace",
+      releaseId: "r1",
+      hostApiVersion: "1",
+      reactVersion: "19.3.0",
+      contributions: traceDecayContributions,
+      artifacts: traceDecayFeature.artifacts,
+    });
+    const selection = { format: 1, plugins: [{ enabled: true, release: projected }] };
+    expect(decodeBrowserUiPluginSelection(selection).plugins[0]?.release).toEqual(projected);
+    expect(() => decodeUiPluginSelection(selection)).toThrow();
+  });
+
+  it("omits host-only page fields and returns nothing without browser contributions", () => {
+    expect(
+      projectFeatureUiRelease({
+        ...traceDecayFeature,
+        contributions: [
+          {
+            kind: "navigation.page",
+            localId: "squad",
+            title: "Squad",
+            order: 0,
+            searchTerms: ["x"],
+          },
+        ],
+      })?.contributions,
+    ).toEqual([{ kind: "navigation.page", localId: "squad", title: "Squad", order: 0 }]);
+    expect(projectFeatureUiRelease({ ...traceDecayFeature, contributions: [] })).toBeUndefined();
+  });
+
+  it.each([
+    [{ kind: "settings.page", localId: "settings", title: "Settings", order: 0 }],
+    [{ kind: "browser.panel", localId: "panel", order: 0 }],
+    [{ kind: "view.decorator", surface: "file.preview", localId: "decorate", order: 0 }],
+    [{ kind: "command", localId: "run", title: "Run", scope: "thread", order: 0 }],
+  ] as const)("refuses a release with a kind the browser cannot register: %j", (contribution) => {
+    expect(() =>
+      projectFeatureUiRelease({
+        ...traceDecayFeature,
+        contributions: [...traceDecayContributions, contribution],
+      }),
+    ).toThrow("cannot register");
+  });
+
+  it("refuses duplicate identities and a missing browser artifact", () => {
+    expect(() =>
+      projectFeatureUiRelease({
+        ...traceDecayFeature,
+        contributions: [...traceDecayContributions, traceDecayContributions[3]],
+      }),
+    ).toThrow("duplicated");
+    expect(() => projectFeatureUiRelease({ ...traceDecayFeature, artifacts: {} })).toThrow(
+      "browser artifact",
+    );
+  });
+
+  it("accepts the producer's web module and rejects missing or mismatched handlers", () => {
+    const projected = projectFeatureUiRelease(traceDecayFeature) as BrowserUiPluginRelease;
+    expect(validateUiPluginIdentity(traceDecayModule(), projected).contributions).toHaveLength(5);
+    for (const [override, message] of [
+      [{ localId: "background-consumers", search: undefined }, "search function"],
+      [{ localId: "background-context", codec: undefined }, "context codec"],
+      [
+        {
+          localId: "background-context",
+          codec: { schemaVersion: 2, decode: () => null, prepare: () => null },
+        },
+        "context codec",
+      ],
+      [
+        { localId: "background-context", codec: { schemaVersion: 1, decode: () => null } },
+        "context codec",
+      ],
+      [{ localId: "file-relationships", surface: "file.preview" }, "view surface"],
+      [{ localId: "file-relationships", Component: undefined }, "invalid contribution"],
+      [{ localId: "squad", Component: {} }, "invalid contribution"],
+    ] as const) {
+      expect(() => validateUiPluginIdentity(traceDecayModule([override]), projected)).toThrow(
+        message,
+      );
+    }
   });
 });

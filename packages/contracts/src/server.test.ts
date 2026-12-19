@@ -937,12 +937,15 @@ describe("sparse ServerSettings wire encoding", () => {
       hostApiVersion: "1",
       available: true,
       generation: "active",
-      operations: [{ localId: "context", version: "1", scope: "thread", access: "read" }],
+      operations: [
+        { localId: "context", version: "1", scope: "thread", access: "read" },
+        { localId: "survey", version: "1", scope: "project", access: "read" },
+      ],
     };
     const future = {
       ...known,
       pluginId: "example/future",
-      operations: [{ localId: "context", version: "2", scope: "project", access: "read" }],
+      operations: [{ localId: "context", version: "2", scope: "environment", access: "read" }],
     };
     for (const type of ["snapshot", "compactSnapshot"] as const) {
       const event = decodeServerConfigStreamEvent({

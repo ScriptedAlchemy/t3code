@@ -3,14 +3,16 @@ import {
   decodeUiPluginSelection,
   validateUiPluginIdentity,
   validateUiReleaseCompatibility,
+  type BrowserUiPluginRelease,
+  type BrowserUiPluginSelection,
 } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 
 import { loadHostRemote } from "./host";
 import { installUiComposition } from "./uiComposition";
 
-type UiRelease = ReturnType<typeof decodeUiPluginSelection>["plugins"][number]["release"];
-type RemoteLoader = (release: UiRelease) => Promise<unknown>;
+type UiRelease = BrowserUiPluginRelease;
+export type RemoteLoader = (release: UiRelease) => Promise<unknown>;
 
 let initialization = 0;
 
@@ -42,12 +44,20 @@ async function loadUi(
   }
 }
 
-export async function initializeFederatedUiPlugins(
-  input: unknown,
+/** Starts UI-only plugins. Feature-only contribution kinds are refused here. */
+export async function initializeFederatedUiPlugins(input: unknown, loadRemote?: RemoteLoader) {
+  return composeUiPlugins(
+    decodeUiPluginSelection(typeof input === "string" ? JSON.parse(input) : input),
+    loadRemote,
+  );
+}
+
+/** Starts an already-decoded browser selection, including projected feature releases. */
+export async function composeUiPlugins(
+  selection: BrowserUiPluginSelection,
   loadRemote: RemoteLoader = loadRemoteUi,
   validateRelease?: (release: UiRelease) => void,
 ) {
-  const selection = decodeUiPluginSelection(typeof input === "string" ? JSON.parse(input) : input);
   const registry = createComposerUiRegistry(selection);
   const generation = ++initialization;
   let dispose = () => registry.dispose();

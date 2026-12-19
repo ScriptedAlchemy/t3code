@@ -58,6 +58,7 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
+import { useFollowWorkspacePanel } from "./plugins/useFollowWorkspacePanel";
 import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
@@ -1552,6 +1553,11 @@ export default function ChatView(props: ChatViewProps) {
       activeProject,
       environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
     );
+  const pluginThreadRef =
+    !embedded && isServerThread && activeProject && !activeProjectIsScratch
+      ? activeThreadRef
+      : null;
+  const followSession = useFollowWorkspacePanel(pluginThreadRef, workspacePath);
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
     activeProject,
     activeProjectIsScratch && draftId !== null,
@@ -4054,6 +4060,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const rightPanelContent = activeThreadRef ? (
     <RightPanelSurfaceContent
+      followSession={followSession}
       surface={renderedRightPanelSurface}
       activeSurfaceId={activeRightPanelSurface?.id ?? null}
       threadRef={activeThreadRef}
@@ -4179,6 +4186,8 @@ export default function ChatView(props: ChatViewProps) {
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
+        data-chat-thread-key={routeThreadKey}
+        data-chat-project-id={activeProject?.id}
         style={
           {
             "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
@@ -4916,6 +4925,8 @@ export default function ChatView(props: ChatViewProps) {
         <ChatRightPanel
           ref={rightPanelTabsRef}
           threadRef={activeThreadRef}
+          pluginThreadRef={pluginThreadRef ?? undefined}
+          operatorOwnerProjectId={activeProject?.id}
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
           widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}

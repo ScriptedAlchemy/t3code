@@ -1905,7 +1905,11 @@ layer("ProviderEventIngestorV2", (it) => {
         ...offered,
         archivedAt: now,
         deletedAt: now,
-        activeProviderThreadId: rootEvent.payload.activeProviderThreadId,
+        // The child's own provider thread: a selection owned by another thread is cleared as stale.
+        activeProviderThreadId: idAllocator.derive.providerThread({
+          driver: CODEX_DRIVER,
+          nativeThreadId: "workflow-member-metadata",
+        }),
         branch: "user/checkout",
       };
       yield* eventSink.write({

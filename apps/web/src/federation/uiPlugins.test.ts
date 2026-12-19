@@ -56,6 +56,27 @@ const intent: ComposerIntent = {
 };
 
 describe("UI release startup", () => {
+  it("refuses feature-only contribution kinds before evaluating a UI-only remote", async () => {
+    const loader = vi.fn(async () => moduleFor());
+    await expect(
+      initializeFederatedUiPlugins(
+        selection({
+          ...release,
+          contributions: [
+            {
+              kind: "view.contribution",
+              surface: "file.preview",
+              localId: "view",
+              order: 0,
+            } as unknown as UiPluginRelease["contributions"][number],
+          ],
+        }),
+        loader,
+      ),
+    ).rejects.toThrow();
+    expect(loader).not.toHaveBeenCalled();
+  });
+
   it.each([
     "http://plugins.example.test/draft/mf-manifest.json",
     "http://192.168.1.20:3111/draft/mf-manifest.json",

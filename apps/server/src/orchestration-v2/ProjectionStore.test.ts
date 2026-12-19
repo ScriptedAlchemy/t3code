@@ -871,6 +871,71 @@ it.effect("finds the thread behind a provider's native thread id", () =>
   ),
 );
 
+it.effect("orders compaction updates per item and never reopens a finished item", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:compaction-order");
+    const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+    yield* store.apply(threadCreatedEvent("compaction-order:created", makeThread(threadId, now)));
+    let memory = yield* store.getThreadProjection(threadId);
+    let sequence = 0;
+    const update = (
+      ordinal: number,
+      seconds: number,
+      status: "running" | "completed" | "failed",
+    ) => {
+      const updatedAt = DateTime.add(now, { seconds });
+      const event = {
+        id: EventId.make(`compaction-order:${++sequence}`),
+        type: "turn-item.updated" as const,
+        threadId,
+        occurredAt: DateTime.add(now, { seconds: 60 + sequence }),
+        payload: {
+          id: TurnItemId.make(`compaction:${ordinal}`),
+          type: "compaction" as const,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          parentItemId: null,
+          nativeItemRef: null,
+          ordinal,
+          driver,
+          status,
+          title: "Compaction",
+          startedAt: now,
+          updatedAt,
+          completedAt: status === "running" ? null : updatedAt,
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      return { sequence, commandId: null, event };
+    };
+    const apply = Effect.fnUntraced(function* (
+      events: Array<ReturnType<typeof update>>,
+      expected: Array<ReturnType<typeof update>>,
+    ) {
+      yield* store.applyStoredEvents(events);
+      for (const { event } of events) memory = ProjectionStore.applyToProjection(memory, event);
+      const stored = yield* store.getThreadProjection(threadId);
+      for (const projection of [stored, memory])
+        assert.deepEqual(
+          projection.turnItems,
+          expected.map(({ event }) => event.payload),
+        );
+    });
+    const first = update(1, 20, "completed");
+    yield* apply([first, update(1, 10, "running")], [first]);
+    yield* apply([update(1, 20, "running"), update(1, 30, "running")], [first]);
+
+    // A new item owns its own clock. Equal timestamps may advance it to a terminal state.
+    const second = update(2, 15, "running");
+    yield* apply([second, update(2, 5, "running")], [first, second]);
+    const end = update(2, 15, "failed");
+    yield* apply([end, update(2, 25, "running")], [first, end]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("idle compaction filters keep the latest run, live work and the newest usage", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -1939,6 +2004,65 @@ it.effect("record reads filter notification sources without dropping matching me
       5,
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "reads delegation links only for live descendants confirmed by local tasks and lineage",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const projectId = ProjectId.make("project:family");
+      const root = ThreadId.make("thread:root");
+      const child = ThreadId.make("thread:child");
+      const grandchild = ThreadId.make("thread:grandchild");
+      yield* store.apply(threadCreatedEvent("root-created", makeThread(root, now, { projectId })));
+      for (const [id, parent, origin] of [
+        [child, root, "app_owned"],
+        [grandchild, child, "app_owned"],
+        ["foreign", root, "app_owned"],
+        ["side-chat", root, "app_owned"],
+        ["other-root", root, "app_owned"],
+        ["mismatched", root, "app_owned"],
+        ["archived", root, "app_owned"],
+        ["deleted", root, "app_owned"],
+        ["fork", root, "app_owned"],
+        ["native", root, "provider_native"],
+        ["no-task", root, null],
+      ] as const) {
+        const thread = makeThread(ThreadId.make(id), now, {
+          projectId: id === "foreign" ? ProjectId.make("other") : projectId,
+          lineage: {
+            parentThreadId: id === "mismatched" ? child : parent,
+            rootThreadId: id === "other-root" ? child : root,
+            relationshipToParent: id === "fork" ? "fork" : "subagent",
+            ...(id === "side-chat" && { sideChat: true }),
+          },
+          archivedAt: id === "archived" ? now : null,
+          deletedAt: id === "deleted" ? now : null,
+        });
+        yield* store.apply(threadCreatedEvent(`created:${id}`, thread));
+        if (origin)
+          yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, child_thread_id, parent_node_id, provider, origin, status, updated_at, payload_json
+        ) VALUES (${"task:" + id}, ${parent}, ${id}, 'node', 'codex', ${origin}, 'completed', ${DateTime.formatIso(now)}, '{}')`;
+      }
+      const input = { threadId: root, rootThreadId: root, projectId, maxDepth: 64 };
+      const first = { threadId: child, parentThreadId: root, depth: 1 };
+      assert.deepEqual(yield* store.readDelegationLinks(input), [
+        first,
+        { threadId: grandchild, parentThreadId: child, depth: 2 },
+      ]);
+      assert.deepEqual(yield* store.readDelegationLinks({ ...input, maxDepth: 1 }), [first]);
+      assert.deepEqual(yield* store.readDelegationLinks({ ...input, threadId: child }), [
+        { threadId: grandchild, parentThreadId: child, depth: 1 },
+      ]);
+      assert.deepEqual(
+        yield* store.readDelegationLinks({ ...input, projectId: ProjectId.make("other") }),
+        [],
+      );
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("reads a delegated child's recent, unfinished and task runs without its history", () =>

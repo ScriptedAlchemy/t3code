@@ -1,0 +1,400 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  ProviderSessionId,
+  RuntimeRequestId,
+  WS_METHODS,
+  type OrchestrationV2RuntimeRequest,
+  type PluginOperationInput,
+  type ProjectReadFileInput,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
+import { useState } from "react";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import type { PluginPageProps, PluginSearchRequest } from "@t3tools/plugin-api/ui";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { AppRoot } from "~/AppRoot";
+import { openCommandPalette } from "~/commandPaletteBus";
+import "~/components/ChatView";
+import { installUiComposition } from "~/federation/uiComposition";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentProjects } from "~/state/projects";
+import { getRouter } from "~/router";
+import { environmentThreadDetails, environmentThreadShells } from "~/state/threads";
+import { closeThreadPopout, openThreadPopout } from "~/threadPopoutStore";
+import {
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
+  dispatchedCommands,
+  installFakeEnvironment,
+  publishFeaturePlugins,
+  threadWithHistory,
+} from "./fakeEnvironment";
+import { act, render } from "./render";
+import { FILE_LINK_REVEAL_ATTRIBUTE } from "~/components/files/fileSurfaceChrome";
+
+function pending(id: string): OrchestrationV2RuntimeRequest {
+  return {
+    id: RuntimeRequestId.make(id),
+    nodeId: NodeId.make("node-" + id),
+    kind: "command",
+    status: "pending",
+    providerTurnId: null,
+    nativeRequestRef: null,
+    responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("session") },
+    createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+    resolvedAt: null,
+  };
+}
+
+const overview = {
+  kind: "navigation.page",
+  title: "Project overview",
+  localId: "overview",
+  order: 0,
+} as const;
+const source = { kind: "search.source", localId: "search", order: 1 } as const;
+const release = {
+  format: 1,
+  pluginId: "example/navigation",
+  releaseId: "v1",
+  ...uiHostCompatibility,
+  contributions: [overview, source],
+  artifacts: { web: { entry: "/plugin/mf-manifest.json", expose: "./ui" } },
+} as const;
+const pageId = release.pluginId + "/" + overview.localId;
+const quietProject = { id: ProjectId.make("quiet-project"), title: "Quiet project" };
+const declaration = { localId: "search", scope: "thread", access: "read", version: "1" } as const;
+const read = defineFeatureOperation({
+  ...declaration,
+  input: Schema.Struct({ query: Schema.String }),
+  output: Schema.Struct({ key: Schema.String }),
+  error: Schema.String,
+});
+const plugin = {
+  pluginId: release.pluginId,
+  releaseId: release.releaseId,
+  hostApiVersion: featureHostCompatibility.hostApiVersion,
+  generation: "active",
+  available: true,
+  operations: [declaration],
+};
+
+async function openResult(scenario: string) {
+  await using stack = new AsyncDisposableStack();
+  await page.viewport(1360, 900);
+  const request = pending("wanted");
+  const parent = { ...threadWithHistory(scenario + "-origin", 1), runtimeRequests: [request] };
+  const owner = {
+    ...threadWithHistory(scenario + "-owner", 1),
+    runtimeRequests: [pending("earlier"), request],
+  };
+  stack.use(
+    installFakeEnvironment([parent, owner], {
+      featurePlugins: [plugin],
+      extraProjects: [quietProject],
+    }),
+  );
+  const resultKey = "decision:7:p:cmVhZC50cw";
+  const calls: PluginOperationInput[] = [];
+  stack.use(
+    answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) => {
+      calls.push(input);
+      return Effect.succeed({ requestId: input.requestId, value: { key: resultKey } });
+    }),
+  );
+  const members = [parent, owner];
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+      ({ threadIds }: { threadIds: ThreadId[] }) =>
+        Effect.succeed(
+          Object.fromEntries(
+            members
+              .filter((t) => threadIds.includes(t.id))
+              .map((t) => [t.id, { title: t.title, projectId: PROJECT_ID }]),
+          ),
+        ),
+    ),
+  );
+  const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+  const presented = vi.fn<(props: PluginPageProps, client: FeatureClient) => void>();
+  function Overview(props: PluginPageProps) {
+    const client = useFeatureClient();
+    const [selected, setSelected] = useState(false);
+    presented(props, client);
+    return (
+      <>
+        <h1>{props.resultKey}</h1>
+        <button type="button" aria-pressed={selected} onClick={() => setSelected(true)}>
+          Select location
+        </button>
+      </>
+    );
+  }
+  const search = async ({ invoke, query }: PluginSearchRequest) => {
+    const result = await invoke(read, { query });
+    return {
+      results: result.ok
+        ? [
+            {
+              id: "hit",
+              title: "Review invoice",
+              destination: { pageId, resultKey: result.value.key },
+            },
+          ]
+        : [],
+    };
+  };
+  registry.register(release, {
+    uiPlugin: {
+      ...release,
+      target: "web",
+      contributions: [
+        { ...overview, Component: Overview },
+        { ...source, search },
+      ],
+    },
+  });
+  stack.defer(installUiComposition(registry));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  stack.defer(startWorkspaceFocus(router));
+  await router.load();
+  const screen = stack.use(
+    await render(<AppRoot router={router} />, {
+      container: Object.assign(document.createElement("div"), { id: "root" }),
+      // AppRoot owns the application router.
+      router: false,
+    }),
+  );
+  await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
+  openCommandPalette({ query: "invoice" });
+  await page.getByRole("option", { name: /Review invoice/ }).click();
+  const heading = screen.getByRole("heading", { name: resultKey });
+  await expect.element(heading).toBeVisible();
+  const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: parent.id };
+  expect(calls).toEqual([expect.objectContaining({ scope, input: { query: "invoice" } })]);
+  expect(presented.mock.lastCall?.[0].scope).toEqual(scope);
+  const destination = {
+    kind: "runtime-request",
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+    threadId: owner.id,
+    requestId: request.id,
+  } as const;
+  const path = router.history.location.href;
+  const selection = screen.getByRole("button", { name: "Select location" });
+  return { app: stack.move(), heading, selection, path, router, presented, scope, destination };
+}
+
+it("revokes a page and retained client at the same URL when the effective checkout changes", async () => {
+  const { app, selection, path, router, presented, scope, destination } =
+    await openResult("checkout");
+  await using _app = app;
+  const [original, client] = presented.mock.lastCall!;
+  await selection.click();
+  const project = environmentProjects.projectAtom(scope);
+  const originalProject = appAtomRegistry.get(project)!;
+  expect(client.availability(plugin, read, scope).available).toBe(true);
+  await act(() =>
+    appAtomRegistry.ensureNode(project).setInitialValue({ ...originalProject, title: "Renamed" }),
+  );
+  await expect.element(selection).toHaveAttribute("aria-pressed", "true");
+  expect(presented.mock.lastCall![1]).toBe(client);
+  await act(() =>
+    appAtomRegistry
+      .ensureNode(project)
+      .setInitialValue({ ...originalProject, workspaceRoot: "/workspace/replaced" }),
+  );
+  await expect.element(selection).toHaveAttribute("aria-pressed", "false");
+  expect(router.history.location.href).toBe(path);
+  expect(presented.mock.lastCall![0].pageInstance).toBe(original.pageInstance);
+  expect(client.availability(plugin, read, scope)).toEqual({
+    available: false,
+    code: "unavailable",
+  });
+  expect(presented.mock.lastCall![1].availability(plugin, read, scope).available).toBe(true);
+  await expect(original.openPluginView(pageId)).resolves.toBe(false);
+  await expect(original.actions!.openRuntimeRequest(destination)).resolves.toMatchObject({
+    status: "refused",
+  });
+  const detail = environmentThreadDetails.stateAtom(scope);
+  const shell = environmentThreadShells.threadShellAtom(scope);
+  const state = appAtomRegistry.get(detail);
+  const projection = Option.getOrThrow(state.data);
+  const previousShell = appAtomRegistry.get(shell)!;
+  const rootClient = presented.mock.lastCall![1];
+  const worktreePath = "/workspace/linked";
+  await act(() => {
+    appAtomRegistry.ensureNode(detail).setInitialValue({
+      ...state,
+      data: Option.some({ ...projection, thread: { ...projection.thread, worktreePath } }),
+    });
+    appAtomRegistry.ensureNode(shell).setInitialValue({
+      ...previousShell,
+      worktreePath,
+      source: { ...previousShell.source, worktreePath },
+    });
+  });
+  await expect.element(selection).toBeVisible();
+  expect(rootClient.availability(plugin, read, scope).available).toBe(false);
+  const worktreeClient = presented.mock.lastCall![1];
+  await selection.click();
+  await act(() => appAtomRegistry.ensureNode(project).setInitialValue(originalProject));
+  await expect.element(selection).toHaveAttribute("aria-pressed", "true");
+  expect(presented.mock.lastCall![1]).toBe(worktreeClient);
+  expect(worktreeClient.availability(plugin, read, scope).available).toBe(true);
+  await act(() => {
+    appAtomRegistry.ensureNode(detail).setInitialValue(state);
+    appAtomRegistry.ensureNode(shell).setInitialValue(previousShell);
+  });
+  expect(worktreeClient.availability(plugin, read, scope).available).toBe(false);
+});
+
+it("checks the cited line and revision, then returns focus to the invoking selection", async () => {
+  const { app, selection, scope, path, router, presented } = await openResult("source");
+  await using _app = app;
+  const projection = Option.getOrThrow(
+    appAtomRegistry.get(environmentThreadDetails.stateAtom(scope)).data,
+  );
+  const checkoutDigest = "a".repeat(64);
+  const sha256 = "b".repeat(64);
+  const location = {
+    ...scope,
+    kind: "workspace",
+    path: "src/sample.txt",
+    checkoutDigest,
+    sha256,
+    line: 2,
+  } as const;
+  const reads: ProjectReadFileInput[] = [];
+  using _projection = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+    ({ threadId }: { threadId: ThreadId }) =>
+      threadId === scope.threadId ? Effect.succeed(projection) : Effect.die("Wrong owner"),
+  );
+  using _file = answerRpc(WS_METHODS.projectsReadFile, (input: ProjectReadFileInput) => {
+    reads.push(input);
+    const contents = "first\nsecond";
+    return Effect.succeed({
+      relativePath: location.path,
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+      sourceIdentity: { checkoutDigest, sha256 },
+    });
+  });
+  await selection.click();
+  const invoker = selection.element();
+  const open = presented.mock.lastCall![0].actions!.openSource!;
+  await expect(open({ ...location, sha256: "c".repeat(64) })).resolves.toEqual({
+    status: "refused",
+    reason: "source-changed",
+  });
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect(open(location)).resolves.toEqual({ status: "completed" });
+  const dialog = page.getByRole("dialog", { name: /Read-only.*src\/sample\.txt:2/ });
+  await expect.element(dialog).toBeVisible();
+  const row = dialog
+    .element()
+    .querySelector("diffs-container")
+    ?.shadowRoot?.querySelector(`[data-line="2"][${FILE_LINK_REVEAL_ATTRIBUTE}]`);
+  expect(row?.textContent).toContain("second");
+  expect(reads).toEqual(
+    Array.from({ length: 2 }, () => ({
+      cwd: "/workspace/render",
+      relativePath: location.path,
+      includeSourceIdentity: true,
+    })),
+  );
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(document.activeElement).toBe(invoker);
+  expect(router.history.location.href).toBe(path);
+  await expect.element(selection).toHaveAttribute("aria-pressed", "true");
+});
+
+it("focuses only the exact owner across windows and returns to the same search result", async () => {
+  const { app, heading, path, router, presented, destination } = await openResult("approval");
+  await using _app = app;
+  const open = presented.mock.lastCall![0].actions!.openRuntimeRequest;
+  await expect(open(destination)).resolves.toEqual({ status: "completed" });
+  expect(document.activeElement?.getAttribute("data-runtime-request-id")).toBe(
+    destination.requestId,
+  );
+  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${destination.threadId}`);
+  await act(() => router.history.back());
+  await expect.element(heading).toBeVisible();
+  expect(router.history.location.href).toBe(path);
+  await expect(open(destination)).resolves.toEqual({ status: "refused", reason: "inactive" });
+  const frame = document.createElement("iframe");
+  document.body.appendChild(frame);
+  const target = { environmentId: ENVIRONMENT_ID, threadId: destination.threadId };
+  using _frame = {
+    [Symbol.dispose]: () => {
+      closeThreadPopout(target);
+      frame.remove();
+    },
+  };
+  using _window = vi.spyOn(window, "open").mockReturnValue(frame.contentWindow);
+  await act(() => openThreadPopout(target, () => import("~/components/threadPopoutChat")));
+  const current = presented.mock.lastCall![0].actions!.openRuntimeRequest;
+  await expect(current(destination)).resolves.toEqual({ status: "completed", returnFocus: false });
+  expect(frame.contentDocument?.activeElement?.getAttribute("data-runtime-request-id")).toBe(
+    destination.requestId,
+  );
+  expect(router.history.location.href).toBe(path);
+  expect(dispatchedCommands().some((command) => command.type === "runtime-request.respond")).toBe(
+    false,
+  );
+  await act(() => publishFeaturePlugins([]));
+  await expect.element(heading).not.toBeInTheDocument();
+  await expect(current(destination)).resolves.toMatchObject({ status: "refused" });
+});
+
+it("travels to a project with no threads and returns to its originating result", async () => {
+  const { app, heading, path, router, presented, scope } = await openResult("quiet");
+  await using _app = app;
+  const [origin, client] = presented.mock.lastCall!;
+  const navigation = origin.projectNavigation!;
+  expect(navigation.getSnapshot()).toContainEqual(
+    expect.objectContaining({ projectId: quietProject.id }),
+  );
+  await expect(navigation.openProject(quietProject.id, pageId)).resolves.toEqual({
+    status: "completed",
+  });
+  await expect.element(heading).not.toBeInTheDocument();
+  const projectScope = { environmentId: ENVIRONMENT_ID, projectId: quietProject.id };
+  expect(router.state.location.search).toEqual(projectScope);
+  expect(presented.mock.lastCall![0].scope).toEqual(projectScope);
+  expect(presented.mock.lastCall![0].resultKey).toBeUndefined();
+  expect(client.availability(plugin, read, scope).available).toBe(false);
+  expect(navigation.getSnapshot()).toEqual([]);
+  expect(dispatchedCommands().some((command) => command.type === "thread.create")).toBe(false);
+  await act(() => router.history.back());
+  await expect.element(heading).toBeVisible();
+  expect(router.history.location.href).toBe(path);
+});

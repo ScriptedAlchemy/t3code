@@ -15,9 +15,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { federationEntries, federationTable } from "../FederationMigrations.ts";
 import { runMigrations } from "../Migrations.ts";
 import * as OrchestrationEventStore from "../OrchestrationEventStore.ts";
 
@@ -26,6 +28,14 @@ const stores = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   OrchestrationEventStore.layer,
 );
+
+// The stores write federation-owned tables, which a core-only snapshot leaves out.
+const runFederationMigrations = Migrator.make({})({
+  table: federationTable,
+  loader: Effect.succeed(
+    federationEntries.map(([id, name, load]) => [id, name, Effect.promise(load)] as const),
+  ),
+});
 
 const at = DateTime.makeUnsafe("2026-11-20T00:00:00.000Z");
 const atIso = DateTime.formatIso(at);
@@ -225,6 +235,7 @@ layer("157_RemoveGroupConversations", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 156 });
+      yield* runFederationMigrations;
 
       yield* Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;

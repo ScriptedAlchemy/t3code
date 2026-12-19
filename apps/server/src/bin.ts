@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The service launcher starts before the CLI runtime.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
@@ -73,7 +74,15 @@ if (
   const launcher =
     process.argv[2] === "__service-launcher" ? await import("./cli/serviceLauncher.ts") : undefined;
   const launcherOptions = launcher?.parseServiceLauncherArgs(process.argv.slice(3));
-  if (launcher !== undefined && launcherOptions !== undefined) {
+  if (NodeSea.isSea() && process.argv[2] === "__plugin-node-script") {
+    const entry = process.argv[3];
+    if (entry === undefined || !NodePath.isAbsolute(entry)) {
+      throw new Error("Expected an absolute plugin script path.");
+    }
+    // Restore Node's script argv and run the worker with ESM main semantics.
+    process.argv.splice(1, 2);
+    NodeModule.runMain(entry);
+  } else if (launcher !== undefined && launcherOptions !== undefined) {
     await launcher.runServiceLauncherCli(launcherOptions);
   } else if (process.argv[2] === "__process-launcher") {
     // Single executables host the launcher here; other builds run it with `node -e`.

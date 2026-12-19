@@ -302,6 +302,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly runId?: RunId;
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
+    /** Ephemeral replacement for this run's sole recovery handoff. Persist canonical history for recovery. */
+    readonly transitionSummary?: string;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
@@ -343,13 +345,30 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       inlineHandoffs: [] as ReadonlyArray<OrchestrationV2ContextHandoff>,
     };
     const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId ?? undefined;
-    const pending = input.handoffs.filter(
+    const durable = input.handoffs.filter(
       (handoff) =>
         nativeThreadId === undefined ||
         handoff.delivery?.nativeThreadId !== nativeThreadId ||
         handoff.delivery.status === "pending",
     );
-    if (pending.length === 0 || (input.deferInline && input.inject === undefined)) return empty;
+    const transition = input.transitionSummary;
+    if (
+      transition !== undefined &&
+      (durable.length !== 1 ||
+        durable[0]?.strategy !== "full_thread_summary" ||
+        input.deferInline ||
+        input.inject !== undefined)
+    )
+      return yield* new ContextHandoffBudgetError();
+    if (durable.length === 0 || (input.deferInline && input.inject === undefined)) return empty;
+    const pending =
+      transition === undefined
+        ? durable
+        : durable.map((handoff) => ({
+            ...handoff,
+            history: undefined,
+            summaryText: transition,
+          }));
     const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
     let coverage = pending
       .map(
@@ -398,6 +417,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
         ? `${coverage}\n${oldContext}`
         : coverage;
+    if (transition !== undefined && fullCoverage === coverage)
+      return yield* new ContextHandoffBudgetError();
     const priorOmittedCount = pending.reduce(
       (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
       0,
@@ -567,8 +588,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         pending,
         (handoff, index) =>
           input.persist({
-            ...handoff,
-            summaryText: receiptFor(handoff),
+            ...durable[index]!,
+            summaryText: receiptFor(durable[index]!),
             ...(nativeThreadId === undefined
               ? {}
               : {
@@ -578,7 +599,16 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                     ...(input.runId === undefined ? {} : { runId: input.runId }),
                     estimatedTokens: index === 0 ? estimatedTokens : 0,
                     omittedItemIds: [...stillOmitted(handoff)],
-                    ...summaryDelivery(handoff),
+                    ...(transition === undefined
+                      ? summaryDelivery(handoff)
+                      : {
+                          summarizedItemIds: [
+                            ...(durable[index]!.history?.messages.map(
+                              (message) => message.itemId,
+                            ) ?? []),
+                            ...(durable[index]!.history?.omittedItemIds ?? []),
+                          ],
+                        }),
                     itemIds: selected.messages
                       .filter((message) =>
                         handoff.history?.messages.some(
@@ -621,7 +651,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             return yield* new ContextHandoffEvidenceChangedError();
         }
       },
-      Effect.tapError(() => Effect.forEach(pending, input.persist, { discard: true })),
+      Effect.tapError(() => Effect.forEach(durable, input.persist, { discard: true })),
     );
     if (input.inject !== undefined && nativeThreadId !== undefined) {
       if (
@@ -658,7 +688,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     }
     if (input.deferInline) {
       // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
-      yield* Effect.forEach(pending, input.persist, { discard: true });
+      yield* Effect.forEach(durable, input.persist, { discard: true });
       return empty;
     }
     return {
@@ -670,8 +700,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       delivered: persist("inline").pipe(
         Effect.andThen(input.onDelivered?.(selected.messages, summaryFactIds) ?? Effect.void),
       ),
-      unsent: Effect.forEach(pending, input.persist, { discard: true }),
-      inlineHandoffs: pending,
+      unsent: Effect.forEach(durable, input.persist, { discard: true }),
+      inlineHandoffs: durable,
     };
   },
 );

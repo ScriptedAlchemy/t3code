@@ -1,4 +1,5 @@
-import { getInstance } from "@module-federation/runtime";
+import { getInstance, registerGlobalPlugins } from "@module-federation/runtime";
+import { enableNestedRemotes } from "@t3tools/plugin-api/federation";
 import { validateManifestUrl } from "@t3tools/plugin-api/release";
 
 export function isInstalledPluginEntry(entry: string): boolean {
@@ -38,6 +39,7 @@ export async function loadHostRemote<T>({
   const entryUrl = resolveHostRemoteEntry(entry, pageHref);
   const federation = getInstance((instance) => instance.name === "t3_web_host");
   if (!federation) throw new Error("The web federation host has not initialized.");
+  enableNestedRemotes(federation, registerGlobalPlugins);
   const name = `t3_remote_${encodeURIComponent(entryUrl)}`;
   federation.registerRemotes([{ name, entry: entryUrl }]);
 

@@ -379,6 +379,20 @@ describe("durable feature state", () => {
         value: originalValue,
         migrations: [initial],
       };
+      const unsupported = { ...source, commandReceipts: [{ id: "prior-operation" }] };
+      expect(
+        yield* store.adopt(first, implementation(), unsupported).pipe(Effect.flip),
+      ).toMatchObject({ reason: "adoption" });
+      const newer = {
+        ...source,
+        schemaVersion: 2,
+        migrations: [initial, upgrade],
+        value: { ...originalValue, future: "unverified" },
+      };
+      expect(yield* store.adopt(first, implementation(), newer).pipe(Effect.flip)).toMatchObject({
+        reason: "incompatible",
+      });
+      expect(yield* store.inspect(first.state.namespace)).toBeNull();
       yield* store.adopt(first, implementation(), source);
       yield* store.prepare(other, implementation(otherState));
       yield* sql`CREATE TABLE unrelated_host_data (value TEXT NOT NULL)`;
@@ -412,6 +426,9 @@ describe("durable feature state", () => {
           .pipe(Effect.flip),
       ).toMatchObject({ reason: "ownership" });
       expect(yield* store.adopt(first, implementation(), source).pipe(Effect.flip)).toMatchObject({
+        reason: "missing-state",
+      });
+      expect(yield* store.prepare(first, implementation()).pipe(Effect.flip)).toMatchObject({
         reason: "missing-state",
       });
       expect(yield* persistedRows).toEqual(cleaned);

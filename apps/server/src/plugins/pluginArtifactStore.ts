@@ -17,6 +17,7 @@ interface Distribution<Release> {
     readonly digest: string;
     readonly inventoryBytes: Uint8Array;
     readonly files: ReadonlyMap<string, Uint8Array>;
+    readonly modes?: ReadonlyMap<string, number>;
   }>;
 }
 
@@ -116,7 +117,7 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
           for (const [relative, bytes] of artifact.files) {
             const file = path.join(stage, "files", relative);
             yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-            yield* fs.writeFile(file, bytes, { mode: 0o444 });
+            yield* fs.writeFile(file, bytes, { mode: artifact.modes?.get(relative) ?? 0o444 });
           }
           yield* verifyArtifact(stage, artifact.release, artifact.digest);
           if (exists) {

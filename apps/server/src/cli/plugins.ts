@@ -133,15 +133,44 @@ const runFeature = Effect.fn("plugins.feature.run")(function* (
   configuredBaseDir: Option.Option<string>,
   use: (
     installer: FeatureInstaller,
-  ) => Effect.Effect<FeatureStatus | undefined, ProviderInstallationError>,
+  ) => Effect.Effect<FeatureStatus | string | undefined, ProviderInstallationError>,
 ) {
   const stateDir = yield* resolveStateDir(configuredBaseDir);
   const result = yield* Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
     Effect.provide(FeaturePluginInstaller.layer(stateDir)),
     Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
   );
-  yield* Console.log(formatFeatureStatus(result));
+  yield* Console.log(typeof result === "string" ? result : formatFeatureStatus(result));
 });
+
+const companionFlags = {
+  source: Argument.String("path-or-url").pipe(
+    Argument.withDescription("Trusted companion directory or HTTPS URL."),
+  ),
+  manifestSha256: Flag.String("manifest-sha256").pipe(
+    Flag.withSchema(LocalProviderInstallPointer.fields.lockSha256),
+    Flag.withDescription("Expected SHA-256 of federation-artifacts.json."),
+  ),
+  baseDir: baseDirFlag,
+};
+
+const featureStage = Command.make("stage", companionFlags).pipe(
+  Command.withDescription(
+    "Verify and stage a trusted companion for this host without changing activation.",
+  ),
+  Command.withHandler(({ source, manifestSha256, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.stage(source, manifestSha256)),
+  ),
+);
+
+const featureEnable = Command.make("enable", companionFlags).pipe(
+  Command.withDescription(
+    "Add or update a trusted companion for this host. Keep other features. Restart T3 Code to load it.",
+  ),
+  Command.withHandler(({ source, manifestSha256, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.enable(source, manifestSha256)),
+  ),
+);
 
 const featureDistributionOptions = {
   directory: Argument.String("directory").pipe(
@@ -211,6 +240,8 @@ const featureRollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
 const feature = Command.make("feature").pipe(
   Command.withDescription("Install and manage locally trusted feature plugins."),
   Command.withSubcommands([
+    featureStage,
+    featureEnable,
     featureAdd,
     featureInstall,
     featureStatus,

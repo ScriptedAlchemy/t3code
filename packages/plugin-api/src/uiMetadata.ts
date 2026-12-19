@@ -15,6 +15,12 @@ const orderFields = {
   after: Schema.optionalKey(Schema.Array(ContributionId)),
 };
 
+const pageTitle = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(120),
+);
+
 export const UiContributionDeclaration = Schema.Union([
   Schema.Struct({
     ...orderFields,
@@ -35,8 +41,58 @@ export const UiContributionDeclaration = Schema.Union([
     kind: Schema.Literal("composer.intent.validate"),
     required: Schema.optionalKey(Schema.Boolean),
   }),
+  Schema.Struct({ ...orderFields, kind: Schema.Literal("navigation.page"), title: pageTitle }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("workspace.panel"),
+    title: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(120)),
+  }),
 ]);
 export type UiContributionDeclaration = typeof UiContributionDeclaration.Type;
+
+export const UiViewName = Schema.Literals([
+  "timeline.message",
+  "timeline.actions",
+  "sidebar.thread",
+  "thread.details",
+  "file.preview",
+  "file.preview.actions",
+  "thread.linked-items",
+  "settings.section",
+]);
+export type UiViewName = typeof UiViewName.Type;
+
+export const UiContextCodecDeclaration = Schema.Struct({
+  ...orderFields,
+  kind: Schema.Literal("composer.context.codec"),
+  schemaVersion: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+
+/**
+ * Feature kinds the browser can register. UI-only and hosted feature releases keep the narrower
+ * set, so these never bypass the feature manifest format that introduced them.
+ */
+export const BrowserUiContributionDeclaration = Schema.Union([
+  ...UiContributionDeclaration.members,
+  Schema.Struct({ ...orderFields, kind: Schema.Literal("view.contribution"), surface: UiViewName }),
+  Schema.Struct({ ...orderFields, kind: Schema.Literal("search.source") }),
+  UiContextCodecDeclaration,
+]);
+export type BrowserUiContributionDeclaration = typeof BrowserUiContributionDeclaration.Type;
+
+export const BROWSER_UI_CONTRIBUTION_KINDS: ReadonlySet<string> = new Set([
+  "pull-request.code-view",
+  "toolbar",
+  "decorator",
+  "composer.editor",
+  "replacement",
+  "composer.intent.validate",
+  "navigation.page",
+  "workspace.panel",
+  "view.contribution",
+  "search.source",
+  "composer.context.codec",
+] satisfies ReadonlyArray<BrowserUiContributionDeclaration["kind"]>);
 
 export const UiPluginRelease = Schema.Struct({
   format: Schema.Literal(1),
@@ -49,6 +105,12 @@ export const UiPluginRelease = Schema.Struct({
 });
 export type UiPluginRelease = typeof UiPluginRelease.Type;
 
+export const BrowserUiPluginRelease = Schema.Struct({
+  ...UiPluginRelease.fields,
+  contributions: Schema.NonEmptyArray(BrowserUiContributionDeclaration),
+});
+export type BrowserUiPluginRelease = typeof BrowserUiPluginRelease.Type;
+
 export const UiPluginSelection = Schema.Struct({
   format: Schema.Literal(1),
   plugins: Schema.Array(Schema.Struct({ enabled: Schema.Boolean, release: UiPluginRelease })),
@@ -57,11 +119,31 @@ export const UiPluginSelection = Schema.Struct({
 });
 export type UiPluginSelection = typeof UiPluginSelection.Type;
 
+export const BrowserUiPluginSelection = Schema.Struct({
+  ...UiPluginSelection.fields,
+  plugins: Schema.Array(
+    Schema.Struct({ enabled: Schema.Boolean, release: BrowserUiPluginRelease }),
+  ),
+});
+export type BrowserUiPluginSelection = typeof BrowserUiPluginSelection.Type;
+
 const decodeSelection = Schema.decodeUnknownSync(UiPluginSelection);
+const decodeBrowserSelection = Schema.decodeUnknownSync(BrowserUiPluginSelection);
 export const uiContributionId = (pluginId: string, localId: string) => `${pluginId}/${localId}`;
 
+/** Decodes a UI-only selection. Feature-only browser kinds are refused here. */
 export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
-  const selection = decodeSelection(input);
+  return validateSelection(decodeSelection(input));
+}
+
+/** Decodes the merged browser selection after feature releases were projected by the server. */
+export function decodeBrowserUiPluginSelection(input: unknown): BrowserUiPluginSelection {
+  return validateSelection(decodeBrowserSelection(input));
+}
+
+function validateSelection<Selection extends BrowserUiPluginSelection>(
+  selection: Selection,
+): Selection {
   const plugins = new Set<string>();
   for (const { release } of selection.plugins) {
     if (plugins.has(release.pluginId))
@@ -106,7 +188,7 @@ export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
     ...rest,
     ...(keepReplacement ? { selectedReplacement } : {}),
     ...(keepEditor ? { selectedEditor } : {}),
-  };
+  } as Selection;
 }
 
 export interface UiHostCompatibility {
@@ -115,7 +197,7 @@ export interface UiHostCompatibility {
 }
 
 export function validateUiReleaseCompatibility(
-  release: UiPluginRelease,
+  release: BrowserUiPluginRelease,
   host: UiHostCompatibility,
 ): void {
   if (release.hostApiVersion !== host.hostApiVersion)

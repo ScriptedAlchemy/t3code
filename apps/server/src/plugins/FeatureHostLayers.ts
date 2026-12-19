@@ -1,0 +1,89 @@
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { layerPluginTaskExecution } from "../orchestration-v2/PluginTaskExecution.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import * as ContextRegistry from "./ContextRegistry.ts";
+import * as DomainCommit from "./DomainCommit.ts";
+import * as DomainRegistry from "./DomainRegistry.ts";
+import * as DomainStore from "./DomainStore.ts";
+import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
+import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
+import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
+import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
+import * as FeatureProjectWorkers from "./FeatureProjectWorkers.ts";
+import * as FeatureWorkerResources from "./FeatureWorkerResources.ts";
+import * as FinalizationContributions from "./FinalizationContributions.ts";
+import * as GenerationPort from "./GenerationPort.ts";
+import * as TaskRegistry from "./TaskRegistry.ts";
+
+const stores = Layer.mergeAll(ProjectStore.layer, ProjectionStore.layer, EffectOutbox.layer);
+
+// The event sink is also built by project and Git services. Its dependencies must
+// precede all of them, and cannot depend on the sink or on feature activation.
+export const layerEvents = Layer.effect(
+  EventSink.FeatureCommitHooks,
+  Effect.gen(function* () {
+    const contributions = yield* FinalizationContributions.FinalizationContributions;
+    const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+    return EventSink.FeatureCommitHooks.of({
+      prepareFinalization: Effect.fn("FeatureHostLayers.prepareFinalization")((events) =>
+        contributions
+          .prepare(events)
+          .pipe(
+            Effect.map((triggers) =>
+              triggers.length === 0 ? undefined : contributions.enqueue(triggers),
+            ),
+          ),
+      ),
+      admitFinalization: contributions.admit,
+      recordHostEvents: deliveries.recordHostEvents,
+      eraseProjectSource: deliveries.eraseProjectSource,
+    });
+  }),
+).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      FinalizationContributions.layer,
+      ContextDeliveryStore.layer,
+      ContextRegistry.layer,
+      DomainStore.layer,
+    ),
+  ),
+  Layer.provide(stores),
+);
+
+export const layerTasks = Layer.unwrap(
+  Effect.gen(function* () {
+    const commits = yield* DomainCommit.DomainCommit;
+    const generation = yield* GenerationPort.GenerationPort;
+    const finalizations = yield* FinalizationContributions.FinalizationContributions;
+    return layerPluginTaskExecution(commits, {
+      generation,
+      admitFinalization: finalizations.admit,
+    });
+  }),
+).pipe(
+  Layer.provideMerge(Layer.merge(DomainCommit.layer, GenerationPort.layer)),
+  Layer.provideMerge(Layer.merge(DomainRegistry.layer, TaskRegistry.layer)),
+  Layer.provide(stores),
+);
+
+export const layerProjects = FeatureProjectWorkers.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      FeatureCheckoutIdentity.layer,
+      FeatureProjectStorageStore.layer,
+      FeatureEvidenceHost.layer,
+      FeatureProjectRepositories.layer,
+      FeatureWorkerResources.layer,
+    ),
+  ),
+  Layer.provide(Layer.mergeAll(stores, TaskFolderStore.layer, OrchestrationEventStore.layer)),
+);

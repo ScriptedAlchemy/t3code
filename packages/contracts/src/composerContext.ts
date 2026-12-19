@@ -278,6 +278,19 @@ export const ResponseContextRecord = Schema.Struct({
 });
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
+export const PluginContextSource = Schema.Struct({
+  sourceId: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+  sourceRevision: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+});
+export type PluginContextSource = typeof PluginContextSource.Type;
+
+export const PluginContextPrepared = Schema.Struct({
+  releaseId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  text: Schema.String.check(Schema.isMaxLength(64_000)),
+  sources: Schema.Array(PluginContextSource).check(Schema.isMaxLength(64)),
+});
+export type PluginContextPrepared = typeof PluginContextPrepared.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */

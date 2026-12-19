@@ -18,6 +18,7 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import {
+  FeatureDomainReadError,
   FeatureInvocation,
   implementFeatureOperation,
   type FeatureOperationHandler,
@@ -28,6 +29,7 @@ import {
   type FeatureStateImplementation,
 } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -40,6 +42,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
@@ -50,6 +53,8 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import migrateFeatureState from "../persistence/FederationMigrations/134_FeaturePluginState.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import { ContextRegistry, layer as layerContextRegistry } from "./ContextRegistry.ts";
+import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   FeatureRuntime,
@@ -232,6 +237,23 @@ function request(
 }
 
 describe("feature activation and operations", () => {
+  it.effect("finishes an empty context catalog and releases selection ownership on close", () =>
+    Effect.gen(function* () {
+      const layer = fixture({ selected: { format: 1, plugins: [] } }).pipe(
+        Layer.provideMerge(Layer.merge(layerContextRegistry, layerDomainRegistry)),
+      );
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const context = yield* Layer.buildWithScope(layer, scope);
+      const contexts = Context.get(context, ContextRegistry);
+      const domains = Context.get(context, DomainRegistry);
+      yield* contexts.ready;
+      expect(contexts.declarations()).toEqual([]);
+      expect((yield* domains.claimSelection.pipe(Effect.flip)).reason).toBe("duplicate");
+      yield* Scope.close(scope, Exit.void);
+      yield* domains.claimSelection;
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     ["none", 1],
     ["migration", 1],
@@ -651,6 +673,22 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("reports an unavailable descendant read without exposing a plugin error", () =>
+    Effect.gen(function* () {
+      const handler = implementFeatureOperation(definition, () =>
+        Effect.gen(function* () {
+          const invocation = yield* FeatureInvocation;
+          expect(invocation.readDescendantTool).toBeUndefined();
+          return yield* new FeatureDomainReadError({ reason: "unavailable" });
+        }),
+      );
+      const runtime = yield* build(fixture({ activate: Effect.succeed([handler]) }));
+      const error = yield* runtime.invoke(request(runtime), principal).pipe(Effect.flip);
+      expect(error).toMatchObject({ code: "unavailable", retryable: false });
+      expect(error.pluginError).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("runs input and output codec transformations at the invocation boundary", () =>
     Effect.gen(function* () {
       const transformed = defineFeatureOperation({
@@ -710,6 +748,65 @@ describe("feature activation and operations", () => {
       yield* Scope.close(host, Exit.void);
       expect(finalized).toBe(1);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps inspectable releases out of Node loading and state ownership", () =>
+    Effect.gen(function* () {
+      const stateStore = yield* FeatureStateStore.FeatureStateStore;
+      const unsupported = {
+        ...release,
+        format: 29,
+        pluginId: "example/unsupported",
+        contributions: [{ kind: "browser.toolbar", localId: "editor", order: 0 }],
+        operations: [
+          { localId: "project-context", version: "1", scope: "project", access: "read" },
+        ],
+        state: {
+          scope: "environment",
+          namespace: "example.unsupported",
+          schemaVersion: 1,
+          minimumReaderVersion: 1,
+          migrations: [{ id: "initial", checksum: "a".repeat(64), fromVersion: 0, toVersion: 1 }],
+        },
+      } satisfies FeaturePluginRelease;
+      const loads: string[] = [];
+      const runtime = yield* build(
+        fixture({
+          stateStore,
+          selected: {
+            format: 1,
+            plugins: [
+              { enabled: true, release: unsupported },
+              { enabled: true, release },
+            ],
+          },
+          load: (selected) => {
+            loads.push(selected.pluginId);
+            return Promise.resolve({
+              featurePlugin: {
+                pluginId: selected.pluginId,
+                releaseId: selected.releaseId,
+                hostApiVersion: selected.hostApiVersion,
+                target: "node",
+                activate: Effect.succeed([readContext]),
+              },
+            });
+          },
+        }),
+      );
+      expect(loads).toEqual([release.pluginId]);
+      expect(runtime.catalog).toMatchObject([
+        { pluginId: unsupported.pluginId, available: false, operations: [] },
+        { pluginId: release.pluginId, available: true },
+      ]);
+      yield* stateStore.reserve({
+        format: 1,
+        plugins: [{ enabled: true, release: { ...release, format: 2, state: unsupported.state } }],
+      });
+      expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
+        title: "Canonical thread",
+      });
+    }).pipe(Effect.provide(stateStorageLayer()), Effect.scoped),
   );
 
   it.effect("rejects duplicate ownership before any artifact is loaded", () =>
@@ -899,6 +996,48 @@ describe("feature activation and operations", () => {
         title: "Canonical thread",
         project: "Canonical project",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not expose the host's state store to the remote during activation", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build(
+        fixture({
+          activate: Effect.gen(function* () {
+            const store = yield* Effect.serviceOption(FeatureStateStore.FeatureStateStore);
+            expect(store._tag).toBe("None");
+            yield* FeatureState;
+            return [readContext];
+          }),
+        }),
+      );
+      expect(runtime.catalog[0]?.available).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records remote handler spans in the host trace without the host's live span", () =>
+    Effect.gen(function* () {
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const traced = implementFeatureOperation(definition, (input) =>
+        Effect.succeed({ title: "", project: "", echo: input.echo, sessionId: "" }).pipe(
+          Effect.withSpan("Remote.read"),
+        ),
+      );
+      const runtime = yield* build(fixture({ activate: Effect.succeed([traced]) }));
+      yield* runtime
+        .invoke(request(runtime), principal)
+        .pipe(Effect.withSpan("Host.invoke"), Effect.withTracer(tracer));
+      const host = spans.find((span) => span.name === "Host.invoke");
+      const remote = spans.find((span) => span.name === "Remote.read");
+      expect(remote?.traceId).toBe(host?.traceId);
+      expect(remote?.parent).toMatchObject({ value: { _tag: "ExternalSpan" } });
     }).pipe(Effect.scoped),
   );
 
@@ -1145,6 +1284,47 @@ describe("feature activation and operations", () => {
         }
         yield* Deferred.await(stopped);
         expect(finalized).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["host-close", "caller-interrupt"] as const)(
+    "an in-flight call on %s is unavailable or interrupted, never a late success",
+    (kind) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const host = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(host, Exit.void));
+        const handler = implementFeatureOperation(definition, (input) =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({
+              title: "Canonical thread",
+              project: "Canonical project",
+              echo: input.echo,
+              sessionId: principal.sessionId,
+            }),
+          ),
+        );
+        const runtime = yield* build(fixture({ activate: Effect.succeed([handler]) })).pipe(
+          Scope.provide(host),
+        );
+        const fiber = yield* Effect.forkChild(runtime.invoke(request(runtime), principal));
+        yield* Deferred.await(started);
+        if (kind === "host-close") {
+          yield* Scope.close(host, Exit.void);
+          yield* Deferred.succeed(release, undefined);
+          const exit = yield* Fiber.await(fiber);
+          expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(false);
+          expect(yield* Fiber.join(fiber).pipe(Effect.flip)).toMatchObject({ code: "unavailable" });
+        } else {
+          yield* Fiber.interrupt(fiber);
+          const exit = yield* Fiber.await(fiber);
+          expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true);
+          yield* Deferred.succeed(release, undefined);
+          const settled = yield* runtime.invoke(request(runtime), principal);
+          expect(settled.value).toMatchObject({ title: "Canonical thread" });
+        }
       }).pipe(Effect.scoped),
   );
 });

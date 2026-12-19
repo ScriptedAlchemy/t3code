@@ -284,6 +284,10 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as ContextCoordinator from "./plugins/ContextCoordinator.ts";
+import * as FeatureHostLayers from "./plugins/FeatureHostLayers.ts";
+import * as FeatureProviders from "./textGeneration/FeatureProviders.ts";
+import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as ToolSearch from "./orchestration-v2/ToolSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
@@ -296,7 +300,6 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as WorktreeBranches from "./orchestration-v2/WorktreeBranches.ts";
 import * as EffectOutboxV2 from "./orchestration-v2/EffectOutbox.ts";
-import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
@@ -726,6 +729,14 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(ContextCoordinator.layer),
+  Layer.provideMerge(
+    FeatureHostLayers.layerTasks.pipe(
+      Layer.provide(RuntimeLayer.layerEventSink),
+      Layer.provideMerge(FeatureProviders.layer),
+      Layer.provide(TextGenerators.layer),
+    ),
+  ),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -839,7 +850,11 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-  FeatureRuntime.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  FeatureRuntime.layer.pipe(
+    Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
+    Layer.provide(layerIssueService),
+    Layer.provide(ProjectionStoreV2.layer),
+  ),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
@@ -847,7 +862,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerIdleCompactionWorker,
   layerStorageCleanup,
   DatabaseStorage.layer.pipe(
-    Layer.provide(ProjectionMaintenance.layer),
+    Layer.provide(RuntimeLayer.layerProjectionMaintenanceProvided),
     Layer.provide(layerServerRestart),
   ),
   layerThreadPullRequestWorker,
@@ -1037,6 +1052,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(Layer.mergeAll(NativeAppIconResolver.layer, layerProjectFaviconResolver)),
   Layer.provideMerge(layerRepositoryIdentityResolver),
   Layer.provideMerge(CodexManagedTokenBroker.layer),
+  Layer.provideMerge(FeatureHostLayers.layerEvents.pipe(Layer.provide(layerPersistence))),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(

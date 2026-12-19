@@ -1,0 +1,360 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+} from "@t3tools/contracts";
+import { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
+import { defineFeatureTask } from "@t3tools/plugin-api/feature-domain";
+import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
+import { FeatureFinalizationInput } from "@t3tools/plugin-api/feature-finalization";
+import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { PluginTaskExecution } from "../orchestration-v2/PluginTaskExecution.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as ContextCoordinator from "./ContextCoordinator.ts";
+import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
+import { ContextRegistry } from "./ContextRegistry.ts";
+import * as DomainRegistry from "./DomainRegistry.ts";
+import { registerFeatureContributions } from "./FeatureContributions.ts";
+import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
+import * as FeatureHostLayers from "./FeatureHostLayers.ts";
+import { unavailableProjectStorage } from "./FeatureProjectStorageStore.ts";
+import { bindFeatureServices } from "./FeatureServiceBindings.ts";
+import * as FinalizationContributions from "./FinalizationContributions.ts";
+import * as TaskRegistry from "./TaskRegistry.ts";
+import {
+  receipts,
+  release,
+  run,
+  runEvent,
+  seed,
+} from "./testing/FinalizationDuplicateEvents.fixture.ts";
+
+const layer = EffectWorker.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      EffectOutbox.layer,
+      ContextCoordinator.layer,
+      Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+        execute: () => Effect.die("Unexpected core effect"),
+      }),
+      FeatureHostLayers.layerTasks.pipe(
+        Layer.provideMerge(RuntimeLayer.layerEventSink),
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(FeatureProviders.FeatureProviders, {
+              models: () => Effect.succeed([]),
+              generate: () =>
+                Effect.fail(new FeatureGenerationError({ code: "unavailable", retryable: false })),
+              listDispatches: () => Effect.succeed([]),
+            }),
+            Layer.succeed(TextGenerators.TextGenerators, {
+              runner: () => Effect.undefined,
+              featureRunner: () => Effect.undefined,
+              listModels: () => Effect.succeed({ models: [] }),
+            }),
+          ),
+        ),
+      ),
+    ),
+  ),
+  Layer.provideMerge(FeatureHostLayers.layerProjects),
+  Layer.provideMerge(FeatureHostLayers.layerEvents),
+  Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "feature-host-" })),
+  Layer.provide(VcsProcess.layer),
+  Layer.provide(NodeServices.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(NodeCrypto.layer),
+  Layer.provide(
+    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:finalizations")),
+    }),
+  ),
+);
+
+if (!release.domains) throw new Error("Expected the finalization fixture");
+const task = { ...release.domains[0]!.tasks[0]!, resourceClass: "generation" as const };
+const declaration = { ...release.domains[0]!, commands: [], tasks: [task] };
+const context = {
+  localId: "recall",
+  version: 1,
+  order: 1,
+  policy: "optional",
+  maxTokens: 256,
+  phases: ["start"],
+} as const;
+const selected = { ...release, domains: [declaration], contexts: [context] } as const;
+const environmentId = EnvironmentId.make("environment:finalizations");
+const request = {
+  scope: {
+    environmentId,
+    projectId: ProjectId.make("project:finalizations"),
+    threadId: run().threadId,
+  },
+  runId: RunId.make("run:context-delivery"),
+  attemptId: RunAttemptId.make("attempt:test"),
+  providerThreadId: ProviderThreadId.make("provider:test"),
+  messageId: MessageId.make("message:test"),
+  phase: "start",
+  text: "test",
+} as const;
+const prepare = Effect.fn("test.prepareFinalization")(function* (
+  revokeDuringTask = false,
+  duringRevalidation = Effect.void,
+) {
+  const domains = yield* DomainRegistry.DomainRegistry;
+  const tasks = yield* TaskRegistry.TaskRegistry;
+  const evidence = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+  const contributions = yield* FinalizationContributions.FinalizationContributions;
+  const sink = yield* EventSink.EventSinkV2;
+  const revoke = contributions.reconcile({ format: 1, plugins: [] }).pipe(Effect.orDie);
+  const calls: string[] = [];
+  yield* domains.claimSelection;
+  const contexts = yield* ContextRegistry;
+  yield* contexts.configure({ format: 1, plugins: [{ enabled: true, release: selected }] });
+  const scope = yield* Scope.fork(yield* Effect.scope);
+  let published = false;
+  const isOpen = () => scope.state._tag !== "Closed";
+  const isCurrent = () => published && isOpen();
+  const result = yield* registerFeatureContributions({
+    release: selected,
+    generation: "test-generation",
+    isCurrent,
+    isOpen,
+    services: bindFeatureServices({
+      pluginId: release.pluginId,
+      environmentId,
+      bindings: [],
+      activations: new Map(),
+      isCurrent,
+    }),
+    projectStorage: unavailableProjectStorage,
+    queryWorker: undefined,
+    bindEvidence: (operationScope, current) =>
+      evidence.bind({ scope: operationScope, isCurrent: current }),
+    plugin: {
+      contexts: [
+        {
+          declaration: context,
+          collect: () =>
+            Effect.gen(function* () {
+              const invocation = yield* FeatureContextInvocation;
+              const identity = yield* FeatureServiceInvocation;
+              assert.deepEqual(identity.principal, { runId: request.runId });
+              assert.isTrue(Option.isNone(yield* Effect.serviceOption(SqlClient.SqlClient)));
+              const score = yield* invocation.readDomainSnapshot(declaration.localId);
+              return [
+                {
+                  localId: "score",
+                  sourceId: declaration.localId,
+                  sourceRevision: String(score.revision),
+                  text: `Score ${score.state}`,
+                },
+              ];
+            }),
+          revalidate: () => duringRevalidation.pipe(Effect.as(true)),
+        },
+      ],
+      domains: [
+        {
+          declaration,
+          initialState: 0,
+          state: Schema.Int,
+          commands: [],
+          events: [{ localId: "scored", version: 1, payload: Schema.Int }],
+          tasks: [
+            defineFeatureTask({
+              ...task,
+              payload: FeatureFinalizationInput,
+              error: Schema.Never,
+              run: (input) =>
+                Effect.gen(function* () {
+                  calls.push(input.phase);
+                  const workspace = yield* (yield* FeatureEvidence).readWorkspace.pipe(
+                    Effect.orDie,
+                  );
+                  assert.equal(workspace.threadTitle, "Finalization fixture");
+                  const generation = yield* FeatureGeneration;
+                  assert.isDefined(generation.provider);
+                  const models = yield* generation.provider.models.pipe(Effect.orDie);
+                  assert.deepEqual(models, []);
+                  if (revokeDuringTask) {
+                    yield* revoke;
+                    const error = yield* generation.provider
+                      .generate({
+                        modelSelection: {
+                          instanceId: ProviderInstanceId.make("synthetic"),
+                          model: "fixture",
+                          revision: "fixture-1",
+                        },
+                        prompt: "Synthetic input",
+                        output: Schema.Struct({ score: Schema.Int }),
+                      })
+                      .pipe(Effect.flip, Effect.orDie);
+                    calls.push(error.code);
+                  }
+                  return {
+                    state: 1,
+                    events: [{ localId: "scored", version: 1, payload: 1 }],
+                    intents: [],
+                    jobs: [],
+                    result: 1,
+                  };
+                }),
+            }),
+          ],
+        },
+      ],
+    },
+  }).pipe(Scope.provide(scope));
+  assert.isEmpty(tasks.available());
+  assert.isUndefined(contexts.get(release.pluginId, context.localId));
+  assert.isUndefined(domains.get(release.pluginId, declaration.localId));
+  published = true;
+  yield* result.notify;
+  yield* contexts.finish;
+  yield* seed;
+  yield* sink.write({ events: [runEvent("started", run(), "run.created")] });
+  yield* sink.write({ events: [runEvent("completed", run("run:finalization", "completed"))] });
+  assert.equal((yield* receipts)[0]?.status, "pending");
+  return { revoke, calls, scope, domains, tasks, contexts };
+});
+
+it.effect("pins context history and domain reads to an enabled registration until unload", () =>
+  Effect.gen(function* () {
+    const { scope, domains, tasks, contexts } = yield* prepare();
+    const registration = contexts.get(release.pluginId, context.localId);
+    assert.isDefined(registration);
+    const invocation = registration.invocation(request);
+    const read = invocation.readDomainSnapshot(declaration.localId);
+    assert.isEmpty(yield* invocation.readDeliveries);
+    assert.equal((yield* read).state, 0);
+    assert.equal(
+      (yield* Effect.flip(invocation.readDomainSnapshot("other"))).reason,
+      "unavailable",
+    );
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    assert.isTrue(yield* worker.runOnce({ lane: "housekeeping" }));
+    assert.equal((yield* read).state, 1);
+
+    yield* contexts.configure({ format: 1, plugins: [] });
+    assert.isDefined(domains.get(release.pluginId, declaration.localId));
+    assert.equal((yield* Effect.flip(read)).reason, "unavailable");
+    assert.equal((yield* Effect.flip(invocation.readDeliveries)).reason, "unavailable");
+    yield* contexts.configure({ format: 1, plugins: [{ enabled: true, release: selected }] });
+    assert.isDefined(contexts.get(release.pluginId, context.localId));
+    yield* Scope.close(scope, Exit.void);
+    assert.isUndefined(contexts.get(release.pluginId, context.localId));
+    assert.isUndefined(domains.get(release.pluginId, declaration.localId));
+    assert.isEmpty(tasks.available());
+    assert.equal((yield* Effect.flip(read)).reason, "unavailable");
+    assert.equal((yield* Effect.flip(invocation.readDeliveries)).reason, "unavailable");
+    assert.equal((yield* Effect.flip(invocation.readNativeSession)).reason, "unavailable");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "omits a score changed by a task during revalidation and journals the next fresh score",
+  () =>
+    Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { contexts, calls } = yield* prepare(
+        false,
+        worker.runOnce({ lane: "housekeeping" }).pipe(Effect.orDie, Effect.asVoid),
+      );
+      const coordinator = yield* ContextCoordinator.ContextCoordinator;
+      yield* projectContextTurn(request);
+      const { scope, ...turn } = request;
+      const deliver = (messageId: MessageId) =>
+        coordinator.deliver(
+          {
+            turn: { ...turn, messageId, threadId: scope.threadId, projectId: scope.projectId },
+            budgetBytes: 4096,
+            isCurrent: Effect.succeed(true),
+          },
+          Effect.succeed,
+          () => "unsent",
+        );
+      assert.equal(yield* deliver(request.messageId), "");
+      assert.deepEqual(calls, ["terminal"]);
+      const next = MessageId.make("message:fresh");
+      assert.include(yield* deliver(next), "Score 1");
+      const registration = contexts.get(release.pluginId, context.localId);
+      assert.isDefined(registration);
+      const journal = yield* registration.invocation(request).queryDeliveries({ messageId: next });
+      assert.lengthOf(journal.items, 1);
+      assert.equal(journal.items[0]?.receipt.status, "accepted");
+      assert.equal(journal.items[0]?.receipt.sources[0]?.sourceRevision, "1");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("commits the terminal task through the shared server sink, worker and domain store", () =>
+  Effect.gen(function* () {
+    const { calls } = yield* prepare();
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    assert.isTrue(yield* worker.runOnce({ lane: "housekeeping" }));
+    assert.deepEqual(calls, ["terminal"]);
+    assert.equal((yield* receipts)[0]?.status, "succeeded");
+    const sql = yield* SqlClient.SqlClient;
+    assert.lengthOf(yield* sql`SELECT * FROM plugin_domain_commands`, 1);
+    assert.lengthOf(yield* sql`SELECT * FROM plugin_domain_events`, 1);
+    assert.isFalse(yield* worker.runOnce({ lane: "housekeeping" }));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("cancels a finalization disabled after SQLite claim before invoking its handler", () =>
+  Effect.gen(function* () {
+    const { calls, revoke } = yield* prepare();
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const execution = yield* PluginTaskExecution;
+    const workerId = "claimed-worker";
+    const claimed = yield* outbox.claimNext({
+      workerId,
+      lane: "housekeeping",
+      pluginTasks: execution.available(),
+    });
+    assert.isTrue(Option.isSome(claimed));
+    yield* revoke;
+    yield* execution.execute(Option.getOrThrow(claimed), workerId);
+    assert.deepEqual(calls, []);
+    assert.equal((yield* receipts)[0]?.status, "cancelled");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("denies generation and domain settlement when revoked inside a claimed task", () =>
+  Effect.gen(function* () {
+    const { calls } = yield* prepare(true);
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    assert.isTrue(yield* worker.runOnce({ lane: "housekeeping" }));
+    assert.deepEqual(calls, ["terminal", "stale"]);
+    assert.equal((yield* receipts)[0]?.status, "cancelled");
+    const sql = yield* SqlClient.SqlClient;
+    assert.isEmpty(yield* sql`SELECT * FROM plugin_domain_commands`);
+    assert.isEmpty(yield* sql`SELECT * FROM plugin_domain_events`);
+    assert.isEmpty(yield* sql`SELECT * FROM t3_feature_provider_dispatches`);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);

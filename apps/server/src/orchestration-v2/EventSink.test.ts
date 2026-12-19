@@ -1529,6 +1529,40 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       }),
   );
 
+  it.effect("refuses stale transition evidence and rolls back a retired release at commit", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:transition");
+      const runId = RunId.make("run:transition");
+      const activeAttemptId = RunAttemptId.make("attempt:transition");
+      const run = makeRun(threadId, runId, now, { activeAttemptId, status: "starting" });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("transition:thread", makeThread(threadId, now)),
+          runEvent("transition:start", "run.created", run),
+        ],
+      });
+      const advance = (evidence: boolean, release: boolean) =>
+        sink.writeIfRunCurrent({
+          threadId,
+          runId,
+          activeAttemptId,
+          expectedStatus: "starting",
+          contextTransition: {
+            isCurrent: Effect.succeed(evidence),
+            isGenerationCurrent: () => release,
+          },
+          events: [runEvent("transition:running", "run.updated", { ...run, status: "running" })],
+        });
+      assert.isFalse((yield* advance(false, true)).committed);
+      assert.isTrue(yield* Effect.isFailure(advance(true, false)));
+      assert.equal((yield* projections.getThreadProjection(threadId)).runs[0]?.status, "starting");
+      assert.isTrue((yield* advance(true, true)).committed);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("does not publish a stale provider start after an interrupt wins", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;

@@ -9,6 +9,8 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import * as KnowledgePersistence from "../project/knowledge/persistence.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -582,6 +584,7 @@ function makeLocalCommandHarness(input: {
   readonly resolveKnowledge?: ProjectKnowledge.ProjectKnowledge["Service"]["resolveForTurn"];
   readonly readSentDeliveries?: ProjectKnowledge.ProjectKnowledge["Service"]["readSentDeliveries"];
   readonly recordKnowledgeViews?: ProjectKnowledge.ProjectKnowledge["Service"]["recordViews"];
+  readonly contextCoordinator?: ContextCoordinator.ContextCoordinator["Service"];
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -598,6 +601,7 @@ function makeLocalCommandHarness(input: {
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly recreatedBeforeDispatch?: boolean;
   readonly previousNativeSession?: boolean;
+  readonly pendingBackgroundWork?: boolean;
   readonly previousMessages?: ReadonlyArray<string>;
   readonly createdBy?: "agent" | "system";
   readonly scheduledTaskId?: ScheduledTaskId;
@@ -1337,6 +1341,7 @@ function makeLocalCommandHarness(input: {
                       ? {}
                       : { supportsT3Tools: input.supportsT3Tools }),
                     startTurn: nativeStart,
+                    hasPendingBackgroundWork: Effect.succeed(input.pendingBackgroundWork ?? false),
                     getModelContextWindow: () => input.modelContextWindow,
                     ensureThread: () =>
                       Effect.succeed({
@@ -1392,7 +1397,7 @@ function makeLocalCommandHarness(input: {
         ),
   );
   const writeIfRunCurrent = vi.fn<EventSink.EventSinkV2["Service"]["writeIfRunCurrent"]>(
-    ({ events: incoming, activeAttemptId, expectedStatus }) =>
+    ({ events: incoming, activeAttemptId, expectedStatus, contextTransition }) =>
       "writeFailure" in input
         ? Effect.fail(
             new EventSink.EventSinkWriteError({
@@ -1400,9 +1405,12 @@ function makeLocalCommandHarness(input: {
               cause: input.writeFailure,
             }),
           )
-        : Effect.sync(() => {
+        : Effect.gen(function* () {
             const current = projection.runs.find((candidate) => candidate.id === runId);
             const committed =
+              (contextTransition === undefined ||
+                ((yield* contextTransition.isCurrent) &&
+                  contextTransition.isGenerationCurrent())) &&
               current !== undefined &&
               current.activeAttemptId === activeAttemptId &&
               current.status === expectedStatus;
@@ -1413,7 +1421,16 @@ function makeLocalCommandHarness(input: {
                 projection = ProjectionStore.applyToProjection(projection, event);
               }
             }
-            return { committed, storedEvents: [] };
+            return {
+              committed,
+              storedEvents: committed
+                ? incoming.map((event, index) => ({
+                    sequence: events.length - incoming.length + index + 1,
+                    commandId: null,
+                    event,
+                  }))
+                : [],
+            };
           }),
   );
   const resolveRuntimePolicy = vi.fn(
@@ -1529,6 +1546,11 @@ function makeLocalCommandHarness(input: {
     Layer.provide(BackgroundCompactionService.layer),
     Layer.provide(
       input.pstack ? Layer.succeed(PstackPack.PstackPack, input.pstack) : disabledLayer,
+    ),
+    Layer.provide(
+      input.contextCoordinator === undefined
+        ? Layer.empty
+        : Layer.succeed(ContextCoordinator.ContextCoordinator, input.contextCoordinator),
     ),
     Layer.provide(
       Layer.mergeAll(
@@ -4049,6 +4071,287 @@ effectIt.effect(
       yield* dispatchKnowledge(start);
       expect(harness.nativeStart).toHaveBeenCalledOnce();
     }),
+);
+
+// Plugin context reaches the provider only through the coordinator's final source check.
+const fakeContextCoordinator = (
+  options: {
+    readonly replay?: ContextDeliveryStore.ContextDeliveryError["reason"];
+    readonly failure?: ContextCoordinator.ContextPreparationError;
+    readonly duringPreparation?: () => void;
+    readonly transition?: ContextCoordinator.ContextCoordinator["Service"]["prepareSessionTransition"];
+  } = {},
+) => {
+  const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
+  const dropped: Array<string> = [];
+  const budgets: number[] = [];
+  const service: ContextCoordinator.ContextCoordinator["Service"] = {
+    hasSessionTransitions: Effect.succeed(options.transition !== undefined),
+    prepareSessionTransition: options.transition ?? (() => Effect.succeedNone),
+    hasContributors: () => Effect.succeed(true),
+    checkReplay: () =>
+      options.replay === undefined
+        ? Effect.void
+        : Effect.fail(new ContextDeliveryStore.ContextDeliveryError({ reason: options.replay })),
+    deliver: <A, E, R>(
+      input: ContextCoordinator.ContextDeliveryInput,
+      send: (context: string) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.gen(function* () {
+        deliveries.push(input);
+        if (options.transition && !(yield* input.isCurrent))
+          return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+        input.onPrepared?.("delivery:fake");
+        if (options.failure !== undefined) return yield* options.failure;
+        const budget =
+          typeof input.budgetBytes === "number"
+            ? Effect.succeed(input.budgetBytes)
+            : input.budgetBytes;
+        if (options.duringPreparation) {
+          budgets.push(yield* budget);
+          options.duringPreparation();
+        }
+        const available = yield* budget;
+        budgets.push(available);
+        if (available === 0)
+          return yield* new ContextCoordinator.ContextPreparationError({ reason: "budget" });
+        return yield* send("PLUGIN_CONTEXT_MARKER");
+      }),
+    dropped: (deliveryId) => Effect.sync(() => void dropped.push(deliveryId)),
+  };
+  return { service, deliveries, dropped, budgets };
+};
+
+const pluginContextHarness = (coordinator: ReturnType<typeof fakeContextCoordinator>) => {
+  const harness = makeLocalCommandHarness({
+    text: "A plain question",
+    previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    contextCoordinator: coordinator.service,
+  });
+  // A live thread carries an explicit null deletion time; the target check reads it.
+  const projection = harness.projection();
+  harness.setProjection({ ...projection, thread: { ...projection.thread, deletedAt: null } });
+  return harness;
+};
+
+const transitionHarness = (pendingBackgroundWork = false) => {
+  let current = true;
+  const checks: Array<number | undefined> = [];
+  const prepare = vi.fn<
+    ContextCoordinator.ContextCoordinator["Service"]["prepareSessionTransition"]
+  >((input) =>
+    Effect.gen(function* () {
+      const coverage = yield* input.coverage;
+      if (!coverage) return Option.none();
+      return Option.some({
+        pluginId: "example/context",
+        releaseId: "release:1",
+        contributorId: "context",
+        coverage: { ...coverage, revision: "core:2:1" },
+        summary: "PRIVATE_TRANSITION_SUMMARY",
+        isGenerationCurrent: () => current,
+        isCurrent: (sequence) =>
+          Effect.sync(() => {
+            checks.push(sequence);
+            return current;
+          }),
+      });
+    }),
+  );
+  const coordinator = fakeContextCoordinator({ transition: prepare });
+  const harness = makeLocalCommandHarness({
+    text: "Move to summaries",
+    previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    recoveryNativeId: "replacement-native",
+    pendingBackgroundWork,
+    contextCoordinator: coordinator.service,
+  });
+  const projection = harness.projection();
+  harness.setProjection({ ...projection, thread: { ...projection.thread, deletedAt: null } });
+  return {
+    ...harness,
+    checks,
+    prepare,
+    retire: () => {
+      current = false;
+    },
+  };
+};
+
+effectIt.effect(
+  "delivers one authorized transition inline and keeps only canonical handoff data for recovery",
+  () =>
+    Effect.gen(function* () {
+      const harness = transitionHarness();
+      yield* harness.start;
+      expect(harness.prepare).toHaveBeenCalledOnce();
+      expect(harness.prepare.mock.calls[0]![0].turn).toMatchObject({
+        threadId: harness.projection().thread.id,
+        nativeThreadId: "existing-native-conversation",
+        text: "Move to summaries",
+      });
+      const start = harness.startRootRun.mock.calls[0]![0];
+      expect(start.providerThread.nativeThreadRef?.nativeId).toBe("replacement-native");
+      yield* dispatchKnowledge(start);
+      expect(harness.nativeStart).toHaveBeenCalledOnce();
+      expect(harness.nativeStart.mock.calls[0]![0].message.text).toContain(
+        "PRIVATE_TRANSITION_SUMMARY",
+      );
+      expect(harness.projection().contextHandoffs[0]).toMatchObject({
+        coveredRunOrdinals: { from: 1, to: 1 },
+        delivery: { status: "inline", nativeThreadId: "replacement-native" },
+      });
+      expect(JSON.stringify(harness.events)).not.toContain("PRIVATE_TRANSITION_SUMMARY");
+      expect(harness.checks[0]).toBeUndefined();
+      expect(harness.checks.slice(1)).toHaveLength(3);
+      expect(harness.checks.slice(1).every((sequence) => sequence !== undefined)).toBe(true);
+    }),
+);
+
+effectIt.effect("refuses a retired transition before dispatch to the replacement", () =>
+  Effect.gen(function* () {
+    const harness = transitionHarness();
+    yield* harness.start;
+    harness.retire();
+    expect(yield* Effect.isFailure(dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]))).toBe(
+      true,
+    );
+    expect(harness.nativeStart).not.toHaveBeenCalled();
+  }),
+);
+
+effectIt.effect.each([
+  "imported",
+  "inherited",
+  "partial",
+  "active",
+  "scheduled",
+  "foreign",
+] as const)("retains the native session for %s history or a non-direct request", (reason) =>
+  Effect.gen(function* () {
+    const harness = transitionHarness(reason === "active");
+    const before = harness.projection();
+    harness.setProjection({
+      ...before,
+      thread: {
+        ...before.thread,
+        ...(reason === "imported" ? { historyOrigin: "v1_import" as const } : {}),
+        ...(reason === "inherited"
+          ? { lineage: { ...before.thread.lineage, parentThreadId: ThreadId.make("parent") } }
+          : {}),
+      },
+      runs: reason === "partial" ? before.runs.slice(1) : before.runs,
+      messages: before.messages.map((message) => ({
+        ...message,
+        ...(reason === "scheduled" ? { scheduledTaskId: ScheduledTaskId.make("schedule") } : {}),
+        ...(reason === "foreign" ? { threadId: ThreadId.make("other") } : {}),
+      })),
+    });
+    yield* harness.start;
+    expect(harness.prepare).not.toHaveBeenCalled();
+    expect(harness.prepareProviderHandoff).not.toHaveBeenCalled();
+    expect(harness.startRootRun.mock.calls[0]?.[0].providerThread.nativeThreadRef?.nativeId).toBe(
+      "existing-native-conversation",
+    );
+  }),
+);
+
+effectIt.effect("dispatches plugin context in the provider prompt after its final check", () =>
+  Effect.gen(function* () {
+    const coordinator = fakeContextCoordinator();
+    const harness = pluginContextHarness(coordinator);
+    yield* harness.start;
+    yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]);
+    expect(harness.nativeStart).toHaveBeenCalledOnce();
+    const text = harness.nativeStart.mock.calls[0]![0].message.text;
+    expect(text).toContain("PLUGIN_CONTEXT_MARKER");
+    expect(text).toContain("A plain question");
+    const [delivery] = coordinator.deliveries;
+    expect(delivery?.turn).toMatchObject({
+      threadId: harness.projection().thread.id,
+      projectId: harness.projection().thread.projectId,
+      runId: harness.projection().runs.at(-1)!.id,
+      attemptId: harness.attemptId,
+      phase: "start",
+      text: "A plain question",
+    });
+    const budget = delivery!.budgetBytes;
+    expect(typeof budget === "number" ? budget : yield* budget).toBeGreaterThan(0);
+    // The host target check fails once the attempt is no longer the running one.
+    expect(yield* delivery!.isCurrent).toBe(true);
+    harness.interruptRun();
+    expect(yield* delivery!.isCurrent).toBe(false);
+  }),
+);
+
+effectIt.effect(
+  "a budget exhausted during plugin context preparation prevents provider start",
+  () =>
+    Effect.gen(function* () {
+      const coordinator = fakeContextCoordinator({
+        duringPreparation: () => {
+          const projection = harness.projection();
+          harness.setProjection({
+            ...projection,
+            providerThreads: projection.providerThreads.map((thread) => ({
+              ...thread,
+              contextUsage: { usedTokens: 31_500, maxTokens: 32_000 },
+            })),
+          });
+        },
+      });
+      const harness = pluginContextHarness(coordinator);
+      yield* harness.start;
+      const exit = yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]).pipe(
+        Effect.exit,
+      );
+      expect(exit._tag).toBe("Failure");
+      expect(coordinator.deliveries).toHaveLength(1);
+      expect(coordinator.budgets[0]).toBeGreaterThan(0);
+      expect(coordinator.budgets[1]).toBe(0);
+      expect(harness.nativeStart).not.toHaveBeenCalled();
+    }),
+);
+
+effectIt.effect("stale required plugin context keeps the prompt from the provider", () =>
+  Effect.gen(function* () {
+    const coordinator = fakeContextCoordinator({
+      failure: new ContextCoordinator.ContextPreparationError({ reason: "stale" }),
+    });
+    const harness = pluginContextHarness(coordinator);
+    yield* harness.start;
+    const exit = yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]).pipe(Effect.exit);
+    expect(exit._tag).toBe("Failure");
+    expect(harness.nativeStart).not.toHaveBeenCalled();
+  }),
+);
+
+effectIt.effect.each(["already-delivered", "uncertain"] as const)(
+  "plugin context %s for this attempt is never sent again",
+  (replay) =>
+    Effect.gen(function* () {
+      const coordinator = fakeContextCoordinator({ replay });
+      const harness = pluginContextHarness(coordinator);
+      yield* harness.start;
+      const exit = yield* dispatchKnowledge(harness.startRootRun.mock.calls[0]![0]).pipe(
+        Effect.exit,
+      );
+      expect(exit._tag).toBe(replay === "already-delivered" ? "Success" : "Failure");
+      expect(harness.nativeStart).not.toHaveBeenCalled();
+      expect(coordinator.deliveries).toEqual([]);
+    }),
+);
+
+effectIt.effect("a dropped prompt terminal marks its plugin context receipt dropped", () =>
+  Effect.gen(function* () {
+    const coordinator = fakeContextCoordinator();
+    const harness = pluginContextHarness(coordinator);
+    yield* harness.start;
+    const start = harness.startRootRun.mock.calls[0]![0];
+    yield* dispatchKnowledge(start);
+    yield* start.loadDroppedInlineHandoffs!();
+    expect(coordinator.dropped).toEqual(["delivery:fake"]);
+  }),
 );
 
 effectIt.effect(

@@ -1,3 +1,4 @@
+import { prepareComposerContext } from "./composerContextAction";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -647,6 +648,36 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    const draftAtSend = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const extension = draftAtSend?.extensionContext;
+    const unavailableContext = () =>
+      m(msg("This context is no longer available. Remove it or attach it again."));
+    if (
+      extension &&
+      (!isServerThread ||
+        typeof composerDraftTarget === "string" ||
+        detachedOverride ||
+        directAnnotation ||
+        queuedRunEdit.isEditing ||
+        answeringQuestion ||
+        showPlanFollowUpPrompt ||
+        sendQueuesBehindSetup ||
+        phase === "running" ||
+        phase === "connecting" ||
+        pendingApprovalsRef.current.length ||
+        sendCtx?.multipleModelSelections !== null ||
+        !isCurrentRouteThread() ||
+        composerRef.current?.hasPendingAttachments() ||
+        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) ||
+        promptAtSend.trim() ||
+        composerDraftHasUserContent({ ...draftAtSend, extensionContext: undefined }))
+    ) {
+      setThreadError(
+        activeThread.id,
+        m(msg("Remove the attachments and context, then send it again.")),
+      );
+      return;
+    }
     const heldForImages = directAnnotation ? null : holdComposerSend(composerDraftTarget);
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
@@ -938,7 +969,7 @@ export function useComposerSend(input: ComposerSendInput) {
       : promptAtSend;
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
-    const promptForSend = withReplyReference(draftPrompt, replyTo);
+    const promptForSend = extension?.command ?? withReplyReference(draftPrompt, replyTo);
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (warnStrandedKnowledgeContext(sendCtx.knowledgeContexts)) return;
     if (queuedRunEdit.isEditing) {
@@ -1200,7 +1231,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
-    const sendSnapshot = snapshotComposerSend({
+    const turnSnapshot = snapshotComposerSend({
       prompt: promptForSend,
       images: composerImages,
       files: composerFiles,
@@ -1213,6 +1244,10 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContexts,
       replyTo,
     });
+    // A refused send restores the selection, never an unbound command in the editor.
+    const sendSnapshot = extension
+      ? { ...turnSnapshot, draftText: draftAtSend.prompt }
+      : turnSnapshot;
     const {
       files: composerFilesSnapshot,
       attachments: composerAttachmentsSnapshot,
@@ -1293,6 +1328,44 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const prepareWorktree = baseBranchForWorktree !== null;
+    let preparedContext: Awaited<ReturnType<typeof prepareComposerContext>> | undefined;
+    if (extension) {
+      if (
+        prepareWorktree ||
+        compactBeforeSend ||
+        !isCurrentRouteThread() ||
+        pendingApprovalsRef.current.length ||
+        !activeProject ||
+        activeProject.id !== activeThread.projectId
+      ) {
+        setThreadError(threadIdForSend, unavailableContext());
+        return;
+      }
+      const scope = { environmentId, projectId: activeProject.id, threadId: threadIdForSend };
+      const controller = new AbortController();
+      const stop = useComposerDraftStore.subscribe((state) => {
+        if (state.getComposerDraft(composerDraftTarget) !== draftAtSend) controller.abort();
+      });
+      sendInFlightRef.current = true;
+      const prepared = await settlePromise(() =>
+        prepareComposerContext(scope, extension, controller.signal),
+      );
+      stop();
+      sendInFlightRef.current = false;
+      if (
+        prepared._tag === "Failure" ||
+        controller.signal.aborted ||
+        !prepared.value.current() ||
+        !isCurrentRouteThread() ||
+        composerRef.current?.hasPendingAttachments() ||
+        pendingApprovalsRef.current.length ||
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) !== draftAtSend
+      ) {
+        setThreadError(threadIdForSend, unavailableContext());
+        return;
+      }
+      preparedContext = prepared.value;
+    }
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
@@ -1342,6 +1415,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
     const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
+      preparedContext?.context ??
       buildMessageContext({
         terminalContexts: composerTerminalContextsSnapshot,
         reviewComments: composerReviewCommentsSnapshot,
@@ -1367,6 +1441,10 @@ export function useComposerSend(input: ComposerSendInput) {
       effort: ctxSelectedPromptEffort,
       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
+    if (preparedContext && preparedContext.command !== outgoingMessageText) {
+      setThreadError(threadIdForSend, unavailableContext());
+      return;
+    }
     if (
       isCurrentRouteThread() &&
       composerRef.current?.validateProviderInput(outgoingMessageText) === false
@@ -1517,6 +1595,17 @@ export function useComposerSend(input: ComposerSendInput) {
             sendCtx?.shownPendingApprovalIds.includes(approval.requestId),
           )
         : [];
+    if (
+      preparedContext &&
+      (!preparedContext.current() ||
+        !isCurrentRouteThread() ||
+        approvalsToDecline.length ||
+        approvalFeedbackTarget)
+    ) {
+      sendInFlightRef.current = false;
+      setThreadError(threadIdForSend, unavailableContext());
+      return;
+    }
     if (approvalsToDecline.length > 0 || approvalFeedbackTarget !== undefined) {
       // A draft edited since send, or a paste still landing in it, is no longer the message
       // the user sent.
@@ -1768,6 +1857,8 @@ export function useComposerSend(input: ComposerSendInput) {
 
     const turnAttachmentsResult = await settlePromise(async () => {
       const turnAttachments = await turnAttachmentsPromise;
+      if (preparedContext && (!preparedContext.current() || !isCurrentRouteThread()))
+        throw new Error(unavailableContext());
       const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
       if (liveFileBlockReason !== null) {
         throw new Error(liveFileBlockReason);
@@ -2103,6 +2194,8 @@ export function useComposerSend(input: ComposerSendInput) {
         );
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        if (extension && typeof composerDraftTarget !== "string")
+          useComposerDraftStore.getState().setExtensionContext(composerDraftTarget, extension);
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = sendSnapshot.draftText;
           composerImagesRef.current = retryComposerImages;

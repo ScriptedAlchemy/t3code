@@ -19,6 +19,9 @@ import {
 } from "@t3tools/plugin-api/feature-release";
 import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import { FeatureState, type FeatureStateJson } from "@t3tools/plugin-api/feature-state";
+import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
+import { FeatureServices } from "@t3tools/plugin-api/feature-services";
+import { unavailableProjectStorage } from "../src/plugins/FeatureProjectStorageStore.ts";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import {
   threadContextRelease,
@@ -33,6 +36,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Command from "effect/cli/Command";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -139,6 +143,10 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
     const active = yield* plugin.activate.pipe(
       Effect.provideService(FeatureState, { snapshot }),
+      Effect.provideService(FeatureProjectStorage, unavailableProjectStorage.reader),
+      Effect.provideService(FeatureServices, {
+        resolve: () => Effect.die("The thread-context fixture declares no service dependencies."),
+      }),
       Effect.mapError((cause) => new FeatureFederationCheckError({ stage: "activation", cause })),
     );
     const handlers = yield* Effect.try({
@@ -151,12 +159,18 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
         finalizations: before.finalizations,
       }),
     );
+    const handler = handlers[0]!;
+    yield* assert("invocation", () => NodeAssert.equal(handler.definition.scope, "thread"));
+    const handle = handler.handle as (
+      input: unknown,
+    ) => Effect.Effect<unknown, unknown, FeatureInvocation | Scope.Scope>;
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
-    const result = yield* handlers[0]!.handle({}).pipe(
+    const result = yield* handle({}).pipe(
       Effect.provideService(FeatureInvocation, {
         scope,
         principal: { sessionId: "feature-proof-session" },
         readThreadContext: Effect.succeed(context),
+        readDomainSnapshot: () => Effect.die("The thread-context fixture declares no domains."),
       }),
       Effect.mapError((cause) => new FeatureFederationCheckError({ stage: "invocation", cause })),
     );

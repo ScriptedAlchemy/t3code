@@ -834,6 +834,41 @@ const MAX_FILE_PATH_LENGTH = 4096;
 // Preserve filename whitespace so viewed marks match host paths.
 const FilePath = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(MAX_FILE_PATH_LENGTH));
 
+export const PULL_REQUEST_REVISION_FILE_MAX_BYTES = 256 * 1024;
+
+const ReviewSide = Schema.Literals(["base", "head"]);
+const ReviewCommit = Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i));
+const ReviewPath = FilePath.check(
+  Schema.makeFilter(
+    (path) =>
+      !path.startsWith("~/") &&
+      !/[\\:\p{Cc}]/u.test(path) &&
+      path.split("/").every((part) => part !== "" && part !== "." && part !== ".."),
+    { message: "Expected a repository-relative file path." },
+  ),
+);
+export const PullRequestRevisionFileInput = Schema.Struct({
+  projectId: ProjectId,
+  threadId: ThreadId,
+  host: TrimmedNonEmptyString,
+  repository: PullRequestRef.fields.repository,
+  number: PullRequestRef.fields.number,
+  expectedAccountId: PullRequestRef.fields.expectedAccountId,
+  side: ReviewSide,
+  commit: ReviewCommit,
+  path: ReviewPath,
+});
+export type PullRequestRevisionFileInput = typeof PullRequestRevisionFileInput.Type;
+
+export const PullRequestRevisionFileResult = Schema.Union([
+  Schema.Struct({
+    text: Schema.String.check(Schema.isMaxLength(PULL_REQUEST_REVISION_FILE_MAX_BYTES)),
+    reviewed: Schema.Struct({ side: ReviewSide, commit: ReviewCommit, path: ReviewPath }),
+  }),
+  Schema.Struct({ status: Schema.Literals(["unavailable", "too-large"]) }),
+]);
+export type PullRequestRevisionFileResult = typeof PullRequestRevisionFileResult.Type;
+
 export const PullRequestFileViewedState = Schema.Literals(["unviewed", "viewed", "dismissed"]);
 export type PullRequestFileViewedState = typeof PullRequestFileViewedState.Type;
 
