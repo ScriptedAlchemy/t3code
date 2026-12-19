@@ -241,7 +241,23 @@ describe("project-scoped feature operations", () => {
         Effect.provideService(FeatureInvocation, {
           scope: { environmentId, projectId, threadId },
           principal: { sessionId: "ambient" },
-          readThreadContext: Effect.die("ambient thread context"),
+          readThreadContext: Effect.succeed({
+            environmentId,
+            projectId,
+            threadId,
+            projectTitle: "Ambient project",
+            threadTitle: "Ambient thread",
+          }),
+          readDomainSnapshot: (domainId) =>
+            Effect.succeed({
+              pluginId: release.pluginId,
+              domainId,
+              scope: { environmentId, projectId, threadId },
+              stateVersion: 1,
+              revision: 0,
+              state: null,
+              relations: [],
+            }),
         }),
       );
       expect(result).toEqual({

@@ -12,6 +12,9 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { FeatureEvidence } from "./featureEvidence.ts";
+import type { FeatureProjectStorage } from "./featureProjectStorage.ts";
+import type { FeatureInvocation } from "./featureServer.ts";
+import type { FeatureServiceInvocation, FeatureServices } from "./featureServices.ts";
 
 /** Context journal reads fail closed; the host never reports partial delivery history. */
 export class FeatureContextReadError extends Schema.TaggedError<
@@ -178,6 +181,7 @@ export class FeatureContextInvocation extends Context.Service<
   FeatureContextInvocation,
   {
     readonly scope: PluginOperationScope;
+    readonly readDomainSnapshot: FeatureInvocation["Service"]["readDomainSnapshot"];
     /** Host identity for this persisted provider thread; retention is never inferred from delivery. */
     readonly readNativeSession: Effect.Effect<FeatureContextNativeSession, FeatureContextReadError>;
     /**
@@ -203,6 +207,14 @@ export class FeatureContextInvocation extends Context.Service<
   }
 >()("@t3tools/plugin-api/featureContext/FeatureContextInvocation") {}
 
+export type FeatureContextServices =
+  | FeatureContextInvocation
+  | FeatureEvidence
+  | FeatureProjectStorage
+  | FeatureServiceInvocation
+  | FeatureServices
+  | Scope.Scope;
+
 export interface FeatureContextImplementation {
   /**
    * Proposes a fresh native session before a normal turn. The host supplies the entire eligible
@@ -211,34 +223,16 @@ export interface FeatureContextImplementation {
    */
   readonly transition?: (
     request: FeatureContextTransitionRequest,
-  ) => Effect.Effect<
-    FeatureContextTransition,
-    unknown,
-    | FeatureContextInvocation
-    | FeatureEvidence
-    | Scope.Scope
-  >;
+  ) => Effect.Effect<FeatureContextTransition, unknown, FeatureContextServices>;
   readonly declaration: FeatureContextDeclaration;
   readonly collect: (
     request: FeatureContextRequest,
-  ) => Effect.Effect<
-    ReadonlyArray<FeatureContextItem>,
-    unknown,
-    | FeatureContextInvocation
-    | FeatureEvidence
-    | Scope.Scope
-  >;
+  ) => Effect.Effect<ReadonlyArray<FeatureContextItem>, unknown, FeatureContextServices>;
   /** A false result invalidates this contributor's entire selected snapshot. */
   readonly revalidate: (
     request: FeatureContextRequest,
     items: ReadonlyArray<FeatureContextItem>,
-  ) => Effect.Effect<
-    boolean,
-    unknown,
-    | FeatureContextInvocation
-    | FeatureEvidence
-    | Scope.Scope
-  >;
+  ) => Effect.Effect<boolean, unknown, FeatureContextServices>;
 }
 
 const Implementation = Schema.Struct({

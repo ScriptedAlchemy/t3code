@@ -63,6 +63,7 @@ import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
+import { registerFeatureContributions, type ReadDomain } from "./FeatureContributions.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
 import { FeatureEvidenceHost, unavailableEvidence } from "./FeatureEvidenceHost.ts";
 import {
@@ -151,6 +152,7 @@ interface Activation {
   readonly operations: ReadonlyMap<string, ReturnType<typeof compileOperation>>;
   readonly queryWorker: ProjectWorkers.QueryProjectWorker | undefined;
   readonly projectStorage?: ProjectStorageBinding;
+  readonly readDomain?: ReadDomain;
   readonly bindEvidence?: (
     scope: PluginOperationScope,
     isCurrent: Effect.Effect<boolean>,
@@ -399,6 +401,17 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         bindings,
         projectStorage,
       });
+      const contributions = yield* registerFeatureContributions({
+        release,
+        plugin,
+        generation,
+        projectStorage,
+        queryWorker,
+        bindEvidence,
+        services: bindings,
+        isCurrent,
+        isOpen: () => !closed && scope.state._tag !== "Closed",
+      }).pipe(Scope.provide(scope));
       return {
         releaseId: release.releaseId,
         generation,
@@ -407,6 +420,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         queryWorker,
         projectStorage,
         ...provider,
+        ...contributions,
         ...(bindEvidence && { bindEvidence }),
       };
     }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
@@ -419,6 +433,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     if (Exit.isSuccess(result)) {
       activations.set(release.pluginId, result.value);
       yield* Deferred.succeed(ready, undefined);
+      yield* result.value.notify;
       catalog.push(
         Object.freeze({ ...advertised, available: true, generation: result.value.generation }),
       );
@@ -726,6 +741,9 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
             scope,
             principal: principalIdentity,
             readThreadContext,
+            readDomainSnapshot:
+              activation.readDomain?.(scope) ??
+              (() => Effect.fail(new FeatureDomainReadError({ reason: "unavailable" }))),
             ...(queryProjectWorker && { queryProjectWorker }),
             ...(operation.requiresCheckout
               ? {

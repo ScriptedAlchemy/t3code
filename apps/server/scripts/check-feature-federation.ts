@@ -18,6 +18,9 @@ import {
 } from "@t3tools/plugin-api/feature-release";
 import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import { FeatureState, type FeatureStateJson } from "@t3tools/plugin-api/feature-state";
+import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
+import { FeatureServices } from "@t3tools/plugin-api/feature-services";
+import { unavailableProjectStorage } from "../src/plugins/FeatureProjectStorageStore.ts";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import {
   threadContextRelease,
@@ -139,6 +142,10 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
     const active = yield* plugin.activate.pipe(
       Effect.provideService(FeatureState, { snapshot }),
+      Effect.provideService(FeatureProjectStorage, unavailableProjectStorage.reader),
+      Effect.provideService(FeatureServices, {
+        resolve: () => Effect.die("The thread-context fixture declares no service dependencies."),
+      }),
       Effect.mapError((cause) => new FeatureFederationCheckError({ stage: "activation", cause })),
     );
     const handlers = yield* Effect.try({
@@ -162,6 +169,7 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
         scope,
         principal: { sessionId: "feature-proof-session" },
         readThreadContext: Effect.succeed(context),
+        readDomainSnapshot: () => Effect.die("The thread-context fixture declares no domains."),
       }),
       Effect.mapError((cause) => new FeatureFederationCheckError({ stage: "invocation", cause })),
     );

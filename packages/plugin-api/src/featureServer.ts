@@ -18,6 +18,7 @@ import {
 import {
   validateFeatureDomainImplementation,
   type FeatureDomainImplementation,
+  type FeatureDomainSnapshot,
 } from "./featureDomain.ts";
 import {
   validateFeatureProjectCollections,
@@ -66,6 +67,9 @@ export class FeatureInvocation extends Context.Service<
     readonly scope: PluginOperationScope;
     readonly principal: { readonly sessionId: string };
     readonly readThreadContext: Effect.Effect<FeatureThreadContext>;
+    readonly readDomainSnapshot: (
+      domainId: string,
+    ) => Effect.Effect<FeatureDomainSnapshot, FeatureDomainReadError>;
     readonly checkout?: FeatureCheckout;
     /** Provided only when the host authorizes a read in a descendant's own scope. */
     readonly readDescendantTool?: (request: {

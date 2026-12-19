@@ -4,8 +4,15 @@ import {
   FeatureContextItems,
   FeatureContextItem,
   FeatureContextRequest,
+  type FeatureContextServices,
 } from "@t3tools/plugin-api/feature-context";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
+import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+} from "@t3tools/plugin-api/feature-services";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -14,12 +21,15 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { canonicalJson } from "./canonicalIdentity.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
+import {
+  ProjectStorageObservation,
+  unavailableProjectStorage,
+} from "./FeatureProjectStorageStore.ts";
 import {
   EvidenceChangeObservation,
   LinkedPullRequestObservation,
@@ -85,7 +95,7 @@ interface Collected {
 
 type Callback<Args extends ReadonlyArray<unknown>, A> = (
   ...args: Args
-) => Effect.Effect<A, unknown, FeatureContextInvocation | FeatureEvidence | Scope.Scope>;
+) => Effect.Effect<A, unknown, FeatureContextServices>;
 
 const invoke = <Args extends ReadonlyArray<unknown>, A>(
   callback: Callback<Args, A>,
@@ -155,11 +165,7 @@ export const layer = Layer.effect(
     const call = Effect.fn("ContextCoordinator.call")(<A>(
       entry: Collected | Omit<Collected, "items">,
       request: FeatureContextRequest,
-      effect: Effect.Effect<
-        A,
-        ContextCallbackError,
-        FeatureContextInvocation | FeatureEvidence | Scope.Scope
-      >,
+      effect: Effect.Effect<A, ContextCallbackError, FeatureContextServices>,
     ) => {
       const { registration, reads, inconsistent } = entry;
       const evidenceVersion = registration.evidenceVersion ?? "1";
@@ -185,8 +191,43 @@ export const layer = Layer.effect(
       ) => read.pipe(Effect.tap(({ revision }) => recordScope(revision)));
       const evidence = registration.evidence?.(request.scope) ?? unavailableEvidence("undeclared");
       const { readCheckoutIdentity, readWorkspaceWithRepositories } = evidence;
+      const invocation = registration.invocation(request);
       return effect.pipe(
-        Effect.provideService(FeatureContextInvocation, registration.invocation(request)),
+        Effect.provideService(FeatureContextInvocation, {
+          ...invocation,
+          readDomainSnapshot: (domainId) =>
+            invocation.readDomainSnapshot(domainId).pipe(
+              Effect.tap((snapshot) =>
+                Effect.sync(() =>
+                  record({
+                    pluginId: registration.pluginId,
+                    domainId,
+                    threadId: request.scope.threadId,
+                    stateVersion: snapshot.stateVersion,
+                    revision: snapshot.revision,
+                    relations: snapshot.relations,
+                  }),
+                ),
+              ),
+            ),
+        }),
+        Effect.provideService(
+          FeatureProjectStorage,
+          registration.projectStorage ?? unavailableProjectStorage.reader,
+        ),
+        Effect.provideService(ProjectStorageObservation, { record }),
+        Effect.provideService(
+          FeatureServices,
+          registration.services ?? {
+            resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+          },
+        ),
+        Effect.provideService(FeatureServiceInvocation, {
+          scope: Object.freeze({ type: "thread" as const, ...request.scope }),
+          principal: Object.freeze({ runId: request.runId }),
+          pluginId: registration.pluginId,
+          consumerPluginId: registration.pluginId,
+        }),
         Effect.provideService(
           FeatureEvidence,
           FeatureEvidence.of({
@@ -217,6 +258,8 @@ export const layer = Layer.effect(
         }),
         // No plugin scope outlives its callback, so no plugin work can overlap provider I/O.
         Effect.scoped,
+        // Keep the caller's host services (including its SQL client) out of plugin callbacks.
+        Effect.updateContext<never, never>(() => Context.empty()),
         Effect.raceFirst(
           Deferred.await(registration.closed).pipe(
             Effect.andThen(

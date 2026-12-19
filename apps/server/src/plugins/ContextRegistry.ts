@@ -10,6 +10,8 @@ import type {
   FeatureEvidenceDeclaration,
 } from "@t3tools/plugin-api/feature-evidence";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import type { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
+import type { FeatureServices } from "@t3tools/plugin-api/feature-services";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,7 +28,12 @@ export interface ContextDeclaration {
 export interface ContextRegistrationInput extends ContextDeclaration {
   readonly generation: string;
   readonly implementation: FeatureContextImplementation;
-  readonly invocation: (request: FeatureContextRequest) => FeatureContextInvocation["Service"];
+  readonly projectStorage?: FeatureProjectStorage["Service"];
+  readonly services?: FeatureServices["Service"];
+  readonly invocation: (
+    request: FeatureContextRequest,
+    isCurrent: () => boolean,
+  ) => FeatureContextInvocation["Service"];
   readonly evidenceVersion?: (typeof FeatureEvidenceDeclaration.Type)["version"];
   /** Builds evidence for one operation scope; `isCurrent` is the registry's liveness check. */
   readonly evidence?: (
@@ -36,7 +43,11 @@ export interface ContextRegistrationInput extends ContextDeclaration {
   readonly isCurrent: () => boolean;
 }
 
-export interface ContextRegistration extends Omit<ContextRegistrationInput, "evidence"> {
+export interface ContextRegistration extends Omit<
+  ContextRegistrationInput,
+  "evidence" | "invocation"
+> {
+  readonly invocation: (request: FeatureContextRequest) => FeatureContextInvocation["Service"];
   /** Evidence for one operation scope, valid only while this registration is current. */
   readonly evidence?: (scope: PluginOperationScope) => FeatureEvidence["Service"];
   readonly closed: Deferred.Deferred<void>;
@@ -133,7 +144,7 @@ export const layer = Layer.effect(
       register: Effect.fn("ContextRegistry.register")(function* (input) {
         const scope = yield* Effect.scope;
         const closed = yield* Deferred.make<void>();
-        const { evidence, ...fields } = input;
+        const { evidence, invocation, ...fields } = input;
         const key = keyOf(input.pluginId, input.declaration.localId);
         const declaredKey = declaredKeyOf(
           input.pluginId,
@@ -149,6 +160,7 @@ export const layer = Layer.effect(
           holds();
         const registration: ContextRegistration = Object.freeze({
           ...fields,
+          invocation: (request: FeatureContextRequest) => invocation(request, isCurrent),
           ...(evidence === undefined
             ? {}
             : {
