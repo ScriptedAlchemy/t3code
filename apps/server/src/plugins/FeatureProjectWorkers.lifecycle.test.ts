@@ -2,6 +2,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts";
+import { FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
+import {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+} from "@t3tools/plugin-api/feature-project-storage";
+import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import {
   FeatureProjectWorker,
   type FeatureProjectWorkerDeclaration,
@@ -33,7 +39,9 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
+import * as Evidence from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
+import * as Storage from "./FeatureProjectStorageStore.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
 import { workerStagingRootName } from "./FeatureWorkerStaging.ts";
@@ -68,6 +76,8 @@ const dependencies = Layer.mergeAll(
   SecureRandom.layerWebCrypto,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 const services = Layer.mergeAll(
+  Evidence.layer,
+  Storage.layer,
   WorkerResources.layer,
   ProjectRepositories.layer,
   CheckoutIdentity.layer,
@@ -353,6 +363,79 @@ const gatedPreparation = Effect.fn("FeatureProjectWorkersLifecycleTest.gatedPrep
     });
     return { staged, gate, wrap };
   },
+);
+
+it.live("binds evidence and storage to one activated worker generation", () =>
+  Effect.gen(function* () {
+    const { service } = yield* setup();
+    const evidence = yield* Evidence.FeatureEvidenceHost;
+    const storage = yield* Storage.FeatureProjectStorageStore;
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const ready = yield* Deferred.make<void>();
+    const observe = Effect.gen(function* () {
+      const feed = yield* FeatureProjectEvidence;
+      const writer = yield* FeatureProjectStorageWriter;
+      const reader = yield* FeatureProjectStorage;
+      const context = yield* Effect.context<FeatureServiceInvocation>();
+      const first = yield* feed.readChanges({ limit: 10 });
+      const save = (mutationId: string, expectedRevision: number) =>
+        writer
+          .commit("sync", {
+            mutationId,
+            expectedRevision,
+            changes: [{ type: "put", key: "checkpoint", value: { cursor: first.cursor } }],
+          })
+          .pipe(Effect.provide(context));
+      yield* save("initial", 0);
+      const saved = yield* reader.read("sync", "checkpoint");
+      return { first, saved, feed, save };
+    });
+    const observed = yield* Deferred.make<
+      Effect.Success<typeof observe>,
+      Effect.Error<typeof observe>
+    >();
+    yield* service
+      .register({
+        ...identity,
+        state,
+        resourceRoot: undefined,
+        evidence,
+        awaitReady: Deferred.await(ready),
+        projectStorage: storage.bind({
+          pluginId: identity.pluginId,
+          environmentId,
+          isCurrent: () => true,
+          collections: [
+            {
+              declaration: {
+                localId: "sync",
+                schemaVersion: 1,
+                minimumReaderVersion: 1,
+                migrations: [],
+              },
+              schema: Schema.Struct({ cursor: Schema.String }),
+              migrations: [],
+            },
+          ],
+        }),
+        isCurrent: () => true,
+        workers: [
+          {
+            declaration: { localId: "index", version: 1, evidence: { version: "2" } },
+            run: Deferred.complete(observed, observe).pipe(Effect.andThen(Effect.never)),
+          },
+        ],
+      })
+      .pipe(Scope.provide(registration));
+    assert.deepEqual(service.statuses(), []);
+    yield* Deferred.succeed(ready, undefined);
+    const { first, saved, feed, save } = yield* Deferred.await(observed);
+    assert.equal(first.completeness, "resync-required");
+    assert.deepEqual(saved.record?.value, { cursor: first.cursor });
+    yield* Scope.close(registration, Exit.void);
+    assert.equal((yield* feed.readChanges({ limit: 10 }).pipe(Effect.flip)).reason, "stale");
+    assert.equal((yield* save("late", 1).pipe(Effect.flip)).reason, "unavailable");
+  }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
 it.live(

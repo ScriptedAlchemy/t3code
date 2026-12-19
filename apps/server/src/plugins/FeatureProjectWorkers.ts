@@ -1,5 +1,11 @@
 import { ProjectId, type PluginOperationJson } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
+import { FeatureEvidenceError, FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
+import {
+  FeatureProjectStorage,
+  FeatureProjectStorageError,
+  FeatureProjectStorageWriter,
+} from "@t3tools/plugin-api/feature-project-storage";
 import {
   FeatureProjectWorker,
   FeatureProjectWorkerError,
@@ -7,6 +13,11 @@ import {
   type FeatureProjectWorkerImplementation,
 } from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+} from "@t3tools/plugin-api/feature-services";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -29,7 +40,13 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
+import * as EvidenceHost from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
+import {
+  ProjectStorageWorker,
+  unavailableProjectStorage,
+  type ProjectStorageBinding,
+} from "./FeatureProjectStorageStore.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
 import {
   prepareWorkerCache,
@@ -63,6 +80,11 @@ export interface ProjectWorkersRegistration extends FeaturePluginIdentity {
   /** Verified resource root; this release's files are under its `featureResourceDirectory`. */
   readonly resourceRoot: string | undefined;
   readonly state: FeatureState["Service"];
+  readonly projectStorage?: ProjectStorageBinding;
+  readonly services?: FeatureServices["Service"];
+  readonly evidence?: Pick<EvidenceHost.FeatureEvidenceHost["Service"], "bindProject">;
+  /** Release the supervisor only once the plugin has activated successfully. */
+  readonly awaitReady?: Effect.Effect<void>;
   readonly isCurrent: () => boolean;
 }
 
@@ -132,10 +154,19 @@ const make = Effect.gen(function* () {
   const register = Effect.fn("FeatureProjectWorkers.register")(function* (
     input: ProjectWorkersRegistration,
   ) {
-    // Project evidence, storage and services will bind to registrations once their hosts exist. Until then a
-    // worker that declares evidence cannot run, rather than running without it.
-    if (input.workers.some((worker) => worker.declaration.evidence !== undefined))
+    if (
+      !input.evidence &&
+      input.workers.some((worker) => worker.declaration.evidence !== undefined)
+    )
       return yield* new ProjectWorkersError({ reason: "unavailable" });
+    const storage = input.projectStorage ?? unavailableProjectStorage;
+    const services =
+      input.services ??
+      FeatureServices.of({
+        resolve: Effect.fn("FeatureProjectWorkers.undeclaredService")(() =>
+          Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+        ),
+      });
     const owner = yield* Effect.scope;
     const parent = yield* Scope.fork(owner, "sequential");
     let live = true;
@@ -249,6 +280,7 @@ const make = Effect.gen(function* () {
           if (!isLive() || !entry.active || !input.isCurrent()) break;
           entry.generation = yield* random.uuidV4();
           const generation = entry.generation;
+          const closed = yield* Deferred.make<void>();
           let running = true;
           const isCurrent = () =>
             running &&
@@ -272,6 +304,8 @@ const make = Effect.gen(function* () {
               (declaration.includeArchived === true || latest.value.archivedAt === null)
             );
           });
+          const logAdmissionError = (error: { readonly _tag: string }) =>
+            Effect.logDebug("Project worker admission failed", { errorType: error._tag });
           const context: FeatureProjectWorker["Service"] = {
             get project() {
               return Object.freeze({
@@ -320,6 +354,21 @@ const make = Effect.gen(function* () {
             worker.run.pipe(
               Effect.mapError((cause) => new WorkerCallbackError({ cause })),
               Effect.provideService(FeatureProjectWorker, context),
+              Effect.provideService(
+                FeatureProjectEvidence,
+                declaration.evidence === undefined
+                  ? EvidenceHost.unavailableProjectEvidence("undeclared")
+                  : input.evidence!.bindProject({
+                      projectId: project.projectId,
+                      workerId,
+                      version: declaration.evidence.version,
+                      isCurrent: current.pipe(
+                        Effect.tapError(logAdmissionError),
+                        Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })),
+                      ),
+                      awaitClosed: Deferred.await(closed),
+                    }),
+              ),
               Effect.provideServiceEffect(
                 FeatureProjectWorkerResources,
                 Effect.map(Effect.scope, (lifetime) => {
@@ -332,9 +381,7 @@ const make = Effect.gen(function* () {
                     limitFor: bound.queryInputLimit,
                   });
                   const admitted = current.pipe(
-                    Effect.tapError((error) =>
-                      Effect.logDebug("Project worker admission failed", { errorType: error._tag }),
-                    ),
+                    Effect.tapError(logAdmissionError),
                     Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
                     Effect.flatMap((ok) =>
                       ok ? Effect.void : Effect.fail(new FeatureResourceError({ code: "stale" })),
@@ -349,12 +396,36 @@ const make = Effect.gen(function* () {
                   return { open: bound.open, dataPath: bound.dataPath };
                 }).pipe(Effect.tap(() => Deferred.succeed(entry.bound, undefined))),
               ),
+              Effect.provideService(FeatureProjectStorage, storage.reader),
+              Effect.provideService(FeatureProjectStorageWriter, storage.writer),
+              Effect.provideServiceEffect(
+                ProjectStorageWorker,
+                Effect.map(Effect.scope, (scope) => ({
+                  workerId,
+                  generation,
+                  projectId: project.projectId,
+                  scope,
+                  isCurrent: current.pipe(
+                    Effect.tapError(logAdmissionError),
+                    Effect.mapError(
+                      () => new FeatureProjectStorageError({ reason: "unavailable" }),
+                    ),
+                  ),
+                })),
+              ),
+              Effect.provideService(FeatureServiceInvocation, {
+                scope: { type: "project", environmentId, projectId: project.projectId },
+                principal: { workerId, generation },
+                pluginId: input.pluginId,
+                consumerPluginId: input.pluginId,
+              }),
+              Effect.provideService(FeatureServices, services),
               Effect.provideService(FeatureState, input.state),
               Effect.ensuring(
                 Effect.sync(() => {
                   running = false;
                   delete entry.query;
-                }),
+                }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
               ),
               Effect.scoped,
             ),
@@ -431,6 +502,7 @@ const make = Effect.gen(function* () {
     });
 
     const supervise = Effect.gen(function* () {
+      if (input.awaitReady) yield* input.awaitReady;
       const snapshot = yield* sql
         .withTransaction(
           Effect.gen(function* () {

@@ -36,6 +36,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
+import * as Evidence from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
@@ -87,10 +88,7 @@ const companion = (() => {
   const [variant] = manifest.variants;
   const installed = `${seed}/plugin-artifacts/installed/${variant.inventorySha256}`;
   const inventory = decodeInventory(NodeFS.readFileSync(`${installed}/inventory.json`, "utf8"));
-  // Evidence binds to a host that does not exist yet; the engine resources are what run here.
-  const { evidence: _, ...declaration } = variant.release.projectWorkers[0] as {
-    readonly evidence?: unknown;
-  } & FeatureProjectWorkerDeclaration;
+  const declaration = variant.release.projectWorkers[0] as FeatureProjectWorkerDeclaration;
   const release = featureResourceDirectory(identity.pluginId, identity.releaseId);
   if (inventory.targets.resources !== `resources/${release}`) return undefined;
   return { declaration, resourceRoot: `${installed}/files/resources` };
@@ -114,6 +112,7 @@ const dependencies = Layer.mergeAll(
   SecureRandom.layerWebCrypto,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 const services = Layer.mergeAll(
+  Evidence.layer,
   WorkerResources.layer,
   ProjectRepositories.layer,
   CheckoutIdentity.layer,
@@ -204,6 +203,7 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
     return yield* service.register({
       ...identity,
       workers: input.workers,
+      evidence: yield* Evidence.FeatureEvidenceHost,
       resourceRoot: input.resourceRoot,
       state,
       isCurrent: () => true,

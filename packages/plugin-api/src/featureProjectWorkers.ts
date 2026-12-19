@@ -12,11 +12,16 @@ import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 import { FeatureResourceDeclaration, type FeatureResourceError } from "./featureResources.ts";
+import {
+  FeatureProjectEvidenceDeclaration,
+  type FeatureProjectEvidence,
+} from "./featureEvidence.ts";
+import type {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+} from "./featureProjectStorage.ts";
+import type { FeatureServices, FeatureServiceInvocation } from "./featureServices.ts";
 import type { FeatureState } from "./featureState.ts";
-
-const FeatureProjectEvidenceDeclaration = Schema.Struct({
-  version: Schema.Literals(["1", "2"]),
-});
 
 export const FeatureProjectWorkerResource = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
@@ -135,7 +140,15 @@ export interface FeatureProjectWorkerImplementation {
   readonly run: Effect.Effect<
     void,
     unknown,
-    Scope.Scope | FeatureProjectWorker | FeatureProjectWorkerResources | FeatureState
+    | Scope.Scope
+    | FeatureProjectWorker
+    | FeatureProjectWorkerResources
+    | FeatureProjectEvidence
+    | FeatureProjectStorage
+    | FeatureProjectStorageWriter
+    | FeatureServiceInvocation
+    | FeatureServices
+    | FeatureState
   >;
 }
 
