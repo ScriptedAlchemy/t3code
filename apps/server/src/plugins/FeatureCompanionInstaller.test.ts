@@ -1,10 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { DesktopBackendBootstrap, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { selectCompanionVariant } from "@t3tools/plugin-api/feature-installation";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
-import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import { readFeatureInstallation, readFeaturePin } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Digest from "effect/crypto/Digest";
@@ -12,13 +13,148 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
+import { packFeaturePlugin } from "../../../../scripts/pack-feature-plugin.ts";
 import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
+
+const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped();
+  const source = path.join(root, "editor");
+  const files = path.join(root, "files");
+  const selection = path.join(root, "editor.json");
+  yield* fs.makeDirectory(files);
+  yield* fs.copy(path.join(artifact, "files", "web"), path.join(files, "web"));
+  const release = {
+    format: 1,
+    pluginId: "example/editor",
+    releaseId: "editor-v1",
+    hostApiVersion: featureHostCompatibility.hostApiVersion,
+    reactVersion: featureHostCompatibility.reactVersion,
+    contributions: [{ kind: "composer.editor", localId: "write", order: 0 }],
+    artifacts: { web: { entry: "web/mf-manifest.json", expose: "./ui" } },
+  };
+  yield* fs.writeFileString(
+    selection,
+    JSON.stringify({ format: 1, plugins: [{ enabled: true, release }] }),
+  );
+  return { source, pin: yield* packFeaturePlugin(selection, files, source) };
+});
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
   "feature companion installation",
   (it) => {
+    it.effect(
+      "pins a mixed selection across companion changes, selective disable and rollback",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const first = yield* writeCompanion(source, {
+            hosted: true,
+            resourceTarget:
+              "resources/" + featureResourceDirectory("example/companion", "companion-v1"),
+          });
+          const editor = yield* packageEditor(first.artifact);
+          const service = yield* installer(stateDir);
+          yield* service.enable(source, first.pin);
+          const legacy = yield* readFeaturePin(stateDir);
+          expect(legacy).toEqual({ format: 2, lockSha256: first.pin, enabled: true });
+          const mixed = yield* service.add(editor.source, editor.pin);
+          expect(mixed.plugins.map(({ lockSha256 }) => lockSha256)).toEqual([
+            first.pin,
+            editor.pin,
+          ]);
+          const id = "example/editor/write";
+          yield* service.selectEditor(id);
+          const pin = yield* readFeaturePin(stateDir);
+          const decodePin = Schema.decodeUnknownEffect(
+            DesktopBackendBootstrap.fields.featureActivation,
+          );
+          expect(yield* decodePin(pin)).toEqual(pin);
+          if (pin === "none") return yield* Effect.die("Expected a stored selection.");
+          yield* decodePin({ ...pin, lockSha256: first.pin, enabled: false }).pipe(Effect.flip);
+          yield* decodePin({ format: 2, lockSha256: first.pin, enabled: true, entries: [] }).pipe(
+            Effect.flip,
+          );
+          const second = yield* writeCompanion(source, { hosted: true, releaseId: "companion-v2" });
+          const upgraded = yield* service.enable(source, second.pin);
+          expect(upgraded.selectedEditor).toBe(id);
+          expect(upgraded.plugins.map(({ lockSha256 }) => lockSha256)).toEqual([
+            second.pin,
+            editor.pin,
+          ]);
+          yield* fs.remove(source, { recursive: true });
+          const offline = yield* onCompanionHost(readFeatureInstallation(stateDir, pin));
+          expect(offline?.selection.selectedEditor).toBe(id);
+          expect(offline?.selection.plugins[0]?.release.releaseId).toBe(first.releaseId);
+          expect(offline?.resourceRoots.has(first.pluginId)).toBe(true);
+          expect(offline?.nodeFiles.size).toBe(2);
+          expect(offline?.webFiles.size).toBe(4);
+          expect((yield* service.enable(source, first.pin)).plugins[0]?.lockSha256).toBe(first.pin);
+          expect(yield* service.rollback()).toEqual(upgraded);
+          const withoutCompanion = yield* service.disable(first.pluginId);
+          expect(withoutCompanion.selectedEditor).toBe(id);
+          expect(withoutCompanion.plugins.map(({ enabled }) => enabled)).toEqual([false, true]);
+          expect((yield* onCompanionHost(readFeatureInstallation(stateDir)))?.nodeFiles.size).toBe(
+            0,
+          );
+          expect(yield* service.rollback()).toEqual(upgraded);
+          const withoutEditor = yield* service.disable("example/editor");
+          expect(withoutEditor.selectedEditor).toBeUndefined();
+          expect(withoutEditor.plugins.map(({ enabled }) => enabled)).toEqual([true, false]);
+          yield* service.selectEditor(id).pipe(Effect.flip);
+          expect(yield* service.rollback()).toEqual(upgraded);
+          const single = yield* service.install(editor.source, editor.pin);
+          expect(single.plugins.map(({ lockSha256 }) => lockSha256)).toEqual([editor.pin]);
+          expect(yield* readFeaturePin(stateDir)).toMatchObject({
+            format: 1,
+            lockSha256: editor.pin,
+          });
+          expect(yield* service.rollback()).toEqual(upgraded);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "does not expose a damaged editor or restore it from a previous mixed selection",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const companion = yield* writeCompanion(source, { hosted: true });
+          const editor = yield* packageEditor(companion.artifact);
+          const service = yield* installer(stateDir);
+          yield* service.install(editor.source, editor.pin);
+          yield* service.selectEditor("example/editor/write");
+          yield* service.enable(source, companion.pin);
+          const root = path.join(stateDir, "feature-artifacts");
+          const activation = path.join(root, "activation.json");
+          const before = yield* fs.readFileString(activation);
+          const [digest] = yield* fs.readDirectory(path.join(editor.source, "installed"));
+          const entry = path.join(root, "installed", digest!, "files", "web", "remoteEntry.js");
+          yield* fs.chmod(entry, 0o600);
+          yield* fs.writeFileString(entry, "damaged");
+          const damaged = yield* onCompanionHost(readFeatureInstallation(stateDir));
+          expect(damaged?.selection.selectedEditor).toBeUndefined();
+          expect(damaged?.selection.plugins.map(({ enabled }) => enabled)).toEqual([false, true]);
+          expect(damaged?.webFiles.size).toBe(2);
+          expect(damaged?.nodeFiles.size).toBe(2);
+          yield* service.rollback().pipe(Effect.flip);
+          yield* service.add(editor.source, "0".repeat(64)).pipe(Effect.flip);
+          expect(yield* fs.readFileString(activation)).toBe(before);
+          expect((yield* service.add(editor.source, editor.pin)).selectedEditor).toBe(
+            "example/editor/write",
+          );
+          expect(yield* fs.readFileString(activation)).toBe(before);
+        }).pipe(Effect.scoped),
+    );
+
     describe("stage", () => {
       it.effect("validates operation references and resource targets on other machines", () =>
         Effect.gen(function* () {
@@ -173,6 +309,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             return yield* Effect.die("Expected the verified selected release and resource root.");
           }
           const { release } = installed.selection.plugins[0];
+          if (!("operations" in release)) return yield* Effect.die("Expected a paired release.");
           const workerFile = path.join(path.dirname(selectedRoot), second.resources, "engine.mjs");
           const digest = yield* Digest.Digest;
           const bytes = new TextEncoder().encode("export {};");
@@ -222,9 +359,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             .dataPath("engine");
           expect(stagedFile).not.toBe(workerFile);
           expect(yield* fs.readFileString(stagedFile)).toBe("export {};");
-          expect(installed?.selection.plugins[0]?.release.artifacts.node.entry).toBe(
-            "node/mf-manifest.json",
-          );
+          expect(release.artifacts.node.entry).toBe("node/mf-manifest.json");
           expect(installed?.nodeFiles.has(prefix + "/node/remoteEntry.js")).toBe(true);
           expect(installed?.webFiles.has(prefix + "/web/remoteEntry.js")).toBe(true);
           // A cached older release must not supply resources for a missing or damaged selection.

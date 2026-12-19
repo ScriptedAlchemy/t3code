@@ -28,9 +28,24 @@ export const LocalFeatureInstallPointer = Schema.Union([
     format: Schema.Literal(2),
     lockSha256: LocalProviderInstallPointer.fields.lockSha256,
     enabled: Schema.Boolean,
+    entries: Schema.optionalKey(Schema.Never),
+    selectedEditor: Schema.optionalKey(Schema.Never),
   }),
 ]);
 export type LocalFeatureInstallPointer = typeof LocalFeatureInstallPointer.Type;
+
+// Format 2 was also issued for a single pinned companion. Only a selection has entries.
+export const FeatureInstallPointer = Schema.Union([
+  LocalFeatureInstallPointer,
+  Schema.Struct({
+    format: Schema.Literal(2),
+    lockSha256: Schema.optionalKey(Schema.Never),
+    enabled: Schema.optionalKey(Schema.Never),
+    entries: Schema.NonEmptyArray(LocalFeatureInstallPointer).check(Schema.isMaxLength(128)),
+    selectedEditor: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+]);
+export type FeatureInstallPointer = typeof FeatureInstallPointer.Type;
 
 export const ProviderInstallPointer = Schema.Union([
   LocalProviderInstallPointer,
@@ -53,7 +68,7 @@ export const DesktopBackendBootstrap = Schema.Struct({
   host: Schema.String,
   desktopBootstrapToken: Schema.String,
   featureActivation: Schema.optionalKey(
-    Schema.Union([Schema.Literal("none"), LocalFeatureInstallPointer]),
+    Schema.Union([Schema.Literal("none"), FeatureInstallPointer]),
   ),
   providerActivation: Schema.optionalKey(
     Schema.Union([Schema.Literal("none"), ProviderInstallPointer]),

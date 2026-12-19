@@ -6,7 +6,11 @@ import {
   NodeApiVersion,
   verifyCompanionArtifact,
 } from "@t3tools/plugin-api/feature-installation";
-import { canonicalizeJson } from "@t3tools/contracts";
+import {
+  FeatureInstallPointer,
+  canonicalizeJson,
+  type LocalFeatureInstallPointer,
+} from "@t3tools/contracts";
 import {
   ProviderInstallationError,
   MAX_METADATA_BYTES,
@@ -19,8 +23,9 @@ import {
   verifyFeatureArtifact,
   verifyFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
-import { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import { InstalledFeatureSelection } from "@t3tools/plugin-api/feature-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -35,17 +40,60 @@ import { readRemoteCompanionFile } from "./remoteFeatureCompanion.ts";
 
 const isFeatureSha256 = Schema.is(FeatureSha256);
 
-const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(FeaturePluginSelection));
+const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(InstalledFeatureSelection));
+const isFeatureInstallPointer = Schema.is(FeatureInstallPointer);
 
 type Verified = Effect.Success<ReturnType<typeof verifyFeatureInstallation>>;
+type Activation = Effect.Success<ReturnType<typeof readFeatureActivation>>;
+type Distribution = Effect.Success<ReturnType<typeof readFeatureDistribution>>;
 
 const describe = (verified: Verified, canRollback: boolean) => ({
   canRollback,
-  lockSha256: verified.pointer.lockSha256,
-  plugins: verified.installation.selection.plugins,
+  lockSha256: verified.entries.length === 1 ? verified.entries[0]!.lockSha256 : undefined,
+  selectedEditor: verified.installation.selection.selectedEditor,
+  plugins: Arr.zipWith(
+    verified.installation.selection.plugins,
+    verified.entries,
+    (plugin, entry) => ({
+      ...plugin,
+      lockSha256: entry.lockSha256,
+    }),
+  ),
   unavailable: verified.installation.unavailable,
 });
 type Status = ReturnType<typeof describe>;
+
+function selectionPointer(
+  entries: ReadonlyArray<LocalFeatureInstallPointer>,
+  selectedEditor?: string,
+): FeatureInstallPointer {
+  const first = entries[0]!;
+  if (entries.length === 1 && selectedEditor === undefined) return first;
+  return {
+    format: 2,
+    entries: [first, ...entries.slice(1)],
+    ...(selectedEditor === undefined ? {} : { selectedEditor }),
+  };
+}
+
+function withFeature(
+  current: Verified,
+  pluginId: string,
+  entry: LocalFeatureInstallPointer,
+): FeatureInstallPointer {
+  const plugins = current.requestedSelection.plugins;
+  const index = plugins.findIndex(({ release }) => release.pluginId === pluginId);
+  const entries = [...current.entries];
+  if (index === -1) {
+    entries.push(entry);
+  } else if (plugins[index]!.enabled && entries[index]!.lockSha256 === entry.lockSha256) {
+    // Repairing the same pin must retain a saved editor hidden by a damaged artifact.
+    return current.pointer;
+  } else {
+    entries[index] = entry;
+  }
+  return selectionPointer(entries, current.installation.selection.selectedEditor);
+}
 
 export class FeaturePluginInstaller extends Context.Service<
   FeaturePluginInstaller,
@@ -62,8 +110,12 @@ export class FeaturePluginInstaller extends Context.Service<
       source: string,
       pin: string,
     ) => Effect.Effect<Status, ProviderInstallationError>;
+    readonly add: (source: string, pin: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
-    readonly disable: () => Effect.Effect<Status, ProviderInstallationError>;
+    readonly selectEditor: (
+      id: string | undefined,
+    ) => Effect.Effect<Status, ProviderInstallationError>;
+    readonly disable: (pluginId?: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly rollback: () => Effect.Effect<Status, ProviderInstallationError>;
   }
 >()("t3/plugins/FeaturePluginInstaller") {}
@@ -177,6 +229,35 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     return `Staged ${variant.release.pluginId} ${variant.release.releaseId} (${variant.inventorySha256}). Feature activation unchanged.`;
   }, Effect.provide(context));
 
+  const installSelection = Effect.fn("FeaturePluginInstaller.installSelection")(function* (
+    pointer: FeatureInstallPointer,
+    activation: Activation,
+    distribution?: Distribution,
+    current?: Verified,
+  ) {
+    const unchanged =
+      activation !== undefined && canonicalizeJson(activation.active) === canonicalizeJson(pointer);
+    const previous = unchanged ? activation.previous : activation?.active;
+    if (unchanged) {
+      const existing =
+        current ?? (yield* inspect(pointer).pipe(Effect.orElseSucceed(() => undefined)));
+      if (existing?.installation.unavailable.length === 0) {
+        return describe(existing, previous !== undefined);
+      }
+    }
+    if (distribution) yield* stageDistribution(distribution, verifyFeatureArtifact);
+    const installed = yield* inspect(pointer);
+    yield* requireComplete(installed);
+    if (!unchanged) {
+      const selected = selectionPointer(
+        installed.entries,
+        installed.installation.selection.selectedEditor,
+      );
+      yield* activate(selected, previous);
+    }
+    return describe(installed, previous !== undefined);
+  });
+
   const enable = Effect.fn("FeaturePluginInstaller.enable")(function* (
     source: string,
     pin: string,
@@ -185,13 +266,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       "enable",
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root);
-        yield* acquireCompanion(source, pin);
-        const installed = yield* inspect({ format: 2, lockSha256: pin, enabled: true });
-        yield* requireComplete(installed);
-        const unchanged =
-          canonicalizeJson(activation?.active ?? null) === canonicalizeJson(installed.pointer);
-        if (!unchanged) yield* activate(installed.pointer, activation?.active);
-        return describe(installed, (unchanged ? activation?.previous : activation) !== undefined);
+        const { release } = yield* acquireCompanion(source, pin);
+        const entry = { format: 2 as const, lockSha256: pin, enabled: true };
+        const current = activation && (yield* inspect(activation.active));
+        const pointer = current ? withFeature(current, release.pluginId, entry) : entry;
+        return yield* installSelection(pointer, activation, undefined, current);
       }),
     );
   }, Effect.provide(context));
@@ -205,21 +284,36 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       "install",
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root, { recoverMalformed: true });
-        const pointer = distribution.pointer;
-        const unchanged =
-          activation !== undefined &&
-          canonicalizeJson(activation.active) === canonicalizeJson(pointer);
-        if (unchanged) {
-          const current = yield* inspect(pointer).pipe(Effect.option);
-          if (Option.isSome(current) && current.value.installation.unavailable.length === 0) {
-            return describe(current.value, activation.previous !== undefined);
-          }
+        return yield* installSelection(distribution.pointer, activation, distribution);
+      }),
+    );
+  }, Effect.provide(context));
+
+  const add = Effect.fn("FeaturePluginInstaller.add")(function* (source: string, pin: string) {
+    const distribution = yield* readFeatureDistribution(path.resolve(source), pin);
+    const { pluginId } = distribution.requestedSelection.plugins[0]!.release;
+    return yield* exclusive(
+      "add to",
+      Effect.gen(function* () {
+        const activation = yield* readFeatureActivation(root);
+        if (!activation) {
+          return yield* installSelection(distribution.pointer, activation, distribution);
         }
-        yield* stageDistribution(distribution, verifyFeatureArtifact);
-        const installed = yield* inspect(pointer);
-        yield* requireComplete(installed);
-        if (!unchanged) yield* activate(pointer, activation?.active);
-        return describe(installed, (unchanged ? activation.previous : activation) !== undefined);
+        const { active } = activation;
+        const current = yield* inspect(active).pipe(
+          Effect.catch((error) => {
+            if (!isFeatureInstallPointer(active)) return Effect.fail(error);
+            const entries =
+              active.format === 2 && active.entries !== undefined ? active.entries : [active];
+            if (!entries.some(({ lockSha256 }) => lockSha256 === pin)) return Effect.fail(error);
+            // A missing or damaged copy of this lock can prevent inspection of the selection.
+            return stageDistribution(distribution, verifyFeatureArtifact).pipe(
+              Effect.andThen(inspect(active)),
+            );
+          }),
+        );
+        const pointer = withFeature(current, pluginId, distribution.pointer);
+        return yield* installSelection(pointer, activation, distribution, current);
       }),
     );
   }, Effect.provide(context));
@@ -231,7 +325,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
-  const disable = Effect.fn("FeaturePluginInstaller.disable")(function* () {
+  const disable = Effect.fn("FeaturePluginInstaller.disable")(function* (pluginId?: string) {
     return yield* exclusive(
       "disable",
       Effect.gen(function* () {
@@ -242,25 +336,68 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           });
         }
         const current = yield* inspect(activation.active);
-        const selection = current.requestedSelection;
-        if (!selection.plugins.some(({ enabled }) => enabled)) {
+        const plugins = current.requestedSelection.plugins;
+        if (
+          pluginId !== undefined &&
+          !plugins.some(({ release }) => release.pluginId === pluginId)
+        ) {
+          return yield* new ProviderInstallationError({
+            problem: `Feature plugin '${pluginId}' is not installed.`,
+          });
+        }
+        const entries = yield* Effect.forEach(current.entries, (entry, index) => {
+          const plugin = plugins[index]!;
+          if (!plugin.enabled || (pluginId !== undefined && plugin.release.pluginId !== pluginId)) {
+            return Effect.succeed(entry);
+          }
+          if (entry.format === 2) return Effect.succeed({ ...entry, enabled: false });
+          return encodeSelection({ format: 1, plugins: [{ ...plugin, enabled: false }] }).pipe(
+            Effect.map((selection) => ({
+              ...entry,
+              environment: { T3CODE_FEATURE_PLUGINS: selection },
+            })),
+          );
+        });
+        if (entries.every((entry, index) => entry === current.entries[index])) {
           return describe(current, activation.previous !== undefined);
         }
-        const pointer =
-          current.pointer.format === 2
-            ? { ...current.pointer, enabled: false }
-            : {
-                ...current.pointer,
-                environment: {
-                  T3CODE_FEATURE_PLUGINS: yield* encodeSelection({
-                    ...selection,
-                    plugins: selection.plugins.map((plugin) => ({ ...plugin, enabled: false })),
-                  }),
-                },
-              };
-        const disabled = yield* inspect(pointer);
+        const editor = current.installation.selection.selectedEditor;
+        const owner = editor?.slice(0, editor.lastIndexOf("/"));
+        const disabled = yield* inspect(
+          selectionPointer(entries, pluginId && pluginId !== owner ? editor : undefined),
+        );
+        yield* requireComplete(disabled);
         yield* activate(disabled.pointer, current.pointer);
         return describe(disabled, true);
+      }),
+    );
+  }, Effect.provide(context));
+
+  const selectEditor = Effect.fn("FeaturePluginInstaller.selectEditor")(function* (
+    id: string | undefined,
+  ) {
+    return yield* exclusive(
+      "select editor for",
+      Effect.gen(function* () {
+        const activation = yield* readFeatureActivation(root);
+        if (!activation) {
+          return yield* new ProviderInstallationError({
+            problem: "No installed feature selection.",
+          });
+        }
+        const current = yield* inspect(activation.active);
+        const selected = current.pointer.format === 2 ? current.pointer.selectedEditor : undefined;
+        if (selected === id && current.installation.selection.selectedEditor === id) {
+          return describe(current, activation.previous !== undefined);
+        }
+        const updated = yield* inspect(selectionPointer(current.entries, id));
+        if (updated.installation.selection.selectedEditor !== id) {
+          return yield* new ProviderInstallationError({
+            problem: "Choose an editor from an enabled, available feature.",
+          });
+        }
+        yield* activate(updated.pointer, current.pointer);
+        return describe(updated, true);
       }),
     );
   }, Effect.provide(context));
@@ -283,7 +420,16 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
-  return FeaturePluginInstaller.of({ stage, install, enable, status, disable, rollback });
+  return FeaturePluginInstaller.of({
+    stage,
+    install,
+    add,
+    enable,
+    status,
+    disable,
+    selectEditor,
+    rollback,
+  });
 });
 
 export const layer = (stateDir: string) => Layer.effect(FeaturePluginInstaller, make(stateDir));
