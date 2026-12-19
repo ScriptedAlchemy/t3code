@@ -114,6 +114,7 @@ function formatFeatureStatus(status: FeatureStatus | undefined) {
   const singlePlugin = status.plugins.length === 1 ? status.plugins[0] : undefined;
   return [
     ...(singlePlugin ? [`Feature lock ${singlePlugin.lockSha256}`] : []),
+    ...(status.selectedEditor ? [`Composer editor ${status.selectedEditor}`] : []),
     status.canRollback ? "Previous feature selection saved." : "No previous feature selection.",
     ...status.plugins.map(({ enabled, release, lockSha256 }) => {
       const unavailable = status.unavailable.find(({ pluginId }) => pluginId === release.pluginId);
@@ -188,6 +189,20 @@ const featureDisable = Command.make("disable", {
   ),
 );
 
+const featureEditor = Command.make("editor", {
+  id: Argument.String("contribution-id").pipe(
+    Argument.withDescription("Installed editor ID (plugin-id/local-id) or default."),
+  ),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Select an installed composer editor or restore the default. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ id, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.selectEditor(id === "default" ? undefined : id)),
+  ),
+);
+
 const featureRollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Restore the previous feature selection. Restart T3 Code to apply."),
   Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.rollback())),
@@ -200,6 +215,7 @@ const feature = Command.make("feature").pipe(
     featureInstall,
     featureStatus,
     featureDisable,
+    featureEditor,
     featureRollback,
   ]),
 );

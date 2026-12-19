@@ -16,12 +16,13 @@ import {
   decodeInstalledFeatureSelection,
   toFeatureUiRelease,
   validateFeatureHostCompatibility,
+  type ActiveFeatureSelection,
   type BrowserFeatureRelease,
   type InstalledFeatureRelease,
   type InstalledFeatureSelection,
 } from "./featureRelease.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
-import { validateUiReleaseCompatibility } from "./uiMetadata.ts";
+import { uiContributionId, validateUiReleaseCompatibility } from "./uiMetadata.ts";
 import {
   ProviderPluginSelection,
   ProviderPluginRelease,
@@ -123,7 +124,7 @@ interface LocalInstallation<Selection> {
 }
 
 export type ProviderInstallation = LocalInstallation<ProviderPluginSelection>;
-export type FeatureInstallation = LocalInstallation<InstalledFeatureSelection>;
+export type FeatureInstallation = LocalInstallation<ActiveFeatureSelection>;
 
 const decodeMetadata = <A>(problem: string, parse: () => A) =>
   Effect.try({ try: parse, catch: (cause) => new ProviderInstallationError({ problem, cause }) });
@@ -890,8 +891,20 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
     const requestedSelection = yield* decodeMetadata("Invalid combined feature selection.", () =>
       decodeInstalledFeatureSelection({ format: 1, plugins: requested }),
     );
+    const editor = pointer.format === 2 ? pointer.selectedEditor : undefined;
+    const hasEditor =
+      editor !== undefined &&
+      plugins.some(
+        ({ enabled, release }) =>
+          enabled &&
+          release.contributions.some(
+            (item) =>
+              item.kind === "composer.editor" &&
+              uiContributionId(release.pluginId, item.localId) === editor,
+          ),
+      );
     const installation: FeatureInstallation = {
-      selection: { format: 1, plugins },
+      selection: { format: 1, plugins, ...(hasEditor ? { selectedEditor: editor } : {}) },
       unavailable,
       webFiles,
       nodeFiles,

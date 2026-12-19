@@ -34,6 +34,7 @@ type Distribution = Effect.Success<ReturnType<typeof readFeatureDistribution>>;
 
 const describe = (verified: Verified, canRollback: boolean) => ({
   canRollback,
+  selectedEditor: verified.installation.selection.selectedEditor,
   plugins: Arr.zipWith(
     verified.installation.selection.plugins,
     verified.entries,
@@ -48,12 +49,15 @@ type Status = ReturnType<typeof describe>;
 
 function selectionPointer(
   entries: ReadonlyArray<LocalFeatureInstallPointer>,
-  format: FeatureInstallPointer["format"],
+  selectedEditor?: string,
 ): FeatureInstallPointer {
   const first = entries[0]!;
-  return format === 1 && entries.length === 1
-    ? first
-    : { format: 2, entries: [first, ...entries.slice(1)] };
+  if (entries.length === 1 && selectedEditor === undefined) return first;
+  return {
+    format: 2,
+    entries: [first, ...entries.slice(1)],
+    ...(selectedEditor === undefined ? {} : { selectedEditor }),
+  };
 }
 
 export class FeaturePluginInstaller extends Context.Service<
@@ -65,6 +69,9 @@ export class FeaturePluginInstaller extends Context.Service<
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly add: (source: string, pin: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
+    readonly selectEditor: (
+      id: string | undefined,
+    ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly disable: (pluginId?: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly rollback: () => Effect.Effect<Status, ProviderInstallationError>;
   }
@@ -169,7 +176,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         ) {
           entries[index] = distribution.pointer;
         }
-        const pointer = selectionPointer(entries, current.pointer.format);
+        const pointer = selectionPointer(entries, current.installation.selection.selectedEditor);
         return yield* installDistribution(distribution, pointer, activation, current);
       }),
     );
@@ -217,10 +224,43 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         if (entries.every((entry, index) => entry === current.entries[index])) {
           return describe(current, activation.previous !== undefined);
         }
-        const disabled = yield* inspect(selectionPointer(entries, current.pointer.format));
+        const editor = current.installation.selection.selectedEditor;
+        const owner = editor?.slice(0, editor.lastIndexOf("/"));
+        const disabled = yield* inspect(
+          selectionPointer(entries, pluginId && pluginId !== owner ? editor : undefined),
+        );
         yield* requireComplete(disabled);
         yield* activate(disabled.pointer, current.pointer);
         return describe(disabled, true);
+      }),
+    );
+  }, Effect.provide(context));
+
+  const selectEditor = Effect.fn("FeaturePluginInstaller.selectEditor")(function* (
+    id: string | undefined,
+  ) {
+    return yield* exclusive(
+      "select editor for",
+      Effect.gen(function* () {
+        const activation = yield* readFeatureActivation(root);
+        if (!activation) {
+          return yield* new ProviderInstallationError({
+            problem: "No installed feature selection.",
+          });
+        }
+        const current = yield* inspect(activation.active);
+        const selected = current.pointer.format === 2 ? current.pointer.selectedEditor : undefined;
+        if (selected === id && current.installation.selection.selectedEditor === id) {
+          return describe(current, activation.previous !== undefined);
+        }
+        const updated = yield* inspect(selectionPointer(current.entries, id));
+        if (updated.installation.selection.selectedEditor !== id) {
+          return yield* new ProviderInstallationError({
+            problem: "Choose an editor from an enabled, available feature.",
+          });
+        }
+        yield* activate(updated.pointer, current.pointer);
+        return describe(updated, true);
       }),
     );
   }, Effect.provide(context));
@@ -243,7 +283,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
-  return FeaturePluginInstaller.of({ install, add, status, disable, rollback });
+  return FeaturePluginInstaller.of({ install, add, status, disable, selectEditor, rollback });
 });
 
 export const layer = (stateDir: string) => Layer.effect(FeaturePluginInstaller, make(stateDir));

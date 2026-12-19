@@ -54,6 +54,7 @@ function loadFeatures(
     uiInput === undefined || uiInput === "" ? { format: 1, plugins: [] } : parse(uiInput),
   );
   const selection = decodeUiPluginSelection({
+    ...(features.selectedEditor === undefined ? {} : { selectedEditor: features.selectedEditor }),
     ...ui,
     plugins: [...ui.plugins, ...features.plugins],
   });

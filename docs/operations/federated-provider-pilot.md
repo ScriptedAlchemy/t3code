@@ -251,7 +251,23 @@ The Chromium check uses the real browser loader and verifies that a corrected dr
 
 The feature installer also accepts one browser-only release. The [PR Lens instructions](../../packages/plugin-pr-lens/README.md#install-on-a-stock-host) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.
 
-Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. Use the build-time UI selection to choose a composer replacement.
+Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. Use the build-time UI selection to choose a footer replacement.
+
+### Choose an installed editor
+
+An installed plugin can offer a plain-text editor. Installing it leaves the built-in editor in place. To select the example on a stock self-hosted server or desktop, run these commands from the repository root against the T3 home you want to change.
+
+```sh
+work=$(mktemp -d)
+vp run --filter @t3tools/plugin-composer-layout build:federation
+node --input-type=module -e 'import { composerLayoutRelease } from "./packages/plugin-composer-layout/src/release.ts"; console.log(JSON.stringify({format: 1, plugins: [{enabled: true, release: composerLayoutRelease()}]}))' > "$work/editor.json"
+pin=$(node scripts/pack-feature-plugin.ts "$work/editor.json" packages/plugin-composer-layout/dist/federation "$work/editor")
+t3 plugins feature add "$work/editor" --lock-sha256 "$pin"
+t3 plugins feature editor t3/composer-layout/plain-editor
+rm -rf "$work"
+```
+
+Restart the server and reload the page, or quit and reopen desktop. Use **Send** to submit from the plain-text editor. Run `t3 plugins feature editor default` and restart to restore the built-in editor. A custom build's explicit `selectedEditor` takes precedence.
 
 ## Scoped feature queries
 

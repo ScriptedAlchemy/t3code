@@ -28,6 +28,7 @@ export const FeatureInstallPointer = Schema.Union([
   Schema.Struct({
     format: Schema.Literal(2),
     entries: Schema.NonEmptyArray(LocalFeatureInstallPointer).check(Schema.isMaxLength(128)),
+    selectedEditor: Schema.optionalKey(TrimmedNonEmptyString),
   }),
 ]);
 export type FeatureInstallPointer = typeof FeatureInstallPointer.Type;
