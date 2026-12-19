@@ -3,8 +3,9 @@ import {
   FeatureGenerationError,
   type FeatureGenerationPolicy,
 } from "@t3tools/plugin-api/feature-generation";
-import { TextGenerationError } from "@t3tools/contracts";
+import { ProjectId, TextGenerationError } from "@t3tools/contracts";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -16,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
+import type * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GenerationPort from "./GenerationPort.ts";
 import {
   claim,
@@ -24,11 +26,12 @@ import {
   layer,
   layerTransport,
   PROVIDER_CHOICE,
+  sourceThread,
 } from "./testing/GenerationIsolation.fixture.ts";
 
 const output = Schema.Struct({ answer: Schema.String });
 const prompt = "Summarize only the text in this prompt.";
-const policy = { tools: "none", history: "isolated", workspace: "none" } as const;
+const policy: FeatureGenerationPolicy = { tools: "none", history: "isolated", workspace: "none" };
 const request = {
   modelSelection: { instanceId: GENERATOR_ID, model: "local-model" },
   prompt,
@@ -63,33 +66,206 @@ const expectNothingReached = Effect.gen(function* () {
   assert.strictEqual(yield* harness.dispatchCount, 0);
 });
 
-it.effect("advertises only isolated generation without tools, workspace or instructions", () =>
+it.effect("advertises host-supplied context, and saved instructions only where they exist", () =>
   withGeneration((generation) =>
     Effect.gen(function* () {
       const capabilities = yield* generation.capabilities(request.modelSelection);
-      assert.deepStrictEqual(capabilities.tools, ["none"]);
-      assert.deepStrictEqual(capabilities.history, ["isolated"]);
-      assert.deepStrictEqual(capabilities.workspace, ["none"]);
+      assert.deepStrictEqual(capabilities.tools, ["none", "read-only"]);
+      assert.deepStrictEqual(capabilities.history, ["isolated", "thread"]);
+      assert.deepStrictEqual(capabilities.workspace, ["none", "read-only"]);
       assert.deepStrictEqual(capabilities.userInstructions, ["none"]);
       yield* expectNothingReached;
     }),
   ),
 );
 
-it.effect.each<{ readonly name: string; readonly policy: FeatureGenerationPolicy }>([
-  { name: "read-only tools", policy: { ...policy, tools: "read-only", workspace: "read-only" } },
-  { name: "thread history", policy: { ...policy, history: "thread" } },
-  { name: "read-only workspace", policy: { ...policy, workspace: "read-only" } },
-  { name: "inherited user instructions", policy: { ...policy, userInstructions: "inherit" } },
-])("refuses $name before dispatch", ({ policy }) =>
+it.effect.each<{
+  readonly name: string;
+  readonly change: Partial<typeof request> & Record<string, unknown>;
+  readonly code: FeatureGenerationError["code"];
+}>([
+  {
+    name: "read-only tools without workspace access",
+    change: { policy: { ...policy, tools: "read-only" } },
+    code: "unsupported",
+  },
+  {
+    name: "inherited instructions when none are saved",
+    change: { policy: { ...policy, userInstructions: "inherit" } },
+    code: "unsupported",
+  },
+  {
+    name: "workspace access without files",
+    change: { policy: { ...policy, workspace: "read-only" } },
+    code: "invalid-input",
+  },
+  {
+    name: "more than four workspace files",
+    change: {
+      policy: { ...policy, workspace: "read-only" },
+      workspaceFiles: ["a", "b", "c", "d", "e"],
+    },
+    code: "invalid-input",
+  },
+])("refuses $name before dispatch", ({ change, code }) =>
   withGeneration((generation) =>
     Effect.gen(function* () {
-      const error = yield* Effect.flip(generation.generate({ ...request, policy }));
-      assert.strictEqual(error.code, "unsupported");
+      const error = yield* Effect.flip(generation.generate({ ...request, ...change }));
+      assert.strictEqual(error.code, code);
       yield* expectNothingReached;
     }),
   ),
 );
+
+const threadMessages = [
+  { type: "user_message", text: "first question", context: { private: true } },
+  { type: "assistant_message", text: "draft", streaming: true },
+  { type: "reasoning", text: "private reasoning", streaming: false },
+  { type: "user_message", text: "deduplicated body", textOmitted: true },
+  { type: "assistant_message", text: "final answer", streaming: false },
+] as const;
+const withHistory = { ...request, policy: { ...policy, history: "thread" as const } };
+
+it.effect("sends only completed message text from the claimed thread, oldest first", () =>
+  withGeneration(
+    (generation) =>
+      Effect.gen(function* () {
+        yield* generation.generate(withHistory);
+        const harness = yield* GenerationIsolationHarness;
+        const [run] = yield* harness.generatorRuns;
+        assert.match(
+          run!.prompt,
+          /\{"role":"user","text":"first question"\}\n\{"role":"assistant","text":"final answer"\}$/,
+        );
+        assert.notMatch(run!.prompt, /draft|private|deduplicated/);
+      }),
+    { source: { messages: () => threadMessages } },
+  ),
+);
+
+it.effect("refuses thread history once the thread leaves the claimed project", () =>
+  withGeneration(
+    (generation) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(generation.generate(withHistory));
+        assert.strictEqual(error.code, "stale");
+        yield* expectNothingReached;
+      }),
+    {
+      source: {
+        thread: () => ({ ...sourceThread, projectId: ProjectId.make("another-project") }),
+      },
+    },
+  ),
+);
+
+it.effect("withholds thread history that changed after it was read", () => {
+  let updatedAt = sourceThread.updatedAt;
+  return withGeneration(
+    (generation) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(generation.generate(withHistory));
+        assert.strictEqual(error.code, "stale");
+        const harness = yield* GenerationIsolationHarness;
+        assert.deepStrictEqual(yield* harness.generatorRuns, []);
+      }),
+    {
+      source: {
+        thread: () => ({ ...sourceThread, updatedAt }),
+        messages: () => {
+          updatedAt = DateTime.makeUnsafe(1);
+          return threadMessages;
+        },
+      },
+    },
+  );
+});
+
+const objectId = "a".repeat(40);
+const workspace = { ...policy, workspace: "read-only" as const };
+const readsWorkspace = (cwds: string[]) => ({
+  thread: () => ({ ...sourceThread, worktreePath: "/claimed-worktree" }),
+  git: (input: { readonly cwd: string; readonly args: ReadonlyArray<string> }) => {
+    cwds.push(input.cwd);
+    const stdout = input.args.includes("rev-parse")
+      ? objectId
+      : input.args.includes("ls-tree")
+        ? `100644 blob ${objectId}\t${input.args.at(-1)}`
+        : "committed text";
+    return Effect.succeed({
+      stdout,
+      stderr: "",
+      exitCode: 0 as VcsProcess.VcsProcessOutput["exitCode"],
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    });
+  },
+});
+
+it.effect("reads declared files from the task's worktree and sends only their text", () => {
+  const cwds: string[] = [];
+  return withGeneration(
+    (generation) =>
+      Effect.gen(function* () {
+        yield* generation.generate({ ...request, policy: workspace, workspaceFiles: ["a.md"] });
+        const harness = yield* GenerationIsolationHarness;
+        const [run] = yield* harness.generatorRuns;
+        assert.include(run!.prompt, '{"path":"a.md","text":"committed text"}');
+        assert.notInclude(run!.prompt, "/claimed-worktree");
+        assert.strictEqual(run!.cwd, "");
+        assert.isNotEmpty(cwds);
+        assert.isTrue(cwds.every((cwd) => cwd === "/claimed-worktree"));
+      }),
+    { source: readsWorkspace(cwds) },
+  );
+});
+
+it.effect("lets read-only tools pick a subset of declared files within one token budget", () => {
+  const cwds: string[] = [];
+  return withGeneration(
+    (generation) =>
+      Effect.gen(function* () {
+        yield* generation.generate({
+          ...request,
+          policy: { ...workspace, tools: "read-only" },
+          workspaceFiles: ["a.md", "b.md"],
+          maxOutputTokens: 1_000,
+        });
+        const harness = yield* GenerationIsolationHarness;
+        const [selection, answer] = yield* harness.generatorRuns;
+        assert.include(selection!.prompt, '["a.md","b.md"]');
+        assert.notInclude(selection!.prompt, "committed text");
+        assert.strictEqual(selection!.maxOutputTokens! + answer!.maxOutputTokens!, 1_000);
+        assert.include(answer!.prompt, '{"path":"b.md"');
+        assert.notInclude(answer!.prompt, '{"path":"a.md"');
+        assert.strictEqual(yield* harness.dispatchCount, 2);
+      }),
+    {
+      source: readsWorkspace(cwds),
+      reply: ({ prompt }) =>
+        prompt.includes("readWorkspaceFiles") ? { readWorkspaceFiles: [1] } : { answer: "ok" },
+    },
+  );
+});
+
+it.effect("refuses a tool selection outside the declared files without reading any", () => {
+  const cwds: string[] = [];
+  return withGeneration(
+    (generation) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(
+          generation.generate({
+            ...request,
+            policy: { ...workspace, tools: "read-only" },
+            workspaceFiles: ["a.md"],
+          }),
+        );
+        assert.strictEqual(error.code, "invalid-output");
+        assert.deepStrictEqual(cwds, []);
+      }),
+    { source: readsWorkspace(cwds), reply: () => ({ readWorkspaceFiles: [2] }) },
+  );
+});
 
 it.effect("refuses model options in capabilities and generation", () =>
   withGeneration((generation) =>
@@ -540,3 +716,37 @@ it.effect("refuses a configured endpoint changed while checking citations", () =
     assert.strictEqual((yield* rows)[0]?.outcome, "failed");
   }).pipe(Effect.scoped, Effect.provide(layerTransport({}))),
 );
+
+it.effect("sends the instructions saved on the configured generator only when asked", () => {
+  const bodies: string[] = [];
+  const transport = layerTransport({
+    featureInstructions: "Use the saved scoring convention.",
+    onHttpBody: (body) => bodies.push(body),
+    http: Effect.sync(() =>
+      Response.json({ choices: [{ message: { content: '{"answer":"ok"}' } }] }),
+    ),
+  });
+  return Effect.gen(function* () {
+    const port = yield* GenerationPort.GenerationPort;
+    const bind = (commandId: string) =>
+      port.forTask({
+        claim: { ...claim, commandId },
+        isCurrent: () => true,
+        admitted: Effect.succeed(true),
+      });
+    const isolated = yield* bind("isolated");
+    assert.deepStrictEqual(
+      (yield* isolated.capabilities(request.modelSelection)).userInstructions,
+      ["none", "inherit"],
+    );
+    yield* isolated.generate(request);
+    const inheriting = yield* bind("inherit");
+    yield* inheriting.generate({ ...request, policy: { ...policy, userInstructions: "inherit" } });
+    assert.lengthOf(bodies, 2);
+    assert.notInclude(bodies[0]!, "saved scoring convention");
+    assert.include(
+      bodies[1]!,
+      "User instructions for this generator:\\nUse the saved scoring convention.",
+    );
+  }).pipe(Effect.scoped, Effect.provide(transport));
+});

@@ -15,15 +15,21 @@ import {
 } from "@t3tools/plugin-api/feature-generation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as FeatureProviderDispatches from "../textGeneration/FeatureProviderDispatches.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as GenerationWorkspace from "./GenerationWorkspace.ts";
 
 export interface GenerationTaskBinding {
   readonly claim: FeatureTaskClaim;
@@ -53,6 +59,10 @@ const maxOutputTokens = 16_384;
 const maxTimeoutMs = 30_000;
 const maxPromptBytes = 65_536;
 const defaultOutputTokens = 4_096;
+const maxWorkspaceFiles = 4;
+const historyMessages = 24;
+const historyMessageChars = 4_096;
+const maxSelectionTokens = 96;
 
 const Request = Schema.Struct({
   prompt: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(32_768)),
@@ -76,6 +86,12 @@ const decodeGeneratorRequest = Schema.decodeUnknownEffect(
     ...Request.fields,
     modelSelection: GeneratorSelection,
     policy: FeatureGenerationPolicy,
+    workspaceFiles: Schema.optionalKey(
+      Schema.Array(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(512))).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(maxWorkspaceFiles),
+      ),
+    ),
     maxOutputTokens: Schema.optionalKey(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxOutputTokens })),
     ),
@@ -89,15 +105,26 @@ const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 const isFeatureGenerationError = Schema.is(FeatureGenerationError);
 const encodeSchemaDocument = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const boundedPrompt = new TextEncoder();
+const promptBytes = (prompt: string) => boundedPrompt.encode(prompt).byteLength;
+const WorkspaceFileSelection = Schema.Struct({
+  readWorkspaceFiles: Schema.Array(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxWorkspaceFiles - 1 })),
+  ).check(Schema.isMaxLength(maxWorkspaceFiles)),
+});
+const encodeJsonLine = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const capabilities: FeatureGenerationCapabilities = Object.freeze({
-  tools: Object.freeze(["none"] as const),
-  history: Object.freeze(["isolated"] as const),
-  workspace: Object.freeze(["none"] as const),
+  tools: Object.freeze(["none", "read-only"] as const),
+  history: Object.freeze(["isolated", "thread"] as const),
+  workspace: Object.freeze(["none", "read-only"] as const),
   userInstructions: Object.freeze(["none"] as const),
   maxOutputTokens,
   maxTimeoutMs,
   maxPromptBytes,
+});
+const withInstructions: FeatureGenerationCapabilities = Object.freeze({
+  ...capabilities,
+  userInstructions: Object.freeze(["none", "inherit"] as const),
 });
 
 export class GenerationPort extends Context.Service<
@@ -113,6 +140,8 @@ const invalidInput = () => new FeatureGenerationError({ code: "invalid-input", r
 const invalidOutput = () =>
   new FeatureGenerationError({ code: "invalid-output", retryable: false });
 const unsupported = () => new FeatureGenerationError({ code: "unsupported", retryable: false });
+const stale = () => new FeatureGenerationError({ code: "stale", retryable: false });
+const internal = () => new FeatureGenerationError({ code: "internal", retryable: false });
 const generationError = (error: FeatureGenerationError | TextGenerationError) =>
   error._tag === "FeatureGenerationError"
     ? error
@@ -151,6 +180,9 @@ const make = Effect.gen(function* () {
   const generators = yield* TextGenerators.TextGenerators;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
   const dispatches = yield* FeatureProviderDispatches.make;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const vcs = yield* VcsProcess.VcsProcess;
 
   return GenerationPort.of({
     forTask: Effect.fn("GenerationPort.forTask")(function* ({
@@ -207,6 +239,57 @@ const make = Effect.gen(function* () {
         }
         yield* assertCurrent();
       });
+
+      const { projectId, threadId } = claim.scope;
+      const readSource = Effect.fn("GenerationPort.readSource")(function* () {
+        const thread = yield* projections.getThreadShell(threadId).pipe(Effect.mapError(internal));
+        if (thread === null || thread.projectId !== projectId || thread.deletedAt !== null) {
+          return yield* stale();
+        }
+        const project = yield* projects.get(projectId).pipe(Effect.mapError(internal));
+        if (Option.isNone(project)) return yield* stale();
+        return {
+          updatedAt: thread.updatedAt,
+          cwd: thread.worktreePath ?? project.value.workspaceRoot,
+        };
+      });
+      type Source = Effect.Success<ReturnType<typeof readSource>>;
+      const sourceUnchanged = Effect.fn("GenerationPort.sourceUnchanged")(function* (
+        before: Source,
+        history: FeatureGenerationPolicy["history"],
+      ) {
+        const after = yield* readSource();
+        if (
+          after.cwd !== before.cwd ||
+          (history === "thread" && !Equal.equals(after.updatedAt, before.updatedAt))
+        ) {
+          return yield* stale();
+        }
+      });
+      /** The newest completed message text that fits, oldest first. */
+      const readHistory = Effect.fn("GenerationPort.readHistory")(function* (budget: number) {
+        const page = yield* projections.getTimelinePage(threadId, {
+          view: "messages",
+          beforePosition: Number.POSITIVE_INFINITY,
+          limit: historyMessages,
+        });
+        const header = "\n\nRecent thread messages (JSON lines):\n";
+        let size = promptBytes(header);
+        const lines: string[] = [];
+        for (const { item } of page.items.toReversed()) {
+          if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+          if (item.textOmitted || (item.type === "assistant_message" && item.streaming)) continue;
+          const role = item.type === "user_message" ? "user" : "assistant";
+          const line = yield* encodeJsonLine({
+            role,
+            text: item.text.slice(-historyMessageChars),
+          });
+          size += promptBytes(line) + 1;
+          if (size > budget) break;
+          lines.push(line);
+        }
+        return lines.length === 0 ? "" : header + lines.toReversed().join("\n");
+      }, Effect.mapError(internal));
 
       const execute = Effect.fn("GenerationPort.execute")(function* <Output>(
         effect: Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
@@ -272,35 +355,48 @@ const make = Effect.gen(function* () {
             Effect.mapError(invalidInput),
           );
           yield* assertCurrent();
-          if (
-            Object.keys(selected.options ?? {}).length !== 0 ||
-            !(yield* generators.featureRunner(selected.instanceId, Effect.void))
-          ) {
-            return yield* unsupported();
-          }
+          const runner =
+            Object.keys(selected.options ?? {}).length === 0
+              ? yield* generators.featureRunner(selected.instanceId, Effect.void)
+              : undefined;
+          if (runner === undefined) return yield* unsupported();
           yield* assertCurrent();
-          return capabilities;
+          return runner.featureInstructions === undefined ? capabilities : withInstructions;
         }),
         generate: Effect.fn("FeatureGeneration.generate")(function* <Output>(
           request: FeatureGenerationRequest<Output>,
         ) {
           const input = yield* decodeGeneratorRequest(request).pipe(Effect.mapError(invalidInput));
-          const { modelSelection, policy } = input;
+          const { modelSelection, policy, workspaceFiles } = input;
+          const outputTokens = input.maxOutputTokens ?? defaultOutputTokens;
           if (
             Object.keys(modelSelection.options ?? {}).length !== 0 ||
-            policy.tools !== "none" ||
-            policy.history !== "isolated" ||
-            policy.workspace !== "none" ||
-            (policy.userInstructions ?? "none") !== "none"
+            (policy.tools === "read-only" && policy.workspace !== "read-only")
           ) {
             return yield* unsupported();
           }
-          const prompt = yield* formatPrompt(input.prompt, request.output);
+          if (
+            (policy.workspace === "read-only") !== (workspaceFiles !== undefined) ||
+            (policy.tools === "read-only" && outputTokens < 2)
+          ) {
+            return yield* invalidInput();
+          }
+          const route = {
+            instanceId: modelSelection.instanceId,
+            model: modelSelection.model,
+            revision: "configured-http",
+          };
           const operation = Effect.gen(function* () {
+            let source: Source | undefined;
+            // Context can outlive a deletion, move or workspace switch; recheck it at every send.
+            const sourceCurrent = Effect.suspend(() =>
+              source === undefined ? Effect.void : sourceUnchanged(source, policy.history),
+            );
             const runner = yield* generators.featureRunner(
               modelSelection.instanceId,
               assertCurrent().pipe(
                 Effect.andThen(beforeDispatch),
+                Effect.andThen(sourceCurrent),
                 Effect.mapError(
                   (cause) =>
                     new TextGenerationError({
@@ -312,25 +408,75 @@ const make = Effect.gen(function* () {
               ),
             );
             if (runner === undefined) return yield* unsupported();
-            return yield* dispatches.run(
-              claim,
-              {
-                instanceId: modelSelection.instanceId,
-                model: modelSelection.model,
-                revision: "configured-http",
-              },
-              assertCurrent(),
-              Effect.suspend(() =>
-                runner({
-                  operation: "generateFeature",
-                  cwd: "",
-                  modelSelection,
-                  prompt,
-                  outputSchema: PluginOperationJson,
-                  maxOutputTokens: input.maxOutputTokens ?? defaultOutputTokens,
-                }),
-              ),
-            );
+            const send = <S extends Schema.Top>(
+              prompt: string,
+              outputSchema: S,
+              maxOutputTokens: number,
+              step?: FeatureProviderDispatches.DispatchStep,
+            ) =>
+              dispatches.run(
+                claim,
+                route,
+                assertCurrent(),
+                Effect.suspend(() =>
+                  runner({
+                    operation: "generateFeature",
+                    cwd: "",
+                    modelSelection,
+                    prompt,
+                    outputSchema,
+                    maxOutputTokens,
+                  }),
+                ),
+                step,
+              );
+
+            let taskPrompt = input.prompt;
+            if (policy.userInstructions === "inherit") {
+              if (runner.featureInstructions === undefined) return yield* unsupported();
+              taskPrompt = `User instructions for this generator:\n${runner.featureInstructions}\n\n${taskPrompt}`;
+            }
+            let prompt = yield* formatPrompt(taskPrompt, request.output);
+            let answerTokens = outputTokens;
+            if (policy.history === "thread" || workspaceFiles !== undefined) {
+              source = yield* readSource();
+            }
+            if (source !== undefined && workspaceFiles !== undefined) {
+              let files = workspaceFiles;
+              if (policy.tools === "read-only") {
+                // The model sees only the declared paths; the host checks every index it returns.
+                const selectionPrompt =
+                  taskPrompt +
+                  '\n\nSelect the workspace files this task needs. Return only JSON of the form {"readWorkspaceFiles":[0]}, using zero-based indices into this list, or [] to read none. File paths (JSON):\n' +
+                  (yield* encodeJsonLine(files).pipe(Effect.mapError(internal)));
+                if (promptBytes(selectionPrompt) > maxPromptBytes) return yield* invalidInput();
+                const selectionTokens = Math.min(maxSelectionTokens, Math.floor(outputTokens / 2));
+                answerTokens -= selectionTokens;
+                const selection = yield* send(
+                  selectionPrompt,
+                  WorkspaceFileSelection,
+                  selectionTokens,
+                  "workspace-file-selection",
+                );
+                if (selection.readWorkspaceFiles.some((index) => index >= files.length)) {
+                  return yield* invalidOutput();
+                }
+                files = Array.from(new Set(selection.readWorkspaceFiles), (index) => files[index]!);
+              }
+              if (files.length > 0) {
+                prompt += yield* GenerationWorkspace.readFiles(
+                  vcs,
+                  source.cwd,
+                  files,
+                  assertCurrent,
+                );
+                if (promptBytes(prompt) > maxPromptBytes) return yield* invalidInput();
+              }
+            }
+            if (policy.history === "thread") {
+              prompt += yield* readHistory(maxPromptBytes - promptBytes(prompt));
+            }
+            return yield* send(prompt, PluginOperationJson, answerTokens);
           });
           return yield* execute(operation, request.output, input.timeoutMs);
         }),

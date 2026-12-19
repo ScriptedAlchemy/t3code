@@ -27,6 +27,12 @@ import {
   TextGeneratorRequestError,
 } from "./textGeneratorDrivers.ts";
 
+/** A feature runner with the instructions saved on the same generator configuration it dispatches
+ * with; dispatch fails if that configuration changes. */
+export type FeatureRunner = TextGenerationOperations.Runner<"generateFeature"> & {
+  readonly featureInstructions?: string;
+};
+
 /** Text generators configured in settings: model APIs that generate text but cannot run agents. */
 export class TextGenerators extends Context.Service<
   TextGenerators,
@@ -39,7 +45,7 @@ export class TextGenerators extends Context.Service<
     readonly featureRunner: (
       id: ProviderInstanceId,
       featureAdmission: Effect.Effect<void, TextGenerationError>,
-    ) => Effect.Effect<TextGenerationOperations.Runner<"generateFeature"> | undefined>;
+    ) => Effect.Effect<FeatureRunner | undefined>;
     readonly listModels: (
       input: ListTextGeneratorModelsInput,
     ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
@@ -159,7 +165,10 @@ export const make = Effect.gen(function* () {
       featureAdmission === undefined
         ? Effect.void
         : checkConfig.pipe(Effect.andThen(featureAdmission), Effect.andThen(checkConfig));
-    return runnerFor(config, beforeDispatch);
+    const run = runnerFor(config, beforeDispatch);
+    return config.featureInstructions === undefined
+      ? run
+      : Object.assign(run, { featureInstructions: config.featureInstructions });
   });
 
   const listModels = Effect.fn("TextGenerators.listModels")(

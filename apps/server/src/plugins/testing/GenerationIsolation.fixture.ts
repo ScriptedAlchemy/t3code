@@ -6,6 +6,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadShell,
   type TextGenerationError,
 } from "@t3tools/contracts";
 import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
@@ -15,9 +17,11 @@ import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textG
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -28,6 +32,9 @@ import * as ProviderInstallationGate from "../../provider/ProviderInstallationGa
 import * as Registry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as FeatureProviders from "../../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import * as GenerationPort from "../GenerationPort.ts";
@@ -71,6 +78,61 @@ export class GenerationIsolationHarness extends Context.Service<
   }
 >()("t3/plugins/testing/GenerationIsolation.fixture/GenerationIsolationHarness") {}
 
+export const PROJECT_ROOT = "/generation-project-root";
+type SourceThread = Pick<
+  OrchestrationV2ThreadShell,
+  "projectId" | "deletedAt" | "worktreePath" | "updatedAt"
+>;
+export const sourceThread: SourceThread = {
+  projectId: claim.scope.projectId,
+  deletedAt: null,
+  worktreePath: null,
+  updatedAt: DateTime.makeUnsafe(0),
+};
+
+/** The claimed thread and project. Callbacks run on every read so a test can move them. */
+export interface SourceOptions {
+  readonly thread?: () => SourceThread | null;
+  /** Turn items, loosely typed so a test can list only the fields the host reads. */
+  readonly messages?: () => ReadonlyArray<object>;
+  readonly git?: VcsProcess.VcsProcess["Service"]["run"];
+}
+
+const layerSource = ({
+  thread = () => sourceThread,
+  messages = () => [],
+  git = () => Effect.die("Unexpected Git command"),
+}: SourceOptions) =>
+  Layer.mergeAll(
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getThreadShell: (threadId) =>
+        Effect.sync(() =>
+          threadId === claim.scope.threadId
+            ? (thread() as OrchestrationV2ThreadShell | null)
+            : null,
+        ),
+      getTimelinePage: (threadId, options) =>
+        Effect.sync(() => {
+          if (threadId !== claim.scope.threadId || options.view !== "messages") {
+            throw new Error("Unexpected timeline read");
+          }
+          const items = messages()
+            .slice(-options.limit)
+            .map((item) => ({ item }) as OrchestrationV2ProjectedTurnItem);
+          return { items, totalItems: items.length, hasMore: false, hasEarlier: false };
+        }),
+    }),
+    Layer.mock(ProjectStore.ProjectStoreV2)({
+      get: (projectId) =>
+        Effect.succeed(
+          projectId === claim.scope.projectId
+            ? Option.some({ workspaceRoot: PROJECT_ROOT } as ProjectStore.ProjectRow)
+            : Option.none(),
+        ),
+    }),
+    Layer.succeed(VcsProcess.VcsProcess, { run: git }),
+  );
+
 const sqliteLayer = Layer.effectDiscard(migrateDispatches).pipe(
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   Layer.orDie,
@@ -79,9 +141,13 @@ const sqliteLayer = Layer.effectDiscard(migrateDispatches).pipe(
 export const layer = ({
   onGenerator = Effect.void,
   providerError,
+  reply = () => ({ answer: "ok" }),
+  source = {},
 }: {
   readonly onGenerator?: Effect.Effect<void>;
   readonly providerError?: TextGenerationError;
+  readonly reply?: (request: GeneratorRequest) => unknown;
+  readonly source?: SourceOptions;
 } = {}): Layer.Layer<GenerationPort.GenerationPort | GenerationIsolationHarness> =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -93,7 +159,7 @@ export const layer = ({
           admit.pipe(
             Effect.andThen(Ref.update(generatorRuns, (runs) => [...runs, request])),
             Effect.andThen(onGenerator),
-            Effect.as({ answer: "ok" } as S["Type"]),
+            Effect.as(reply(request) as S["Type"]),
           );
       const harness = Layer.effect(
         GenerationIsolationHarness,
@@ -115,6 +181,7 @@ export const layer = ({
         Layer.provide(
           Layer.mergeAll(
             sqliteLayer,
+            layerSource(source),
             Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
             Layer.mock(TextGenerators.TextGenerators)({
               featureRunner: (id, admit) =>
@@ -144,11 +211,15 @@ export const layerTransport = ({
   http = Effect.die("Unexpected HTTP request"),
   account = Effect.succeed("fixture@example.invalid"),
   kind = "openaiCompatible",
+  featureInstructions,
+  onHttpBody = () => {},
 }: {
   readonly native?: (input: FeatureGenerationInput) => Effect.Effect<unknown, TextGenerationError>;
   readonly http?: Effect.Effect<Response>;
   readonly account?: Effect.Effect<string>;
   readonly kind?: "openaiCompatible" | "anthropic";
+  readonly featureInstructions?: string;
+  readonly onHttpBody?: (body: string) => void;
 }) => {
   const driver = ProviderDriverKind.make("fixture");
   const snapshot = account.pipe(
@@ -197,6 +268,7 @@ export const layerTransport = ({
     Layer.provide(
       Layer.mergeAll(
         sqliteLayer,
+        layerSource({}),
         Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           getOrCreateRandom: (_, size) => Effect.succeed(new Uint8Array(size)),
@@ -208,16 +280,27 @@ export const layerTransport = ({
         }),
         Layer.succeed(
           HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            http.pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response))),
-          ),
+          HttpClient.make((request) => {
+            if (request.body._tag === "Uint8Array") {
+              onHttpBody(new TextDecoder().decode(request.body.body));
+            }
+            return http.pipe(
+              Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
+            );
+          }),
         ),
       ),
     ),
     Layer.provideMerge(
       ServerSettings.layerTest({
         providerInstances: { [PROVIDER_ID]: { driver, enabled: true } },
-        textGenerators: { [GENERATOR_ID]: { kind, baseUrl: "https://fixture.invalid/v1" } },
+        textGenerators: {
+          [GENERATOR_ID]: {
+            kind,
+            baseUrl: "https://fixture.invalid/v1",
+            ...(featureInstructions === undefined ? {} : { featureInstructions }),
+          },
+        },
       }),
     ),
     Layer.provide(NodeServices.layer),

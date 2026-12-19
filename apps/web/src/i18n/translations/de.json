@@ -24978,5 +24978,6 @@
   "b57c43eff93face6": "Dadurch wird ein Guthaben auf deinem Konto eingelöst und die aktuellen Rate-Limit-Zeitfenster werden zurückgesetzt. Dies kann nicht rückgängig gemacht werden.",
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "Eine Anmeldung, ein Kontingent: Diese Instanzen teilen sich dieses Limit.",
-  "a2c460d09df7da77": "Review-Layout"
+  "a2c460d09df7da77": "Review-Layout",
+  "558a5467eef0a94e": "Anweisungen für Plugins, die sie anfordern (optional)"
 }

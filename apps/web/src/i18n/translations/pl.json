@@ -26612,5 +26612,6 @@
   "b57c43eff93face6": "This redeems one credit on your account and clears the current rate-limit windows. It cannot be undone.",
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "One login, one quota: these instances share this limit.",
-  "a2c460d09df7da77": "Układ przeglądu"
+  "a2c460d09df7da77": "Układ przeglądu",
+  "558a5467eef0a94e": "Instrukcje dla wtyczek, które o nie proszą (opcjonalnie)"
 }
