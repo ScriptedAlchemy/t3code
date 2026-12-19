@@ -15,11 +15,14 @@ import {
   FeatureProjectStorageWriter,
 } from "@t3tools/plugin-api/feature-project-storage";
 import {
+  ProjectStorageObservation,
+  ProjectStorageTask,
   ProjectStorageWorker,
   unavailableProjectStorage,
   type ProjectStorageBinding,
 } from "./FeatureProjectStorageStore.ts";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -64,6 +67,7 @@ export const acquireFeatureServices = Effect.fn("FeatureRuntime.acquireServices"
         Effect.provideService(FeatureProjectStorageWriter, input.projectStorage.writer),
         Effect.provideService(FeatureServices, input.bindings),
         Scope.provide(input.scope),
+        Effect.updateContext<never, never>(() => Context.empty()),
         Effect.mapError((cause) => new FeatureServiceAcquisitionError({ cause })),
       );
       if (typeof handle !== "function")
@@ -233,6 +237,11 @@ export function bindFeatureServices(input: {
             return yield* codecs.encodeOutput(result).pipe(serviceFailure("invalid-output"));
           }).pipe(
             Effect.scoped,
+            // The provider needs the host's write guards and revision observer, never the
+            // consumer's own invocation, generation port or evidence binding.
+            Effect.updateContext<never, never>(
+              Context.pick(ProjectStorageWorker, ProjectStorageTask, ProjectStorageObservation),
+            ),
             // Provider finalizers may close a registration. Check both data and encoded errors.
             Effect.result,
             Effect.tap(() => verifyDelivery),

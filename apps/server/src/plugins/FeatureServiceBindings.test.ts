@@ -7,10 +7,14 @@ import {
   implementFeatureService,
 } from "@t3tools/plugin-api/feature-services";
 import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { unavailableProjectStorage } from "./FeatureProjectStorageStore.ts";
+import {
+  ProjectStorageObservation,
+  unavailableProjectStorage,
+} from "./FeatureProjectStorageStore.ts";
 import {
   acquireFeatureServices,
   bindFeatureServices,
@@ -29,6 +33,7 @@ const definition = defineFeatureService({
   error: Schema.String,
 });
 const principal = { sessionId: "reader" };
+const privateCaller = Context.Service<string>("test/private-caller");
 const invokeAsConsumer = Effect.provideService(FeatureServiceInvocation, {
   pluginId: consumer,
   consumerPluginId: consumer,
@@ -43,25 +48,33 @@ const prepare = Effect.fn("test.prepareService")(function* () {
   const implementation = implementFeatureService({
     localId: "lookup",
     definition,
-    acquire: Effect.succeed((key: string) =>
-      Effect.gen(function* () {
-        const invocation = yield* FeatureServiceInvocation;
-        expect(invocation).toEqual({
-          scope: { type: "project", environmentId, projectId },
-          principal,
-          pluginId: provider,
-          consumerPluginId: consumer,
-        });
-        if (key.startsWith("revoke")) {
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              admitted = false;
-            }),
-          );
-        }
-        if (key.endsWith("error")) return yield* Effect.fail("private failure");
-        return "private result";
-      }),
+    acquire: Effect.serviceOption(privateCaller).pipe(
+      Effect.map(
+        (ambient) => (key: string) =>
+          Effect.gen(function* () {
+            if (key === "isolation") {
+              const caller = yield* Effect.serviceOption(privateCaller);
+              const observer = yield* Effect.serviceOption(ProjectStorageObservation);
+              return [ambient._tag, caller._tag, observer._tag].join("/");
+            }
+            const invocation = yield* FeatureServiceInvocation;
+            expect(invocation).toEqual({
+              scope: { type: "project", environmentId, projectId },
+              principal,
+              pluginId: provider,
+              consumerPluginId: consumer,
+            });
+            if (key.startsWith("revoke")) {
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                  admitted = false;
+                }),
+              );
+            }
+            if (key.endsWith("error")) return yield* Effect.fail("private failure");
+            return "private result";
+          }),
+      ),
     ),
   });
   const plan = planFeatureDependencies(
@@ -108,6 +121,16 @@ const prepare = Effect.fn("test.prepareService")(function* () {
 });
 
 describe("Node feature services", () => {
+  it.effect("forwards storage observation without leaking the caller to a provider", () =>
+    Effect.gen(function* () {
+      const { invoke } = yield* prepare();
+      expect(yield* invoke("isolation")).toBe("None/None/Some");
+    }).pipe(
+      Effect.provideService(privateCaller, "private"),
+      Effect.provideService(ProjectStorageObservation, { record: () => undefined }),
+      Effect.scoped,
+    ),
+  );
   it.effect("narrows the caller to the declared scope and refuses old handles after close", () =>
     Effect.gen(function* () {
       const { scope, invoke, refusal } = yield* prepare();

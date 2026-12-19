@@ -387,6 +387,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.provideService(FeatureProjectStorage, projectStorage.reader),
         Effect.provideService(FeatureServices, bindings),
         Scope.provide(scope),
+        Effect.updateContext<never, never>(() => Context.empty()),
         Effect.mapError((cause) => new FeatureActivationError({ cause })),
       );
       const operations = yield* Effect.try({

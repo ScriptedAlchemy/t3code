@@ -997,6 +997,22 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("does not expose the host's state store to the remote during activation", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build(
+        fixture({
+          activate: Effect.gen(function* () {
+            const store = yield* Effect.serviceOption(FeatureStateStore.FeatureStateStore);
+            expect(store._tag).toBe("None");
+            yield* FeatureState;
+            return [readContext];
+          }),
+        }),
+      );
+      expect(runtime.catalog[0]?.available).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("times out activation, finalizes its resources, and never advertises it", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
