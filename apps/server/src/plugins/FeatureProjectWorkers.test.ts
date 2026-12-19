@@ -3,7 +3,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
+  FeatureProjectWorker,
   FeatureProjectWorkerError,
+  FeatureProjectWorkerResources,
   type FeatureProjectWorkerDeclaration,
   type FeatureProjectWorkerImplementation,
 } from "@t3tools/plugin-api/feature-project-workers";
@@ -20,8 +22,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as DateTime from "effect/DateTime";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture reads the local companion synchronously to decide skipping.
 import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture pin is checked synchronously before tests are declared.
@@ -113,7 +117,6 @@ const dependencies = Layer.mergeAll(
 ).pipe(Layer.provideMerge(NodeServices.layer));
 const services = Layer.mergeAll(
   Evidence.layer,
-  WorkerResources.layer,
   ProjectRepositories.layer,
   CheckoutIdentity.layer,
 ).pipe(Layer.provideMerge(dependencies));
@@ -133,14 +136,18 @@ const git = Effect.fn("FeatureProjectWorkersTest.git")(function* (
   });
 });
 
-const repository = Effect.fn("FeatureProjectWorkersTest.repository")(function* (root: string) {
+const sourcePath = "src/checkout.ts";
+const source = (name: string) =>
+  `export function ${name}(items: number[]) {\n  return items.length;\n}\n`;
+
+const repository = Effect.fn("FeatureProjectWorkersTest.repository")(function* (
+  root: string,
+  name = "checkoutTotal",
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.join(root, "src"), { recursive: true });
-  yield* fs.writeFileString(
-    path.join(root, "src", "checkout.ts"),
-    "export function checkoutTotal(items: number[]) {\n  return items.length;\n}\n",
-  );
+  yield* fs.writeFileString(path.join(root, sourcePath), source(name));
   yield* git(root, "init", "--template=", "-b", "main");
   yield* git(root, "add", ".");
   yield* git(
@@ -157,6 +164,42 @@ const repository = Effect.fn("FeatureProjectWorkersTest.repository")(function* (
   );
 });
 
+const publishProject = Effect.fn("FeatureProjectWorkersTest.publishProject")(function* (
+  event: OrchestrationEventStore.UnsequencedProjectEvent,
+) {
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+  const stored = yield* events.appendProjectEvent(event);
+  yield* projects.apply(stored);
+  yield* events.publishCommitted([stored]);
+});
+
+const projectEvent = (id: ProjectId, change: string) => ({
+  aggregateKind: "project" as const,
+  aggregateId: id,
+  occurredAt: at,
+  eventId: EventId.make(`event:${id}:${change}`),
+  commandId: null,
+  causationEventId: null,
+  correlationId: null,
+  metadata: {},
+});
+
+const createProject = (id: ProjectId, workspaceRoot: string) =>
+  publishProject({
+    ...projectEvent(id, "created"),
+    type: "project.created",
+    payload: {
+      projectId: id,
+      title: "Worker project",
+      workspaceRoot,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: at,
+      updatedAt: at,
+    },
+  });
+
 /** Creates the project row, then registers the given workers under a closeable scope. */
 const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
   readonly workers: ReadonlyArray<FeatureProjectWorkerImplementation>;
@@ -164,52 +207,39 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const tmp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-workers-" }));
   const root = path.join(tmp, "project");
   yield* repository(root);
-  yield* projects.apply({
-    aggregateKind: "project",
-    aggregateId: projectId,
-    occurredAt: at,
-    sequence: 1,
-    eventId: EventId.make("event:project-workers:created"),
-    commandId: null,
-    causationEventId: null,
-    correlationId: null,
-    metadata: {},
-    type: "project.created",
-    payload: {
-      projectId,
-      title: "Worker project",
-      workspaceRoot: root,
-      defaultModelSelection: null,
-      scripts: [],
-      createdAt: at,
-      updatedAt: at,
-    },
-  });
+  yield* createProject(projectId, root);
   yield* threads.apply(
     threadCreatedEvent(
       "event:project-workers:thread",
       makeThread(threadId, DateTime.makeUnsafe(at), { projectId }),
     ),
   );
-  const workers = yield* Layer.build(ProjectWorkers.layerFromCacheRoot(path.join(tmp, "cache")));
-  const registration = yield* Scope.make("sequential");
-  const query = yield* Effect.gen(function* () {
-    const service = yield* ProjectWorkers.FeatureProjectWorkers;
-    return yield* service.register({
-      ...identity,
-      workers: input.workers,
-      evidence: yield* Evidence.FeatureEvidenceHost,
-      resourceRoot: input.resourceRoot,
-      state,
-      isCurrent: () => true,
-    });
-  }).pipe(Effect.provide(workers), Scope.provide(registration));
-  return { tmp, root, query, registration };
+  const workers = yield* Layer.build(
+    ProjectWorkers.layerFromCacheRoot(path.join(tmp, "cache")).pipe(
+      Layer.provide(WorkerResources.layer),
+    ),
+  );
+  const service = yield* ProjectWorkers.FeatureProjectWorkers.pipe(Effect.provide(workers));
+  const evidence = yield* Evidence.FeatureEvidenceHost;
+  const register = Effect.fn("FeatureProjectWorkersTest.register")(function* () {
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const query = yield* service
+      .register({
+        ...identity,
+        workers: input.workers,
+        evidence,
+        resourceRoot: input.resourceRoot,
+        state,
+        isCurrent: () => true,
+      })
+      .pipe(Scope.provide(registration));
+    return { query, registration };
+  });
+  return { tmp, root, register, ...(yield* register()) };
 });
 
 const SurveyPage = Schema.Struct({
@@ -218,6 +248,19 @@ const SurveyPage = Schema.Struct({
 });
 const decodeSurvey = Schema.decodeUnknownEffect(SurveyPage);
 const survey = { survey: { directory: "", offset: 0, branches: false, environmentId } };
+const decodeSymbols = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    nodes: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String })),
+  }),
+);
+const symbols = (query: ProjectWorkers.QueryProjectWorker, id: ProjectId) =>
+  query(id, null, "project", "engine", {
+    projectCode: { operation: "symbols", filePath: sourcePath },
+  }).pipe(
+    Effect.flatMap(decodeSymbols),
+    Effect.map((result) => result.nodes),
+  );
+
 // Runs only with a pinned macOS arm64 companion supplied through the test environment.
 describe.skipIf(companion === undefined)("TraceDecay v36 companion engine", () => {
   // The callback still runs when skipped, so defer reading the fixture into each test.
@@ -289,6 +332,130 @@ describe.skipIf(companion === undefined)("TraceDecay v36 companion engine", () =
       assert.strictEqual(replaced.reason, "unavailable");
       yield* Scope.close(registration, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live(
+    "reopens native workers after an offline edit and retires a moved project's resources",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const processes = new Map<string, ChildProcessSpawner.ChildProcessHandle>();
+        const record = ChildProcessSpawner.make((command) =>
+          spawner.spawn(command).pipe(
+            Effect.tap((handle) =>
+              Effect.sync(() => {
+                if (command._tag !== "StandardCommand") return;
+                const script = command.args.at(-1);
+                const cwd = command.options.cwd;
+                if (typeof script === "string" && path.basename(script) === "engine.mjs" && cwd)
+                  processes.set(cwd, handle);
+              }),
+            ),
+          ),
+        );
+        const started = yield* Queue.unbounded<{
+          readonly root: string;
+          readonly cache: string;
+          readonly addon: string;
+          readonly fiber: Fiber.Fiber<unknown, unknown>;
+        }>();
+        const run = Effect.gen(function* () {
+          const worker = yield* FeatureProjectWorker;
+          const resources = yield* FeatureProjectWorkerResources;
+          const addon = yield* resources.dataPath("addon");
+          const fiber = yield* Effect.fiber;
+          yield* Queue.offer(started, {
+            root: worker.project.workspaceRoot,
+            cache: worker.cache.directory,
+            addon,
+            fiber,
+          });
+          return yield* Effect.never;
+        });
+        const { engine } = fixture();
+        const { tmp, root, query, registration, register } = yield* setup({
+          workers: [{ declaration: engine.declaration, run }],
+          resourceRoot: engine.resourceRoot,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, record));
+        const other = ProjectId.make("project:project-workers-neighbor");
+        const neighbor = path.join(tmp, "neighbor");
+        const moved = path.join(tmp, "moved");
+        const first = yield* Queue.take(started);
+        yield* repository(neighbor, "neighborTotal");
+        yield* createProject(other, neighbor);
+        const second = yield* Queue.take(started);
+        assert.strictEqual(first.root, root);
+        assert.strictEqual(second.root, neighbor);
+        assert.notStrictEqual(first.cache, second.cache);
+        assert.strictEqual(first.addon, second.addon);
+        assert.isTrue(yield* fs.exists(first.addon));
+        assert.deepEqual(yield* symbols(query, projectId), [
+          { name: "checkoutTotal", path: sourcePath },
+        ]);
+        assert.deepEqual(yield* symbols(query, other), [
+          { name: "neighborTotal", path: sourcePath },
+        ]);
+        const firstProcess = processes.get(root)!;
+        const secondProcess = processes.get(neighbor)!;
+        assert.notStrictEqual(firstProcess.pid, secondProcess.pid);
+        assert.isTrue(yield* firstProcess.isRunning);
+        assert.isTrue(yield* secondProcess.isRunning);
+
+        yield* Scope.close(registration, Exit.void);
+        assert.isFalse(yield* firstProcess.isRunning);
+        assert.isFalse(yield* secondProcess.isRunning);
+        assert.isFalse(yield* fs.exists(path.dirname(first.addon)));
+
+        const head = (yield* git(root, "rev-parse", "HEAD")).stdout;
+        yield* fs.writeFileString(path.join(root, sourcePath), source("offlineChange"));
+        const resumed = yield* register();
+        const reopened = [yield* Queue.take(started), yield* Queue.take(started)];
+        const reopenedRoot = reopened.find((worker) => worker.root === root)!;
+        const reopenedNeighbor = reopened.find((worker) => worker.root === neighbor)!;
+        assert.strictEqual(reopenedRoot.cache, first.cache);
+        assert.strictEqual(reopenedNeighbor.cache, second.cache);
+        assert.strictEqual((yield* git(root, "rev-parse", "HEAD")).stdout, head);
+        assert.deepEqual(yield* symbols(resumed.query, projectId), [
+          { name: "offlineChange", path: sourcePath },
+        ]);
+        assert.deepEqual(yield* symbols(resumed.query, other), [
+          { name: "neighborTotal", path: sourcePath },
+        ]);
+        const resumedProcess = processes.get(root)!;
+        const retired = processes.get(neighbor)!;
+        assert.notStrictEqual(retired.pid, secondProcess.pid);
+        assert.isTrue(yield* retired.isRunning);
+
+        yield* repository(moved, "movedCheckout");
+        yield* publishProject({
+          ...projectEvent(other, "moved"),
+          type: "project.meta-updated",
+          payload: { projectId: other, workspaceRoot: moved, updatedAt: at },
+        });
+        const replacement = yield* Queue.take(started);
+        assert.strictEqual(replacement.root, moved);
+        assert.notStrictEqual(replacement.cache, reopenedNeighbor.cache);
+        assert.isFalse(yield* fs.exists(reopenedNeighbor.cache));
+        assert.isFalse(yield* retired.isRunning);
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(reopenedNeighbor.fiber)));
+        assert.isTrue(yield* fs.exists(replacement.addon));
+        assert.deepEqual(yield* symbols(resumed.query, other), [
+          { name: "movedCheckout", path: sourcePath },
+        ]);
+        assert.notStrictEqual(processes.get(moved)!.pid, retired.pid);
+        assert.deepEqual(yield* symbols(resumed.query, projectId), [
+          { name: "offlineChange", path: sourcePath },
+        ]);
+        assert.strictEqual(processes.get(root), resumedProcess);
+        assert.isTrue(yield* resumedProcess.isRunning);
+
+        yield* Scope.close(resumed.registration, Exit.void);
+        assert.isFalse(yield* resumedProcess.isRunning);
+        assert.isFalse(yield* processes.get(moved)!.isRunning);
+        assert.isFalse(yield* fs.exists(path.dirname(replacement.addon)));
+      }).pipe(Effect.scoped, Effect.provide(services)),
   );
 });
 

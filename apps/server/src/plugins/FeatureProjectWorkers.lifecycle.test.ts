@@ -1,7 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
 import { FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   FeatureProjectStorage,
@@ -17,6 +24,7 @@ import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources"
 import type { FeatureState } from "@t3tools/plugin-api/feature-state";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -25,12 +33,20 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeOS from "node:os";
 
+import {
+  makeMessage,
+  makeThread,
+  messageUpdatedEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -60,6 +76,9 @@ const state: FeatureState["Service"] = {
     throw new Error("Project worker lifecycle tests use no feature state.");
   },
 };
+const Checkpoint = Schema.Struct({ cursor: Schema.String });
+const decodeCheckpoint = Schema.decodeUnknownEffect(Checkpoint);
+const decodePid = Schema.decodeUnknownEffect(Schema.Int.check(Schema.isGreaterThan(0)));
 
 const dependencies = Layer.mergeAll(
   Layer.mergeAll(
@@ -290,7 +309,12 @@ class RunFailed extends Schema.TaggedError<RunFailed>()("RunFailed", {
 
 const hangingWorker = `
 import { createInterface } from "node:readline";
-for await (const _line of createInterface({ input: process.stdin })) {}
+for await (const line of createInterface({ input: process.stdin })) {
+  const frame = JSON.parse(line);
+  if (frame.input === "pid") {
+    process.stdout.write(JSON.stringify({ id: frame.id, value: process.pid }) + "\\n");
+  }
+}
 `;
 
 const nodeWorkerDeclaration = Effect.fn("FeatureProjectWorkersLifecycleTest.nodeWorker")(
@@ -365,76 +389,139 @@ const gatedPreparation = Effect.fn("FeatureProjectWorkersLifecycleTest.gatedPrep
   },
 );
 
-it.live("binds evidence and storage to one activated worker generation", () =>
+it.live("resumes project evidence from its stored cursor after an offline message edit", () =>
   Effect.gen(function* () {
     const { service } = yield* setup();
     const evidence = yield* Evidence.FeatureEvidenceHost;
     const storage = yield* Storage.FeatureProjectStorageStore;
-    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const scope = yield* Effect.scope;
+    const sql = yield* SqlClient.SqlClient;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:project-worker-lifecycle");
+    const createdAt = DateTime.makeUnsafe(at);
+    const message = makeMessage(threadId, MessageId.make("offline-edit"), createdAt, {
+      text: "Original evidence",
+    });
+    const commit = Effect.fn("FeatureProjectWorkersLifecycleTest.commit")(function* (
+      ...changes: ReadonlyArray<OrchestrationV2DomainEvent>
+    ) {
+      const stored = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const stored = yield* events.appendAgentEvents({ events: changes });
+          yield* Effect.forEach(changes, projections.apply, { discard: true });
+          return stored;
+        }),
+      );
+      yield* events.publishCommitted(stored);
+    });
+    yield* commit(
+      threadCreatedEvent("thread-created", makeThread(threadId, createdAt, { projectId })),
+      messageUpdatedEvent("message-created", message),
+    );
+
     const ready = yield* Deferred.make<void>();
     const observe = Effect.gen(function* () {
       const feed = yield* FeatureProjectEvidence;
       const writer = yield* FeatureProjectStorageWriter;
       const reader = yield* FeatureProjectStorage;
       const context = yield* Effect.context<FeatureServiceInvocation>();
-      const first = yield* feed.readChanges({ limit: 10 });
-      const save = (mutationId: string, expectedRevision: number) =>
+      const save = (cursor: string, mutationId: string, expectedRevision: number) =>
         writer
           .commit("sync", {
             mutationId,
             expectedRevision,
-            changes: [{ type: "put", key: "checkpoint", value: { cursor: first.cursor } }],
+            changes: [{ type: "put", key: "checkpoint", value: { cursor } }],
           })
           .pipe(Effect.provide(context));
-      yield* save("initial", 0);
       const saved = yield* reader.read("sync", "checkpoint");
-      return { first, saved, feed, save };
+      return { saved, feed, save };
     });
-    const observed = yield* Deferred.make<
-      Effect.Success<typeof observe>,
-      Effect.Error<typeof observe>
-    >();
-    yield* service
-      .register({
-        ...identity,
-        state,
-        resourceRoot: undefined,
-        evidence,
-        awaitReady: Deferred.await(ready),
-        projectStorage: storage.bind({
-          pluginId: identity.pluginId,
-          environmentId,
+    const observed = yield* Queue.unbounded<Effect.Success<typeof observe>>();
+    const projectStorage = storage.bind({
+      pluginId: identity.pluginId,
+      environmentId,
+      isCurrent: () => true,
+      collections: [
+        {
+          declaration: {
+            localId: "sync",
+            schemaVersion: 1,
+            minimumReaderVersion: 1,
+            migrations: [],
+          },
+          schema: Checkpoint,
+          migrations: [],
+        },
+      ],
+    });
+    const register = Effect.fn("FeatureProjectWorkersLifecycleTest.registerEvidence")(function* () {
+      const registration = yield* Scope.fork(scope, "sequential");
+      yield* service
+        .register({
+          ...identity,
+          state,
+          resourceRoot: undefined,
+          evidence,
+          awaitReady: Deferred.await(ready),
+          projectStorage,
           isCurrent: () => true,
-          collections: [
+          workers: [
             {
-              declaration: {
-                localId: "sync",
-                schemaVersion: 1,
-                minimumReaderVersion: 1,
-                migrations: [],
-              },
-              schema: Schema.Struct({ cursor: Schema.String }),
-              migrations: [],
+              declaration: { localId: "index", version: 1, evidence: { version: "2" } },
+              run: observe.pipe(
+                Effect.tap((ports) => Queue.offer(observed, ports)),
+                Effect.andThen(Effect.never),
+              ),
             },
           ],
-        }),
-        isCurrent: () => true,
-        workers: [
-          {
-            declaration: { localId: "index", version: 1, evidence: { version: "2" } },
-            run: Deferred.complete(observed, observe).pipe(Effect.andThen(Effect.never)),
-          },
-        ],
-      })
-      .pipe(Scope.provide(registration));
+        })
+        .pipe(Scope.provide(registration));
+      return registration;
+    });
+    const registration = yield* register();
     assert.deepEqual(service.statuses(), []);
     yield* Deferred.succeed(ready, undefined);
-    const { first, saved, feed, save } = yield* Deferred.await(observed);
+    const { feed, save } = yield* Queue.take(observed);
+    const first = yield* feed.readChanges({ limit: 10 });
     assert.equal(first.completeness, "resync-required");
-    assert.deepEqual(saved.record?.value, { cursor: first.cursor });
+    yield* save(first.cursor, "initial", 0);
     yield* Scope.close(registration, Exit.void);
     assert.equal((yield* feed.readChanges({ limit: 10 }).pipe(Effect.flip)).reason, "stale");
-    assert.equal((yield* save("late", 1).pipe(Effect.flip)).reason, "unavailable");
+    assert.equal((yield* save(first.cursor, "late", 1).pipe(Effect.flip)).reason, "unavailable");
+
+    yield* commit(
+      messageUpdatedEvent("message-edited-offline", {
+        ...message,
+        text: "Edited with the worker stopped",
+        updatedAt: DateTime.makeUnsafe(later),
+      }),
+    );
+    const resumed = yield* register();
+    const next = yield* Queue.take(observed);
+    const checkpoint = yield* decodeCheckpoint(next.saved.record?.value);
+    assert.strictEqual(checkpoint.cursor, first.cursor);
+    const changes = yield* next.feed.readChanges({ cursor: checkpoint.cursor, limit: 10 });
+    assert.strictEqual(changes.completeness, "complete");
+    assert.deepEqual(
+      changes.items.map(({ threadId, eventType, membership }) => ({
+        threadId,
+        eventType,
+        membership,
+      })),
+      [{ threadId, eventType: "message.updated", membership: "present" }],
+    );
+    const thread = yield* next.feed.thread(threadId);
+    const page = yield* thread.query({ kind: "message", limit: 1 });
+    const record = yield* thread.readRecord({
+      kind: "message",
+      id: message.id,
+      revision: page.revision,
+      offset: 0,
+      limit: 8192,
+    });
+    assert.deepInclude(JSON.parse(record.json), { text: "Edited with the worker stopped" });
+    yield* Scope.close(resumed, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
@@ -561,15 +648,20 @@ it.live("a failing worker retries, then stays failed after its restart attempts"
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
-it.live("deleting the project stops its worker as deleted and removes its cache", () =>
+it.live("deleting the project stops its worker fiber and process and removes its cache", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const { tmp, service, register } = yield* setup();
-    const observed = yield* observedWorker(service, { localId: "project", version: 1 });
-    const registration = yield* Scope.make("sequential");
-    yield* register([observed.worker], registration);
+    const { declaration, resourceRoot } = yield* nodeWorkerDeclaration();
+    const observed = yield* observedWorker(service, declaration);
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const query = yield* register([observed.worker], registration, { resourceRoot });
     const cacheDirectory = yield* observed.started(projectId);
+    const pid = yield* query(projectId, null, "project", "engine", "pid").pipe(
+      Effect.flatMap(decodePid),
+    );
+    assert.doesNotThrow(() => process.kill(pid, 0));
     assert.isTrue(yield* fs.exists(path.join(cacheDirectory, "derived.json")));
     const projectDirectory = path.join(
       tmp,
@@ -588,6 +680,7 @@ it.live("deleting the project stops its worker as deleted and removes its cache"
     assert.strictEqual(stopped.reason, "deleted");
 
     yield* barrier(tmp, "after-delete", observed.started);
+    assert.throws(() => process.kill(pid, 0), /ESRCH/);
     assert.deepEqual(statusesFor(service), []);
     assert.isFalse(yield* fs.exists(cacheDirectory));
     assert.isFalse(yield* fs.exists(projectDirectory));
