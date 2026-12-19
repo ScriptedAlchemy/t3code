@@ -61,7 +61,10 @@ let eventCounter = 0;
 const seed = Effect.gen(function* () {
   const streamMax = {} as Record<keyof typeof thread, number>;
   const track = (key: keyof typeof thread) =>
-    Effect.tap((sequence: number) => Effect.sync(() => (streamMax[key] = sequence)));
+    Effect.map((sequence: number) => {
+      streamMax[key] = sequence;
+      return sequence;
+    });
   const eventId = () => `event:${++eventCounter}`;
   const selectOn = (key: keyof typeof thread, activeProviderThreadId: string) =>
     Fixtures.threadMetadataUpdated(thread[key], {
@@ -183,7 +186,8 @@ const snapshot = Effect.gen(function* () {
       FROM orchestration_v2_projection_provider_threads ORDER BY provider_thread_id`,
     coveredAfter: yield* sql`SELECT last_sequence FROM orchestration_v2_projection_metadata
       WHERE projection_name = 'execution-evidence-covered-after'`,
-    ledger: yield* sql`SELECT migration_id, name FROM federation_sql_migrations ORDER BY migration_id`,
+    ledger:
+      yield* sql`SELECT migration_id, name FROM federation_sql_migrations ORDER BY migration_id`,
   };
 });
 

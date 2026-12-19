@@ -518,6 +518,7 @@ it.layer(
         const featureWeb = "/federation/installed/" + "b".repeat(64) + "/web/mf-manifest.json";
         const request = yield* makeStaticRequest(staticDir).pipe(
           Effect.provideService(InstalledFeatures, {
+            resourceRoots: new Map(),
             selection: {
               format: 1,
               plugins: [
