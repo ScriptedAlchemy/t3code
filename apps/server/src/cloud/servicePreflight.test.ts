@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import { federationManifest } from "../persistence/FederationMigrations.ts";
 import {
   BUILD_MIGRATION_HEAD,
   migrationManifest,
@@ -72,7 +73,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
 
       const original = yield* fs.readFile(databasePath);
       for (const change of [
-        "INSERT INTO federation_sql_migrations (migration_id, name) VALUES (135, 'FuturePlugin')",
+        `INSERT INTO federation_sql_migrations (migration_id, name) VALUES (${federationManifest.at(-1)![0] + 1}, 'FuturePlugin')`,
         "UPDATE federation_sql_migrations SET name = 'Unknown' WHERE migration_id = 134",
         "DROP TABLE plugin_feature_state_adoptions",
         "DROP TABLE federation_sql_migrations",
