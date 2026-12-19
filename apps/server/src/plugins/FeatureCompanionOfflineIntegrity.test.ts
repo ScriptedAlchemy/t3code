@@ -36,6 +36,7 @@ const setup = Effect.fn("test.setupOfflineIntegrity")(function* () {
     active,
     root,
     activation,
+    installed,
     cachedWeb,
     before,
   };
@@ -68,6 +69,60 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         expect(yield* service.enable(source, companion.pin)).toEqual(active);
         expect(yield* fs.readFile(lock)).toEqual(manifest);
         expect(yield* fs.readFile(activation)).toEqual(before);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("detects a modified cached file and retains its damaged copy after repair", () =>
+      Effect.gen(function* () {
+        const { fs, path, source, service, companion, active, installed, cachedWeb } =
+          yield* setup();
+        const entry = path.join(cachedWeb, "remoteEntry.js");
+        const original = yield* fs.readFile(entry);
+        yield* damageCachedEntry(entry);
+        const status = yield* service.status();
+        expect(status?.unavailable).toEqual([
+          {
+            pluginId: "example/companion",
+            reason: "Artifact file size or SHA-256 differs from inventory.",
+          },
+        ]);
+        expect(status?.plugins[0]?.enabled).toBe(false);
+
+        expect(yield* service.enable(source, companion.pin)).toEqual(active);
+        expect(yield* fs.readFile(entry)).toEqual(original);
+        const quarantines = (yield* fs.readDirectory(installed)).filter((name) =>
+          name.startsWith(".damaged-"),
+        );
+        expect(quarantines).toHaveLength(1);
+        for (const quarantine of quarantines) {
+          const damaged = path.join(
+            installed,
+            quarantine,
+            companion.inventorySha256,
+            "files",
+            "web",
+            "remoteEntry.js",
+          );
+          expect(yield* fs.readFileString(damaged)).toBe(damagedEntry);
+        }
+        expect(yield* service.status()).toEqual(active);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("detects and removes an undeclared file in the installed artifact", () =>
+      Effect.gen(function* () {
+        const { fs, path, source, service, companion, active, cachedWeb } = yield* setup();
+        const extra = path.join(cachedWeb, "undeclared.js");
+        yield* fs.writeFileString(extra, "");
+        const status = yield* service.status();
+        expect(status?.unavailable).toEqual([
+          { pluginId: "example/companion", reason: "Artifact contains an undeclared entry." },
+        ]);
+        expect(status?.plugins[0]?.enabled).toBe(false);
+
+        expect(yield* service.enable(source, companion.pin)).toEqual(active);
+        expect(yield* fs.exists(extra)).toBe(false);
+        expect(yield* service.status()).toEqual(active);
       }).pipe(Effect.scoped),
     );
 

@@ -72,6 +72,27 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
       );
 
+      it.effect("re-enables the same release after disable", () =>
+        Effect.gen(function* () {
+          const { service, second, readActivation } = yield* enabledPair();
+          const disabled = yield* service.disable();
+          expect(disabled.plugins.map(({ enabled }) => enabled)).toEqual([false]);
+          expect(JSON.parse(yield* readActivation)).toMatchObject({
+            active: pointer(second.pin, false),
+            previous: pointer(second.pin),
+          });
+
+          const restored = yield* service.rollback();
+          expect(restored).toMatchObject({ canRollback: true, lockSha256: second.pin });
+          expect(restored.plugins.map(({ enabled }) => enabled)).toEqual([true]);
+          expect(JSON.parse(yield* readActivation)).toEqual({
+            format: 1,
+            active: pointer(second.pin),
+            previous: pointer(second.pin, false),
+          });
+        }).pipe(Effect.scoped),
+      );
+
       it.effect.each([
         ["a modified file", "file", "Artifact file size or SHA-256 differs from inventory."],
         ["an undeclared file", "extra", "Artifact contains an undeclared entry."],
@@ -123,6 +144,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const { service, first, second, readActivation, installedFile } = yield* enabledPair();
           const file = installedFile(second.inventorySha256, "node/remoteEntry.js");
           yield* fs.chmod(file, 0o644);
+          // Same length as the original, so only the SHA-256 check can catch it.
           yield* fs.writeFileString(file, "module.exports = [];");
 
           const damaged = yield* service.status();

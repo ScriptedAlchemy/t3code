@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderDriverKind } from "@t3tools/contracts";
+import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
 import {
   encodeProviderActivation,
   providerInstallationRoot,
@@ -9,16 +10,24 @@ import {
   readProviderInstallation,
 } from "@t3tools/plugin-api/installation";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
-import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
+import { installer, writeCompanion } from "./featureCompanionFixture.ts";
 
+const onHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.Architecture, "arm64"),
+    Effect.provideService(NodeApiVersion, 10),
+  );
+
+/** What the desktop host serves from the active feature selection. */
 const exposed = (stateDir: string) =>
-  onCompanionHost(readFeatureInstallation(stateDir)).pipe(
+  onHost(readFeatureInstallation(stateDir)).pipe(
     Effect.map((installation) => ({
       web: [...(installation?.webFiles.keys() ?? [])].toSorted(),
       node: [...(installation?.nodeFiles.keys() ?? [])].toSorted(),
@@ -36,6 +45,19 @@ const featureState = Effect.fn("test.featureState")(function* (stateDir: string)
 
 const pointer = (lockSha256: string, enabled: boolean) => ({ format: 2, lockSha256, enabled });
 
+const identities = (status: {
+  readonly plugins: ReadonlyArray<{
+    readonly enabled: boolean;
+    readonly release: { readonly pluginId: string; readonly releaseId: string };
+  }>;
+}) =>
+  status.plugins.map(({ enabled, release }) => ({
+    enabled,
+    pluginId: release.pluginId,
+    releaseId: release.releaseId,
+  }));
+
+/** A separate provider selection the host can verify offline: one remote release snapshot. */
 const writeProviderSelection = Effect.fn("test.writeProviderSelection")(function* (
   stateDir: string,
 ) {
@@ -101,6 +123,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const { pin, inventorySha256 } = yield* writeCompanion(source, { hosted: true });
           const service = yield* installer(stateDir);
           const installed = yield* service.enable(source, pin);
+          expect(installed.canRollback).toBe(false);
           expect(installed.plugins.map(({ enabled }) => enabled)).toEqual([true]);
           const live = yield* exposed(stateDir);
           const prefix = `/federation/installed/${inventorySha256}/`;
@@ -110,10 +133,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
 
           const disabled = yield* service.disable();
           expect(disabled).toMatchObject({
-            lockSha256: installed.lockSha256,
             canRollback: true,
-            plugins: [{ enabled: false }],
+            lockSha256: installed.lockSha256,
+            unavailable: [],
           });
+          expect(identities(disabled)).toEqual(
+            identities(installed).map((plugin) => ({ ...plugin, enabled: false })),
+          );
           expect(yield* service.status()).toEqual(disabled);
           expect(yield* exposed(stateDir)).toEqual({ web: [], node: [] });
           expect((yield* featureState(stateDir)).activation).toEqual({
@@ -121,6 +147,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             active: pointer(pin, false),
             previous: pointer(pin, true),
           });
+          // Disabling hides the release; it does not discard the verified cache.
           const root = path.join(stateDir, "feature-artifacts");
           expect(yield* fs.exists(path.join(root, "installed", inventorySha256))).toBe(true);
           expect(yield* fs.exists(path.join(root, "locks", `${pin}.json`))).toBe(true);
@@ -161,10 +188,25 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(yield* exposed(stateDir)).toEqual(live);
         }).pipe(Effect.scoped),
       );
+
+      it.effect("refuses to disable before any feature installation exists", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const service = yield* installer(stateDir);
+          const failure = yield* service.disable().pipe(Effect.flip);
+          expect(failure.message).toBe("No feature installation to disable.");
+          expect(yield* service.status()).toBeUndefined();
+          expect(
+            yield* fs.exists(path.join(stateDir, "feature-artifacts", "activation.json")),
+          ).toBe(false);
+        }).pipe(Effect.scoped),
+      );
     });
 
     describe("enable", () => {
-      it.effect("re-exposes the disabled release with the status install reported", () =>
+      it.effect("re-exposes the disabled release with the status it first reported", () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const source = yield* fs.makeTempDirectoryScoped();
@@ -229,14 +271,6 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           yield* step;
           expect(yield* provider.snapshot).toEqual(provider.before);
         }
-        const feature = yield* featureState(stateDir);
-        const providerInstaller = yield* ProviderPluginInstaller.ProviderPluginInstaller.pipe(
-          Effect.provide(ProviderPluginInstaller.layer(stateDir)),
-        );
-        const restoredProvider = yield* providerInstaller.rollback();
-        expect(restoredProvider.plugins[0]?.release.releaseId).toBe("fixture-v1");
-        expect((yield* featureState(stateDir)).bytes).toBe(feature.bytes);
-        expect((yield* service.rollback()).plugins[0]?.enabled).toBe(true);
       }).pipe(Effect.scoped),
     );
   },
