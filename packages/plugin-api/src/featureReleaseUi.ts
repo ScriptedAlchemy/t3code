@@ -60,7 +60,9 @@ const commonSetting = {
   id: LocalId,
   label: pageTitle,
   searchTerms: Schema.optionalKey(pageTerms),
-  scopes: Schema.NonEmptyArray(Schema.Literals(["environment", "project"])),
+  scopes: Schema.NonEmptyArray(Schema.Literals(["environment", "project"])).check(
+    Schema.isUnique(),
+  ),
 };
 const PluginSettingField = Schema.Union([
   Schema.Struct({ ...commonSetting, kind: Schema.Literal("boolean"), default: Schema.Boolean }),
@@ -96,7 +98,10 @@ export const FeatureUiContributionDeclaration = Schema.Union([
   Schema.Struct({
     ...orderFields,
     kind: Schema.Literal("sidebar.collection"),
-    fields: Schema.NonEmptyArray(SidebarCollectionField).check(Schema.isMaxLength(2)),
+    fields: Schema.NonEmptyArray(SidebarCollectionField).check(
+      Schema.isMaxLength(2),
+      Schema.isUnique(),
+    ),
   }),
   Schema.Struct({ ...orderFields, kind: UiViewKind, surface: UiViewName }),
   Schema.Struct({ ...orderFields, ...uiCommandFields }),
@@ -108,7 +113,10 @@ export const FeatureUiContributionDeclaration = Schema.Union([
   Schema.Struct({
     ...orderFields,
     kind: Schema.Literal("composer.intent.prepare"),
-    fields: Schema.NonEmptyArray(ComposerIntentField).check(Schema.isMaxLength(2)),
+    fields: Schema.NonEmptyArray(ComposerIntentField).check(
+      Schema.isMaxLength(2),
+      Schema.isUnique(),
+    ),
     required: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({ ...pageFields, kind: Schema.Literal("navigation.page") }),

@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { ParseOptions } from "effect/SchemaAST";
+import * as SchemaParser from "effect/SchemaParser";
 
 import { ProviderPluginRelease } from "./release.ts";
 import {
@@ -112,11 +113,7 @@ const FeatureToolDeclaration = Schema.Union([
   }),
 ]);
 
-const NewerFeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
-    29,
-  ]),
+const newerReleaseFields = {
   ...releaseFields,
   operations: Schema.Array(FeatureOperationDeclaration),
   contributions: Schema.Array(FeatureUiContributionDeclaration),
@@ -164,11 +161,32 @@ const NewerFeaturePluginRelease = Schema.Struct({
   resources: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureResourceDeclaration).check(Schema.isMaxLength(32)),
   ),
+};
+
+const NewerFeaturePluginRelease = Schema.Struct({
+  format: Schema.Literals([
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+  ]),
+  ...newerReleaseFields,
 });
+const Format29FeaturePluginRelease = Schema.Struct({
+  format: Schema.Literal(29),
+  ...newerReleaseFields,
+});
+type Format29FeaturePluginRelease = typeof Format29FeaturePluginRelease.Type;
+
+const StrictFormat29FeaturePluginRelease =
+  Schema.declareConstructor<Format29FeaturePluginRelease>()(
+    [Format29FeaturePluginRelease],
+    ([release]) =>
+      (input, _ast, options) =>
+        SchemaParser.decodeUnknownEffect(release)(input, { ...options, onExcessProperty: "error" }),
+  );
 
 export const FeaturePluginRelease = Schema.Union([
   HostedFeaturePluginRelease,
   NewerFeaturePluginRelease,
+  StrictFormat29FeaturePluginRelease,
 ]);
 export type FeaturePluginRelease = typeof FeaturePluginRelease.Type;
 
@@ -268,6 +286,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   const workerIds = new Set<string>();
   for (const worker of release.projectWorkers ?? []) {
     validateFeatureProjectWorkerDeclaration(worker);
+    if (release.format === 29 && worker.resources !== undefined)
+      validateProjectWorkerResourceTargets(worker.resources);
     if (worker.evidence !== undefined && release.format < 28)
       throw new Error("Project worker evidence requires manifest format 28 or later.");
     if (worker.evidence?.version === "2" && release.format < 29)
@@ -310,6 +330,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     ...(release.optionalServices ?? []),
   ]) {
     if (service.token.target === "native") throw new Error(NATIVE_SERVICE_TARGET_REFUSAL);
+    if (release.format === 29 && release.artifacts[service.token.target] === undefined)
+      throw new Error("A feature service dependency requires an artifact for its own target.");
     if (
       dependencies.has(service.localId) ||
       new Set(service.providers).size !== service.providers.length
@@ -509,6 +531,30 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       throw new Error("A commandless feature domain requires a routing or continuation hook.");
   }
   if (release.state !== undefined) validateFeatureStateDeclaration(release.state);
+}
+
+function validateProjectWorkerResourceTargets(
+  resources: NonNullable<FeatureProjectWorkerDeclaration["resources"]>,
+): void {
+  const localIds = new Set(resources.map((resource) => resource.localId));
+  const counts = new Map<string, number>();
+  for (const { platforms, architectures } of resources) {
+    if (
+      new Set(platforms).size !== platforms.length ||
+      new Set(architectures).size !== architectures.length
+    ) {
+      throw new Error("A project worker resource declares a target more than once.");
+    }
+    for (const platform of platforms) {
+      for (const architecture of architectures) {
+        const target = `${platform}/${architecture}`;
+        counts.set(target, (counts.get(target) ?? 0) + 1);
+      }
+    }
+  }
+  if ([...counts.values()].some((count) => count !== localIds.size)) {
+    throw new Error("Every project worker resource must be available for each declared target.");
+  }
 }
 
 export interface FeatureHostCompatibility {

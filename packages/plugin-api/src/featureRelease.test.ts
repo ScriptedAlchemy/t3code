@@ -41,6 +41,211 @@ const release: FeaturePluginRelease = {
   },
 };
 
+describe("format 29 feature declarations", () => {
+  const target = { platforms: ["darwin"], architectures: ["arm64"] } as const;
+  const engine = {
+    ...target,
+    localId: "engine",
+    kind: "node-worker",
+    protocol: "query-v1",
+    path: "engine.mjs",
+    size: 256,
+    sha256: "a".repeat(64),
+    maxInputBytes: 65_536,
+    maxFrameBytes: 65_536,
+  } as const;
+  const addon = {
+    ...target,
+    localId: "addon",
+    kind: "data",
+    path: "engine.node.gz",
+    size: 1024,
+    sha256: "b".repeat(64),
+    gzip: { size: 4096, sha256: "c".repeat(64) },
+    maxInputBytes: 65_536,
+    maxFrameBytes: 65_536,
+  } as const;
+  const worker = {
+    localId: "project",
+    version: 17,
+    evidence: { version: "2" },
+    restart: { attempts: 3, delayMs: 500 },
+    resources: [engine, addon],
+  } as const;
+  const context = {
+    localId: "recall",
+    version: 3,
+    order: 30,
+    policy: "optional",
+    maxTokens: 1024,
+    phases: ["start", "steer"],
+    sessionTransition: "1",
+  } as const;
+  const readTool = {
+    localId: "summary",
+    title: "Read thread summary",
+    description: "Read the latest cited summary for this thread.",
+    access: "read",
+    operationId: "summary",
+    descendantRead: true,
+  } as const;
+  const navigation = {
+    localId: "activity",
+    order: 30,
+    kind: "navigation.page",
+    title: "Activity",
+    searchTerms: ["project activity"],
+  } as const;
+  const declaresWorker = {
+    ...release,
+    format: 29,
+    evidence: { version: "3", openIssues: true },
+    contributions: [
+      navigation,
+      { localId: "agents", order: 30, kind: "workspace.panel", title: "Agents" },
+    ],
+    contexts: [context],
+    tools: [readTool],
+    projectWorkers: [worker],
+  } satisfies FeaturePluginRelease;
+  const selection = (candidate: unknown) => ({
+    format: 1,
+    plugins: [{ enabled: true, release: candidate }],
+  });
+  const decode = (candidate: unknown) => decodeFeaturePluginSelection(selection(candidate));
+
+  it("validates the descriptor without admitting it to the Node or browser host", () => {
+    expect(decode(declaresWorker)).toEqual(selection(declaresWorker));
+    expect(() => validateFeatureReleaseCompatibility(declaresWorker, release)).toThrow(
+      "Feature manifest format 29 is unsupported by this host.",
+    );
+    expect(() => toFeatureUiRelease(declaresWorker)).toThrow(
+      "Feature manifest format 29 is unsupported by this host.",
+    );
+    expect(decode({ ...release, legacyMetadata: true })).toEqual(selection(release));
+  });
+
+  it("accepts a worker resource shared by disjoint machine variants", () => {
+    const candidate = {
+      ...declaresWorker,
+      projectWorkers: [
+        {
+          ...worker,
+          resources: [
+            engine,
+            { ...engine, platforms: ["linux"] },
+            { ...addon, platforms: ["darwin", "linux"] },
+          ],
+        },
+      ],
+    };
+    expect(decode(candidate)).toEqual(selection(candidate));
+  });
+
+  it.each([
+    [
+      "mismatched OS",
+      [engine, { ...addon, platforms: ["linux"] }],
+      "available for each declared target",
+    ],
+    [
+      "mismatched CPU",
+      [engine, { ...addon, architectures: ["x64"] }],
+      "available for each declared target",
+    ],
+    [
+      "repeated OS",
+      [{ ...engine, platforms: ["darwin", "darwin"] }, addon],
+      "a target more than once",
+    ],
+    [
+      "overlapping staged file",
+      [{ ...engine, path: "engine.node" }, addon],
+      "overlap on a supported target",
+    ],
+    [
+      "query protocol on data",
+      [engine, { ...addon, protocol: "query-v1" }],
+      "Only workers can accept queries",
+    ],
+  ])("refuses %s", (_case, resources, problem) => {
+    expect(() => decode({ ...declaresWorker, projectWorkers: [{ ...worker, resources }] })).toThrow(
+      problem,
+    );
+  });
+
+  it.each([
+    [
+      "misspelled optional worker protocol",
+      { projectWorkers: [{ ...worker, resources: [{ ...engine, protcol: "query-v1" }, addon] }] },
+    ],
+    [
+      "incomplete expanded resource pin",
+      { projectWorkers: [{ ...worker, resources: [engine, { ...addon, gzip: { size: 4096 } }] }] },
+    ],
+    [
+      "duplicate sidebar fields",
+      {
+        contributions: [
+          {
+            localId: "rows",
+            kind: "sidebar.collection",
+            order: 30,
+            fields: ["visibility", "visibility"],
+          },
+        ],
+      },
+    ],
+    [
+      "duplicate settings scopes",
+      {
+        contributions: [
+          {
+            ...navigation,
+            kind: "settings.page",
+            fields: [
+              {
+                id: "enabled",
+                label: "Enabled",
+                kind: "boolean",
+                default: true,
+                scopes: ["project", "project"],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    ["malformed navigation search terms", { contributions: [{ ...navigation, searchTerms: [1] }] }],
+    [
+      "command fields on a read tool",
+      { tools: [{ ...readTool, domainId: "summary", commandId: "generate" }] },
+    ],
+    ["transition without start phase", { contexts: [{ ...context, phases: ["steer"] }] }],
+  ])("refuses %s in a format 29 declaration", (_case, invalid) => {
+    expect(() => decode({ ...declaresWorker, ...invalid })).toThrow();
+  });
+
+  it("requires a matching artifact for a required or optional service", () => {
+    const dependency = {
+      localId: "activity",
+      token: { id: "example/activity", version: "1", scope: "project", target: "web" },
+      providers: ["example/provider"],
+    } as const;
+    for (const field of ["requiredServices", "optionalServices"]) {
+      const candidate = { ...declaresWorker, [field]: [dependency] };
+      expect(decode(candidate)).toEqual(selection(candidate));
+      expect(() =>
+        decode({
+          ...candidate,
+          contributions: [],
+          artifacts: { node: release.artifacts.node },
+        }),
+      ).toThrow("A feature service dependency requires an artifact for its own target.");
+    }
+  });
+});
+
 describe("paired feature release admission", () => {
   it("requires the state manifest format before loading while preserving the UI contract", () => {
     const state: FeatureStateDeclaration = {
