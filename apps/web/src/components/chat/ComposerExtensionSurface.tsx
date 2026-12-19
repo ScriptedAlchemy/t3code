@@ -135,7 +135,7 @@ export function ComposerExtensionSurface({
         snapshot.threadId,
         snapshot.draftKey,
       ])}
-      snapshot={snapshot}
+      scope={snapshot}
     >
       {surface}
     </HostFeatureClientProvider>

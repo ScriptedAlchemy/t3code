@@ -41,7 +41,14 @@ export function validateUiPluginIdentity(module: unknown, release: UiPluginRelea
       if (typeof contribution.validate !== "function") {
         throw new Error("A UI remote has an invalid contribution implementation.");
       }
-    } else if (typeof contribution.Component !== "function") {
+    } else if (
+      declared.kind === "workspace.panel" &&
+      contribution.followActiveThread !== undefined &&
+      contribution.followActiveThread !== true
+    ) {
+      throw new Error("A UI remote has an invalid contribution implementation.");
+    }
+    if (declared.kind !== "composer.intent.validate" && typeof contribution.Component !== "function") {
       throw new Error(
         "A UI remote has an invalid contribution implementation: export a function or class component; wrap memo, lazy, or forwardRef in a function.",
       );

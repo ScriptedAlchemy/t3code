@@ -1,0 +1,294 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type ProjectId,
+  type ScopedThreadRef,
+  type ThreadId,
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
+} from "@t3tools/contracts";
+import type { WorkspaceSourceResult } from "@t3tools/plugin-api/ui";
+import { VirtualizedFile } from "@pierre/diffs";
+import type { FileOptions } from "@pierre/diffs/react";
+import { useGT } from "gt-react";
+import { lazy, Suspense, use, useLayoutEffect, useRef } from "react";
+import { create } from "zustand";
+import { useAtomValue } from "@effect/atom-react";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
+import { environmentSession, useEnvironmentScope } from "~/state/session";
+import { environmentThreadDetails } from "~/state/threads";
+import { HiddenThreadContext } from "../chat/backgroundThread";
+import { FILE_LINK_REVEAL_ATTRIBUTE } from "../files/fileSurfaceChrome";
+import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+
+const ReadOnlySourcePreview = lazy(() => import("../files/ReadOnlySourcePreview"));
+
+interface Source {
+  target: ScopedThreadRef;
+  projectId: ProjectId;
+  parentId: ThreadId | undefined;
+  cwd: string;
+  path: string;
+  line: number | undefined;
+  text: string;
+  view: Window;
+  isCurrent: () => boolean;
+}
+
+/** Where the request came from: the panel the user was in and the control they used. */
+interface Origin {
+  view: Window;
+  panel: ScopedThreadRef;
+  projectId: ProjectId;
+  surfaceId: string | null;
+  invoker: HTMLElement | null;
+}
+
+/**
+ * `dismissed` and `unavailable` close the view and return to the origin. `superseded` hands the
+ * view to a newer source, and `detached` means the owning view went away; neither returns.
+ */
+type Outcome = true | "dismissed" | "unavailable" | "superseded" | "detached";
+
+type Destination = Source & {
+  /** Remounts the preview, so a second source in the same file still reveals its line. */
+  id: number;
+  origin: Origin;
+  settle: (outcome: Outcome) => void;
+  /** While the dialog is on screen, the way back waits until it has left the document. */
+  setShown: (shown: boolean) => void;
+  /** Returns to the origin if this source was closed rather than replaced; false otherwise. */
+  leave: () => boolean;
+};
+const useDestination = create<{ source: Destination | null }>(() => ({ source: null }));
+let nextDestinationId = 0;
+
+function captureOrigin(source: Source): Origin {
+  const panel = source.parentId
+    ? scopeThreadRef(source.target.environmentId, source.parentId)
+    : source.target;
+  const active = source.view.document.activeElement;
+  return {
+    view: source.view,
+    panel,
+    projectId: source.projectId,
+    surfaceId:
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panel)?.id ?? null,
+    invoker:
+      active && active !== source.view.document.body && "focus" in active
+        ? (active as HTMLElement)
+        : null,
+  };
+}
+
+function originIsCurrent(source: Destination) {
+  const { origin } = source;
+  if (origin.view.closed) return false;
+  if (appAtomRegistry.get(environmentThreadDetails.statusAtom(origin.panel)) === "deleted")
+    return false;
+  const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(origin.panel))
+    ?.projection.thread;
+  if (thread && (thread.deletedAt !== null || thread.projectId !== origin.projectId)) return false;
+  if (origin.surfaceId === null) return true;
+  const active = selectActiveRightPanelSurface(
+    useRightPanelStore.getState().byThreadKey,
+    origin.panel,
+  );
+  // The panel still shows the origin, or the side chat this view revealed. Anything else is the
+  // user's own choice since then.
+  return (
+    active?.id === origin.surfaceId ||
+    (active?.kind === "thread" && active.threadId === source.target.threadId)
+  );
+}
+
+/** Runs once no dialog is on screen, so focus that was inside it has already fallen to body. */
+function returnToOrigin(source: Destination) {
+  if (!originIsCurrent(source)) return;
+  const { origin } = source;
+  if (origin.surfaceId !== null) {
+    const panels = useRightPanelStore.getState();
+    const active = selectActiveRightPanelSurface(panels.byThreadKey, origin.panel);
+    // Not a new user action: the user is going back, and focus goes to the control below.
+    if (active?.id !== origin.surfaceId) panels.revealSurface(origin.panel, origin.surfaceId);
+  }
+  const doc = origin.view.document;
+  const { invoker } = origin;
+  if (
+    invoker?.isConnected &&
+    invoker.ownerDocument === doc &&
+    doc.hasFocus() &&
+    (doc.activeElement === null || doc.activeElement === doc.body)
+  )
+    invoker.focus({ preventScroll: true });
+}
+
+export function revealWorkspaceSource(source: Source, reveal: () => void | Promise<void>) {
+  return new Promise<WorkspaceSourceResult>((resolve) => {
+    const previous = useDestination.getState().source;
+    // A source opened over another one replaces it; the way back stays the first one's.
+    const origin =
+      previous && previous.origin.view === source.view ? previous.origin : captureOrigin(source);
+    previous?.settle("superseded");
+    const timeout = source.view.setTimeout(() => settle("unavailable"), 5000);
+    let pending = true;
+    let shown = false;
+    let returning = false;
+    const finish = (result: WorkspaceSourceResult) => {
+      if (!pending) return;
+      pending = false;
+      source.view.clearTimeout(timeout);
+      resolve(result);
+    };
+    const settle = (outcome: Outcome) => {
+      const current = useDestination.getState().source;
+      if (current?.settle !== settle) return;
+      if (outcome === true && source.isCurrent()) return finish({ status: "completed" });
+      returning = outcome !== "superseded" && outcome !== "detached";
+      useDestination.setState({ source: null });
+      // Refused before it was shown (stale, timed out): nothing on screen to wait for.
+      if (!shown) destination.leave();
+      finish({
+        status: "refused",
+        reason: outcome === "superseded" || outcome === "dismissed" ? "inactive" : "unavailable",
+      });
+    };
+    const destination: Destination = {
+      ...source,
+      id: ++nextDestinationId,
+      origin,
+      settle,
+      setShown: (value) => {
+        shown = value;
+      },
+      leave: () => {
+        if (!returning) return false;
+        returning = false;
+        returnToOrigin(destination);
+        return true;
+      },
+    };
+    useDestination.setState({ source: destination });
+    try {
+      void reveal()?.catch(() => settle("unavailable"));
+    } catch {
+      settle("unavailable");
+    }
+  });
+}
+
+export function WorkspaceSourceDialog(props: {
+  threadRef: ScopedThreadRef;
+  projectId: ProjectId;
+  cwd: string;
+  parentId: ThreadId | undefined;
+}) {
+  const view = useOwnerWindow();
+  const hidden = use(HiddenThreadContext);
+  const source = useDestination(({ source }) =>
+    !hidden &&
+    source?.view === view &&
+    source.target.environmentId === props.threadRef.environmentId &&
+    source.target.threadId === props.threadRef.threadId &&
+    source.parentId === props.parentId &&
+    source.projectId === props.projectId &&
+    source.cwd === props.cwd
+      ? source
+      : null,
+  );
+  return source ? <SourceDialog source={source} /> : null;
+}
+
+function SourceDialog({ source }: { source: Destination }) {
+  const gt = useGT();
+  useAtomValue(environmentSession.transportSessionAtom(source.target.environmentId));
+  useAtomValue(serverEnvironment.configValueAtom(source.target.environmentId));
+  const readFiles = useEnvironmentScope(source.target.environmentId, AuthFilesystemReadScope);
+  const readThreads = useEnvironmentScope(source.target.environmentId, AuthOrchestrationReadScope);
+  const mounted = useRef<Destination | null>(null);
+  const revealed = useRef<Destination | null>(null);
+  const available = readFiles && readThreads && source.isCurrent();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retires the host navigation when the owner leaves or loses access
+  useLayoutEffect(() => {
+    if (available) {
+      mounted.current = source;
+      source.setShown(true);
+    } else source.settle("unavailable");
+    return () => {
+      mounted.current = null;
+      source.setShown(false);
+      queueMicrotask(() => {
+        if (!source.leave() && mounted.current !== source) source.settle("detached");
+      });
+    };
+  }, [source, available]);
+  if (!available) return null;
+  const { line } = source;
+  const revealLine: FileOptions<unknown, undefined>["onPostRender"] = (node, instance, phase) => {
+    if (phase === "unmount") return;
+    if (line === undefined) {
+      if (node.isConnected) source.settle(true);
+      return;
+    }
+    const row = () => node.shadowRoot?.querySelector(`[data-line="${line}"]`);
+    // Rows remount as the viewer scrolls; keep the revealed line marked.
+    if (revealed.current === source) return row()?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
+    revealed.current = source;
+    const mark = () => {
+      const target = row();
+      if (!target?.isConnected) return source.settle("unavailable");
+      target.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
+      source.settle(true);
+    };
+    node.ownerDocument.defaultView?.requestAnimationFrame(() => {
+      if (!node.isConnected || revealed.current !== source) return;
+      if (!(instance instanceof VirtualizedFile)) {
+        row()?.scrollIntoView({ block: "center" });
+        return mark();
+      }
+      instance.scrollToLine(line, "center", (result) => {
+        if (revealed.current !== source) return;
+        if (result !== "settled") return source.settle("unavailable");
+        mark();
+      });
+    });
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) source.settle("dismissed");
+      }}
+    >
+      <DialogPopup
+        data-operator-activity="file"
+        data-operator-path={source.path}
+        data-operator-owner-thread-key={scopedThreadKey(source.target)}
+        data-operator-owner-project-id={source.projectId}
+        className="flex h-[80dvh] w-[90vw] max-w-5xl flex-col overflow-hidden"
+        // Another window's composer keeps its focus; the way back is restored by returnToOrigin.
+        initialFocus={source.view.document.hasFocus()}
+        finalFocus={false}
+      >
+        <div className="px-4 py-3 pr-12">
+          <DialogTitle>
+            <span className="block truncate">
+              {gt`Read-only`} · {source.path}
+              {line ? `:${line}` : ""}
+            </span>
+          </DialogTitle>
+        </div>
+        <Suspense fallback={null}>
+          <ReadOnlySourcePreview
+            key={source.id}
+            name={source.path}
+            text={source.text}
+            onPostRender={revealLine}
+          />
+        </Suspense>
+      </DialogPopup>
+    </Dialog>
+  );
+}

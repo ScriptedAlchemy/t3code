@@ -37,4 +37,19 @@ describe("host feature client lifetime", () => {
     owner.dispose();
     expect(second.signal.aborted).toBe(false);
   });
+
+  it("closes admission while its binding is stale and never revives it by resuming", () => {
+    let current = true;
+    const owner = createFeatureClientLifetime(() => current);
+    const inFlight = owner.begin()!;
+    current = false;
+    expect(owner.isActive()).toBe(false);
+    expect(owner.begin()).toBeNull();
+    owner.resume();
+    expect(owner.isActive()).toBe(false);
+    expect(owner.begin()).toBeNull();
+    owner.dispose();
+    expect(inFlight.signal.aborted).toBe(true);
+    inFlight.release();
+  });
 });

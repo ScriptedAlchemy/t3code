@@ -25,6 +25,38 @@ import type {
   ComposerUiRegistrySnapshot,
   RegisteredUiComponent,
 } from "./uiRegistry.ts";
+import type { WorkspaceResource } from "./activity.ts";
+import type {
+  OpenWorkspaceSource,
+  PluginProjectNavigation,
+  WorkspaceActionResult,
+  WorkspacePanelProps,
+} from "./workspace.ts";
+export {
+  WorkspacePanelSurface,
+  useWorkspacePanels,
+  type OpenWorkspaceSource,
+  type PluginProjectDestination,
+  type PluginProjectNavigation,
+  type WorkspaceSourceLocation,
+  type WorkspaceSourceResult,
+  type WorkspaceActionResult,
+  type WorkspaceObservation,
+  type WorkspaceResourceViewProps,
+  type WorkspaceActionButtonProps,
+  type WorkspaceLabels,
+  type WorkspacePanelProps,
+} from "./workspace.ts";
+export {
+  createActivityController,
+  workspaceResourceKey,
+  type ActivityController,
+  type ActivityScope,
+  type ActivityActor,
+  type ActivityEntry,
+  type ActivitySnapshot,
+  type WorkspaceResource,
+} from "./activity.ts";
 
 export interface ComposerSnapshot {
   readonly environmentId: string;
@@ -87,7 +119,46 @@ export type UiContribution =
       readonly localId: string;
       readonly kind: "composer.intent.validate";
       readonly validate: (intent: ComposerIntent) => ComposerValidationResult;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "navigation.page";
+      readonly Component: ComponentType<PluginPageProps>;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "workspace.panel";
+      /** Keep the active panel visible across server threads in this environment. */
+      readonly followActiveThread?: true;
+      readonly Component: ComponentType<WorkspacePanelProps>;
     };
+
+/** Every field is optional: a page without a project scope is environment-wide or global. */
+export interface PluginPageScope {
+  readonly environmentId?: string;
+  readonly projectId?: string;
+  readonly threadId?: string;
+}
+
+export interface PluginPageProps {
+  /** Opaque identity for presentation state across project remounts in one mounted page.
+   * Never use it to retain scoped data, clients or permissions. */
+  readonly pageInstance?: object;
+  readonly projectNavigation?: PluginProjectNavigation;
+  readonly scope: PluginPageScope;
+  /** Opens another active page of this release in this scope. False after revocation or for unknown IDs. */
+  readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
+  /** Present for project pages whose active release can read project execution evidence. */
+  readonly actions?: {
+    readonly openSource?: OpenWorkspaceSource;
+    /** Opens the canonical pending request after current host scope and permission checks. */
+    readonly openRuntimeRequest: (
+      resource: Extract<WorkspaceResource, { kind: "runtime-request" }> & {
+        readonly projectId?: string;
+      },
+    ) => Promise<WorkspaceActionResult>;
+  };
+}
 
 export interface UiPlugin {
   readonly pluginId: string;

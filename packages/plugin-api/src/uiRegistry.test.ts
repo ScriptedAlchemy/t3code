@@ -177,6 +177,85 @@ describe("composer UI composition registry", () => {
     registry.dispose();
   });
 
+  it("orders pages and workspace panels by declaration and fences a re-registered release", () => {
+    const tools = release({
+      pluginId: "example/tools",
+      contributions: [
+        { localId: "later", kind: "workspace.panel", title: "Later", order: 5 },
+        { localId: "index", kind: "navigation.page", title: "Index", order: 1 },
+        { localId: "first", kind: "workspace.panel", title: "First", order: 0 },
+      ],
+    });
+    const notes = release({
+      pluginId: "example/notes",
+      contributions: [
+        {
+          localId: "pane",
+          kind: "workspace.panel",
+          title: "Notes",
+          order: 0,
+          after: ["example/tools/later"],
+        },
+        { localId: "page", kind: "navigation.page", title: "Notes", order: 0 },
+      ],
+    });
+    const registry = createComposerUiRegistry(selection([notes, tools]));
+    const followModule = (selected: UiPluginRelease) =>
+      moduleFor(selected, {
+        contributions: selected.contributions.map((entry) =>
+          entry.kind === "workspace.panel"
+            ? {
+                localId: entry.localId,
+                kind: entry.kind,
+                followActiveThread: true as const,
+                Component: () => null,
+              }
+            : { localId: entry.localId, kind: "navigation.page" as const, Component: () => null },
+        ),
+      });
+    registry.register(notes, moduleFor(notes));
+    const removeTools = registry.register(tools, followModule(tools));
+    const first = registry.getSnapshot();
+    expect(first.workspacePanels.map(({ id, title }) => [id, title])).toEqual([
+      ["example/tools/first", "First"],
+      ["example/tools/later", "Later"],
+      ["example/notes/pane", "Notes"],
+    ]);
+    expect(first.workspacePanels.map((panel) => panel.followActiveThread)).toEqual([
+      true,
+      true,
+      undefined,
+    ]);
+    expect(first.pages.map(({ id, title }) => [id, title])).toEqual([
+      ["example/notes/page", "Notes"],
+      ["example/tools/index", "Index"],
+    ]);
+    const firstInstance = first.workspacePanels[0]!.instanceId;
+    expect(first.pages[1]!.instanceId).toBe(firstInstance);
+    expect(first.pages[0]!.instanceId).not.toBe(firstInstance);
+
+    removeTools();
+    expect(registry.getSnapshot().workspacePanels.map((panel) => panel.id)).toEqual([
+      "example/notes/pane",
+    ]);
+    registry.register(tools, moduleFor(tools));
+    removeTools();
+    const second = registry.getSnapshot();
+    expect(second.workspacePanels.map((panel) => panel.id)).toEqual(
+      first.workspacePanels.map((panel) => panel.id),
+    );
+    expect(second.workspacePanels[0]).toMatchObject({ releaseId: "v1" });
+    expect(second.workspacePanels[0]!.followActiveThread).toBeUndefined();
+    const secondInstances = new Set(
+      [...second.pages, ...second.workspacePanels]
+        .filter((entry) => entry.pluginId === tools.pluginId)
+        .map((entry) => entry.instanceId),
+    );
+    expect(secondInstances.size).toBe(1);
+    expect(secondInstances.has(firstInstance)).toBe(false);
+    registry.dispose();
+  });
+
   it("owns partial activation cleanup and runs every finalizer once despite failures", () => {
     const selected = release();
     const registry = createComposerUiRegistry(selection([selected]));

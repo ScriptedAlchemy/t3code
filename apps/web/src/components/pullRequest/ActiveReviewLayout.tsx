@@ -168,7 +168,7 @@ export function ActiveReviewLayout({
   };
   if (scope === null) return <layout.Component {...view} />;
   return (
-    <HostFeatureClientProvider key={JSON.stringify(scope)} snapshot={scope}>
+    <HostFeatureClientProvider key={JSON.stringify(scope)} scope={scope}>
       <LinkedReviewLayout {...view} layout={layout} scope={scope} />
     </HostFeatureClientProvider>
   );

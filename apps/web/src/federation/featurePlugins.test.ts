@@ -209,3 +209,119 @@ describe("feature composer replacement startup", () => {
     expect(loader).not.toHaveBeenCalled();
   });
 });
+
+describe("feature workspace startup", () => {
+  const workspace: FeaturePluginRelease = {
+    ...feature,
+    pluginId: "example/workspace",
+    contributions: [
+      { localId: "overview", kind: "navigation.page", title: "Overview", order: 0 },
+      { localId: "pane", kind: "workspace.panel", title: "Inspection", order: 0 },
+    ],
+  };
+  const layout: UiPluginRelease = {
+    ...ui,
+    pluginId: "example/layout",
+    contributions: [
+      { localId: "compact", kind: "replacement", order: 0, slots: ["controls", "toolbar"] },
+      { localId: "action", kind: "toolbar", order: 0 },
+    ],
+  };
+  const uiSelection = {
+    ...select(layout),
+    selectedReplacement: "example/layout/compact",
+  };
+  const contributionsFor = (release: UiPluginRelease) =>
+    release.contributions.map(({ localId, kind }) =>
+      kind === "workspace.panel"
+        ? { localId, kind, followActiveThread: true, Component: () => null }
+        : { localId, kind, Component: () => null },
+    );
+  const moduleWith = (release: UiPluginRelease, activate?: () => void) => ({
+    uiPlugin: {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "web",
+      contributions: contributionsFor(release),
+      ...(activate ? { activate } : {}),
+    },
+  });
+  const composed = () => {
+    const snapshot = getUiComposition().getSnapshot();
+    return {
+      replacement: snapshot.replacement?.id,
+      toolbar: snapshot.toolbar.map(({ id }) => id),
+      pages: snapshot.pages.map(({ id, title }) => [id, title]),
+      workspacePanels: snapshot.workspacePanels.map(({ id, title, followActiveThread }) => [
+        id,
+        title,
+        followActiveThread,
+      ]),
+      failed: snapshot.diagnostics.map(({ pluginId, stage }) => `${pluginId}:${stage}`).sort(),
+    };
+  };
+
+  it("composes feature pages and panels beside a UI replacement when another feature fails to load", async () => {
+    const loader = vi.fn(async (release: UiPluginRelease) => {
+      if (release.pluginId === feature.pluginId) throw new Error("Artifact unavailable");
+      return moduleWith(release);
+    });
+    const loaded = await initializeFederatedFeaturePlugins(
+      uiSelection,
+      { format: 1, plugins: [...select(feature).plugins, ...select(workspace).plugins] },
+      loader,
+    );
+    try {
+      expect(composed()).toEqual({
+        replacement: "example/layout/compact",
+        toolbar: ["example/layout/action"],
+        pages: [["example/workspace/overview", "Overview"]],
+        workspacePanels: [["example/workspace/pane", "Inspection", true]],
+        failed: ["example/feature:load"],
+      });
+    } finally {
+      loaded.dispose();
+    }
+  });
+
+  it("keeps the UI replacement and other installed contributions when a panel feature fails activation", async () => {
+    const entry = (name: string) => `/federation/installed/${name.repeat(64)}/web/mf-manifest.json`;
+    const installed = (release: FeaturePluginRelease, digest: string): FeaturePluginRelease => ({
+      ...release,
+      artifacts: { ...feature.artifacts, web: { entry: entry(digest), expose: "./ui" } },
+    });
+    const loader = vi.fn(async (release: UiPluginRelease) =>
+      moduleWith(
+        release,
+        release.pluginId === workspace.pluginId
+          ? () => {
+              throw new Error("Panel activation failed");
+            }
+          : undefined,
+      ),
+    );
+    const loaded = await initializeInstalledFeatures(
+      uiSelection,
+      projectBrowserFeatures({
+        format: 1,
+        plugins: [
+          ...select(installed(workspace, "a")).plugins,
+          ...select(installed(feature, "b")).plugins,
+        ],
+      }),
+      loader,
+    );
+    try {
+      expect(composed()).toEqual({
+        replacement: "example/layout/compact",
+        toolbar: ["example/layout/action", "example/feature/action"],
+        pages: [],
+        workspacePanels: [],
+        failed: ["example/workspace:activation", "example/workspace:load"],
+      });
+    } finally {
+      loaded.dispose();
+    }
+  });
+});

@@ -1,8 +1,10 @@
-export function createFeatureClientLifetime() {
+/** `isCurrent` closes admission as soon as the bound session or grant is gone, before React replaces the client. */
+export function createFeatureClientLifetime(isCurrent: () => boolean = () => true) {
   let active = true;
   const requests = new Set<AbortController>();
+  const isActive = () => active && isCurrent();
   return {
-    isActive: () => active,
+    isActive,
     resume: () => {
       active = true;
     },
@@ -12,7 +14,7 @@ export function createFeatureClientLifetime() {
       requests.clear();
     },
     begin: (parent?: AbortSignal) => {
-      if (!active) return null;
+      if (!isActive()) return null;
       const request = new AbortController();
       const abort = () => request.abort();
       requests.add(request);
@@ -28,3 +30,5 @@ export function createFeatureClientLifetime() {
     },
   };
 }
+
+export type FeatureClientLifetime = ReturnType<typeof createFeatureClientLifetime>;
