@@ -160,7 +160,7 @@ async function stageResources(directory: string, signal: AbortSignal) {
   });
   await NodeStreamPromises.pipeline(
     NodeStream.Readable.from([packed]),
-    NodeZlib.createGunzip(),
+    NodeZlib.createGunzip({ chunkSize: 256 * 1024 }),
     verifyExpanded,
     NodeFS.createWriteStream(NodePath.join(directory, "engine.node"), { flags: "wx", mode: 0o400 }),
     { signal },
