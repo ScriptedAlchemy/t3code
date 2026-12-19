@@ -249,7 +249,7 @@ The Chromium check uses the real browser loader and verifies that a corrected dr
 
 The feature installer also accepts one browser-only release. The [PR Lens instructions](../../packages/plugin-pr-lens/README.md#install-on-a-stock-host) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.
 
-Browser-only and paired releases share one active selection and one rollback history. Use the build-time UI selection to combine plugins or choose a composer replacement.
+Browser-only and paired releases share one feature selection and one rollback history. `t3 plugins feature add` installs a release alongside the others, while `install` replaces them all. Use the build-time UI selection to choose a composer replacement.
 
 ## Scoped feature queries
 
@@ -273,7 +273,13 @@ vp run dev --no-seed --home-dir "$work/home"
 
 Open a saved thread and choose **Insert thread context**. The project and thread titles appear in the draft. The server reads its installed copy, so you can move the distribution after installation.
 
-For an existing installation, run `t3 plugins feature install <directory> --lock-sha256 <digest>` against the same T3 home as the app. Installing another distribution replaces the feature selection and retains one previous selection. Provider plugins have separate history. Use `t3 plugins feature status` to inspect the saved selection and see whether a previous one exists, `t3 plugins feature disable` to turn it off and `t3 plugins feature rollback` to restore the previous selection. Rollback preserves feature data and respects its minimum reader version.
+For an existing installation, run the CLI against the same T3 home as the app. Provider plugins have separate history.
+
+- `t3 plugins feature add <directory> --lock-sha256 <digest>` installs or updates one feature by plugin ID, re-enables it if it was disabled, and keeps the others. To run [PR Lens](../../packages/plugin-pr-lens/README.md#install-on-a-stock-host) alongside a paired feature, use `add`.
+- `t3 plugins feature install <directory> --lock-sha256 <digest>` replaces the entire feature selection.
+- `t3 plugins feature status` shows the saved selection and whether a previous one exists.
+- `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
+- `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
 

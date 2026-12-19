@@ -4,7 +4,7 @@ PR Lens is a trusted web and Electron review layout. It uses the existing **Pull
 
 ## Install on a stock host
 
-PR Lens runs in the browser. You can install it on a self-hosted server or desktop without rebuilding T3. Installing PR Lens replaces the current feature selection, including any paired feature. Provider plugins stay active.
+PR Lens runs in the browser. You can install it on a self-hosted server or desktop without rebuilding T3. Provider plugins are unaffected.
 
 Run these commands from the repository root on the machine that runs T3. For a package built by someone else, obtain the lock digest separately from a trusted publisher.
 
@@ -12,13 +12,16 @@ Run these commands from the repository root on the machine that runs T3. For a p
 work=$(mktemp -d)
 vp run --filter @t3tools/plugin-pr-lens build:federation
 pin=$(node scripts/pack-feature-plugin.ts packages/plugin-pr-lens/examples/selection.json packages/plugin-pr-lens/dist/federation "$work/pr-lens")
-t3 plugins feature install "$work/pr-lens" --lock-sha256 "$pin"
+t3 plugins feature add "$work/pr-lens" --lock-sha256 "$pin"
 t3 plugins feature status
+rm -rf "$work"
 ```
 
-After installation you can remove the temporary package. Leave `T3CODE_FEATURE_PLUGINS` unset. Restart the server and reload the browser, or fully quit and reopen the desktop app.
+`add` installs or updates PR Lens by plugin ID and keeps any other installed feature, such as a paired thread-context release. Running it again updates PR Lens and re-enables it if it was disabled. `t3 plugins feature install` would replace the entire feature selection instead.
 
-Use `t3 plugins feature rollback` to restore the previous selection or `t3 plugins feature disable` to turn off PR Lens. Restart again after either change.
+Leave `T3CODE_FEATURE_PLUGINS` unset. Restart the server and reload the browser, or fully quit and reopen the desktop app.
+
+To turn off only PR Lens, run `t3 plugins feature disable community/pr-lens`. Without an ID, `disable` turns off every feature. `t3 plugins feature rollback` restores the entire previous feature selection. Restart after each change.
 
 ## Select at build time
 

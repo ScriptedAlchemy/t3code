@@ -55,6 +55,13 @@ describe("paired feature release admission", () => {
     const stateful: FeaturePluginRelease = { ...release, format: 2, state };
     const selection = { format: 1, plugins: [{ enabled: true, release: stateful }] };
     expect(decodeFeaturePluginSelection(selection)).toEqual(selection);
+    const other = { ...stateful, pluginId: "example/other" };
+    expect(() =>
+      decodeInstalledFeatureSelection({
+        ...selection,
+        plugins: [...selection.plugins, { enabled: true, release: other }],
+      }),
+    ).toThrow(/namespace/);
     expect(toFeatureUiRelease(stateful)).toEqual({
       format: 1,
       pluginId: "example/thread-context",

@@ -102,13 +102,21 @@ export function projectServerFeatures(
 
 function validateSelectedFeatures(selection: InstalledFeatureSelection): void {
   const pluginIds = new Set<string>();
-  for (const { release } of selection.plugins) {
+  const namespaces = new Set<string>();
+  for (const { enabled, release } of selection.plugins) {
     if (pluginIds.has(release.pluginId)) {
       throw new Error(`Feature plugin '${release.pluginId}' has more than one selected release.`);
     }
     pluginIds.add(release.pluginId);
     if (!("operations" in release)) continue;
     validateFeatureReleaseState(release);
+    if (enabled && release.state) {
+      const { namespace } = release.state;
+      if (namespaces.has(namespace)) {
+        throw new Error(`Feature state namespace '${namespace}' has more than one owner.`);
+      }
+      namespaces.add(namespace);
+    }
     const operationIds = new Set<string>();
     for (const operation of release.operations) {
       if (operationIds.has(operation.localId)) {

@@ -1,6 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   canonicalizeJson,
+  FeatureInstallPointer,
   LocalFeatureInstallPointer,
   LocalProviderInstallPointer,
   ProviderInstallPointer,
@@ -81,6 +82,7 @@ const decodeInventory = Schema.decodeUnknownSync(Inventory);
 const decodeLock = Schema.decodeUnknownSync(Lock);
 const decodeLocalProviderPointer = Schema.decodeUnknownSync(LocalProviderInstallPointer);
 const decodeLocalFeaturePointer = Schema.decodeUnknownSync(LocalFeatureInstallPointer);
+const decodeFeaturePointer = Schema.decodeUnknownSync(FeatureInstallPointer);
 const decodePointer = Schema.decodeUnknownSync(ProviderInstallPointer);
 const decodeActivation = Schema.decodeUnknownSync(Activation);
 const decodeSelection = Schema.decodeEffect(Schema.fromJsonString(ProviderPluginSelection));
@@ -584,22 +586,31 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
   root: string,
   pointer: LocalFeatureInstallPointer,
   mode: InstallationMode,
+  remainingBytes = MAX_INSTALLATION_BYTES,
 ) {
   const selection = yield* decodeMetadata("Invalid feature selection.", () =>
     decodeInstalledFeatureSelection(JSON.parse(pointer.environment.T3CODE_FEATURE_PLUGINS)),
   );
   if (
-    mode === "distribution" &&
-    (selection.plugins.length !== 1 || !selection.plugins[0]?.enabled)
+    selection.plugins.length !== 1 ||
+    (mode === "distribution" && !selection.plugins[0]?.enabled)
   ) {
     return yield* new ProviderInstallationError({
       problem: "Expected one enabled feature release.",
     });
   }
-  return yield* verifyLocalInstallation("feature", root, pointer, selection, mode, (release) => {
-    validateFeatureHostCompatibility(release, featureHostCompatibility);
-    validateUiReleaseCompatibility(toFeatureUiRelease(release), featureHostCompatibility);
-  });
+  return yield* verifyLocalInstallation(
+    "feature",
+    root,
+    pointer,
+    selection,
+    mode,
+    (release) => {
+      validateFeatureHostCompatibility(release, featureHostCompatibility);
+      validateUiReleaseCompatibility(toFeatureUiRelease(release), featureHostCompatibility);
+    },
+    remainingBytes,
+  );
 });
 
 const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
@@ -613,6 +624,7 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
     selection: LocalSelection<Release>,
     mode: InstallationMode,
     checkCompatibility?: (release: Release) => void,
+    remainingBytes = MAX_INSTALLATION_BYTES,
   ) {
     const path = yield* Path.Path;
     const digest = yield* Digest.Digest;
@@ -651,7 +663,6 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
     const unavailable: Array<{ pluginId: string; reason: string }> = [];
     const artifacts: Array<VerifiedRelease & { readonly release: Release }> = [];
     const plugins: LocalSelection<Release>["plugins"][number][] = [];
-    let remainingBytes = MAX_INSTALLATION_BYTES;
     for (const selected of selection.plugins) {
       const { release } = selected;
       const { artifacts: targets } = release;
@@ -729,7 +740,14 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
       nodeFiles,
       unavailable,
     };
-    return { pointer, lockBytes, artifacts, installation, requestedSelection: selection };
+    return {
+      pointer,
+      lockBytes,
+      artifacts,
+      installation,
+      requestedSelection: selection,
+      remainingBytes,
+    };
   },
   (effect, kind) =>
     effect.pipe(
@@ -795,7 +813,7 @@ const encodeActivation = Schema.encodeEffect(Schema.fromJsonString(Activation));
 const encodeLocalActivation = Effect.fn("PluginInstallation.encodeActivation")(
   function* (
     kind: PluginKind,
-    active: ProviderInstallPointer | LocalFeatureInstallPointer,
+    active: ProviderInstallPointer | FeatureInstallPointer,
     previous: unknown,
   ) {
     const contents = yield* encodeActivation({
@@ -823,7 +841,7 @@ const encodeLocalActivation = Effect.fn("PluginInstallation.encodeActivation")(
 export const encodeProviderActivation = (active: ProviderInstallPointer, previous: unknown) =>
   encodeLocalActivation("provider", active, previous);
 
-export const encodeFeatureActivation = (active: LocalFeatureInstallPointer, previous: unknown) =>
+export const encodeFeatureActivation = (active: FeatureInstallPointer, previous: unknown) =>
   encodeLocalActivation("feature", active, previous);
 
 export const readProviderPin = Effect.fn("ProviderInstallation.readPin")(function* (
@@ -850,10 +868,35 @@ export const readProviderInstallation = Effect.fn("ProviderInstallation.read")(f
 export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")(
   function* (root: string, input: unknown) {
     const pointer = yield* decodeMetadata("Invalid feature activation pointer.", () =>
-      decodeLocalFeaturePointer(input, strict),
+      decodeFeaturePointer(input, strict),
     );
     yield* requireDirectory(root);
-    return yield* verifyLocalFeatureInstallation(root, pointer, "installed");
+    const entries = pointer.format === 1 ? [pointer] : pointer.entries;
+    const requested: InstalledFeatureSelection["plugins"][number][] = [];
+    const plugins: InstalledFeatureSelection["plugins"][number][] = [];
+    const unavailable: FeatureInstallation["unavailable"][number][] = [];
+    const webFiles = new Map<string, Uint8Array>();
+    const nodeFiles = new Map<string, Uint8Array>();
+    let remainingBytes = MAX_INSTALLATION_BYTES;
+    for (const entry of entries) {
+      const local = yield* verifyLocalFeatureInstallation(root, entry, "installed", remainingBytes);
+      remainingBytes = local.remainingBytes;
+      requested.push(...local.requestedSelection.plugins);
+      plugins.push(...local.installation.selection.plugins);
+      unavailable.push(...local.installation.unavailable);
+      for (const [path, bytes] of local.installation.webFiles) webFiles.set(path, bytes);
+      for (const [path, bytes] of local.installation.nodeFiles) nodeFiles.set(path, bytes);
+    }
+    const requestedSelection = yield* decodeMetadata("Invalid combined feature selection.", () =>
+      decodeInstalledFeatureSelection({ format: 1, plugins: requested }),
+    );
+    const installation: FeatureInstallation = {
+      selection: { format: 1, plugins },
+      unavailable,
+      webFiles,
+      nodeFiles,
+    };
+    return { pointer, entries, installation, requestedSelection };
   },
   Effect.mapError((cause) =>
     isProviderInstallationError(cause)
@@ -868,13 +911,13 @@ export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function*
   const activation = yield* readFeatureActivation(yield* featureInstallationRoot(stateDir));
   if (!activation) return "none" as const;
   return yield* decodeMetadata("Invalid feature activation pointer.", () =>
-    decodeLocalFeaturePointer(activation.active, strict),
+    decodeFeaturePointer(activation.active, strict),
   );
 });
 
 export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(function* (
   stateDir: string,
-  pin?: LocalFeatureInstallPointer | "none",
+  pin?: FeatureInstallPointer | "none",
 ) {
   const pointer = pin === undefined ? yield* readFeaturePin(stateDir) : pin;
   if (pointer === "none") return undefined;

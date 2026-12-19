@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { DesktopBackendBootstrap, type FeatureInstallPointer } from "@t3tools/contracts";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,
@@ -15,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -283,18 +285,25 @@ describe("DesktopBackendConfiguration", () => {
         const directory = environment.path.join(environment.stateDir, "feature-artifacts");
         yield* fs.makeDirectory(directory, { recursive: true });
         const activation = environment.path.join(directory, "activation.json");
-        const pin = {
+        const entry = {
           format: 1 as const,
           lockSha256: "a".repeat(64),
           environment: { T3CODE_FEATURE_PLUGINS: '{"format":1,"plugins":[]}' },
         };
+        const pin = {
+          format: 2,
+          entries: [entry, { ...entry, lockSha256: "b".repeat(64) }],
+        } satisfies FeatureInstallPointer;
         yield* fs.writeFileString(activation, JSON.stringify({ format: 1, active: pin }));
         const first = yield* configuration.resolvePrimary;
         yield* fs.remove(activation);
         const second = yield* configuration.resolvePrimary;
 
         assert.deepStrictEqual(first.bootstrap.featureActivation, pin);
-        assert.deepStrictEqual(second.bootstrap.featureActivation, pin);
+        const bootstrapJson = Schema.fromJsonString(DesktopBackendBootstrap);
+        const encoded = yield* Schema.encodeEffect(bootstrapJson)(second.bootstrap);
+        const decoded = yield* Schema.decodeEffect(bootstrapJson)(encoded);
+        assert.deepStrictEqual(decoded.featureActivation, pin);
         assert.equal(first.executablePath, process.execPath);
         assert.deepEqual(first.args.slice(0, 3), [
           "--require",

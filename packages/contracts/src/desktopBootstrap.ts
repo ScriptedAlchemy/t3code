@@ -23,6 +23,15 @@ export const LocalFeatureInstallPointer = Schema.Struct({
 });
 export type LocalFeatureInstallPointer = typeof LocalFeatureInstallPointer.Type;
 
+export const FeatureInstallPointer = Schema.Union([
+  LocalFeatureInstallPointer,
+  Schema.Struct({
+    format: Schema.Literal(2),
+    entries: Schema.NonEmptyArray(LocalFeatureInstallPointer).check(Schema.isMaxLength(128)),
+  }),
+]);
+export type FeatureInstallPointer = typeof FeatureInstallPointer.Type;
+
 export const ProviderInstallPointer = Schema.Union([
   LocalProviderInstallPointer,
   Schema.Struct({
@@ -44,7 +53,7 @@ export const DesktopBackendBootstrap = Schema.Struct({
   host: Schema.String,
   desktopBootstrapToken: Schema.String,
   featureActivation: Schema.optionalKey(
-    Schema.Union([Schema.Literal("none"), LocalFeatureInstallPointer]),
+    Schema.Union([Schema.Literal("none"), FeatureInstallPointer]),
   ),
   providerActivation: Schema.optionalKey(
     Schema.Union([Schema.Literal("none"), ProviderInstallPointer]),
