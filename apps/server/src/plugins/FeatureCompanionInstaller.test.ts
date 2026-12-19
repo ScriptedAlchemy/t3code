@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { selectCompanionVariant } from "@t3tools/plugin-api/feature-installation";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -19,6 +20,32 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
   "feature companion installation",
   (it) => {
     describe("stage", () => {
+      it.effect("validates operation references and resource targets on other machines", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          yield* writeCompanion(source);
+          const manifest = JSON.parse(
+            yield* fs.readFileString(path.join(source, "federation-artifacts.json")),
+          );
+          const foreign = structuredClone(manifest.variants[0]);
+          foreign.platform = "linux";
+          foreign.libc = "glibc";
+          manifest.variants.push(foreign);
+          const select = () =>
+            onCompanionHost(
+              selectCompanionVariant(new TextEncoder().encode(JSON.stringify(manifest))),
+            );
+          const problem = "Invalid feature release in the companion manifest.";
+          expect((yield* select().pipe(Effect.flip)).problem).toBe(problem);
+          foreign.release.projectWorkers[0].resources[0].platforms = ["linux"];
+          expect((yield* select()).platform).toBe("darwin");
+          foreign.release.operations.push(foreign.release.operations[0]);
+          expect((yield* select().pipe(Effect.flip)).problem).toBe(problem);
+        }).pipe(Effect.scoped),
+      );
+
       it.effect("stages the host variant idempotently without activating a plugin", () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;

@@ -119,6 +119,27 @@ export const selectCompanionVariant = Effect.fn("FeatureInstallation.selectVaria
         problem: "Companion variants must share one release and use distinct targets.",
       });
     }
+    yield* Effect.try({
+      try: () => {
+        decodeFeaturePluginSelection({
+          format: 1,
+          plugins: [{ enabled: true, release: variant.release }],
+        });
+        for (const worker of variant.release.projectWorkers ?? []) {
+          for (const resource of worker.resources ?? []) {
+            if (
+              resource.platforms.length !== 1 ||
+              resource.platforms[0] !== variant.platform ||
+              resource.architectures.length !== 1 ||
+              resource.architectures[0] !== variant.architecture
+            ) {
+              throw new Error("Worker resource target differs from the companion variant.");
+            }
+          }
+        }
+      },
+      catch: invalid("Invalid feature release in the companion manifest."),
+    });
     targets.add(target);
   }
   const variant = manifest.variants.find(
@@ -133,14 +154,6 @@ export const selectCompanionVariant = Effect.fn("FeatureInstallation.selectVaria
       problem: `No companion variant supports ${platform}/${architecture}${libc ? `/${libc}` : ""} with Node-API ${napi}.`,
     });
   }
-  yield* Effect.try({
-    try: () =>
-      decodeFeaturePluginSelection({
-        format: 1,
-        plugins: [{ enabled: true, release: variant.release }],
-      }),
-    catch: invalid("Invalid feature release in the companion manifest."),
-  });
   return variant;
 });
 
