@@ -67,6 +67,10 @@
       "types": "./src/featureDomain.ts",
       "import": "./src/featureDomain.ts"
     },
+    "./feature-subscription": {
+      "types": "./src/featureSubscription.ts",
+      "import": "./src/featureSubscription.ts"
+    },
     "./feature-project-storage": {
       "types": "./src/featureProjectStorage.ts",
       "import": "./src/featureProjectStorage.ts"

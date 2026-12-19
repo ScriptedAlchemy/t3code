@@ -3850,6 +3850,7 @@ const layerWsRpc = (
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
+          [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
           [WS_METHODS.issuesDetail]: (input) => issues.detail(input),

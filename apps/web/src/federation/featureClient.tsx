@@ -9,6 +9,10 @@ import {
   invokeFeatureOperation,
   resolveFeatureOperation,
 } from "@t3tools/client-runtime/rpc/feature-operations";
+import {
+  resolveFeatureSubscription,
+  watchFeatureSubscription,
+} from "@t3tools/client-runtime/rpc/feature-subscriptions";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   environmentConnectionAtom,
@@ -201,7 +205,48 @@ export function createHostFeatureClient(
     if (Exit.isSuccess(result)) return result.value;
     return failure(Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable", true);
   };
-  return { availability, invoke, commandAvailability, command };
+  const subscriptionAvailability = (
+    ...[identity, subscription, scope]: Parameters<FeatureClient["subscriptionAvailability"]>
+  ): ReturnType<typeof resolveFeatureSubscription> => {
+    if (!lifetime.isActive() || session === null) return { available: false, code: "unavailable" };
+    if (!ownsThread(scope)) return { available: false, code: "invalid-scope" };
+    if (!canRead) return { available: false, code: "forbidden" };
+    return resolveFeatureSubscription(config, identity, subscription, scope);
+  };
+  const watch: FeatureClient["watch"] = async (identity, subscription, options) => {
+    const stopped = (code: "cancelled" | "invalid-scope" | "forbidden" | "unavailable") => ({
+      ok: false as const,
+      code,
+      retryable: false,
+    });
+    if (!lifetime.isActive() || options.signal?.aborted) return stopped("cancelled");
+    const scope = { ...options.scope };
+    if (!ownsThread(scope)) return stopped("invalid-scope");
+    if (!canRead) return stopped("forbidden");
+    const lifetimeRequest = lifetime.begin(options.signal);
+    if (lifetimeRequest === null) return stopped("cancelled");
+    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
+      Effect.flatMap((registry) =>
+        registry.run(
+          EnvironmentId.make(owner.environmentId),
+          watchFeatureSubscription(identity, subscription, {
+            scope,
+            createRequestId: SecureRandom.uuidV4Unsafe,
+            onUpdate: options.onUpdate,
+            ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
+          }),
+        ),
+      ),
+      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    );
+    // A replaced client ends the watch; the plugin resumes on the next client with its cursor.
+    const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
+    lifetimeRequest.release();
+    if (lifetimeRequest.signal.aborted || !lifetime.isActive()) return stopped("cancelled");
+    if (Exit.isSuccess(result)) return result.value;
+    return stopped(Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable");
+  };
+  return { availability, invoke, commandAvailability, command, subscriptionAvailability, watch };
 }
 
 export function HostFeatureClientProvider(props: {
