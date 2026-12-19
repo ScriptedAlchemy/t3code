@@ -11,12 +11,28 @@ import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeatureOperationScope, FeaturePluginIdentity } from "./feature.ts";
 import {
+  validateFeatureContextImplementation,
+  type FeatureContextImplementation,
+} from "./featureContext.ts";
+import {
+  validateFeatureDomainImplementation,
+  type FeatureDomainImplementation,
+} from "./featureDomain.ts";
+import {
+  validateFeatureProjectCollections,
+  type FeatureProjectCollectionImplementation,
+} from "./featureProjectStorage.ts";
+import {
   validateFeatureProjectWorkers,
   type FeatureProjectWorkerError,
   type FeatureProjectWorkerImplementation,
 } from "./featureProjectWorkers.ts";
 import type { FeaturePluginRelease } from "./featureRelease.ts";
-import type { FeatureServiceInvocation } from "./featureServices.ts";
+import {
+  validateFeatureServiceImplementations,
+  type FeatureServiceImplementation,
+  type FeatureServiceInvocation,
+} from "./featureServices.ts";
 import {
   validateFeatureStateImplementation,
   type FeatureState,
@@ -107,7 +123,11 @@ export function implementFeatureOperation<
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
   readonly state?: FeatureStateImplementation;
+  readonly projectStorage?: ReadonlyArray<FeatureProjectCollectionImplementation>;
   readonly projectWorkers?: ReadonlyArray<FeatureProjectWorkerImplementation>;
+  readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
+  readonly contexts?: ReadonlyArray<FeatureContextImplementation>;
+  readonly providedServices?: ReadonlyArray<FeatureServiceImplementation>;
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
@@ -122,7 +142,11 @@ const ServerFeatureModule = Schema.Struct({
     hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
     state: Schema.optionalKey(Schema.Unknown),
+    projectStorage: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     projectWorkers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    contexts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    providedServices: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
       Effect.isEffect(value),
     ),
@@ -130,12 +154,34 @@ const ServerFeatureModule = Schema.Struct({
 });
 const decodeServerModule = Schema.decodeUnknownSync(ServerFeatureModule);
 
+function validateCatalog<Declaration, Implementation>(
+  name: string,
+  values: ReadonlyArray<unknown> | undefined,
+  declarations: ReadonlyArray<Declaration> | undefined,
+  validate: (value: unknown, declaration: Declaration) => Implementation,
+) {
+  if (values === undefined && declarations === undefined) return undefined;
+  if (!values || !declarations || values.length !== declarations.length)
+    throw new Error(`A feature exported a different ${name} catalog.`);
+  return Object.freeze(
+    declarations.map((declaration, index) => validate(values[index], declaration)),
+  );
+}
+
 export function validateServerFeaturePluginIdentity(
   module: unknown,
   release: FeaturePluginRelease,
 ): ServerFeaturePlugin {
   const {
-    featurePlugin: { projectWorkers: workerValues, ...featurePlugin },
+    featurePlugin: {
+      projectWorkers: workerValues,
+      projectStorage: collectionValues,
+      domains: domainValues,
+      contexts: contextValues,
+      providedServices: serviceValues,
+      state,
+      ...featurePlugin
+    },
   } = decodeServerModule(module);
   if (
     featurePlugin.pluginId !== release.pluginId ||
@@ -144,22 +190,39 @@ export function validateServerFeaturePluginIdentity(
   ) {
     throw new Error(`Feature plugin '${release.pluginId}' exported a different release.`);
   }
-  const projectWorkers = validateFeatureProjectWorkers(
-    workerValues,
-    "projectWorkers" in release ? release.projectWorkers : undefined,
-  );
-  const workers = projectWorkers === undefined ? {} : { projectWorkers };
-  if (release.state === undefined) {
-    if (featurePlugin.state !== undefined) {
-      throw new Error("A stateless release exported an undeclared state implementation.");
-    }
-    const { state: _, ...stateless } = featurePlugin;
-    return { ...stateless, ...workers };
+  if (release.state === undefined && state !== undefined) {
+    throw new Error("A stateless release exported an undeclared state implementation.");
   }
+  const projectWorkers = validateFeatureProjectWorkers(workerValues, release.projectWorkers);
+  const projectStorage = validateFeatureProjectCollections(
+    collectionValues,
+    release.projectStorage,
+  );
+  const domains = validateCatalog(
+    "domain",
+    domainValues,
+    release.domains,
+    validateFeatureDomainImplementation,
+  );
+  const contexts = validateCatalog(
+    "context",
+    contextValues,
+    release.contexts,
+    validateFeatureContextImplementation,
+  );
+  const providedServices = validateFeatureServiceImplementations(
+    serviceValues,
+    release.providedServices,
+    "node",
+  );
   return {
     ...featurePlugin,
-    ...workers,
-    state: validateFeatureStateImplementation(featurePlugin.state, release.state),
+    ...(projectWorkers && { projectWorkers }),
+    ...(projectStorage.length > 0 && { projectStorage }),
+    ...(domains && { domains }),
+    ...(contexts && { contexts }),
+    ...(providedServices.length > 0 && { providedServices }),
+    ...(release.state && { state: validateFeatureStateImplementation(state, release.state) }),
   };
 }
 

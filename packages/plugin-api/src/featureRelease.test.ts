@@ -125,6 +125,115 @@ describe("format 29 feature declarations", () => {
     expect(decode({ ...release, legacyMetadata: true })).toEqual(selection(release));
   });
 
+  it("retains the selected Node implementations and rejects missing or mismatched exports", () => {
+    const collection = {
+      localId: "notes",
+      schemaVersion: 1,
+      minimumReaderVersion: 1,
+      migrations: [],
+    };
+    const domain = {
+      localId: "history",
+      stateVersion: 1,
+      commands: [{ localId: "save", version: "1" }],
+      events: [],
+      tasks: [],
+    };
+    const token = { id: "example/text", version: "1", scope: "thread", target: "node" } as const;
+    const service = { localId: "text", token };
+    const selected = decode({
+      ...declaresWorker,
+      projectStorage: [collection],
+      domains: [domain],
+      providedServices: [service],
+    }).plugins[0]!.release;
+    const featurePlugin = {
+      pluginId: selected.pluginId,
+      releaseId: selected.releaseId,
+      hostApiVersion: selected.hostApiVersion,
+      target: "node",
+      activate: Effect.succeed([]),
+      projectWorkers: [{ declaration: worker, run: Effect.void }],
+      projectStorage: [{ declaration: collection, schema: Schema.String, migrations: [] }],
+      domains: [
+        {
+          declaration: domain,
+          state: Schema.String,
+          initialState: "",
+          commands: [
+            {
+              ...domain.commands[0],
+              input: Schema.String,
+              output: Schema.String,
+              error: Schema.Never,
+              decide: () => Effect.die("unused"),
+            },
+          ],
+          events: [],
+          tasks: [],
+        },
+      ],
+      contexts: [
+        {
+          declaration: context,
+          collect: () => Effect.succeed([]),
+          revalidate: () => Effect.succeed(true),
+          transition: () => Effect.die("unused"),
+        },
+      ],
+      providedServices: [
+        {
+          ...service,
+          definition: {
+            ...token,
+            input: Schema.String,
+            output: Schema.String,
+            error: Schema.Never,
+          },
+          acquire: Effect.succeed((text: string) => Effect.succeed(text)),
+        },
+      ],
+    };
+    const validate = (overrides: object) =>
+      validateServerFeaturePluginIdentity(
+        { featurePlugin: { ...featurePlugin, ...overrides } },
+        selected,
+      );
+    const validated = validate({});
+    expect(validated.projectStorage?.[0]?.schema).toBe(Schema.String);
+    expect(validated.domains?.[0]?.state).toBe(Schema.String);
+    expect(validated.contexts?.[0]?.collect).toBe(featurePlugin.contexts[0]!.collect);
+    expect(validated.providedServices?.[0]?.acquire).toBe(
+      featurePlugin.providedServices[0]!.acquire,
+    );
+    for (const field of [
+      "projectStorage",
+      "projectWorkers",
+      "domains",
+      "contexts",
+      "providedServices",
+    ]) {
+      expect(() => validate({ [field]: [] })).toThrow();
+    }
+    for (const mismatch of [
+      {
+        projectStorage: [
+          { ...featurePlugin.projectStorage[0], declaration: { ...collection, localId: "other" } },
+        ],
+      },
+      { domains: [{ ...featurePlugin.domains[0], initialState: 42 }] },
+      {
+        contexts: [{ ...featurePlugin.contexts[0], declaration: { ...context, maxTokens: 4096 } }],
+      },
+      {
+        providedServices: [
+          { ...featurePlugin.providedServices[0], token: { ...token, version: "2" } },
+        ],
+      },
+    ])
+      expect(() => validate(mismatch)).toThrow();
+  });
+
   it("accepts a worker resource shared by disjoint machine variants", () => {
     const candidate = {
       ...declaresWorker,
@@ -520,6 +629,10 @@ describe("paired feature release admission", () => {
       { hostApiVersion: "2" },
       { target: "web" },
       { activate: () => [] },
+      { domains: [{}] },
+      { contexts: [{}] },
+      { projectStorage: [{}] },
+      { providedServices: [{}] },
     ]) {
       expect(() =>
         validateServerFeaturePluginIdentity(
