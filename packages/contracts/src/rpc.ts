@@ -586,7 +586,14 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
-import { PluginOperationError, PluginOperationInput, PluginOperationResult } from "./plugins.ts";
+import {
+  PluginCommandError,
+  PluginCommandInput,
+  PluginCommandResult,
+  PluginOperationError,
+  PluginOperationInput,
+  PluginOperationResult,
+} from "./plugins.ts";
 
 export const WS_METHODS = {
   externalHistoryQuery: "externalHistory.query",
@@ -610,6 +617,7 @@ export const WS_METHODS = {
   projectsAdd: "projects.add",
   projectsRemove: "projects.remove",
   pluginsInvoke: "plugins.invoke",
+  pluginsCommand: "plugins.command",
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
@@ -2989,6 +2997,11 @@ export const WsRpcGroup = RpcGroup.make(
     payload: PluginOperationInput,
     success: PluginOperationResult,
     error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.pluginsCommand, {
+    payload: PluginCommandInput,
+    success: PluginCommandResult,
+    error: Schema.Union([PluginCommandError, EnvironmentAuthorizationError]),
   }),
   WsIssuesListRpc,
   WsIssuesSummariesRpc,

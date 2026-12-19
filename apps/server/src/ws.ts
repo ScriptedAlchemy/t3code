@@ -317,6 +317,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import { DomainCommit } from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -3574,6 +3575,7 @@ const layerWsRpc = (
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
         const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
+        const domainCommit = yield* DomainCommit;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const intakeContext = yield* Effect.context<
@@ -3847,6 +3849,7 @@ const layerWsRpc = (
 
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
+          [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
           [WS_METHODS.issuesDetail]: (input) => issues.detail(input),

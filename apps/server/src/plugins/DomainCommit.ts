@@ -217,7 +217,12 @@ export const layer = Layer.effect(
       DomainPlanner.canonicalJson({
         pluginId: request.pluginId,
         domainId: request.domainId,
-        scope: request.scope,
+        // Older clients omitted the thread discriminator. Both forms name the same receipt.
+        scope: {
+          environmentId: request.scope.environmentId,
+          projectId: request.scope.projectId,
+          threadId: request.scope.threadId,
+        },
         commandName: request.commandName,
         commandVersion: request.commandVersion,
         input: request.input,
@@ -391,6 +396,7 @@ export const layer = Layer.effect(
               replayed: true,
             };
           }
+          if (request.generation === null) return yield* wireError("unavailable");
           const registration = yield* registrationFor(request.pluginId, request.domainId);
           if (
             registration.releaseId !== request.releaseId ||

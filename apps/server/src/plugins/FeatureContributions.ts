@@ -173,6 +173,16 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
       // Install durable definitions last, after every handler and registry has succeeded.
       yield* finalizations.value.install(release, input.isOpen);
     }
-    return { readDomain, notify };
+    // Only expose the public command signatures of domains that registered successfully.
+    const domains = plugin.domains?.map(({ declaration: { localId, stateVersion, commands } }) =>
+      Object.freeze({
+        localId,
+        stateVersion,
+        commands: Object.freeze(
+          commands.map(({ localId, version }) => Object.freeze({ localId, version })),
+        ),
+      }),
+    );
+    return { readDomain, notify, domains: domains && Object.freeze(domains) };
   },
 );

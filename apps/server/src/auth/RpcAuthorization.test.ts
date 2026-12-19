@@ -109,18 +109,25 @@ describe("RPC authorization scopes", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("requires read permission before dispatching a plugin operation", () =>
+  it.effect("separates plugin read access from command dispatch", () =>
     Effect.gen(function* () {
       const dispatched: string[] = [];
       const group = WsRpcGroup.omit(
         ...[...WsRpcGroup.requests.keys()].filter(
           (
             tag,
-          ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.pluginsInvoke> =>
-            tag !== WS_METHODS.pluginsInvoke,
+          ): tag is Exclude<
+            keyof typeof RPC_REQUIRED_SCOPES,
+            typeof WS_METHODS.pluginsInvoke | typeof WS_METHODS.pluginsCommand
+          > => tag !== WS_METHODS.pluginsInvoke && tag !== WS_METHODS.pluginsCommand,
         ),
       );
       const handlers = group.toLayer({
+        [WS_METHODS.pluginsCommand]: ({ requestId, commandId }) =>
+          Effect.sync(() => {
+            dispatched.push(commandId);
+            return { requestId, commandId, value: null, revision: 1, replayed: false };
+          }),
         [WS_METHODS.pluginsInvoke]: ({ requestId }) =>
           Effect.sync(() => {
             dispatched.push(requestId);
@@ -158,7 +165,29 @@ describe("RPC authorization scopes", () => {
         requestId: "request:scope",
         value: "Thread context",
       });
+      const command = {
+        ...input,
+        commandId: CommandId.make("command:scope"),
+        commandName: "set",
+        commandVersion: "1",
+        domainId: "notes",
+      };
+      const refused = yield* allowed[WS_METHODS.pluginsCommand](command).pipe(Effect.flip);
+      expect(refused).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
+      });
       expect(dispatched).toEqual(["request:scope"]);
+      const operator = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+        ),
+      );
+      expect(yield* operator[WS_METHODS.pluginsCommand](command)).toMatchObject({
+        commandId: command.commandId,
+        revision: 1,
+      });
+      expect(dispatched).toEqual(["request:scope", "command:scope"]);
     }).pipe(Effect.scoped),
   );
 

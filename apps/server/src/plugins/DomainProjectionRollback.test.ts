@@ -274,6 +274,15 @@ describe("domain command projection rollback", () => {
         });
         yield* seed;
         const before = yield* durableRows;
+        const receiptOnly = {
+          ...request,
+          generation: null,
+          scope: { ...request.scope, type: "thread" as const },
+        };
+        expect(yield* commits.execute(receiptOnly, principal).pipe(Effect.flip)).toMatchObject({
+          code: "unavailable",
+        });
+        expect(yield* durableRows).toEqual(before);
         expect(
           yield* commits.execute(request, { ...principal, scopes: [] }).pipe(Effect.flip),
         ).toMatchObject({ code: "forbidden" });
@@ -312,6 +321,12 @@ describe("domain command projection rollback", () => {
           value: { count: 1 },
           revision: 1,
           replayed: true,
+        });
+        expect(yield* commits.execute(receiptOnly, principal)).toMatchObject({
+          commandId: request.commandId,
+          revision: 1,
+          replayed: true,
+          value: { count: 1 },
         });
         expect(
           yield* commits

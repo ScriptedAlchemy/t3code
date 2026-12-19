@@ -1,9 +1,11 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import * as FeatureOperations from "@t3tools/client-runtime/rpc/feature-operations";
+import * as FeatureCommands from "@t3tools/client-runtime/rpc/feature-commands";
 import * as Runtime from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import { defineFeatureCommand } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureReadScope } from "@t3tools/plugin-api/feature-client";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -52,6 +54,13 @@ const operation = defineFeatureOperation({
   error: Schema.String,
 });
 const checkoutOperation = { ...operation, requiresCheckout: true } as const;
+const record = defineFeatureCommand({
+  localId: "record",
+  version: "1",
+  input: Schema.String,
+  output: Schema.String,
+  error: Schema.String,
+});
 const projectOperation = defineFeatureOperation({
   ...operation,
   localId: "project-query",
@@ -79,6 +88,13 @@ function config(generation = "generation-a"): Pick<ServerConfig, "environment" |
         ...identity,
         available: true,
         generation,
+        domains: [
+          {
+            localId: "notes",
+            stateVersion: 1,
+            commands: [{ localId: record.localId, version: record.version }],
+          },
+        ],
         operations: [operation, projectOperation].map(({ localId, version, scope, access }) => ({
           localId,
           version,
@@ -125,6 +141,74 @@ function createBinding(session: RpcSession, isCurrent?: () => boolean, generatio
 }
 
 describe("host feature client", () => {
+  it("requires an owned thread and operate permission before any command or receipt lookup", async () => {
+    using dispatch = vi.spyOn(FeatureCommands, "executeFeatureCommand");
+    const session = fakeSession("first");
+    const client = createHostFeatureClient(
+      threadScope,
+      session,
+      config(),
+      true,
+      true,
+      createFeatureClientLifetime(),
+    );
+    const options = { scope: threadScope, commandId: "command:record" };
+    expect(client.commandAvailability(identity, "notes", record, threadScope)).toEqual(forbidden);
+    await expect(client.command(identity, "notes", record, "data", options)).resolves.toMatchObject(
+      { ok: false, code: "forbidden", uncertain: false },
+    );
+    const project = createHostFeatureClient(
+      projectScope,
+      session,
+      config(),
+      true,
+      true,
+      createFeatureClientLifetime(),
+      true,
+    );
+    await expect(
+      project.command(identity, "notes", record, "data", options),
+    ).resolves.toMatchObject({ ok: false, code: "invalid-scope", uncertain: false });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("pins command dispatch and marks an interrupted mutation uncertain without resending", async () => {
+    using _connection = useFakeConnection();
+    const started = Promise.withResolvers<void>();
+    using dispatch = vi.spyOn(FeatureCommands, "executeFeatureCommand").mockReturnValue(
+      Effect.callback(() => {
+        started.resolve();
+      }),
+    );
+    const session = fakeSession("first");
+    const lifetime = createFeatureClientLifetime();
+    const client = createHostFeatureClient(
+      threadScope,
+      session,
+      config(),
+      true,
+      true,
+      lifetime,
+      true,
+    );
+    const options = { scope: threadScope, commandId: "command:record", expectedRevision: 2 };
+    const result = client.command(identity, "notes", record, "data", options);
+    await started.promise;
+    lifetime.dispose();
+    await expect(result).resolves.toMatchObject({
+      ok: false,
+      code: "cancelled",
+      uncertain: true,
+      commandId: options.commandId,
+    });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0]?.[4]).toMatchObject({
+      ...options,
+      expectedGeneration: "generation-a",
+      expectedSession: session,
+    });
+  });
+
   it("cancels an in-flight RPC and stops advertising operations on disconnect", async () => {
     using _connection = useFakeConnection();
     using invokeRpc = stubRpc();

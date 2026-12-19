@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
+  createFeatureCommandTransport,
+  executeFeatureCommand,
+  resolveFeatureCommand,
+} from "@t3tools/client-runtime/rpc/feature-commands";
+import {
   invokeFeatureOperation,
   resolveFeatureOperation,
 } from "@t3tools/client-runtime/rpc/feature-operations";
@@ -44,6 +49,8 @@ export interface HostFeatureScope {
 }
 
 const pluginsInvokeScope = CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsInvoke];
+const pluginsCommandScope = CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsCommand];
+const featureCommandTransport = createFeatureCommandTransport(connectionAtomRuntime);
 
 const readConnection = (environmentId: EnvironmentId) =>
   appAtomRegistry.get(environmentConnectionAtom(connectionAtomRuntime, environmentId));
@@ -60,6 +67,7 @@ export function createHostFeatureClient(
   canRead: boolean,
   canReadFiles: boolean,
   lifetime: FeatureClientLifetime,
+  canOperate = false,
 ): FeatureClient {
   const projectId = owner.projectId ?? null;
   const threadId = owner.threadId ?? null;
@@ -129,7 +137,72 @@ export function createHostFeatureClient(
       retryable: false,
     };
   };
-  return { availability, invoke };
+  const commandAvailability = (
+    ...[identity, domainId, definition, scope]: Parameters<FeatureClient["commandAvailability"]>
+  ): ReturnType<typeof resolveFeatureCommand> => {
+    if (!lifetime.isActive() || session === null) return { available: false, code: "unavailable" };
+    if (!threadId || !ownsScope(scope)) return { available: false, code: "invalid-scope" };
+    if (!canOperate) return { available: false, code: "forbidden" };
+    return resolveFeatureCommand(config, identity, domainId, definition, scope);
+  };
+  const command: FeatureClient["command"] = async (
+    identity,
+    domainId,
+    definition,
+    input,
+    options,
+  ) => {
+    const { commandId } = options;
+    const failure = (
+      code: "cancelled" | "invalid-scope" | "unavailable" | "forbidden",
+      uncertain = false,
+    ) => ({
+      ok: false as const,
+      commandId,
+      code,
+      retryable: code === "unavailable" || uncertain,
+      uncertain,
+    });
+    if (!lifetime.isActive() || options.signal?.aborted) return failure("cancelled");
+    const scope = { ...options.scope };
+    if (session === null) return failure("unavailable");
+    const selected = commandAvailability(identity, domainId, definition, scope);
+    if (!selected.available && (selected.code === "invalid-scope" || selected.code === "forbidden"))
+      return failure(selected.code);
+    const lifetimeRequest = lifetime.begin(options.signal);
+    if (lifetimeRequest === null) return failure("cancelled");
+    const environmentId = EnvironmentId.make(owner.environmentId);
+    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
+      Effect.flatMap((registry) =>
+        registry.run(
+          environmentId,
+          executeFeatureCommand(identity, domainId, definition, input, {
+            scope,
+            commandId,
+            requestId: SecureRandom.uuidV4Unsafe(),
+            expectedSession: session,
+            expectedGeneration: selected.available ? selected.generation : null,
+            send: (expectedSession, payload) =>
+              featureCommandTransport.run(appAtomRegistry, {
+                environmentId,
+                input: { ...payload, expectedSession },
+              }),
+            ...(options.expectedRevision === undefined
+              ? {}
+              : { expectedRevision: options.expectedRevision }),
+            ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+          }),
+        ),
+      ),
+      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    );
+    const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
+    lifetimeRequest.release();
+    if (lifetimeRequest.signal.aborted || !lifetime.isActive()) return failure("cancelled", true);
+    if (Exit.isSuccess(result)) return result.value;
+    return failure(Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable", true);
+  };
+  return { availability, invoke, commandAvailability, command };
 }
 
 export function HostFeatureClientProvider(props: {
@@ -146,12 +219,14 @@ export function HostFeatureClientProvider(props: {
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canRead = useEnvironmentScope(environmentId, pluginsInvokeScope);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const canOperate = useEnvironmentScope(environmentId, pluginsCommandScope);
   const bind = () => {
     // Downgrades and disconnects revoke this client before the replacement render commits.
     const lifetime = createFeatureClientLifetime(
       () =>
         connectedSession(readConnection(environmentId)) === session &&
         (!canRead || readEnvironmentScope(environmentId, pluginsInvokeScope)) &&
+        (!canOperate || readEnvironmentScope(environmentId, pluginsCommandScope)) &&
         (!canReadFiles || readEnvironmentScope(environmentId, AuthFilesystemReadScope)),
     );
     const featureClient = createHostFeatureClient(
@@ -161,6 +236,7 @@ export function HostFeatureClientProvider(props: {
       canRead,
       canReadFiles,
       lifetime,
+      canOperate,
     );
     return {
       lifetime,
@@ -171,6 +247,7 @@ export function HostFeatureClientProvider(props: {
       session,
       canRead,
       canReadFiles,
+      canOperate,
       environment: config?.environment.environmentId,
       plugins: config?.featurePlugins,
     };
@@ -183,6 +260,7 @@ export function HostFeatureClientProvider(props: {
     binding.session !== session ||
     binding.canRead !== canRead ||
     binding.canReadFiles !== canReadFiles ||
+    binding.canOperate !== canOperate ||
     binding.environment !== config?.environment.environmentId ||
     binding.plugins !== config?.featurePlugins
   )

@@ -435,7 +435,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       yield* Deferred.succeed(ready, undefined);
       yield* result.value.notify;
       catalog.push(
-        Object.freeze({ ...advertised, available: true, generation: result.value.generation }),
+        Object.freeze({
+          ...advertised,
+          available: true,
+          generation: result.value.generation,
+          ...(result.value.domains && { domains: result.value.domains }),
+        }),
       );
     } else {
       // Finalizers run uninterruptibly, so a wedged plugin cleanup is detached rather than awaited.

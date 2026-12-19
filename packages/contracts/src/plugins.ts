@@ -112,13 +112,17 @@ export class PluginOperationError extends Schema.TaggedError<PluginOperationErro
 export const PluginCommandInput = Schema.Struct({
   pluginId: Identifier,
   releaseId: Identifier,
-  generation: Identifier,
+  /** Null only looks up a prior receipt. A new mutation must name a live generation. */
+  generation: Schema.NullOr(Identifier),
   domainId: Identifier,
   commandName: Identifier,
   commandVersion: Identifier,
   requestId: Identifier,
   commandId: CommandId,
-  scope: PluginOperationScope,
+  scope: Schema.Struct({
+    ...PluginOperationScope.fields,
+    type: Schema.optionalKey(Schema.Literal("thread")),
+  }),
   input: PluginOperationJson,
   expectedRevision: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   deadlineMs: PluginOperationInput.fields.deadlineMs,
@@ -176,5 +180,6 @@ export const ServerFeaturePlugin = Schema.Struct({
   available: Schema.Boolean,
   generation: Schema.optionalKey(Identifier),
   operations: Schema.Array(FeatureOperationDeclaration),
+  domains: Schema.optionalKey(Schema.Array(ServerFeatureDomain)),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;

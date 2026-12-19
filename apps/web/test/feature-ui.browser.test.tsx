@@ -48,6 +48,14 @@ it("keeps a pending context read when only composer submission status changes", 
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   const response = Promise.withResolvers<unknown>();
   const client: FeatureClient = {
+    commandAvailability: () => ({ available: false, code: "forbidden" }),
+    command: async (_identity, _domain, _command, _input, { commandId }) => ({
+      ok: false,
+      code: "forbidden",
+      commandId,
+      uncertain: false,
+      retryable: false,
+    }),
     availability: () => ({ available: true }),
     invoke: async (_identity, operation) => {
       const decodeOutput = Schema.decodeUnknownSync(operation.output);
