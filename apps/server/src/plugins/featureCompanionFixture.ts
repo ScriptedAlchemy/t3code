@@ -1,6 +1,7 @@
 import { canonicalizeJson } from "@t3tools/contracts";
 import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
 import { FEATURE_PLUGIN_API_VERSION } from "@t3tools/plugin-api/feature-release";
+import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
@@ -26,6 +27,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly releaseId?: string;
     readonly hosted?: boolean;
     readonly incompatible?: boolean;
+    readonly resourceTarget?: string;
   } = {},
 ) {
   const releaseId = options.releaseId ?? "companion-v1";
@@ -33,7 +35,12 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const sha = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
-  const resources = "resources/release";
+  const pluginId = "example/companion";
+  const resources =
+    options.resourceTarget ??
+    (options.hosted
+      ? "resources/release"
+      : "resources/" + featureResourceDirectory(pluginId, releaseId));
   const contents = new Map<string, Uint8Array>([
     ["node/mf-manifest.json", encoder.encode(manifest("feature"))],
     ["node/remoteEntry.js", encoder.encode("module.exports = {};")],
@@ -48,7 +55,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   const inventoryBytes = encoder.encode(
     canonicalizeJson({
       format: 1,
-      pluginId: "example/companion",
+      pluginId,
       releaseId,
       platforms: ["darwin"],
       architectures: ["arm64"],
@@ -60,7 +67,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   const engine = files.find((file) => file.path.endsWith("engine.mjs"))!;
   const release = {
     format: options.hosted ? 1 : 29,
-    pluginId: "example/companion",
+    pluginId,
     releaseId,
     hostApiVersion: options.incompatible ? "unavailable" : FEATURE_PLUGIN_API_VERSION,
     effectVersion: featureHostCompatibility.effectVersion,
@@ -120,7 +127,14 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     }),
   );
   yield* fs.writeFile(path.join(root, "federation-artifacts.json"), manifestBytes);
-  return { pin: yield* sha(manifestBytes), inventorySha256, artifact, releaseId };
+  return {
+    pin: yield* sha(manifestBytes),
+    inventorySha256,
+    artifact,
+    pluginId,
+    releaseId,
+    resources,
+  };
 });
 
 export const onCompanionHost = <A, E, R>(effect: Effect.Effect<A, E, R>, napi = 10) =>

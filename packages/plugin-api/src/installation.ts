@@ -390,7 +390,7 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
       problem: "Expected one enabled feature release.",
     });
   }
-  return yield* verifyLocalInstallation(
+  const verified = yield* verifyLocalInstallation(
     "feature",
     root,
     pointer,
@@ -401,6 +401,10 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
       validateUiReleaseCompatibility(toFeatureUiRelease(release), featureHostCompatibility);
     },
   );
+  return {
+    ...verified,
+    installation: { ...verified.installation, resourceRoots: new Map<string, string>() },
+  };
 });
 
 const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
@@ -648,8 +652,10 @@ export const readProviderInstallation = Effect.fn("ProviderInstallation.read")(f
 
 const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstalledCompanion")(
   function* (root: string, pointer: CompanionPointer) {
+    const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const locks = path.join(root, "locks");
+    const canonicalRoot = yield* fs.realPath(root);
+    const locks = path.join(canonicalRoot, "locks");
     yield* requireDirectory(locks);
     const lockBytes = yield* readPluginFile(
       path.join(locks, pointer.lockSha256 + ".json"),
@@ -668,10 +674,11 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
     const requestedSelection = { format: 1 as const, plugins: [requested] };
     const nodeFiles = new Map<string, Uint8Array>();
     const webFiles = new Map<string, Uint8Array>();
+    const resourceRoots = new Map<string, string>();
     const unavailable: Array<{ pluginId: string; reason: string }> = [];
     let plugin = requested;
     if (pointer.enabled) {
-      const installed = path.join(root, "installed");
+      const installed = path.join(canonicalRoot, "installed");
       const artifact = yield* Effect.try({
         try: () => {
           validateFeatureReleaseCompatibility(release, featureHostCompatibility);
@@ -698,7 +705,8 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
         });
         plugin = { ...plugin, enabled: false };
       } else {
-        const { files, targets } = artifact.success;
+        const { files, targets, resourceRoot } = artifact.success;
+        if (resourceRoot !== undefined) resourceRoots.set(release.pluginId, resourceRoot);
         for (const [file, bytes] of files) {
           const pathname = WEB_INSTALLED_PREFIX + inventorySha256 + "/" + file;
           if (file.startsWith("web/")) webFiles.set(pathname, bytes);
@@ -717,6 +725,7 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
       selection: { ...requestedSelection, plugins: [plugin] },
       nodeFiles,
       webFiles,
+      resourceRoots,
       unavailable,
     };
     return { pointer, installation, requestedSelection };

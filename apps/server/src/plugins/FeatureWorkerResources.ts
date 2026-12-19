@@ -127,10 +127,6 @@ const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const node = yield* resolvePluginNodeProcess();
   const realPath = (pathname: string) => fs.realPath(pathname).pipe(Effect.mapError(integrity));
-  const within = (parent: string, child: string) => {
-    const relative = path.relative(parent, child);
-    return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
-  };
 
   const verifiedBytes = Effect.fn("FeatureWorkerResources.verifiedBytes")(
     function* (filename: string, entry: FeatureProjectWorkerResource) {
@@ -139,7 +135,7 @@ const make = Effect.gen(function* () {
         info.size === BigInt(entry.size) &&
         (info.mode & 0o6000) === 0 &&
         (entry.kind !== "native-worker" || (info.mode & 0o100) !== 0);
-      if (!eligible(yield* fs.stat(filename))) return yield* integrity();
+      if (!eligible(yield* fs.lstat(filename))) return yield* integrity();
       const file = yield* fs.open(filename, { flag: "r", noFollow: platform !== "win32" });
       if (!eligible(yield* file.stat)) return yield* integrity();
       const buffer = new Uint8Array(entry.size + 1);
@@ -169,18 +165,20 @@ const make = Effect.gen(function* () {
       { declaration: FeatureProjectWorkerResource; path: string }
     >();
     if (selected.size === 0) return resources;
-    const root = yield* realPath(resourceRoot);
-    const directory = yield* realPath(
-      path.join(root, featureResourceDirectory(release.pluginId, release.releaseId)),
+    const root = path.resolve(resourceRoot);
+    if ((yield* realPath(root)) !== root) return yield* integrity();
+    const directory = path.join(
+      root,
+      featureResourceDirectory(release.pluginId, release.releaseId),
     );
-    if (!within(root, directory)) return yield* integrity();
+    if ((yield* realPath(directory)) !== directory) return yield* integrity();
     const stage = yield* WorkerStaging.stageDirectory().pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
     for (const [localId, entry] of selected) {
-      const filename = yield* realPath(path.join(directory, entry.path));
-      if (!within(directory, filename)) return yield* integrity();
+      const filename = path.join(directory, entry.path);
+      if ((yield* realPath(filename)) !== filename) return yield* integrity();
       const bytes = yield* verifiedBytes(filename, entry);
       const expansion = entry.gzip;
       const contents = expansion

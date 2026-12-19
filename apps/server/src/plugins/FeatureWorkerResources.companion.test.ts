@@ -5,17 +5,20 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { verifyCompanionPin } from "@t3tools/plugin-api/feature-installation";
-import { FeatureProjectWorkerDeclaration } from "@t3tools/plugin-api/feature-project-workers";
+import {
+  readPinnedCompanionVariant,
+  verifyCompanionArtifact,
+} from "@t3tools/plugin-api/feature-installation";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
+import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as Digest from "effect/crypto/Digest";
 
+import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as Resources from "./FeatureWorkerResources.ts";
 
 // Test-only: a local TraceDecay companion distribution and its trusted manifest digest.
@@ -23,33 +26,6 @@ const testEnvironment = HostProcess.Environment.defaultValue();
 const seed = testEnvironment.TRACEDECAY_TEST_COMPANION_DIR ?? "";
 const seedPin = testEnvironment.TRACEDECAY_TEST_COMPANION_SHA256 ?? "";
 const inventoryPin = "18d8f5de5a76c9c220ae3b345e553d048efb5418b56f0a97117b11c01944237a";
-const decodeManifest = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      variants: Schema.TupleWithRest(
-        Schema.Tuple([
-          Schema.Struct({
-            inventorySha256: Schema.String,
-            release: Schema.Struct({
-              pluginId: Schema.String,
-              releaseId: Schema.String,
-              hostApiVersion: Schema.String,
-              projectWorkers: Schema.NonEmptyArray(FeatureProjectWorkerDeclaration),
-            }),
-          }),
-        ]),
-        [Schema.Unknown],
-      ),
-    }),
-  ),
-);
-const decodeInventory = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      targets: Schema.Struct({ resources: Schema.String }),
-    }),
-  ),
-);
 const services = Resources.layer.pipe(
   Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest)),
 );
@@ -69,26 +45,32 @@ describe.skipIf(
       const digest = yield* Digest.Digest;
       const host = yield* Resources.FeatureWorkerResources;
       const manifestBytes = yield* fs.readFile(path.join(seed, "federation-artifacts.json"));
-      yield* verifyCompanionPin(manifestBytes, seedPin);
-      const {
-        variants: [variant],
-      } = yield* decodeManifest(new TextDecoder().decode(manifestBytes));
+      const variant = yield* readPinnedCompanionVariant(manifestBytes, seedPin);
       expect(variant.inventorySha256).toBe(inventoryPin);
-      const installed = path.join(seed, "plugin-artifacts", "installed", inventoryPin);
-      const inventoryBytes = yield* fs.readFile(path.join(installed, "inventory.json"));
-      expect(yield* digest.digestHex(Digest.sha256, inventoryBytes)).toBe(inventoryPin);
-      const inventory = yield* decodeInventory(new TextDecoder().decode(inventoryBytes));
+      const scratch = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "worker-companion-" }),
+      );
+      const installer = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
+        Effect.provide(FeaturePluginInstaller.layer(scratch)),
+      );
+      yield* installer.stage(seed, seedPin);
+      const unsupported = yield* installer.enable(seed, seedPin).pipe(Effect.flip);
+      expect(unsupported.message).toContain("Feature manifest format 29 is unsupported");
+      expect(yield* readFeatureInstallation(scratch)).toBeUndefined();
+      const installed = path.join(scratch, "feature-artifacts", "installed", inventoryPin);
+      const artifact = yield* verifyCompanionArtifact(installed, variant);
       const { release } = variant;
       const releasePath = featureResourceDirectory(release.pluginId, release.releaseId);
-      expect(inventory.targets.resources).toBe("resources/" + releasePath);
-      const resourceRoot = path.join(installed, "files", "resources");
-      const [declaration] = release.projectWorkers;
+      expect(artifact.targets.resources).toBe("resources/" + releasePath);
+      expect(artifact.resourceRoot).toBe(path.join(installed, "files", "resources"));
+      const resourceRoot = artifact.resourceRoot;
+      const declaration = release.projectWorkers?.[0];
+      if (!resourceRoot || !declaration) return yield* Effect.die("Expected installed workers.");
       const addon = declaration.resources?.find((entry) => entry.path === "engine.node.gz");
       const expansion = addon?.gzip;
       if (!addon || !expansion) return yield* Effect.die("The pinned release has no gzip addon");
       expect(expansion.size).toBe(144_222_704);
 
-      const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "worker-companion-" });
       yield* Effect.gen(function* () {
         const prepared = yield* host.prepare(release, declaration, resourceRoot);
         const scope = yield* Effect.scope;
@@ -120,14 +102,12 @@ describe.skipIf(
         expect(yield* digest.digestHex(Digest.sha256, stagedBytes)).toBe(expansion.sha256);
       }).pipe(Effect.scoped);
 
-      const source = path.join(installed, "files", inventory.targets.resources);
-      const corrupt = path.join(scratch, releasePath);
-      yield* fs.makeDirectory(corrupt, { recursive: true });
-      yield* fs.copyFile(path.join(source, "engine.mjs"), path.join(corrupt, "engine.mjs"));
-      const bytes = yield* fs.readFile(path.join(source, addon.path));
+      const filename = path.join(resourceRoot, releasePath, addon.path);
+      const bytes = yield* fs.readFile(filename);
       bytes[0] = (bytes[0] ?? 0) ^ 1;
-      yield* fs.writeFile(path.join(corrupt, addon.path), bytes);
-      expect((yield* host.prepare(release, declaration, scratch).pipe(Effect.flip)).code).toBe(
+      yield* fs.chmod(filename, 0o600);
+      yield* fs.writeFile(filename, bytes);
+      expect((yield* host.prepare(release, declaration, resourceRoot).pipe(Effect.flip)).code).toBe(
         "integrity",
       );
     }).pipe(Effect.scoped, Effect.provide(services)),

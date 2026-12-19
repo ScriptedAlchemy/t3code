@@ -1,14 +1,19 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Digest from "effect/crypto/Digest";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 
 import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
+import * as WorkerResources from "./FeatureWorkerResources.ts";
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
   "feature companion installation",
@@ -20,7 +25,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const path = yield* Path.Path;
           const source = yield* fs.makeTempDirectoryScoped();
           const stateDir = yield* fs.makeTempDirectoryScoped();
-          const { pin, inventorySha256 } = yield* writeCompanion(source);
+          const { pin, inventorySha256, resources } = yield* writeCompanion(source);
           const service = yield* installer(stateDir);
           const staged = yield* service.stage(source, pin);
           expect(staged).toContain(inventorySha256);
@@ -29,15 +34,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const root = path.join(stateDir, "feature-artifacts");
           expect(
             yield* fs.readFileString(
-              path.join(
-                root,
-                "installed",
-                inventorySha256,
-                "files",
-                "resources",
-                "release",
-                "engine.mjs",
-              ),
+              path.join(root, "installed", inventorySha256, "files", resources, "engine.mjs"),
             ),
           ).toBe("export {};");
           expect(yield* fs.exists(path.join(root, "locks", pin + ".json"))).toBe(true);
@@ -61,6 +58,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           "Invalid feature inventory or worker resources.",
         ],
         [
+          "a worker resource target outside the release directory",
+          "resource-target",
+          "Invalid feature inventory or worker resources.",
+        ],
+        [
           "a host below the Node-API minimum",
           "napi",
           "No companion variant supports darwin/arm64 with Node-API 7.",
@@ -80,6 +82,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const candidate = yield* writeCompanion(bad, {
             releaseId: "companion-v2",
             nativeWorker: fault === "mode",
+            ...(fault === "resource-target" && { resourceTarget: "resources/other-release" }),
           });
           if (fault === "inventory") {
             yield* fs.writeFileString(path.join(candidate.artifact, "inventory.json"), "{}", {
@@ -116,10 +119,18 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const providerActivation = path.join(providerRoot, "activation.json");
           yield* fs.makeDirectory(providerRoot);
           yield* fs.writeFileString(providerActivation, "previous provider selection");
-          const first = yield* writeCompanion(source, { hosted: true });
+          const pluginId = "example/companion";
+          const first = yield* writeCompanion(source, {
+            hosted: true,
+            resourceTarget: "resources/" + featureResourceDirectory(pluginId, "companion-v1"),
+          });
           const service = yield* installer(stateDir);
           expect((yield* service.enable(source, first.pin)).canRollback).toBe(false);
-          const second = yield* writeCompanion(source, { hosted: true, releaseId: "companion-v2" });
+          const second = yield* writeCompanion(source, {
+            hosted: true,
+            releaseId: "companion-v2",
+            resourceTarget: "resources/" + featureResourceDirectory(pluginId, "companion-v2"),
+          });
           const active = yield* service.enable(source, second.pin);
           expect(active.canRollback).toBe(true);
           expect(active.plugins[0]?.release.releaseId).toBe(second.releaseId);
@@ -127,16 +138,97 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(yield* service.enable(source, second.pin)).toEqual(active);
           const installed = yield* onCompanionHost(readFeatureInstallation(stateDir));
           const prefix = "/federation/installed/" + second.inventorySha256;
+          const root = yield* fs.realPath(path.join(stateDir, "feature-artifacts", "installed"));
+          const selectedRoot = path.join(root, second.inventorySha256, "files", "resources");
+          const resourceRoot = installed?.resourceRoots.get(pluginId);
+          expect(resourceRoot).toBe(selectedRoot);
+          if (!resourceRoot || !installed?.selection.plugins[0]) {
+            return yield* Effect.die("Expected the verified selected release and resource root.");
+          }
+          const { release } = installed.selection.plugins[0];
+          const workerFile = path.join(path.dirname(selectedRoot), second.resources, "engine.mjs");
+          const digest = yield* Digest.Digest;
+          const bytes = new TextEncoder().encode("export {};");
+          const workers = yield* onCompanionHost(
+            WorkerResources.FeatureWorkerResources.pipe(Effect.provide(WorkerResources.layer)),
+          );
+          const prepared = yield* workers.prepare(
+            release,
+            {
+              localId: "project",
+              version: 1,
+              resources: [
+                {
+                  localId: "engine",
+                  kind: "data",
+                  path: "engine.mjs",
+                  size: bytes.length,
+                  sha256: yield* digest.digestHex(Digest.sha256, bytes),
+                  platforms: ["darwin"],
+                  architectures: ["arm64"],
+                  maxInputBytes: 1024,
+                  maxFrameBytes: 1024,
+                },
+              ],
+            },
+            resourceRoot,
+          );
+          const stagedFile = yield* prepared
+            .bind(
+              {
+                project: {
+                  environmentId: EnvironmentId.make("fixture"),
+                  projectId: ProjectId.make("fixture"),
+                  title: "Companion fixture",
+                  workspaceRoot: stateDir,
+                  archived: false,
+                  repositories: [],
+                },
+                workerId: "project",
+                generation: "fixture",
+                cache: { directory: stateDir, revision: "fixture", retention: "derived" },
+                worktrees: () => Effect.succeed({ items: [], complete: true }),
+              },
+              () => true,
+              yield* Effect.scope,
+            )
+            .dataPath("engine");
+          expect(stagedFile).not.toBe(workerFile);
+          expect(yield* fs.readFileString(stagedFile)).toBe("export {};");
           expect(installed?.selection.plugins[0]?.release.artifacts.node.entry).toBe(
             "node/mf-manifest.json",
           );
           expect(installed?.nodeFiles.has(prefix + "/node/remoteEntry.js")).toBe(true);
           expect(installed?.webFiles.has(prefix + "/web/remoteEntry.js")).toBe(true);
+          // A cached older release must not supply resources for a missing or damaged selection.
+          const moved = path.join(stateDir, "moved-engine.mjs");
+          yield* fs.rename(workerFile, moved);
+          expect(
+            (yield* onCompanionHost(readFeatureInstallation(stateDir)))?.resourceRoots.size,
+          ).toBe(0);
+          if (!(yield* HostProcess.isWindows)) {
+            yield* fs.symlink(moved, workerFile);
+            expect(
+              (yield* onCompanionHost(readFeatureInstallation(stateDir)))?.resourceRoots.size,
+            ).toBe(0);
+            yield* fs.remove(workerFile);
+          }
+          yield* fs.writeFileString(workerFile, "export [];");
+          expect(
+            (yield* onCompanionHost(readFeatureInstallation(stateDir)))?.resourceRoots.size,
+          ).toBe(0);
+          yield* fs.remove(workerFile);
+          yield* fs.rename(moved, workerFile);
           expect((yield* service.rollback()).plugins[0]?.release.releaseId).toBe(first.releaseId);
+          expect(
+            (yield* onCompanionHost(readFeatureInstallation(stateDir)))?.resourceRoots.get(
+              pluginId,
+            ),
+          ).toBe(path.join(root, first.inventorySha256, "files", "resources"));
           expect((yield* service.disable()).plugins[0]?.enabled).toBe(false);
-          expect((yield* onCompanionHost(readFeatureInstallation(stateDir)))?.webFiles.size).toBe(
-            0,
-          );
+          const disabled = yield* onCompanionHost(readFeatureInstallation(stateDir));
+          expect(disabled?.webFiles.size).toBe(0);
+          expect(disabled?.resourceRoots.size).toBe(0);
           expect((yield* service.rollback()).plugins[0]?.enabled).toBe(true);
           expect(yield* fs.readFileString(providerActivation)).toBe("previous provider selection");
         }).pipe(Effect.scoped),

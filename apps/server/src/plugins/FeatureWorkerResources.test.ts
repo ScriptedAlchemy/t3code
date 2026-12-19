@@ -58,7 +58,7 @@ const setup = Effect.fn("FeatureWorkerResources.test.setup")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
-  const root = yield* fs.makeTempDirectoryScoped();
+  const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const staging = path.join(root, Staging.workerStagingRootName);
   const releases = path.join(root, featureResourceDirectory(identity.pluginId, identity.releaseId));
   yield* fs.makeDirectory(releases, { recursive: true });
@@ -164,7 +164,7 @@ describe("verified project worker resources", () => {
     ),
   );
 
-  it.live("rejects symlink escape even when the target has the declared bytes", () =>
+  it.live("rejects symlink substitutions even when the target has the declared bytes", () =>
     live(
       Effect.gen(function* () {
         const { fs, path, root, releases, add, prepare } = yield* setup();
@@ -173,6 +173,11 @@ describe("verified project worker resources", () => {
         const outside = path.join(root, "outside.mjs");
         yield* fs.rename(original, outside);
         yield* fs.symlink(outside, original);
+        expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("integrity");
+        yield* fs.remove(original);
+        const sibling = path.join(releases, "sibling.mjs");
+        yield* fs.rename(outside, sibling);
+        yield* fs.symlink(sibling, original);
         expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("integrity");
       }),
     ),

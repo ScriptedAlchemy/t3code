@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { FeaturePluginRelease, decodeFeaturePluginSelection } from "./featureRelease.ts";
+import { featureResourceDirectory } from "./featureResources.ts";
 import {
   ArtifactPath,
   MAX_METADATA_BYTES,
@@ -167,7 +168,13 @@ function validateFeatureInventory(inventory: FeatureInventory, variant: FeatureC
   const directories = validateArtifactPaths(inventory.files, MAX_FEATURE_BYTES, true);
   const files = new Map(inventory.files.map((file) => [file.path, file]));
   const workers = "projectWorkers" in release ? (release.projectWorkers ?? []) : [];
-  for (const resource of workers.flatMap((worker) => worker.resources ?? [])) {
+  const resources = workers.flatMap((worker) => worker.resources ?? []);
+  const releaseResourceTarget =
+    "resources/" + featureResourceDirectory(release.pluginId, release.releaseId);
+  if (resources.length > 0 && targets.resources !== releaseResourceTarget) {
+    throw new Error("Worker resources must be in their release directory.");
+  }
+  for (const resource of resources) {
     const file = files.get(`${targets.resources}/${resource.path}`);
     if (
       resource.platforms.length !== 1 ||
@@ -181,7 +188,11 @@ function validateFeatureInventory(inventory: FeatureInventory, variant: FeatureC
       throw new Error("Worker resource differs from its declaration.");
     }
   }
-  return directories;
+  return {
+    directories,
+    hasReleaseResources:
+      targets.resources === releaseResourceTarget && directories.has(releaseResourceTarget),
+  };
 }
 
 const verifyCompanionInventory = Effect.fn("FeatureInstallation.verifyCompanionInventory")(
@@ -195,7 +206,7 @@ const verifyCompanionInventory = Effect.fn("FeatureInstallation.verifyCompanionI
     return yield* Effect.try({
       try: () => {
         const inventory = decodeInventory(parseJson(inventoryBytes), strict);
-        return { inventory, directories: validateFeatureInventory(inventory, variant) };
+        return { inventory, ...validateFeatureInventory(inventory, variant) };
       },
       catch: invalid("Invalid feature inventory or worker resources."),
     });
@@ -254,10 +265,14 @@ export const verifyCompanionArtifact = Effect.fn("FeatureInstallation.verifyComp
       path.join(directory, "inventory.json"),
       MAX_METADATA_BYTES,
     );
-    const { inventory, directories } = yield* verifyCompanionInventory(inventoryBytes, variant);
+    const { inventory, directories, hasReleaseResources } = yield* verifyCompanionInventory(
+      inventoryBytes,
+      variant,
+    );
     const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
     yield* verifyCompanionManifests(inventory, variant, files);
-    return companionArtifact(inventoryBytes, inventory, files);
+    const resourceRoot = hasReleaseResources ? path.join(fileRoot, "resources") : undefined;
+    return { ...companionArtifact(inventoryBytes, inventory, files), resourceRoot };
   },
 );
 
