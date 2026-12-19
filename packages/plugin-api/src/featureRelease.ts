@@ -210,12 +210,10 @@ export function isHostedFeatureRelease(release: FeaturePluginRelease): boolean {
   if (isBundledFeatureRelease(release)) return true;
   return (
     release.format === 29 &&
-    !release.previews &&
     !release.subscriptions &&
     !release.threadKinds &&
     !release.resources &&
     release.contributions.every(({ kind }) => BROWSER_UI_CONTRIBUTION_KINDS.has(kind)) &&
-    !release.tools?.some((tool) => tool.access === "read" && tool.resultMedia !== undefined) &&
     [release.providedServices, release.requiredServices, release.optionalServices].every(
       (services) => !services?.some(({ token }) => token.target !== "node"),
     )

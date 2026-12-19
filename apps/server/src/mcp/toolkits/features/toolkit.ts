@@ -1,4 +1,5 @@
 import {
+  AuthNativeInputScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   CommandId,
@@ -10,6 +11,8 @@ import {
   PluginCommandResult,
   PluginOperationError,
   PluginOperationResult,
+  PluginPreviewClickInput,
+  PluginPreviewError,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -17,13 +20,17 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
+import { FeaturePreviewGeometry } from "@t3tools/plugin-api/feature-preview";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as DomainCommit from "../../../plugins/DomainCommit.ts";
+import type * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import type { FeatureToolBinding, ToolDispatch } from "../../../plugins/FeatureToolDispatch.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
+import { assertFullAccess, assertLiveCaller, readCaller } from "../../threadAccess.ts";
 import { bindPeerReads, peerOperation } from "./peerReads.ts";
 
 const orchestrationRequired = new OrchestratorMcpFailure({
@@ -54,12 +61,50 @@ const featureUnavailableToLink = new OrchestratorMcpFailure({
   message: "This feature tool is unavailable to linked environments.",
 });
 
-/** Media results such as preview observations have no MCP form here; such tools are not served. */
-export const servedBindings = (dispatch: Pick<ToolDispatch, "tools">) =>
-  dispatch.tools.filter(
-    (binding) =>
-      binding.declaration.access !== "read" || binding.declaration.resultMedia === undefined,
-  );
+const previewClickInput = Schema.Struct({
+  sessionId: PluginPreviewClickInput.fields.sessionId,
+  incarnation: PluginPreviewClickInput.fields.incarnation,
+  mediaId: PluginPreviewClickInput.fields.mediaId,
+  threadId: Schema.optionalKey(ThreadId),
+  x: PluginPreviewClickInput.fields.x,
+  y: PluginPreviewClickInput.fields.y,
+});
+
+const imageResult = Schema.Struct({
+  requestId: PluginOperationResult.fields.requestId,
+  value: Schema.Unknown,
+  image: Schema.Struct({
+    bytes: Schema.Uint8ArrayFromBase64,
+    mimeType: Schema.Literals(["image/png", "image/jpeg"]),
+    geometry: Schema.optionalKey(FeaturePreviewGeometry),
+  }),
+});
+const readImageResult = Schema.decodeUnknownSync(Schema.toType(imageResult));
+
+/** The model sees the captured frame as image content, beside its metadata and geometry. */
+const imageContent = (result: unknown): McpSchema.CallToolResult["content"] => {
+  const { image, ...metadata } = readImageResult(result);
+  return [
+    {
+      type: "text",
+      text: JSON.stringify({
+        ...metadata,
+        ...(image.geometry === undefined ? {} : { geometry: image.geometry }),
+      }),
+    },
+    { type: "image", data: image.bytes, mimeType: image.mimeType },
+  ];
+};
+
+const isPreviewObservation = (binding: FeatureToolBinding) =>
+  binding.declaration.access === "read" &&
+  binding.declaration.resultMedia === "preview-observation";
+
+/** Preview observations are served only while this host owns preview sessions. */
+export const servedBindings = (
+  dispatch: Pick<ToolDispatch, "tools">,
+  previews: FeaturePreviews.FeaturePreviews["Service"] | undefined,
+) => dispatch.tools.filter((binding) => previews !== undefined || !isPreviewObservation(binding));
 
 /**
  * Serves each declared feature tool as a T3 MCP tool. Reads opted into linked environments also
@@ -68,8 +113,10 @@ export const servedBindings = (dispatch: Pick<ToolDispatch, "tools">) =>
 export const make = (
   dispatch: ToolDispatch,
   commits: DomainCommit.DomainCommit["Service"] | undefined,
+  previews?: FeaturePreviews.FeaturePreviews["Service"],
 ) => {
-  const bindings: ReadonlyArray<FeatureToolBinding> = servedBindings(dispatch);
+  const bindings: ReadonlyArray<FeatureToolBinding> = servedBindings(dispatch, previews);
+  const previewBindings = bindings.filter(isPreviewObservation);
   const operations = bindings.map(peerOperation);
   const tools = bindings.map((binding, index) => {
     const operation = operations[index];
@@ -115,10 +162,12 @@ export const make = (
               ...PluginCommandResult.fields,
               value: Schema.toEncoded(binding.output),
             })
-          : Schema.Struct({
-              requestId: PluginOperationResult.fields.requestId,
-              value: Schema.toEncoded(binding.output),
-            }),
+          : isPreviewObservation(binding)
+            ? imageResult
+            : Schema.Struct({
+                requestId: PluginOperationResult.fields.requestId,
+                value: Schema.toEncoded(binding.output),
+              }),
       failure: Schema.Union([PluginOperationError, PluginCommandError, OrchestratorMcpFailure]),
       failureMode: "return",
       dependencies: [
@@ -148,9 +197,84 @@ export const make = (
     const operation = operations[index];
     return operation === undefined ? [] : [{ binding, tool: tools[index]!, operation }];
   });
-  const toolkit = Toolkit.make(...tools);
-  const handlers: McpToolAccess.Handlers<typeof toolkit.tools> = Object.fromEntries(
-    tools.map((tool, index) => {
+  const previewClick = Tool.make("t3_feature_preview_click", {
+    description:
+      "Click a native feature preview once using the sessionId, incarnation and mediaId from its fresh agent observation. x and y are window-local logical points, not screenshot pixels; use the observation's geometry. Requires full-access/default permission. Viewer refreshes do not authorize input. After success or an input-uncertain result, observe again before another action; never retry the same frame.",
+    parameters: previewClickInput,
+    success: Schema.Struct({}),
+    failure: Schema.Union([PluginPreviewError, OrchestratorMcpFailure]),
+    failureMode: "return",
+    dependencies: [
+      McpInvocationContext.McpInvocationContext,
+      ThreadManagement.ThreadManagementService,
+    ],
+  })
+    .annotate(Tool.Title, "Click feature preview")
+    .annotate(Tool.Readonly, false)
+    .annotate(Tool.Destructive, true)
+    .annotate(Tool.Idempotent, false)
+    .annotate(Tool.OpenWorld, true)
+    .annotate(
+      McpSchema.EnabledWhen,
+      () =>
+        !McpInvocationContext.linkedCallersOnly() &&
+        previewBindings.some((binding) => binding.isCurrent()),
+    );
+  const clickPreview = Effect.fn("FeatureMcpTool.clickPreview")(function* (
+    input: typeof previewClickInput.Type,
+  ) {
+    const { invocation } = yield* requireFeatureCaller();
+    if (invocation.client?.linked === true) return yield* featureUnavailableToLink;
+    const threadId = input.threadId ?? invocation.thread?.threadId;
+    if (threadId === undefined)
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "Specify threadId when clicking a feature preview outside a T3 thread.",
+      });
+    if (previews === undefined) return yield* new PluginPreviewError({ code: "unavailable" });
+    const context = yield* Effect.context<
+      McpInvocationContext.McpInvocationContext | ThreadManagement.ThreadManagementService
+    >();
+    // Rechecked by the preview host after it has claimed the frame and before any adapter runs.
+    const authorizeInput = Effect.gen(function* () {
+      const caller = yield* readCaller();
+      yield* assertLiveCaller(caller);
+      yield* assertNotLinked(caller, "send native preview input");
+      yield* assertFullAccess(
+        caller,
+        "Native preview input requires full-access/default permission.",
+      );
+      if (
+        caller.scope.runtimeModeCeiling !== undefined &&
+        caller.scope.runtimeModeCeiling !== "full-access"
+      )
+        return yield* new PluginPreviewError({ code: "forbidden" });
+      if (invocation.isSessionCurrent && !(yield* invocation.isSessionCurrent))
+        return yield* new PluginPreviewError({ code: "forbidden" });
+    }).pipe(
+      Effect.provide(context),
+      Effect.tapError((error) =>
+        Effect.logDebug("Native preview input denied", { errorType: error._tag }),
+      ),
+      Effect.mapError(() => new PluginPreviewError({ code: "forbidden" })),
+    );
+    yield* previews.click(
+      {
+        sessionId: input.sessionId,
+        incarnation: input.incarnation,
+        mediaId: input.mediaId,
+        x: input.x,
+        y: input.y,
+        environmentId: invocation.environmentId,
+        threadId,
+      },
+      { scopes: [AuthNativeInputScope], authorizeInput },
+    );
+    return {};
+  });
+  const toolkit = Toolkit.make(...tools, ...(previewBindings.length === 0 ? [] : [previewClick]));
+  const handlers: McpToolAccess.Handlers<typeof toolkit.tools> = Object.fromEntries([
+    ...tools.map((tool, index) => {
       const binding = bindings[index]!;
       const operation = operations[index];
       const invoke = Effect.fn("FeatureMcpTool.invoke")(function* (input: {
@@ -273,6 +397,10 @@ export const make = (
               ),
       ];
     }),
-  );
-  return { toolkit, handlers: McpToolAccess.toLayer(toolkit, handlers) };
+    ...(previewBindings.length === 0
+      ? []
+      : [[previewClick.name, McpToolAccess.writesWithCapability(clickPreview)]]),
+  ]);
+  const content = Object.fromEntries(previewBindings.map(({ name }) => [name, imageContent]));
+  return { toolkit, handlers: McpToolAccess.toLayer(toolkit, handlers), content };
 };

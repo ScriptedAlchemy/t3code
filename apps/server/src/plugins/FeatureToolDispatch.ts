@@ -7,6 +7,8 @@ import {
   PluginOperationError,
   PluginOperationInput,
   PluginOperationJson,
+  PluginPreviewHandle,
+  PluginPreviewObservation,
   type EnvironmentId,
   type PluginCommandResult,
   type PluginOperationResult,
@@ -18,6 +20,7 @@ import type {
   FeaturePluginRelease,
   FeatureToolDeclaration,
 } from "@t3tools/plugin-api/feature-release";
+import type { FeaturePreviewGeometry } from "@t3tools/plugin-api/feature-preview";
 import type { FeatureInvocation, ServerFeaturePlugin } from "@t3tools/plugin-api/feature-server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -27,6 +30,7 @@ import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import { stableId } from "./DomainPlanner.ts";
+import type * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { FeaturePrincipal, compileFeatureOperations } from "./FeatureRuntime.ts";
 import { sameAdmittedThread } from "./featureWorkerReadAdmission.ts";
 
@@ -64,12 +68,21 @@ interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer" | "proje
   readonly expectedRevision?: number;
 }
 
+/** A preview-observation tool carries the exact agent frame its handler observed. */
+export interface FeatureToolResult extends PluginOperationResult {
+  readonly image?: {
+    readonly bytes: Uint8Array;
+    readonly mimeType: "image/png" | "image/jpeg";
+    readonly geometry?: typeof FeaturePreviewGeometry.Type;
+  };
+}
+
 export interface ToolDispatch {
   readonly tools: ReadonlyArray<FeatureToolBinding>;
   readonly invokeTool: (
     input: FeatureToolInput,
     principal: FeaturePrincipal,
-  ) => Effect.Effect<PluginOperationResult, PluginOperationError>;
+  ) => Effect.Effect<FeatureToolResult, PluginOperationError>;
   readonly invokeCommandTool: (
     input: FeatureCommandToolInput,
     principal: FeaturePrincipal,
@@ -87,7 +100,6 @@ export function compileFeatureTools(
   const names = new Set(registered.map(({ name }) => name));
   const tools: FeatureToolBinding[] = [];
   for (const declaration of release.tools ?? []) {
-    if (declaration.access === "read" && declaration.resultMedia !== undefined) continue;
     const key = stableId(release.pluginId, declaration.localId).slice(
       "feature-".length,
       "feature-".length + 16,
@@ -134,6 +146,9 @@ export function compileFeatureTools(
 }
 
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const decodePreviewToolResult = Schema.decodeUnknownEffect(
+  Schema.Struct({ handle: PluginPreviewHandle, observation: PluginPreviewObservation }),
+);
 const decodeCommandRequest = Schema.decodeUnknownEffect(PluginCommandInput);
 const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
 const isCommandId = Schema.is(CommandId);
@@ -148,6 +163,7 @@ export function makeToolDispatch(
     principal: FeaturePrincipal,
     tool: FeatureToolInput,
   ) => Effect.Effect<PluginOperationResult, PluginOperationError>,
+  previews?: FeaturePreviews.FeaturePreviews["Service"],
 ): ToolDispatch {
   const invokeTool: ToolDispatch["invokeTool"] = Effect.fn("FeatureRuntime.invokeTool")(
     function* (input, principal) {
@@ -161,10 +177,12 @@ export function makeToolDispatch(
       if (!tool?.isCurrent()) return yield* failure("unavailable");
       if (
         tool.declaration.access !== "read" ||
-        tool.declaration.resultMedia !== undefined ||
         (input.peer?.mode === "incoming" && !tool.declaration.linkedEnvironments)
       )
         return yield* failure("forbidden");
+      const media = tool.declaration.resultMedia;
+      if (media !== undefined && (previews === undefined || input.peer !== undefined))
+        return yield* failure("unavailable");
       if (!isRequestId(input.requestId)) return yield* failure("invalid-input");
       const sessionId = principal.sessionId;
       const thread = yield* threads
@@ -183,7 +201,7 @@ export function makeToolDispatch(
       );
       if (!tool.isCurrent() || sessionId !== principal.sessionId)
         return yield* failure("unavailable");
-      return yield* invoke(
+      const result = yield* invoke(
         {
           pluginId: tool.pluginId,
           releaseId: tool.releaseId,
@@ -197,6 +215,31 @@ export function makeToolDispatch(
         principal,
         input,
       );
+      if (media === undefined || previews === undefined) return result;
+      // The handler names its observation; the host supplies bytes only for that exact capture.
+      const { handle, observation } = yield* decodePreviewToolResult(result.value).pipe(
+        Effect.mapError(() => failure("internal")),
+      );
+      const frame = yield* previews
+        .agentFrame(
+          {
+            session: { ...handle, environmentId, threadId: thread.id },
+            pluginId: tool.pluginId,
+            generation: tool.generation,
+            requestId,
+            mediaId: observation.mediaId,
+          },
+          principal,
+        )
+        .pipe(Effect.mapError(() => failure("unavailable")));
+      return {
+        ...result,
+        image: {
+          bytes: frame.bytes,
+          mimeType: frame.contentType,
+          ...(frame.image.geometry === undefined ? {} : { geometry: frame.image.geometry }),
+        },
+      };
     },
   );
 

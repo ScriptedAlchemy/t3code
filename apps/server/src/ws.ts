@@ -13,6 +13,7 @@ import {
   OrchestrationDispatchCommandError,
   ProjectCodeError,
   type ProjectFileHistoryError,
+  PluginPreviewError,
   ProjectId as ProjectIdSchema,
   ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
@@ -317,6 +318,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import { DomainCommit } from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
@@ -3575,6 +3577,9 @@ const layerWsRpc = (
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
         const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
+        const featurePreviews = Option.getOrUndefined(
+          yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+        );
         const domainCommit = yield* DomainCommit;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -3850,6 +3855,15 @@ const layerWsRpc = (
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
+          [WS_METHODS.pluginsPreviewWatch]: (input) =>
+            featurePreviews?.watch(input.environmentId, currentSession) ??
+            Stream.fail(new PluginPreviewError({ code: "unavailable" })),
+          [WS_METHODS.pluginsPreviewClick]: (input) =>
+            featurePreviews?.click(input, currentSession) ??
+            Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+          [WS_METHODS.pluginsPreviewStop]: (input) =>
+            featurePreviews?.stop(input, currentSession) ??
+            Effect.fail(new PluginPreviewError({ code: "unavailable" })),
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
           [WS_METHODS.issuesDetail]: (input) => issues.detail(input),

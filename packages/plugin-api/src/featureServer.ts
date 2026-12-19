@@ -1,6 +1,7 @@
 import {
   FeatureOperationDeclaration,
   type PluginOperationJson,
+  type PluginPreviewError,
   type PluginOperationScope,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -12,6 +13,11 @@ import type * as Scope from "effect/Scope";
 import type { FeatureOperation, FeatureOperationScope, FeaturePluginIdentity } from "./feature.ts";
 import type { FeatureEvidence, FeatureEvidenceError } from "./featureEvidence.ts";
 import type { FeatureProviderSelection } from "./featureGeneration.ts";
+import {
+  validateFeaturePreviewImplementation,
+  type FeaturePreviewImplementation,
+  type FeaturePreviews,
+} from "./featurePreview.ts";
 import {
   validateFeatureContextImplementation,
   type FeatureContextImplementation,
@@ -131,7 +137,9 @@ export interface FeatureOperationHandler {
  * thread context and evidence. A project operation has no implicit thread or checkout.
  */
 export type FeatureOperationServices<OperationScope extends FeatureOperationScope> =
-  | ([OperationScope] extends ["project"] ? never : FeatureInvocation | FeatureEvidence)
+  | ([OperationScope] extends ["project"]
+      ? never
+      : FeatureInvocation | FeatureEvidence | FeaturePreviews)
   | FeatureServiceInvocation
   | FeatureProjectStorage
   | Scope.Scope;
@@ -147,7 +155,7 @@ export function implementFeatureOperation<
     input: Input,
   ) => Effect.Effect<
     Output,
-    Error | FeatureDomainReadError | FeatureEvidenceError,
+    Error | FeatureDomainReadError | FeatureEvidenceError | PluginPreviewError,
     FeatureOperationServices<NoInfer<OperationScope>>
   >,
 ): FeatureOperationHandler {
@@ -166,6 +174,7 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
   readonly contexts?: ReadonlyArray<FeatureContextImplementation>;
   readonly providedServices?: ReadonlyArray<FeatureServiceImplementation>;
+  readonly previews?: ReadonlyArray<FeaturePreviewImplementation>;
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
@@ -185,6 +194,7 @@ const ServerFeatureModule = Schema.Struct({
     domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     contexts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     providedServices: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    previews: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
       Effect.isEffect(value),
     ),
@@ -217,6 +227,7 @@ export function validateServerFeaturePluginIdentity(
       domains: domainValues,
       contexts: contextValues,
       providedServices: serviceValues,
+      previews: previewValues,
       state,
       ...featurePlugin
     },
@@ -248,6 +259,12 @@ export function validateServerFeaturePluginIdentity(
     release.contexts,
     validateFeatureContextImplementation,
   );
+  const previews = validateCatalog(
+    "preview",
+    previewValues,
+    release.previews,
+    validateFeaturePreviewImplementation,
+  );
   const providedServices = validateFeatureServiceImplementations(
     serviceValues,
     release.providedServices,
@@ -259,6 +276,7 @@ export function validateServerFeaturePluginIdentity(
     ...(projectStorage.length > 0 && { projectStorage }),
     ...(domains && { domains }),
     ...(contexts && { contexts }),
+    ...(previews && { previews }),
     ...(providedServices.length > 0 && { providedServices }),
     ...(release.state && { state: validateFeatureStateImplementation(state, release.state) }),
   };

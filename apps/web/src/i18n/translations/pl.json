@@ -6401,6 +6401,8 @@
   "2f203d694df1d443": "Aktualizowanie serwera i sterowanie procesami środowiska.",
   "3784848cc2c6116c": "Sterowanie podglądami",
   "51010804cdb18f40": "Otwieranie podglądów w przeglądarce i hostowanie automatyzacji przeglądarki.",
+  "a88ededddc0b66f2": "Sterowanie natywnymi podglądami",
+  "e6a947490a83a852": "Klikanie w oknach natywnych aplikacji, które agent właśnie zaobserwował.",
   "ea63f60d442e9f7b": "Wyświetlanie diagnostyki i użycia",
   "3643c52a8a8c82e8": "Czytanie diagnostyki procesów, historii zasobów i sumarycznego użycia.",
   "3be8820e21d6191e": "Wyświetlanie terminali",

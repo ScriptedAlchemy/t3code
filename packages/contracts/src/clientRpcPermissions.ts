@@ -5,6 +5,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthFilesystemReadScope,
+  AuthNativeInputScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -22,6 +23,8 @@ import { WS_METHODS } from "./rpc.ts";
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pluginsInvoke]: AuthOrchestrationReadScope,
   [WS_METHODS.pluginsCommand]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pluginsPreviewClick]: AuthNativeInputScope,
+  [WS_METHODS.pluginsPreviewStop]: AuthPreviewOperateScope,
   [WS_METHODS.projectCodeQuery]: AuthFilesystemReadScope,
   [WS_METHODS.projectCodeFileHistory]: AuthOrchestrationReadScope,
   [WS_METHODS.projectKnowledgeMutate]: AuthOrchestrationOperateScope,
