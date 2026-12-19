@@ -8,7 +8,11 @@ import {
   type BrowserActionResult,
   type BrowserSnapshot,
 } from "./browser.ts";
-import { browserHostOriginPolicy } from "./browserHostPolicy.ts";
+import {
+  blockedNavigationMessage,
+  browserHostOriginPolicy,
+  unavailableBrowserOriginPolicy,
+} from "./browserHostPolicy.ts";
 import type { FeaturePluginRelease } from "./featureRelease.ts";
 import type { UiPlugin } from "./ui.ts";
 import type { BrowserUiPluginRelease } from "./uiRelease.ts";
@@ -393,14 +397,32 @@ describe("execution host origin rules", () => {
     plugins: [{ enabled, release: feature }],
   });
 
+  const installed = (enabled: boolean, unavailable: ReadonlyArray<string> = []) => ({
+    selection: select(enabled),
+    unavailable: unavailable.map((pluginId) => ({ pluginId })),
+  });
+
   it("reads the configured selection in place of the installed one", () => {
-    const configured = browserHostOriginPolicy(JSON.stringify(select(true)), select(false));
+    const configured = browserHostOriginPolicy(JSON.stringify(select(true)), installed(false));
     expect(configured.denies("https://blocked.example/private")).toBe(true);
     expect(configured.denies("https://allowed.example/")).toBe(false);
-    expect(browserHostOriginPolicy(undefined, select(true)).active).toBe(true);
-    expect(browserHostOriginPolicy(undefined, select(false)).active).toBe(false);
+    expect(browserHostOriginPolicy(undefined, installed(true)).active).toBe(true);
+    expect(browserHostOriginPolicy(undefined, installed(false)).active).toBe(false);
     expect(browserHostOriginPolicy(undefined, undefined).denies("https://blocked.example/")).toBe(
       false,
+    );
+  });
+
+  it("keeps the rules of a selected release whose artifacts failed verification", () => {
+    const policy = browserHostOriginPolicy(undefined, installed(false, ["example/policy"]));
+    expect(policy.denies("https://blocked.example/")).toBe(true);
+  });
+
+  it("refuses every reachable address when the selection cannot be read", () => {
+    expect(unavailableBrowserOriginPolicy.denies("https://allowed.example/")).toBe(true);
+    expect(unavailableBrowserOriginPolicy.denies("about:blank")).toBe(false);
+    expect(blockedNavigationMessage(unavailableBrowserOriginPolicy)).toContain(
+      "feature selection could not be read",
     );
   });
 });

@@ -125,6 +125,7 @@ function makeSession(viewport: { width: number; height: number }) {
       // Snapshots shrink their screenshot in the page; the header stands in for the result.
       if (method === "Runtime.callFunctionOn") return { result: { value: PNG_HEADER } };
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+      if (method === "Target.getTargetInfo") return { targetInfo: { browserContextId: "ctx-1" } };
       if (method === "Page.createIsolatedWorld") {
         const worldContexts: Record<string, number> = {
           "t3-preview-viewport": 9,
@@ -617,6 +618,38 @@ it.effect(
         yield* Effect.promise(() => handler(request(true, "https://allowed.example/a")));
         expect(abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
         expect(fallback).toHaveBeenCalledTimes(2);
+        // Each redirect hop pauses on the tab's document interception, not only the first request.
+        const session = ctx.sessions[0]!;
+        const paused = (requestId: string, url: string) =>
+          session.emit("Fetch.requestPaused", {
+            requestId,
+            frameId: "main",
+            resourceType: "Document",
+            request: { url, method: "GET", headers: {} },
+          });
+        paused("hop-blocked", "https://blocked.example/after-redirect");
+        paused("hop-allowed", "https://allowed.example/after-redirect");
+        yield* Effect.yieldNow;
+        expect(session.send).toHaveBeenCalledWith("Fetch.failRequest", {
+          requestId: "hop-blocked",
+          errorReason: "BlockedByClient",
+        });
+        expect(session.send).toHaveBeenCalledWith("Fetch.continueRequest", {
+          requestId: "hop-allowed",
+        });
+        expect(session.send).not.toHaveBeenCalledWith("Fetch.continueRequest", {
+          requestId: "hop-blocked",
+        });
+        // A service worker cannot answer a blocked navigation, and the origin holds no permission.
+        expect(session.send).toHaveBeenCalledWith("Network.setBypassServiceWorker", {
+          bypass: true,
+        });
+        expect(session.send).toHaveBeenCalledWith("Browser.setPermission", {
+          permission: { name: "clipboard-write" },
+          setting: "denied",
+          origin: "https://blocked.example",
+          browserContextId: "ctx-1",
+        });
         const close = vi.fn(async () => {});
         ctx.page.emit("popup", { url: () => "https://blocked.example/", close });
         expect(close).toHaveBeenCalledOnce();
@@ -634,6 +667,104 @@ it.effect(
       Effect.provide(layer),
       Effect.provideService(HostProcess.Environment, originPolicyEnvironment),
     ),
+);
+
+const blockedNavigationFailure = (page: ReturnType<typeof makeContext>["page"], url: string) => {
+  const request = {
+    url: () => url,
+    method: () => "GET",
+    isNavigationRequest: () => true,
+    frame: () => page,
+    redirectedFrom: () => null,
+    failure: () => ({ errorText: "net::ERR_BLOCKED_BY_CLIENT" }),
+  };
+  page.emit("request", request);
+  page.emit("requestfailed", request);
+  page.url = () => "chrome-error://chromewebdata/";
+};
+
+it.effect("blocks every server preview navigation when the configured selection is invalid", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const ctx = contexts[0]!;
+      const handler = ctx.route.mock.calls[0]![1];
+      const abort = vi.fn(async () => {});
+      yield* Effect.promise(() =>
+        handler({
+          request: () => ({
+            isNavigationRequest: () => true,
+            url: () => "https://allowed.example/",
+          }),
+          abort,
+          fallback: vi.fn(async () => {}),
+        } as unknown as Route),
+      );
+      expect(abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
+      expect(ctx.grantPermissions).not.toHaveBeenCalled();
+      blockedNavigationFailure(ctx.page, "https://allowed.example/");
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.loadError?.description).toContain("feature selection could not be read");
+    }),
+  ).pipe(
+    Effect.provide(layer),
+    Effect.provideService(HostProcess.Environment, { T3CODE_FEATURE_PLUGINS: "{" }),
+  ),
+);
+
+it.effect("blocks server preview navigation when the installed selection cannot be read", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* ready;
+      const handler = contexts[0]!.route.mock.calls[0]![1];
+      const abort = vi.fn(async () => {});
+      yield* Effect.promise(() =>
+        handler({
+          request: () => ({
+            isNavigationRequest: () => true,
+            url: () => "https://allowed.example/",
+          }),
+          abort,
+          fallback: vi.fn(async () => {}),
+        } as unknown as Route),
+      );
+      expect(abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
+    }),
+  ).pipe(
+    Effect.provide(
+      ServerBrowser.layer.pipe(
+        Layer.provide(
+          Layer.effectDiscard(
+            Effect.gen(function* () {
+              const { stateDir } = yield* ServerConfig.ServerConfig;
+              const path = yield* Path.Path;
+              // A file where the installation directory belongs makes the selection unreadable.
+              yield* (yield* FileSystem.FileSystem).writeFileString(
+                path.join(stateDir, "feature-artifacts"),
+                "",
+              );
+            }).pipe(Effect.orDie),
+          ),
+        ),
+        Layer.provideMerge(dependencies),
+      ),
+    ),
+  ),
+);
+
+it.effect("leaves server previews unrestricted without a feature selection", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* ready;
+      expect(contexts[0]!.route).not.toHaveBeenCalled();
+      expect(contexts[0]!.grantPermissions).toHaveBeenCalledWith(["clipboard-write"]);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("preview_open reports its navigation timeout instead of the request budget", () =>

@@ -211,6 +211,14 @@ const MAX_DENIED_ORIGINS = 1024;
  * Compiles the deny-only origin rules of the enabled releases once, so each host evaluates a
  * destination locally. Rules apply before a remote loads and survive its activation failure.
  */
+export interface BrowserOriginPolicy {
+  readonly active: boolean;
+  /** The host has a feature selection it cannot read, so it denies every reachable address. */
+  readonly unavailable: boolean;
+  readonly origins: ReadonlyArray<string>;
+  readonly denies: (url: string | null | undefined) => boolean;
+}
+
 export function compileBrowserOriginPolicy(
   plugins: ReadonlyArray<{
     readonly enabled: boolean;
@@ -221,7 +229,7 @@ export function compileBrowserOriginPolicy(
       }>;
     };
   }>,
-) {
+): BrowserOriginPolicy {
   const origins = new Set<string>();
   for (const { enabled, release } of plugins) {
     if (!enabled) continue;
@@ -239,6 +247,8 @@ export function compileBrowserOriginPolicy(
   }
   return Object.freeze({
     active: origins.size !== 0,
+    unavailable: false,
+    origins: [...origins],
     denies: (url: string | null | undefined) => {
       if (origins.size === 0 || !url) return false;
       const origin = URL.parse(url)?.origin;
@@ -246,7 +256,6 @@ export function compileBrowserOriginPolicy(
     },
   });
 }
-export type BrowserOriginPolicy = ReturnType<typeof compileBrowserOriginPolicy>;
 
 export interface UiHostCompatibility {
   readonly hostApiVersion: string;

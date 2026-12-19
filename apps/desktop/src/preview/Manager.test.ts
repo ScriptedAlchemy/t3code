@@ -9,6 +9,8 @@ import type {
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
 } from "@t3tools/contracts";
+import { unavailableBrowserOriginPolicy } from "@t3tools/plugin-api/browser-host-policy";
+import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import { compileBrowserOriginPolicy } from "@t3tools/plugin-api/ui-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
@@ -1125,6 +1127,55 @@ describe("PreviewManager", () => {
           ]),
         ),
       ),
+  );
+
+  effectIt.effect("fails closed only when a configured feature selection cannot be read", () =>
+    Effect.gen(function* () {
+      const policyFor = (
+        environment: NodeJS.ProcessEnv,
+        featureActivation: DesktopEnvironment.DesktopEnvironment["Service"]["featureActivation"],
+      ) =>
+        Effect.service(PreviewOriginPolicy.PreviewOriginPolicy).pipe(
+          Effect.provide(PreviewOriginPolicy.layer),
+          Effect.provideService(
+            DesktopEnvironment.DesktopEnvironment,
+            DesktopEnvironment.DesktopEnvironment.of({
+              isDevelopment: false,
+              stateDir: "/tmp/t3/state",
+              featureActivation,
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          ),
+          Effect.provideService(HostProcess.Environment, environment),
+          Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+      const unreadable = Effect.fail(new ProviderInstallationError({ problem: "corrupt pin" }));
+      const none = yield* policyFor({}, Effect.succeed("none"));
+      expect(none.denies("https://allowed.example/")).toBe(false);
+      const corruptPin = yield* policyFor({}, unreadable);
+      expect(corruptPin.unavailable).toBe(true);
+      expect(corruptPin.denies("https://allowed.example/")).toBe(true);
+      const invalidSelection = yield* policyFor({ T3CODE_FEATURE_PLUGINS: "{" }, unreadable);
+      expect(invalidSelection.denies("https://allowed.example/")).toBe(true);
+    }),
+  );
+
+  effectIt.effect("tells the user why navigation is refused when the rules are unreadable", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        yield* manager.createTab("unreadable-policy-tab");
+        const exit = yield* Effect.exit(
+          manager.navigate("unreadable-policy-tab", "https://allowed.example"),
+        );
+        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
+          message: expect.stringContaining("feature selection could not be read"),
+        });
+      }),
+    ).pipe(
+      Effect.provideService(
+        PreviewOriginPolicy.PreviewOriginPolicy,
+        unavailableBrowserOriginPolicy,
+      ),
+    ),
   );
 
   effectIt.effect("preserves postBody on in-place window-open navigations", () =>

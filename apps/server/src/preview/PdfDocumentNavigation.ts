@@ -15,7 +15,14 @@ export const isPdfAssetUrl = (url: string) => {
  */
 export async function installPdfDocumentNavigation(
   cdp: CDPSession,
-  { handleAuthRequests }: { readonly handleAuthRequests: boolean },
+  {
+    handleAuthRequests,
+    blocks,
+  }: {
+    readonly handleAuthRequests: boolean;
+    /** Every document request pauses here, each redirect hop included, so origin rules apply to all. */
+    readonly blocks?: (url: string) => boolean;
+  },
 ) {
   const nativeViewer = await cdp.send("Runtime.evaluate", {
     expression: "navigator.pdfViewerEnabled",
@@ -30,6 +37,10 @@ export async function installPdfDocumentNavigation(
     const { requestId, request, frameId } = event;
     const proceed = () => cdp.send("Fetch.continueRequest", { requestId });
     void (async () => {
+      if (blocks?.(request.url)) {
+        await cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
+        return;
+      }
       if (
         !interceptPdfs ||
         request.method !== "GET" ||

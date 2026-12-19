@@ -27,6 +27,7 @@ import type {
   PreviewForwardedShortcut,
   PreviewAutomationLoadError,
 } from "@t3tools/contracts";
+import { blockedNavigationMessage } from "@t3tools/plugin-api/browser-host-policy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
@@ -136,6 +137,7 @@ const ZOOM_LEVELS: ReadonlyArray<number> = [
 ];
 
 const DEFAULT_ZOOM_FACTOR = 1.0;
+const ERR_BLOCKED_BY_CLIENT = -20;
 const ZOOM_EPSILON = 0.001;
 const RECORDING_ARM_GRACE_MS = 10_000;
 const PICTURE_IN_PICTURE_FRAME_INTERVAL_MS = Math.ceil(1_000 / 12);
@@ -2105,11 +2107,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           ...currentWithoutFavicon,
           webContentsId,
           navStatus:
-            failure && (pendingUrl === null || pendingUrl === failure.url)
-              ? { kind: "LoadFailed", title: wc.getTitle(), ...failure }
-              : pendingUrl === null
-                ? computeNavStatus(wc)
-                : current.navStatus,
+            pendingUrl !== null && originPolicy.denies(pendingUrl)
+              ? {
+                  kind: "LoadFailed",
+                  url: pendingUrl,
+                  title: "",
+                  code: ERR_BLOCKED_BY_CLIENT,
+                  description: blockedNavigationMessage(originPolicy),
+                }
+              : failure && (pendingUrl === null || pendingUrl === failure.url)
+                ? { kind: "LoadFailed", title: wc.getTitle(), ...failure }
+                : pendingUrl === null
+                  ? computeNavStatus(wc)
+                  : current.navStatus,
           canGoBack: wc.navigationHistory.canGoBack(),
           canGoForward: wc.navigationHistory.canGoForward(),
           audible: attachedAudible,
@@ -2148,7 +2158,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const latestNavStatus = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.navStatus;
     if (
       pendingUrl &&
-      !originPolicy.denies(pendingUrl) &&
       latestNavStatus?.kind === "Loading" &&
       latestNavStatus.url === pendingUrl &&
       wc.getURL() !== pendingUrl
@@ -2285,10 +2294,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       normalizePreviewUrl(rawUrl),
     );
     if (originPolicy.denies(url))
-      return yield* new PreviewOperationError({
-        operation: "navigate",
+      return yield* new PreviewNavigationBlockedError({
         tabId,
-        cause: new Error("A browser extension blocked this address."),
+        reason: blockedNavigationMessage(originPolicy),
       });
     const updatedAt = yield* currentIso;
     const pending = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
@@ -4059,6 +4067,15 @@ export class PreviewRecordingCaptureUnavailableError extends Schema.TaggedError<
   }
 }
 
+export class PreviewNavigationBlockedError extends Schema.TaggedError<PreviewNavigationBlockedError>()(
+  "PreviewNavigationBlockedError",
+  { tabId: Schema.String, reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
 export class PreviewOperationError extends Schema.TaggedError<PreviewOperationError>()(
   "PreviewOperationError",
   {
@@ -4150,6 +4167,7 @@ export const PreviewManagerError = Schema.Union([
   PreviewRecordingArmConflictError,
   PreviewRecordingCaptureUnavailableError,
   PreviewOperationError,
+  PreviewNavigationBlockedError,
   PreviewArtifactPathOutsideDirectoryError,
   PreviewArtifactImageLoadError,
   PreviewArtifactUnavailableError,

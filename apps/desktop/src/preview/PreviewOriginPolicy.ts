@@ -1,6 +1,7 @@
 import {
   browserHostOriginPolicy,
   inactiveBrowserOriginPolicy,
+  unavailableBrowserOriginPolicy,
   type BrowserOriginPolicy,
 } from "@t3tools/plugin-api/browser-host-policy";
 import {
@@ -14,7 +15,10 @@ import * as Layer from "effect/Layer";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
-/** Deny-only origin rules from this desktop's own feature selection. Without one nothing is denied. */
+/**
+ * Deny-only origin rules from this desktop's own feature selection. Without one nothing is
+ * denied; a selection that exists but cannot be read blocks preview navigation instead.
+ */
 export class PreviewOriginPolicy extends Context.Reference<BrowserOriginPolicy>(
   "@t3tools/desktop/preview/PreviewOriginPolicy",
   { defaultValue: () => inactiveBrowserOriginPolicy },
@@ -33,15 +37,16 @@ export const layer = Layer.effect(
             Effect.flatMap((pin) => readFeatureInstallation(environment.stateDir, pin)),
           );
     return yield* Effect.try({
-      try: () => browserHostOriginPolicy(configured, installed?.selection),
+      try: () => browserHostOriginPolicy(configured, installed),
       catch: (cause) =>
         new ProviderInstallationError({ problem: "Invalid browser origin rules.", cause }),
     });
   }).pipe(
     Effect.catch((cause) =>
-      Effect.logWarning("Cannot read browser origin rules from the feature selection.", {
-        cause,
-      }).pipe(Effect.as(inactiveBrowserOriginPolicy)),
+      Effect.logError(
+        "Cannot read browser origin rules from the feature selection; blocking preview navigation.",
+        { cause },
+      ).pipe(Effect.as(unavailableBrowserOriginPolicy)),
     ),
   ),
 );
