@@ -80,27 +80,35 @@ describe("secret provider ownership", () => {
     ).toThrow(Error);
   });
 
-  it("never replaces a built-in provider with a remote artifact", () => {
+  it("reserves built-in slots for matching releases from the built-in owner", () => {
     const chosen = selection("t3/builtin");
     const release = chosen.plugins[0]!.release;
-    expect(() =>
-      planSecretProviderOwnership(
-        {
-          ...chosen,
-          plugins: [
-            {
-              enabled: false,
-              release: {
-                ...release,
-                providers: [{ ...release.providers[0]!, localId: builtIn, kind: builtIn }],
-              },
-            },
-          ],
-        },
-        [],
-        [builtIn],
-      ),
-    ).toThrow(Error);
+    const provider = { ...release.providers[0]!, localId: builtIn, kind: builtIn };
+    const replacement = { ...release, providers: [provider] as const };
+    const retained = planSecretProviderOwnership({ format: 1, plugins: [] }, [], [builtIn]);
+
+    for (const enabled of [true, false]) {
+      expect(
+        planSecretProviderOwnership(
+          { format: 1, plugins: [{ enabled, release: replacement }] },
+          retained,
+          [builtIn],
+        ),
+      ).toEqual(retained);
+    }
+    for (const invalid of [
+      { ...replacement, pluginId: "example/vault" },
+      { ...replacement, providers: [{ ...provider, localId: "alias" }] as const },
+      { ...replacement, providers: [{ ...provider, localId: kind, kind }] as const },
+    ]) {
+      expect(() =>
+        planSecretProviderOwnership(
+          { format: 1, plugins: [{ enabled: true, release: invalid }] },
+          retained,
+          [builtIn],
+        ),
+      ).toThrow(Error);
+    }
   });
 
   it("rejects ambiguous plugin catalogs and duplicate public fields", () => {
