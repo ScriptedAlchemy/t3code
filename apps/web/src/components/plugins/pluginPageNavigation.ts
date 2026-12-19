@@ -1,5 +1,8 @@
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId, ThreadId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
@@ -53,12 +56,25 @@ export function livePluginWorktree(
 ): string | null | undefined {
   if (!state || state.status !== "live" || Option.isSome(state.error)) return undefined;
   const thread = Option.getOrNull(state.data)?.thread;
-  if (!thread || thread.id !== scope.threadId || thread.projectId !== scope.projectId ||
-    thread.deletedAt !== null || thread.archivedAt !== null) return undefined;
+  if (
+    !thread ||
+    thread.id !== scope.threadId ||
+    thread.projectId !== scope.projectId ||
+    thread.deletedAt !== null ||
+    thread.archivedAt !== null
+  )
+    return undefined;
   // The shell may omit an idle child. If both projections are present, wait for agreement.
-  if (shell && (shell.environmentId !== scope.environmentId || shell.id !== thread.id ||
-    shell.projectId !== thread.projectId || shell.worktreePath !== thread.worktreePath ||
-    shell.deletedAt !== null || shell.archivedAt !== null)) return undefined;
+  if (
+    shell &&
+    (shell.environmentId !== scope.environmentId ||
+      shell.id !== thread.id ||
+      shell.projectId !== thread.projectId ||
+      shell.worktreePath !== thread.worktreePath ||
+      shell.deletedAt !== null ||
+      shell.archivedAt !== null)
+  )
+    return undefined;
   return thread.worktreePath;
 }
 

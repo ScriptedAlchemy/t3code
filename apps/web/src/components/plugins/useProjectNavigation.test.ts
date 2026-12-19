@@ -4,15 +4,60 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import * as FeatureOperations from "@t3tools/client-runtime/rpc/feature-operations";
+import * as Runtime from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentId, ProjectId, type ServerConfig } from "@t3tools/contracts";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
-import { describe, expect, it } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
 
+import { createHostFeatureClient } from "~/federation/featureClient";
 import { validatePluginPageSearch, type ProjectNavigationProject } from "./pluginPageNavigation";
 import { bindProjectNavigation } from "./useProjectNavigation";
 
 const environmentId = EnvironmentId.make("owned");
 const entry = { id: "tools/catalog/map", pluginId: "tools", releaseId: "r1", instanceId: 7 };
+const identity = {
+  pluginId: entry.pluginId,
+  releaseId: entry.releaseId,
+  hostApiVersion: featureHostCompatibility.hostApiVersion,
+};
+const survey = defineFeatureOperation({
+  localId: "survey",
+  version: "1",
+  scope: "project",
+  access: "read",
+  input: Schema.String,
+  output: Schema.String,
+  error: Schema.String,
+});
+const scope = { type: "project", environmentId, projectId: "empty" } as const;
+const session = {} as RpcSession;
+const config = {
+  environment: { environmentId },
+  featurePlugins: [{ ...identity, available: true, generation: "g1", operations: [survey] }],
+} as unknown as ServerConfig;
+
+function useTestTransport() {
+  const registry = {
+    run: <A, E>(env: EnvironmentId, request: Effect.Effect<A, E>) => {
+      expect(env).toBe(environmentId);
+      return request;
+    },
+  } as unknown as (typeof EnvironmentRegistry.EnvironmentRegistry)["Service"];
+  const runtime = Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry));
+  const provide = Runtime.provideAtomRuntime;
+  return vi
+    .spyOn(Runtime, "provideAtomRuntime")
+    .mockImplementation((atoms, original) => provide(atoms, runtime as unknown as typeof original));
+}
 
 function page(id: string, overrides: Partial<RegisteredPluginPage> = {}): RegisteredPluginPage {
   return {
@@ -40,6 +85,7 @@ function project(id: string, overrides: Partial<ProjectNavigationProject> = {}) 
 function setup() {
   const state = {
     authenticated: true,
+    canRead: true,
     projects: [
       project("origin"),
       // The destination has no threads: the host projects carry none and travel needs none.
@@ -69,6 +115,11 @@ function setup() {
     readProjects: () => state.projects,
     readPages: () => state.pages,
     isCurrent: () => state.authenticated,
+    projectReads: {
+      isCurrent: () => state.canRead,
+      bind: (target, lifetime) =>
+        createHostFeatureClient(target, session, config, true, true, lifetime).invoke,
+    },
     navigate: async (link, destinationIsCurrent) => {
       await router.navigate(link);
       arrived.push(destinationIsCurrent());
@@ -86,6 +137,89 @@ function setup() {
 }
 
 describe("project navigation", () => {
+  it("reads only a listed destination for this release without moving the page or copying a thread", async () => {
+    using _transport = useTestTransport();
+    using rpc = vi
+      .spyOn(FeatureOperations, "invokeFeatureOperation")
+      .mockReturnValue(Effect.succeed({ ok: true, value: "streets" }));
+    const { controller, mount, router, change, state } = setup();
+    using _mounted = { [Symbol.dispose]: mount() };
+    const read = controller.readProject!;
+    const rejected = { ok: false, code: "invalid-scope" };
+    await expect(read(identity, survey, "", { scope })).resolves.toMatchObject(rejected);
+    controller.getSnapshot();
+    for (const target of [
+      { ...scope, projectId: "unknown" },
+      { ...scope, projectId: "foreign" },
+      { ...scope, environmentId: "other" },
+      { ...scope, threadId: "unexpected" },
+      { environmentId, projectId: "empty", threadId: "thread" },
+    ]) {
+      await expect(read(identity, survey, "", { scope: target })).resolves.toMatchObject(rejected);
+    }
+    for (const other of [
+      { ...identity, pluginId: "foreign" },
+      { ...identity, releaseId: "r2" },
+    ])
+      await expect(read(other, survey, "", { scope })).resolves.toMatchObject(rejected);
+    await expect(
+      read(identity, { ...survey, scope: "thread" }, "", { scope }),
+    ).resolves.toMatchObject(rejected);
+    const before = router.state.location;
+    await expect(read(identity, survey, "map", { scope, deadlineMs: 20_000 })).resolves.toEqual({
+      ok: true,
+      value: "streets",
+    });
+    expect(router.state.location).toBe(before);
+    expect(rpc.mock.calls[0]?.[3]).toMatchObject({
+      expectedSession: session,
+      expectedGeneration: "g1",
+      deadlineMs: 20_000,
+    });
+    expect(rpc.mock.calls[0]?.[3].scope).toStrictEqual(scope);
+    change({
+      projects: state.projects.map((p) =>
+        p.id === "empty" ? { ...p, createdAt: "2026-12-01T00:00:00.000Z" } : p,
+      ),
+    });
+    await expect(read(identity, survey, "", { scope })).resolves.toMatchObject(rejected);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["replacement", "removal", "origin", "grant", "unmount"])(
+    "aborts a pending destination read on %s",
+    async (reason) => {
+      using _transport = useTestTransport();
+      const started = Promise.withResolvers<AbortSignal>();
+      using _rpc = vi.spyOn(FeatureOperations, "invokeFeatureOperation").mockReturnValue(
+        Effect.callback((_resume, signal) => {
+          started.resolve(signal);
+        }),
+      );
+      const { controller, mount, change, state } = setup();
+      const stop = mount();
+      controller.getSnapshot();
+      const pending = controller.readProject!(identity, survey, "map", { scope });
+      const signal = await started.promise;
+      if (reason === "replacement") {
+        change({
+          projects: state.projects.map((p) =>
+            p.id === "empty" ? { ...p, workspaceRoot: "/replaced" } : p,
+          ),
+        });
+      } else if (reason === "removal") {
+        const projects = state.projects;
+        change({ projects: projects.filter((p) => p.id !== "empty") });
+        change({ projects });
+      } else if (reason === "origin") change({ authenticated: false });
+      else if (reason === "grant") change({ canRead: false });
+      else stop();
+      await expect(pending).resolves.toMatchObject({ ok: false, code: "cancelled" });
+      expect(signal.aborted).toBe(true);
+      if (reason !== "unmount") stop();
+    },
+  );
+
   it("opens a page of this release in a project with no threads", async () => {
     const { controller, mount, router, arrived } = setup();
     using _mounted = { [Symbol.dispose]: mount() };

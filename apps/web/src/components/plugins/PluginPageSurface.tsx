@@ -1,4 +1,12 @@
-import { Component, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  Component,
+  Suspense,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
@@ -15,7 +23,11 @@ import { useProject, useQuietThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
-import { livePluginWorktree, pluginPageLink, validatePluginPageSearch } from "./pluginPageNavigation";
+import {
+  livePluginWorktree,
+  pluginPageLink,
+  validatePluginPageSearch,
+} from "./pluginPageNavigation";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 import { usePluginPageRequestActions } from "./usePluginPageRequestActions";
 import { useProjectNavigation } from "./useProjectNavigation";
@@ -60,7 +72,11 @@ export function PluginPageSurface({
   readonly scope: PluginPageScope & { readonly resultKey?: string };
 }) {
   const registry = useUiComposition();
-  const { pages, searchSources } = useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot);
+  const { pages, searchSources } = useSyncExternalStore(
+    registry.subscribe,
+    registry.getSnapshot,
+    registry.getSnapshot,
+  );
   const page = pages.find((entry) => entry.id === id && entry.kind === "navigation.page");
   const { resultKey, ...scope } = validatePluginPageSearch({ ...search });
   const { environmentId, projectId, threadId } = scope;
@@ -70,8 +86,12 @@ export function PluginPageSurface({
     environmentId ? environmentSession.transportSessionAtom(environmentId) : noSession,
     (value) => Option.getOrNull(AsyncResult.getOrElse(value, () => Option.none())),
   );
-  const generation = useAtomValue(serverEnvironment.configValueAtom(environmentId ?? null), (config) =>
-    page && environmentId ? workspaceRuntimeRequestGeneration(config, { environmentId }, page) : null,
+  const generation = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId ?? null),
+    (config) =>
+      page && environmentId
+        ? workspaceRuntimeRequestGeneration(config, { environmentId }, page)
+        : null,
   );
   const ref = environmentId && projectId && threadId ? { environmentId, threadId } : null;
   const shell = useQuietThreadShell(ref);
@@ -81,39 +101,75 @@ export function PluginPageSurface({
     (state) => livePluginWorktree(state, scope, shell),
   );
   const checkout = worktree ?? project?.workspaceRoot;
-  const scopedResult = resultKey !== undefined && searchSources.some(
-    (source) => source.instanceId === page?.instanceId,
-  );
-  const owner = JSON.stringify([page?.instanceId, id, environmentId, threadId, resultKey, generation, canRead]);
+  const scopedResult =
+    resultKey !== undefined &&
+    searchSources.some((source) => source.instanceId === page?.instanceId);
+  const owner = JSON.stringify([
+    page?.instanceId,
+    id,
+    environmentId,
+    threadId,
+    resultKey,
+    generation,
+    canRead,
+  ]);
   // Only presentation crosses project travel. A replacement registry may reuse instance IDs.
   const [presentation, setPresentation] = useState(() => ({
-    registry, owner, session, identity: Object.freeze({}), revision: 0,
+    registry,
+    owner,
+    session,
+    identity: Object.freeze({}),
+    revision: 0,
   }));
-  if (presentation.registry !== registry || presentation.owner !== owner || presentation.session !== session) {
-    setPresentation({ registry, owner, session, identity: Object.freeze({}), revision: presentation.revision + 1 });
+  if (
+    presentation.registry !== registry ||
+    presentation.owner !== owner ||
+    presentation.session !== session
+  ) {
+    setPresentation({
+      registry,
+      owner,
+      session,
+      identity: Object.freeze({}),
+      revision: presentation.revision + 1,
+    });
   }
   if (
     !page ||
-    search.environmentId !== environmentId || search.projectId !== projectId ||
-    search.threadId !== threadId || search.resultKey !== resultKey ||
+    search.environmentId !== environmentId ||
+    search.projectId !== projectId ||
+    search.threadId !== threadId ||
+    search.resultKey !== resultKey ||
     (scopedResult && (!session || !generation)) ||
-    (projectId && session && (
-      !canRead || !project || project.archivedAt != null || project.isScratch ||
-      (ref && worktree === undefined)
-    ))
-  ) return <PageUnavailable />;
+    (projectId &&
+      session &&
+      (!canRead ||
+        !project ||
+        project.archivedAt != null ||
+        project.isScratch ||
+        (ref && worktree === undefined)))
+  )
+    return <PageUnavailable />;
 
-  return <RegisteredPage
-    key={pageKey(page, scope, resultKey, checkout, project?.createdAt, presentation.revision)}
-    page={page}
-    scope={Object.freeze(scope)}
-    resultKey={resultKey}
-    checkout={checkout}
-    pageInstance={presentation.identity}
-  />;
+  return (
+    <RegisteredPage
+      key={pageKey(page, scope, resultKey, checkout, project?.createdAt, presentation.revision)}
+      page={page}
+      scope={Object.freeze(scope)}
+      resultKey={resultKey}
+      checkout={checkout}
+      pageInstance={presentation.identity}
+    />
+  );
 }
 
-function RegisteredPage({ page, scope, resultKey, checkout, pageInstance }: {
+function RegisteredPage({
+  page,
+  scope,
+  resultKey,
+  checkout,
+  pageInstance,
+}: {
   readonly page: RegisteredPluginPage;
   readonly scope: PluginPageScope;
   readonly resultKey: string | undefined;
@@ -127,7 +183,9 @@ function RegisteredPage({ page, scope, resultKey, checkout, pageInstance }: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A retained callback must stay revoked after returning to the same URL.
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+    };
   }, []);
   const projectNavigation = useProjectNavigation({
     entry: page,
@@ -155,9 +213,12 @@ function RegisteredPage({ page, scope, resultKey, checkout, pageInstance }: {
     const link = pluginPageLink(target, scope);
     const destination = router.buildLocation(link).href;
     return router.navigate(link).then(
-      () => router.latestLocation.href === destination &&
+      () =>
+        router.latestLocation.href === destination &&
         getUiComposition() === registry &&
-        registry.getSnapshot().pages.some((entry) => entry.id === target.id && entry.instanceId === target.instanceId),
+        registry
+          .getSnapshot()
+          .pages.some((entry) => entry.id === target.id && entry.instanceId === target.instanceId),
       () => false,
     );
   };
@@ -172,9 +233,7 @@ function RegisteredPage({ page, scope, resultKey, checkout, pageInstance }: {
     />
   );
   return (
-    <PageBoundary
-      onError={(error) => registry.reportRenderFailure(page.id, error)}
-    >
+    <PageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
       <Suspense>
         {scope.environmentId ? (
           <HostFeatureClientProvider
@@ -196,7 +255,14 @@ function RegisteredPage({ page, scope, resultKey, checkout, pageInstance }: {
   );
 }
 
-function pageKey(page: RegisteredPluginPage, scope: PluginPageScope, resultKey: string | undefined, checkout: string | undefined, createdAt: string | undefined, revision: number) {
+function pageKey(
+  page: RegisteredPluginPage,
+  scope: PluginPageScope,
+  resultKey: string | undefined,
+  checkout: string | undefined,
+  createdAt: string | undefined,
+  revision: number,
+) {
   return JSON.stringify([
     page.instanceId,
     page.id,

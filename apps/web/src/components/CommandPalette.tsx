@@ -1,6 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
+import { pluginPaletteScope } from "./plugins/pluginPageNavigation";
+import { usePluginPaletteItems } from "./plugins/usePluginPaletteItems";
 import { useWorkspacePanelActions } from "./plugins/useFollowWorkspacePanel";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
@@ -573,6 +575,17 @@ function OpenCommandPaletteDialog(props: {
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
+  const extensionLocation = useLocation({
+    select: (location) =>
+      location.pathname.startsWith("/extensions/") ? location.search : undefined,
+  });
+  const pluginScope = pluginPaletteScope({
+    extensionLocation,
+    route: paletteRouteTarget,
+    activeThread,
+    activeDraftThread,
+    defaultProjectRef,
+  });
   const issuesPanelEnvironmentId =
     environments.find((environment) => environment.serverConfig?.environment.capabilities.issues)
       ?.environmentId ?? null;
@@ -911,6 +924,21 @@ function OpenCommandPaletteDialog(props: {
     browseEnvironmentId !== null && !isRemoteProjectRepositoryStep && newProjectFlow === null;
   const browsePath = getFilesystemBrowsePath(query, browseEnvironmentPlatform, canBrowsePaths);
   const isBrowsing = browsePath.isBrowsing;
+  const isLinkedThreadSearch =
+    linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
+  // The popup stays mounted while closing. Never replay its query on the destination route.
+  const paletteOpen = useCommandPaletteStore((state) => state.open);
+  const pluginItems = usePluginPaletteItems(
+    query === deferredQuery &&
+      !isBrowsing &&
+      !isLinkedThreadSearch &&
+      !workspaceFolder &&
+      !isRemoteProjectCloneFlow &&
+      !newProjectFlow
+      ? threadSearchQuery
+      : "",
+    paletteOpen ? pluginScope : undefined,
+  );
   const browseDirectoryPath = browsePath.directoryPath;
   const paletteMode = getCommandPaletteMode({ currentView, isBrowsing });
   const getAddProjectInitialQueryForEnvironment = (environmentId: EnvironmentId | null): string => {
@@ -2226,6 +2254,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push(...pluginItems.pageItems);
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
@@ -2258,8 +2287,6 @@ function OpenCommandPaletteDialog(props: {
                   ? changeAppearanceItem.groups
                   : (currentView?.groups ?? rootGroups);
 
-  const isLinkedThreadSearch =
-    linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
   const searchedGroups = filterCommandPaletteGroups(
     {
       activeGroups,
@@ -2273,7 +2300,7 @@ function OpenCommandPaletteDialog(props: {
             },
           }
         : {}),
-      projectSearchItems: projectSearchItems,
+      projectSearchItems: [...projectSearchItems, ...pluginItems.searchItems],
       settingsSearchItems,
       threadSearchItems:
         isLinkedThreadSearch && linkedThreadSearch?.linkedThreads

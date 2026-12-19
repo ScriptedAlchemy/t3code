@@ -8,7 +8,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import type { HostFeatureScope } from "../../federation/featureClient";
 import { installUiComposition } from "../../federation/uiComposition";
-import { validatePluginPageSearch } from "./pluginPageNavigation";
+import { pluginPageLink, validatePluginPageSearch } from "./pluginPageNavigation";
 import { PluginPageSurface } from "./PluginPageSurface";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- project travel depends on connection state; this suite exercises same-release page navigation through the real registry and router.
@@ -99,6 +99,10 @@ it("renders a zero-thread project page and opens another page in the same projec
   expect(pages.Details.mock.lastCall?.[0].scope).toEqual(projectScope);
   expect(router.state.location.search).toEqual(projectScope);
   expect(paths).toEqual([`${extensionsPrefix}${overviewId}`, `${extensionsPrefix}${detailsId}`]);
+  await act(() => history.back());
+  await expect.element(overview).toBeVisible();
+  await expect(act(() => openPluginView(detailsId))).resolves.toBe(false);
+  expect(router.state.location.pathname).toBe(`${extensionsPrefix}${overviewId}`);
 });
 
 it("shows the unavailable status for an unknown page", async () => {
@@ -128,4 +132,22 @@ it("removes an unloaded page and refuses a previously captured openPluginView", 
     .element(screen.getByRole("status"))
     .toHaveTextContent("This extension page is unavailable.");
   await expect(act(() => openPluginView(detailsId))).resolves.toBe(false);
+});
+
+it("keeps the selected result out of the feature owner and clears it on ordinary navigation", async () => {
+  using pages = setupPages();
+  const resultKey = "decision:9:p:c3JjL2FjY291bnQudHM";
+  const scopedResult = { ...projectScope, threadId: "thread-1" };
+  await using screen = await render(<RoutedPage />, {
+    router: `${extensionsPrefix}${overviewId}${projectSearch}&threadId=thread-1&resultKey=${resultKey}`,
+  });
+  await expect.element(screen.getByRole("heading", { name: "Project overview" })).toBeVisible();
+  expect(pages.Overview.mock.lastCall?.[0]).toMatchObject({ resultKey, scope: scopedResult });
+  await expect
+    .element(screen.getByTestId("feature-client"))
+    .toHaveAttribute("data-scope", JSON.stringify(scopedResult));
+
+  await act(() => screen.router!.navigate(pluginPageLink({ id: detailsId }, projectScope)));
+  await expect.element(screen.getByRole("heading", { name: "Project details" })).toBeVisible();
+  expect(pages.Details.mock.lastCall?.[0]?.resultKey).toBeUndefined();
 });

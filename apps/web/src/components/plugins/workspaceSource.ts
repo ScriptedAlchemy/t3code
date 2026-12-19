@@ -32,7 +32,7 @@ import { readProject } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
-import { threadPopoutWindow } from "~/threadPopoutStore";
+import { isThreadPoppedOut } from "~/threadPopoutStore";
 import { captureSourceOrigin, revealWorkspaceSource } from "./WorkspaceSourceDialog";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
@@ -81,7 +81,7 @@ const appSourceIo = {
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection.thread,
   ownerDeleted: (target: ScopedThreadRef) =>
     appAtomRegistry.get(environmentThreadDetails.statusAtom(target)) === "deleted",
-  poppedOut: (target: ScopedThreadRef) => threadPopoutWindow(target) !== null,
+  poppedOut: isThreadPoppedOut,
   readOwner: (environmentId: EnvironmentId, threadId: ThreadId) =>
     readOwner.run(appAtomRegistry, { environmentId, input: { threadId, fields: [] } }),
   readFile: (environmentId: EnvironmentId, input: ProjectReadFileInput) =>

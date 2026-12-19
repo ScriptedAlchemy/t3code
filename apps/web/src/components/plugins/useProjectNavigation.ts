@@ -1,6 +1,14 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useRouter } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationReadScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { FeatureClient, FeatureProjectScope } from "@t3tools/plugin-api/feature-client";
 import type {
   PluginPageScope,
   PluginProjectDestination,
@@ -12,14 +20,22 @@ import type {
   RegisteredWorkspacePanel,
 } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useLayoutEffect, useState } from "react";
 import { shallow } from "zustand/shallow";
 
+import { createHostFeatureClient } from "~/federation/featureClient";
+import {
+  createFeatureClientLifetime,
+  type FeatureClientLifetime,
+} from "~/federation/featureClientLifetime";
 import { getUiComposition, useUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject, readProjects, subscribeProjects, useProject } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
+import { environmentThreadDetails } from "~/state/threads";
 import {
   environmentSession,
   readEnvironmentScope,
@@ -32,6 +48,10 @@ import {
   projectNavigationDestinations,
   type ProjectNavigationProject,
 } from "./pluginPageNavigation";
+import {
+  readRuntimeRequestSession,
+  workspaceRuntimeRequestGeneration,
+} from "./workspaceRuntimeRequests";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -45,6 +65,9 @@ type ProjectPageLink = ReturnType<typeof pluginPageLink>;
 
 const empty: ReadonlyArray<PluginProjectDestination> = Object.freeze([]);
 const inactive = { status: "refused", reason: "inactive" } as const;
+const noSession: ReturnType<typeof environmentSession.transportSessionAtom> = Atom.make(
+  AsyncResult.success(Option.none()),
+);
 
 function sameRegistration(entry: EntryIdentity, candidate: EntryIdentity) {
   return (
@@ -60,6 +83,13 @@ export function bindProjectNavigation(input: {
   readonly readProjects: () => ReadonlyArray<ProjectNavigationProject>;
   readonly readPages: () => ReadonlyArray<RegisteredPluginPage>;
   readonly isCurrent: () => boolean;
+  readonly projectReads?: {
+    readonly isCurrent: () => boolean;
+    readonly bind: (
+      scope: FeatureProjectScope,
+      lifetime: FeatureClientLifetime,
+    ) => FeatureClient["invoke"];
+  };
   readonly navigate: (
     link: ProjectPageLink,
     destinationIsCurrent: () => boolean,
@@ -85,7 +115,49 @@ export function bindProjectNavigation(input: {
   };
   const isCurrent = () => active && input.isCurrent();
 
+  const access = input.projectReads;
+  const readProject: FeatureClient["invoke"] = async (identity, operation, payload, options) => {
+    const scope = { ...options.scope };
+    const release = { ...identity };
+    const refused = { ok: false, code: "invalid-scope", retryable: false } as const;
+    if (
+      !access ||
+      !isCurrent() ||
+      !access.isCurrent() ||
+      "threadId" in scope ||
+      scope.type !== "project" ||
+      scope.environmentId !== input.environmentId ||
+      operation.scope !== "project" ||
+      operation.access !== "read" ||
+      release.pluginId !== input.entry.pluginId ||
+      release.releaseId !== input.entry.releaseId
+    )
+      return refused;
+    // A retained reader may only use the incarnation last disclosed to its owner.
+    const destination = listed.get(scope.projectId);
+    if (!destination || refresh().incarnations.get(scope.projectId) !== destination) return refused;
+    const lifetime = createFeatureClientLifetime(
+      () =>
+        isCurrent() &&
+        access.isCurrent() &&
+        refresh().incarnations.get(scope.projectId) === destination,
+    );
+    const revoke = () => {
+      if (!lifetime.isActive()) lifetime.dispose();
+    };
+    listeners.add(revoke);
+    try {
+      const invoke = access.bind(scope, lifetime);
+      const result = await invoke(release, operation, payload, { ...options, scope });
+      return lifetime.isActive() ? result : { ok: false, code: "cancelled", retryable: false };
+    } finally {
+      listeners.delete(revoke);
+      lifetime.dispose();
+    }
+  };
+
   const controller = Object.freeze<PluginProjectNavigation>({
+    ...(access && { readProject }),
     getSnapshot: () => {
       if (!isCurrent()) return empty;
       const { destinations, incarnations } = refresh();
@@ -167,6 +239,9 @@ interface NavigationOwner {
   readonly registry: ReturnType<typeof getUiComposition>;
   readonly connection: ReturnType<typeof readPreparedConnection>;
   readonly canRead: boolean;
+  readonly canReadFiles: boolean;
+  readonly session: ReturnType<typeof readRuntimeRequestSession>;
+  readonly generation: string | null;
   readonly originCreatedAt: string | undefined;
   readonly originRoot: string | undefined;
 }
@@ -177,7 +252,7 @@ function bindNavigationOwner(
   originIsCurrent: () => boolean,
   subscribeOrigin: (listener: () => void) => (() => void) | undefined,
 ) {
-  const { entry, environmentId, projectId, registry, connection } = owner;
+  const { entry, environmentId, projectId, registry, connection, session, generation } = owner;
   if (
     !entry ||
     !environmentId ||
@@ -202,10 +277,25 @@ function bindNavigationOwner(
       (candidate) => candidate.id === entry.id && sameRegistration(entry, candidate),
     );
   };
+  const thread =
+    owner.threadId === undefined
+      ? null
+      : scopeThreadRef(environmentId, ThreadId.make(owner.threadId));
+  const originThreadIsCurrent = () => {
+    if (!thread) return true;
+    const source = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(thread))?.projection
+      .thread;
+    return (
+      source?.projectId === projectId &&
+      source.deletedAt === null &&
+      appAtomRegistry.get(environmentThreadDetails.statusAtom(thread)) === "live"
+    );
+  };
   const originProjectIsCurrent = () => {
     const project = readProject(scopeProjectRef(environmentId, projectId));
     return (
       project !== null &&
+      originThreadIsCurrent() &&
       !project.isScratch &&
       project.archivedAt == null &&
       project.createdAt === owner.originCreatedAt &&
@@ -218,12 +308,36 @@ function bindNavigationOwner(
     hostIsCurrent() &&
     originProjectIsCurrent();
 
+  const config = serverEnvironment.configValueAtom(environmentId);
   return bindProjectNavigation({
     environmentId,
     entry,
     readProjects,
     readPages: () => registry.getSnapshot().pages,
     isCurrent,
+    ...(session &&
+      generation &&
+      owner.canReadFiles && {
+        projectReads: {
+          isCurrent: () =>
+            readRuntimeRequestSession(environmentId) === session &&
+            readEnvironmentScope(environmentId, AuthFilesystemReadScope) &&
+            workspaceRuntimeRequestGeneration(
+              appAtomRegistry.get(config),
+              { environmentId },
+              entry,
+            ) === generation,
+          bind: (scope, lifetime) =>
+            createHostFeatureClient(
+              scope,
+              session,
+              appAtomRegistry.get(config),
+              true,
+              true,
+              lifetime,
+            ).invoke,
+        },
+      }),
     navigate: async (link, destinationIsCurrent) => {
       const activation = randomUUID();
       const target = { ...link, hash: "" };
@@ -249,6 +363,14 @@ function bindNavigationOwner(
         subscribeOrigin(listener),
         subscribeProjects(listener),
         registry.subscribe(listener),
+        appAtomRegistry.subscribe(config, listener),
+        appAtomRegistry.subscribe(environmentSession.transportSessionAtom(environmentId), listener),
+        ...(thread
+          ? [
+              appAtomRegistry.subscribe(environmentThreadDetails.statusAtom(thread), listener),
+              appAtomRegistry.subscribe(environmentThreadDetails.quietThreadAtom(thread), listener),
+            ]
+          : []),
         appAtomRegistry.subscribe(environmentSession.sessionStateAtom(environmentId), listener),
         appAtomRegistry.subscribe(
           environmentSession.preparedConnectionValueAtom(environmentId),
@@ -277,6 +399,16 @@ export function useProjectNavigation(input: {
   const projectId = input.scope.projectId ? ProjectId.make(input.scope.projectId) : null;
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const session = useAtomValue(
+    environmentId ? environmentSession.transportSessionAtom(environmentId) : noSession,
+    (result) => Option.getOrNull(AsyncResult.getOrElse(result, () => Option.none())),
+  );
+  const generation = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    input.entry && environmentId
+      ? workspaceRuntimeRequestGeneration(config, { environmentId }, input.entry)
+      : null,
+  );
   const project = useProject(environmentId && projectId ? { environmentId, projectId } : null);
   const originIsCurrent = useStableCallback(input.originIsCurrent);
   const subscribeOrigin = useStableCallback((listener: () => void) =>
@@ -291,6 +423,9 @@ export function useProjectNavigation(input: {
     registry,
     connection,
     canRead,
+    canReadFiles,
+    session,
+    generation,
     originCreatedAt: project?.createdAt,
     originRoot: project?.workspaceRoot,
   };

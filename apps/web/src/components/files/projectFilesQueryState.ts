@@ -52,6 +52,7 @@ interface ProjectQueryState<A> {
 }
 
 interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult> {
+  readonly savedData: ProjectReadFileResult | null;
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
   readonly isFile: boolean;
@@ -283,6 +284,18 @@ export function useProjectFileQuery(
 
   return {
     data,
+    // The editor may keep a draft or the last read during refresh. Neither is a saved preview.
+    savedData:
+      isQueryEnabled &&
+      canReadFiles &&
+      !fileAccess.isPending &&
+      !optimisticFile &&
+      !result.waiting &&
+      AsyncResult.isSuccess(result) &&
+      !isMissing &&
+      readData?.relativePath === relativePath
+        ? readData
+        : null,
     error:
       !isQueryEnabled || fileAccess.isPending
         ? null

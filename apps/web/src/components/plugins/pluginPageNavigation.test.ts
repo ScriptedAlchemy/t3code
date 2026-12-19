@@ -4,11 +4,12 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   pluginPageLink,
+  pluginPaletteScope,
   projectNavigationDestinations,
   validatePluginPageSearch,
   type ProjectNavigationProject,
@@ -82,7 +83,7 @@ describe("plugin page navigation", () => {
       environmentId: "work",
       projectId: "a",
       threadId: "31",
-      resultKey: "omit",
+      resultKey: "bad key",
     });
     expect(scope).toEqual({ environmentId: "work", projectId: "a", threadId: "31" });
     expect(validatePluginPageSearch({ ...scope, privateField: "omit" })).toEqual(scope);
@@ -121,6 +122,39 @@ describe("plugin page navigation", () => {
     await router.navigate(pluginPageLink({ id: "tools/catalog/options" }, scope));
     expect(router.state.location.pathname).toBe("/extensions/tools/catalog/options");
     expect(router.state.location.search).toEqual(scope);
+  });
+
+  it("round-trips an opaque result only for its scoped destination", () => {
+    const page = { id: "tools/catalog/search" };
+    const scope = { environmentId: "work", projectId: "a", threadId: "31" };
+    const resultKey = "decision:9:p:c3JjL2FoZWFkLnRz";
+    const link = pluginPageLink(page, scope, resultKey);
+    expect(link.search).toEqual({ ...scope, resultKey });
+    expect(validatePluginPageSearch(link.search ?? {})).toEqual({ ...scope, resultKey });
+    expect(pluginPageLink(page, { ...scope, resultKey } as typeof scope).search).toEqual(scope);
+    expect(validatePluginPageSearch({ environmentId: "work", resultKey })).toEqual({
+      environmentId: "work",
+    });
+  });
+
+  it("does not send a pending thread's query to the default or a previously loaded project", () => {
+    const fallback = { environmentId, projectId: ProjectId.make("fallback") };
+    const threadRef = { environmentId, threadId: ThreadId.make("owner") };
+    const loading = {
+      extensionLocation: undefined,
+      route: { kind: "server", threadRef } as const,
+      activeThread: null,
+      activeDraftThread: fallback,
+      defaultProjectRef: fallback,
+    };
+    expect(pluginPaletteScope(loading)).toBeUndefined();
+    expect(
+      pluginPaletteScope({
+        ...loading,
+        activeThread: { ...fallback, id: ThreadId.make("previous") },
+      }),
+    ).toBeUndefined();
+    expect(pluginPaletteScope({ ...loading, route: null })).toEqual(fallback);
   });
 
   it("drops malformed or unscoped IDs", () => {
