@@ -80,6 +80,7 @@ export function planFeatureDependencies(
   for (const definition of ordered) {
     const services: PlannedFeatureService[] = [];
     const resolve = (dependency: FeatureServiceDependency, required: boolean) => {
+      if (dependency.token.target !== target) return;
       const matches = (providers.get(featureServiceKey(dependency.token)) ?? []).filter(
         ({ pluginId }) => dependency.providers.includes(pluginId),
       );

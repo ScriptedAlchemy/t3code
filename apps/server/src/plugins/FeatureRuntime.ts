@@ -12,6 +12,9 @@ import {
   type ServerFeaturePlugin,
 } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
+import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
+import { FeatureEvidence, FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
+import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
@@ -25,10 +28,12 @@ import {
   validateFeatureOperationHandlers,
   validateServerFeaturePluginIdentity,
   type FeatureOperationHandler,
+  type FeatureOperationServices,
 } from "@t3tools/plugin-api/feature-server";
 import {
   FeatureServiceError,
   FeatureServiceInvocation,
+  FeatureServices,
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
 import {
@@ -59,7 +64,17 @@ import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifa
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
-import { FeatureEvidenceHost } from "./FeatureEvidenceHost.ts";
+import { FeatureEvidenceHost, unavailableEvidence } from "./FeatureEvidenceHost.ts";
+import {
+  acquireFeatureServices,
+  bindFeatureServices,
+  type ServiceProvider,
+} from "./FeatureServiceBindings.ts";
+import {
+  FeatureProjectStorageStore,
+  unavailableProjectStorage,
+  type ProjectStorageBinding,
+} from "./FeatureProjectStorageStore.ts";
 import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
@@ -115,6 +130,7 @@ const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
 const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isPluginOperationError = Schema.is(PluginOperationError);
 const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
+const isEvidenceError = Schema.is(FeatureEvidenceError);
 
 function compileOperation(handler: FeatureOperationHandler) {
   return {
@@ -134,6 +150,11 @@ interface Activation {
   readonly scope: Scope.Closeable;
   readonly operations: ReadonlyMap<string, ReturnType<typeof compileOperation>>;
   readonly queryWorker: ProjectWorkers.QueryProjectWorker | undefined;
+  readonly projectStorage?: ProjectStorageBinding;
+  readonly bindEvidence?: (
+    scope: PluginOperationScope,
+    isCurrent: Effect.Effect<boolean>,
+  ) => FeatureEvidence["Service"];
 }
 
 /** Verified worker resource directories by plugin, supplied from the installed artifact cache. */
@@ -156,6 +177,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const domains = yield* Effect.serviceOption(DomainRegistry);
   const finalizations = yield* Effect.serviceOption(FinalizationContributions);
   const evidence = yield* Effect.serviceOption(FeatureEvidenceHost);
+  const storage = yield* Effect.serviceOption(FeatureProjectStorageStore);
+  const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+    .getEnvironmentId;
   if (Option.isSome(domains)) {
     yield* domains.value.claimSelection.pipe(
       Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
@@ -177,7 +201,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const projectWorkers = yield* Effect.serviceOption(ProjectWorkers.FeatureProjectWorkers);
   const resourceRoots = yield* FeatureResourceRoots;
   const parentScope = yield* Effect.scope;
-  const activations = new Map<string, Activation>();
+  const activations = new Map<string, Activation & ServiceProvider>();
   const catalog: ServerFeaturePlugin[] = [];
   const providerIdentities = providerPlugins.map(({ pluginId, releaseId, hostApiVersion }) =>
     Object.freeze({ pluginId, releaseId, hostApiVersion }),
@@ -190,7 +214,34 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     }),
   );
 
-  for (const { enabled, release } of selected.plugins) {
+  const conflicts = (release: FeaturePluginRelease) =>
+    providerIdentities.some(
+      (provider) =>
+        provider.pluginId === release.pluginId &&
+        (provider.releaseId !== release.releaseId ||
+          provider.hostApiVersion !== release.hostApiVersion),
+    );
+  const plan = planFeatureDependencies(
+    admitted.plugins.map(({ release }) => release),
+    new Set(
+      admitted.plugins.flatMap(({ enabled, release }) =>
+        enabled && !conflicts(release) ? [release.pluginId] : [],
+      ),
+    ),
+  );
+  const positions = new Map(plan.order.map((id, index) => [id, index]));
+  const selectedOrder = new Map(
+    selected.plugins.map(({ release }, index) => [release.pluginId, index]),
+  );
+  // Start providers before consumers. The catalog stays in the user's selection order.
+  const ordered = plan.plugins.some((plugin) => plugin.services.length > 0)
+    ? selected.plugins.toSorted(
+        (left, right) =>
+          (positions.get(left.release.pluginId) ?? plan.order.length) -
+          (positions.get(right.release.pluginId) ?? plan.order.length),
+      )
+    : selected.plugins;
+  for (const { enabled, release } of ordered) {
     const releaseIdentity = {
       pluginId: release.pluginId,
       releaseId: release.releaseId,
@@ -214,12 +265,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         release.operations.map((operation) => Object.freeze({ ...operation })),
       ),
     };
-    const providerConflict = providerIdentities.some(
-      (provider) =>
-        provider.pluginId === release.pluginId &&
-        (provider.releaseId !== release.releaseId ||
-          provider.hostApiVersion !== release.hostApiVersion),
-    );
+    const providerConflict = conflicts(release);
     if (!enabled || providerConflict) {
       catalog.push(Object.freeze({ ...advertised, available: false }));
       if (enabled && providerConflict) {
@@ -229,7 +275,32 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       }
       continue;
     }
+    const planned = plan.plugins.find((entry) => entry.pluginId === release.pluginId);
+    if (
+      !planned ||
+      planned.unavailable ||
+      planned.services.some(
+        ({ required, provider }) => required && (!provider || !activations.has(provider.pluginId)),
+      )
+    ) {
+      catalog.push(Object.freeze({ ...advertised, available: false }));
+      yield* Effect.logWarning("Feature service dependency unavailable", {
+        pluginId: release.pluginId,
+      });
+      continue;
+    }
     const scope = yield* Scope.fork(activationScope, "sequential");
+    const isCurrent = () =>
+      !closed &&
+      scope.state._tag !== "Closed" &&
+      activations.get(release.pluginId)?.scope === scope;
+    const bindings = bindFeatureServices({
+      pluginId: release.pluginId,
+      environmentId,
+      bindings: planned.services,
+      activations,
+      isCurrent,
+    });
     const ready = yield* Deferred.make<void>();
     const candidate = Effect.gen(function* () {
       yield* Effect.try({
@@ -259,6 +330,22 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         try: () => validateServerFeaturePluginIdentity(module, release),
         catch: (cause) => new FeatureActivationError({ cause }),
       });
+      if (plugin.projectStorage && Option.isNone(storage))
+        return yield* new FeatureActivationError({ cause: "Project storage is unavailable." });
+      const projectStorage =
+        plugin.projectStorage && Option.isSome(storage)
+          ? storage.value.bind({
+              pluginId: release.pluginId,
+              environmentId,
+              collections: plugin.projectStorage,
+              isCurrent,
+            })
+          : unavailableProjectStorage;
+      const bindEvidence = makeEvidenceBinding(release, Option.getOrUndefined(evidence), isCurrent);
+      if (release.evidence && !bindEvidence)
+        return yield* new FeatureActivationError({
+          cause: "Declared feature evidence is unavailable.",
+        });
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       const state =
         plugin.state === undefined
@@ -281,12 +368,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             workers: plugin.projectWorkers,
             resourceRoot: resourceRoots.get(release.pluginId),
             state,
+            projectStorage,
+            services: bindings,
             awaitReady: Deferred.await(ready),
             ...(Option.isSome(evidence) ? { evidence: evidence.value } : {}),
-            isCurrent: () =>
-              !closed &&
-              scope.state._tag !== "Closed" &&
-              activations.get(release.pluginId)?.scope === scope,
+            isCurrent,
           })
           .pipe(
             Scope.provide(scope),
@@ -296,6 +382,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote failure is unknown until the host wraps it at this boundary.
       const handlers = yield* plugin.activate.pipe(
         Effect.provideService(FeatureState, state),
+        Effect.provideService(FeatureProjectStorage, projectStorage.reader),
+        Effect.provideService(FeatureServices, bindings),
         Scope.provide(scope),
         Effect.mapError((cause) => new FeatureActivationError({ cause })),
       );
@@ -304,7 +392,23 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       const generation = yield* random.uuidV4();
-      return { releaseId: release.releaseId, generation, scope, operations, queryWorker };
+      const provider = yield* acquireFeatureServices({
+        plugin,
+        scope,
+        state,
+        bindings,
+        projectStorage,
+      });
+      return {
+        releaseId: release.releaseId,
+        generation,
+        scope,
+        operations,
+        queryWorker,
+        projectStorage,
+        ...provider,
+        ...(bindEvidence && { bindEvidence }),
+      };
     }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
     const result = yield* Effect.exit(candidate);
     if (closed) {
@@ -342,10 +446,24 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     }
   }
 
+  catalog.sort(
+    (left, right) => selectedOrder.get(left.pluginId)! - selectedOrder.get(right.pluginId)!,
+  );
   const invoke = yield* makeFeatureInvoker(activations, () => closed);
   if (Option.isSome(contexts)) yield* contexts.value.finish;
   return FeatureRuntime.of({ catalog: Object.freeze(catalog), invoke });
 });
+
+function makeEvidenceBinding(
+  release: FeaturePluginRelease,
+  host: FeatureEvidenceHost["Service"] | undefined,
+  admitted: () => boolean,
+): Activation["bindEvidence"] {
+  const version = release.evidence?.version;
+  if (!version || !host) return undefined;
+  return (scope, current) =>
+    host.bind({ scope, version, isCurrent: Effect.map(current, (ok) => ok && admitted()) });
+}
 
 export function compileFeatureOperations(handlers: unknown, release: FeaturePluginRelease) {
   return new Map(
@@ -399,22 +517,30 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
       (verify: Effect.Effect<void, PluginOperationError>) => (error: FeatureHandlerError) =>
         isFeatureDomainReadError(error.cause)
           ? Effect.fail(failure(error.cause.reason))
-          : operation.encodeError(error.cause).pipe(
-              Effect.flatMap(decodeJson),
-              Effect.mapError(() => failure("internal")),
-              Effect.tap(() => verify),
-              Effect.flatMap((pluginError) =>
-                Effect.fail(
-                  new PluginOperationError({
-                    requestId: request.requestId,
-                    code: "plugin-error",
-                    retryable: false,
-                    pluginError,
-                  }),
+          : isEvidenceError(error.cause)
+            ? Effect.fail(
+                failure(error.cause.reason === "invalid-scope" ? "invalid-scope" : "unavailable"),
+              )
+            : operation.encodeError(error.cause).pipe(
+                Effect.flatMap(decodeJson),
+                Effect.mapError(() => failure("internal")),
+                Effect.tap(() => verify),
+                Effect.flatMap((pluginError) =>
+                  Effect.fail(
+                    new PluginOperationError({
+                      requestId: request.requestId,
+                      code: "plugin-error",
+                      retryable: false,
+                      pluginError,
+                    }),
+                  ),
                 ),
-              ),
-            );
-    const isCurrent = () => !isClosed() && activations.get(request.pluginId) === activation;
+              );
+    const isCurrent = () =>
+      !isClosed() &&
+      activation.scope.state._tag !== "Closed" &&
+      activations.get(request.pluginId) === activation;
+    const storageReader = (activation.projectStorage ?? unavailableProjectStorage).reader;
 
     const projectExecution = Effect.fn("FeatureRuntime.projectExecution")(function* (
       projectScope: PluginProjectScope,
@@ -474,15 +600,15 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
         consumerPluginId: request.pluginId,
         ...queries,
       });
-      // Activation admitted this handler as a project operation. A lookup of any other service,
-      // including FeatureInvocation, finds the empty context below and fails as internal.
+      // The declaration excludes thread evidence from project operations.
       const handle = operation.handle as (
         input: unknown,
-      ) => Effect.Effect<unknown, unknown, FeatureServiceInvocation | Scope.Scope>;
+      ) => Effect.Effect<unknown, unknown, FeatureOperationServices<"project">>;
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote's error is validated with its declared codec below.
       const value = yield* Effect.suspend(() => handle(decoded)).pipe(
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
         Effect.provideService(FeatureServiceInvocation, invocation),
+        Effect.provideService(FeatureProjectStorage, storageReader),
         // Finish plugin cleanup before checking the project for delivery.
         Effect.scoped,
         // The erased registry also holds thread handlers. Drop ambient services so a project
@@ -533,7 +659,12 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
           )
             return yield* failure("invalid-scope");
         });
-        const verifyCheckout = operation.requiresCheckout ? sameCheckout : Effect.void;
+        const verifyCheckout =
+          operation.requiresCheckout ||
+          activation.bindEvidence ||
+          (activation.projectStorage && activation.projectStorage !== unavailableProjectStorage)
+            ? sameCheckout
+            : Effect.void;
         const admission = admitWorkerRead({
           scopes: principal.scopes,
           environmentId,
@@ -574,17 +705,26 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
             threadTitle: thread.title.slice(0, 2048),
           }),
         );
-        // Activation admitted this handler as a thread operation; it never receives the project
-        // FeatureServiceInvocation.
-        const handle = operation.handle as (
-          input: unknown,
-        ) => Effect.Effect<unknown, unknown, FeatureInvocation | Scope.Scope>;
+        const principalIdentity = Object.freeze({ sessionId: principal.sessionId });
+        const evidence =
+          activation.bindEvidence?.(
+            scope,
+            sameCheckout.pipe(Effect.match({ onFailure: () => false, onSuccess: isCurrent })),
+          ) ?? unavailableEvidence("undeclared");
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote's error is validated with its declared codec below.
-        const value = yield* Effect.suspend(() => handle(decoded)).pipe(
+        const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
           Effect.mapError((cause) => new FeatureHandlerError({ cause })),
+          Effect.provideService(FeatureEvidence, evidence),
+          Effect.provideService(FeatureProjectStorage, storageReader),
+          Effect.provideService(FeatureServiceInvocation, {
+            scope: Object.freeze({ type: "thread" as const, ...scope }),
+            principal: principalIdentity,
+            pluginId: request.pluginId,
+            consumerPluginId: request.pluginId,
+          }),
           Effect.provideService(FeatureInvocation, {
             scope,
-            principal: Object.freeze({ sessionId: principal.sessionId }),
+            principal: principalIdentity,
             readThreadContext,
             ...(queryProjectWorker && { queryProjectWorker }),
             ...(operation.requiresCheckout
@@ -596,6 +736,8 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
                 }
               : {}),
           }),
+          Effect.scoped,
+          Effect.updateContext<never, never>(() => Context.empty()),
           Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyCheckout) }),
         );
         const encoded = yield* operation.encode(value).pipe(

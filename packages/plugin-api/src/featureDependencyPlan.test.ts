@@ -167,6 +167,13 @@ describe("planFeatureDependencies", () => {
       [],
     );
   });
+
+  it("does not require or expose a browser dependency during Node activation", () => {
+    const browser = dependency(["web/provider"], { token: { ...token, target: "web" } });
+    const result = plan([{ pluginId: "consumer", requiredServices: [browser] }]);
+    expect(result.order).toEqual(["consumer"]);
+    expect(result.plugins[0]?.services).toEqual([]);
+  });
   it("classifies unavailability reasons without exposing template details", () => {
     expect(featureDependencyUnavailableKind("definition-unavailable")).toBe(
       "definition-unavailable",

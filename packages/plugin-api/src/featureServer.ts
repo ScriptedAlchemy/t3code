@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeatureOperationScope, FeaturePluginIdentity } from "./feature.ts";
+import type { FeatureEvidence, FeatureEvidenceError } from "./featureEvidence.ts";
 import {
   validateFeatureContextImplementation,
   type FeatureContextImplementation,
@@ -21,6 +22,7 @@ import {
 import {
   validateFeatureProjectCollections,
   type FeatureProjectCollectionImplementation,
+  type FeatureProjectStorage,
 } from "./featureProjectStorage.ts";
 import {
   validateFeatureProjectWorkers,
@@ -32,6 +34,7 @@ import {
   validateFeatureServiceImplementations,
   type FeatureServiceImplementation,
   type FeatureServiceInvocation,
+  type FeatureServices,
 } from "./featureServices.ts";
 import {
   validateFeatureStateImplementation,
@@ -87,15 +90,17 @@ export interface FeatureOperationHandler {
   readonly definition: FeatureOperation<unknown, unknown, unknown>;
   readonly handle: (
     input: unknown,
-  ) => Effect.Effect<unknown, unknown, FeatureInvocation | FeatureServiceInvocation | Scope.Scope>;
+  ) => Effect.Effect<unknown, unknown, FeatureOperationServices<FeatureOperationScope>>;
 }
 
 /**
- * A thread operation receives `FeatureInvocation`. A project operation has no thread and receives
- * only `FeatureServiceInvocation` with a project scope, so it cannot read a thread or checkout.
+ * Both scopes can read declared project collections. Only a thread operation receives
+ * thread context and evidence. A project operation has no implicit thread or checkout.
  */
 export type FeatureOperationServices<OperationScope extends FeatureOperationScope> =
-  | ([OperationScope] extends ["project"] ? FeatureServiceInvocation : FeatureInvocation)
+  | ([OperationScope] extends ["project"] ? never : FeatureInvocation | FeatureEvidence)
+  | FeatureServiceInvocation
+  | FeatureProjectStorage
   | Scope.Scope;
 
 export function implementFeatureOperation<
@@ -109,7 +114,7 @@ export function implementFeatureOperation<
     input: Input,
   ) => Effect.Effect<
     Output,
-    Error | FeatureDomainReadError,
+    Error | FeatureDomainReadError | FeatureEvidenceError,
     FeatureOperationServices<NoInfer<OperationScope>>
   >,
 ): FeatureOperationHandler {
@@ -131,7 +136,7 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
-    Scope.Scope | FeatureState
+    Scope.Scope | FeatureState | FeatureServices | FeatureProjectStorage
   >;
 }
 

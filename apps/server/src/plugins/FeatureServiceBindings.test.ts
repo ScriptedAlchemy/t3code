@@ -1,0 +1,129 @@
+import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
+import {
+  defineFeatureService,
+  FeatureServiceInvocation,
+  implementFeatureService,
+} from "@t3tools/plugin-api/feature-services";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import { unavailableProjectStorage } from "./FeatureProjectStorageStore.ts";
+import {
+  acquireFeatureServices,
+  bindFeatureServices,
+  type ServiceProvider,
+} from "./FeatureServiceBindings.ts";
+
+const environmentId = EnvironmentId.make("env:service");
+const projectId = ProjectId.make("project:service");
+const provider = "example/provider";
+const consumer = "example/consumer";
+const token = { id: "example/lookup", version: "1", target: "node", scope: "project" } as const;
+const definition = defineFeatureService({
+  ...token,
+  input: Schema.String,
+  output: Schema.String,
+  error: Schema.String,
+});
+const principal = { sessionId: "reader" };
+const invokeAsConsumer = Effect.provideService(FeatureServiceInvocation, {
+  pluginId: consumer,
+  consumerPluginId: consumer,
+  principal,
+  scope: { type: "thread", threadId: ThreadId.make("thread:service"), environmentId, projectId },
+});
+
+const prepare = Effect.fn("test.prepareService")(function* () {
+  const scope = yield* Scope.fork(yield* Effect.scope);
+  const activations = new Map<string, ServiceProvider>();
+  let admitted = true;
+  const implementation = implementFeatureService({
+    localId: "lookup",
+    definition,
+    acquire: Effect.succeed((key: string) =>
+      Effect.gen(function* () {
+        const invocation = yield* FeatureServiceInvocation;
+        expect(invocation).toEqual({
+          scope: { type: "project", environmentId, projectId },
+          principal,
+          pluginId: provider,
+          consumerPluginId: consumer,
+        });
+        if (key.startsWith("revoke")) {
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              admitted = false;
+            }),
+          );
+        }
+        if (key.endsWith("error")) return yield* Effect.fail("private failure");
+        return "private result";
+      }),
+    ),
+  });
+  const plan = planFeatureDependencies(
+    [
+      { pluginId: consumer, requiredServices: [{ localId: "read", providers: [provider], token }] },
+      { pluginId: provider, providedServices: [implementation] },
+    ],
+    new Set([consumer, provider]),
+  );
+  expect(plan.order).toEqual([provider, consumer]);
+  const bind = (pluginId: string) =>
+    bindFeatureServices({
+      pluginId,
+      environmentId,
+      activations,
+      isCurrent: () => admitted,
+      bindings: plan.plugins.find((entry) => entry.pluginId === pluginId)!.services,
+    });
+  const services = bind(consumer);
+  expect((yield* Effect.flip(services.resolve("read", token))).reason).toBe("unavailable");
+  const acquired = yield* acquireFeatureServices({
+    plugin: {
+      pluginId: provider,
+      releaseId: "v1",
+      hostApiVersion: "1",
+      target: "node",
+      providedServices: [implementation],
+      activate: Effect.succeed([]),
+    },
+    state: {
+      get snapshot(): never {
+        throw new Error("stateless");
+      },
+    },
+    scope,
+    bindings: bind(provider),
+    projectStorage: unavailableProjectStorage,
+  });
+  activations.set(provider, { releaseId: "v1", scope, ...acquired });
+  const handle = yield* services.resolve("read", token);
+  if (handle.status !== "bound") return yield* Effect.die("Missing declared service");
+  const invoke = (key: string) => handle.invoke(key).pipe(invokeAsConsumer);
+  return { scope, invoke, refusal: (key: string) => invoke(key).pipe(Effect.asVoid, Effect.flip) };
+});
+
+describe("Node feature services", () => {
+  it.effect("narrows the caller to the declared scope and refuses old handles after close", () =>
+    Effect.gen(function* () {
+      const { scope, invoke, refusal } = yield* prepare();
+      expect(yield* invoke("read")).toBe("private result");
+      const reported = yield* refusal("error");
+      expect(reported).toMatchObject({ reason: "provider-error", encodedError: "private failure" });
+      yield* Scope.close(scope, Exit.void);
+      expect((yield* refusal("read")).reason).toBe("unavailable");
+    }).pipe(Effect.scoped),
+  );
+  it.effect.each(["revoke", "revoke-error"])("withholds %s after cleanup revokes access", (key) =>
+    Effect.gen(function* () {
+      const { refusal } = yield* prepare();
+      const rejected = yield* refusal(key);
+      expect(rejected.reason).toBe("unavailable");
+      expect(rejected.encodedError).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+});

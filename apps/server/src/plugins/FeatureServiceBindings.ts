@@ -1,4 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { ServerFeaturePlugin } from "@t3tools/plugin-api/feature-server";
+import { FeatureState } from "@t3tools/plugin-api/feature-state";
 import type { PlannedFeatureService } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   FeatureServiceError,
@@ -6,7 +8,7 @@ import {
   featureServiceKey,
   type FeatureServiceImplementation,
   type FeatureServiceScope,
-  type FeatureServices,
+  FeatureServices,
 } from "@t3tools/plugin-api/feature-services";
 import {
   FeatureProjectStorage,
@@ -23,20 +25,55 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 
 export interface ActivatedFeatureService {
   readonly definition: FeatureServiceImplementation["definition"];
   readonly handle: Effect.Success<FeatureServiceImplementation["acquire"]>;
 }
 
-interface ServiceProvider {
+export interface ServiceProvider {
   readonly releaseId: string;
   readonly projectStorage?: ProjectStorageBinding;
   readonly scope: Scope.Closeable;
   readonly closed: Deferred.Deferred<void>;
   readonly services: ReadonlyMap<string, ActivatedFeatureService>;
 }
+
+export class FeatureServiceAcquisitionError extends Schema.TaggedError<FeatureServiceAcquisitionError>()(
+  "FeatureServiceAcquisitionError",
+  { cause: Schema.Defect() },
+) {}
+
+/** Acquire every declared handler before publishing any of them to dependent plugins. */
+export const acquireFeatureServices = Effect.fn("FeatureRuntime.acquireServices")(
+  function* (input: {
+    readonly plugin: ServerFeaturePlugin;
+    readonly scope: Scope.Closeable;
+    readonly state: FeatureState["Service"];
+    readonly bindings: FeatureServices["Service"];
+    readonly projectStorage: ProjectStorageBinding;
+  }) {
+    const services = new Map<string, ActivatedFeatureService>();
+    const closed = yield* Deferred.make<void>();
+    for (const implementation of input.plugin.providedServices ?? []) {
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Normalize a remote service acquisition failure at the host boundary.
+      const handle = yield* implementation.acquire.pipe(
+        Effect.provideService(FeatureState, input.state),
+        Effect.provideService(FeatureProjectStorage, input.projectStorage.reader),
+        Effect.provideService(FeatureProjectStorageWriter, input.projectStorage.writer),
+        Effect.provideService(FeatureServices, input.bindings),
+        Scope.provide(input.scope),
+        Effect.mapError((cause) => new FeatureServiceAcquisitionError({ cause })),
+      );
+      if (typeof handle !== "function")
+        return yield* new FeatureServiceAcquisitionError({ cause: "Expected a service handler." });
+      services.set(implementation.localId, { definition: implementation.definition, handle });
+    }
+    yield* Scope.addFinalizer(input.scope, Deferred.succeed(closed, undefined));
+    return { services, closed };
+  },
+);
 
 class ServiceHandlerError extends Schema.TaggedError<
   ServiceHandlerError,
@@ -86,12 +123,19 @@ export function bindFeatureServices(input: {
       const provider =
         identity === undefined ? undefined : input.activations.get(identity.pluginId);
       const service = identity === undefined ? undefined : provider?.services.get(identity.localId);
-      if (identity === undefined || provider === undefined || service === undefined)
+      if (
+        identity === undefined ||
+        provider === undefined ||
+        provider.scope.state._tag === "Closed" ||
+        service === undefined
+      )
         return binding.required
           ? yield* new FeatureServiceError({ reason: "unavailable" })
           : Object.freeze({ status: "absent" as const });
       const isCurrent = () =>
-        input.isCurrent() && input.activations.get(identity.pluginId) === provider;
+        input.isCurrent() &&
+        provider.scope.state._tag !== "Closed" &&
+        input.activations.get(identity.pluginId) === provider;
       const codecs = compileService(service.definition);
       return Object.freeze({
         status: "bound" as const,
@@ -146,6 +190,11 @@ export function bindFeatureServices(input: {
                 threadId: callerScope.threadId,
               };
           }
+          const verifyDelivery = current.pipe(
+            Effect.flatMap((ok) =>
+              ok ? Effect.void : Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+            ),
+          );
           const execute = Effect.gen(function* () {
             if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
             const decoded = yield* codecs.decodeInput(value).pipe(serviceFailure("invalid-input"));
@@ -181,13 +230,13 @@ export function bindFeatureServices(input: {
                       ),
               }),
             );
-            const encoded = yield* codecs
-              .encodeOutput(result)
-              .pipe(serviceFailure("invalid-output"));
-            if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
-            return encoded;
+            return yield* codecs.encodeOutput(result).pipe(serviceFailure("invalid-output"));
           }).pipe(
             Effect.scoped,
+            // Provider finalizers may close a registration. Check both data and encoded errors.
+            Effect.result,
+            Effect.tap(() => verifyDelivery),
+            Effect.flatMap(Effect.fromResult),
             Effect.raceFirst(
               Deferred.await(provider.closed).pipe(
                 Effect.andThen(Effect.fail(new FeatureServiceError({ reason: "unavailable" }))),
