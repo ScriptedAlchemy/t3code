@@ -23,6 +23,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import type * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as DomainRegistry from "../plugins/DomainRegistry.ts";
+import { DomainError } from "../plugins/DomainStore.ts";
 import { FinalizationError } from "../plugins/FinalizationContributions.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -448,6 +449,9 @@ it.effect.each(["general", "generation"] as const)(
       const taskId = "generation-admission";
       let current = true;
       let generationBindings = 0;
+      let latest: Effect.Effect<DomainCommit.TaskPreparation, DomainError> =
+        Effect.succeed(preparation);
+      let revalidate: ((phase: "dispatch" | "delivery") => Effect.Effect<boolean>) | undefined;
       const registration = yield* domains.register({
         pluginId,
         releaseId,
@@ -461,7 +465,31 @@ it.effect.each(["general", "generation"] as const)(
               Effect.gen(function* () {
                 const generationService = yield* FeatureGeneration;
                 const models = generationService.provider!.models;
-                if (resourceClass === "generation") assert.deepEqual(yield* models, []);
+                if (resourceClass === "generation") {
+                  assert.deepEqual(yield* models, []);
+                  assert.isDefined(revalidate);
+                  assert.isTrue(yield* revalidate("dispatch"));
+                  latest = Effect.succeed({
+                    ...preparation,
+                    commandScopeFence: { ...preparation.commandScopeFence, threadRevision: 1 },
+                    coreRevisions: [{ threadId: scope.threadId, revision: 1 }],
+                  });
+                  assert.isFalse(yield* revalidate("dispatch"));
+                  assert.isTrue(yield* revalidate("delivery"));
+                  latest = Effect.succeed({
+                    ...preparation,
+                    snapshot: { ...preparation.snapshot, revision: 1 },
+                  });
+                  assert.isFalse(yield* revalidate("dispatch"));
+                  assert.isFalse(yield* revalidate("delivery"));
+                  latest = Effect.fail(
+                    new DomainError({ operation: "task-sources", reason: "stale" }),
+                  );
+                  assert.isFalse(yield* revalidate("dispatch"));
+                  latest = Effect.succeed(preparation);
+                } else {
+                  assert.notProperty(generationService, "withDispatchAdmission");
+                }
                 current = false;
                 const result = yield* Effect.result(models);
                 assert.isTrue(Result.isFailure(result));
@@ -481,7 +509,7 @@ it.effect.each(["general", "generation"] as const)(
       const workerLayer = EffectWorker.layerWithTaskCommits(
         { workerId: "generation-worker" },
         {
-          prepareTask: () => Effect.succeed(preparation),
+          prepareTask: () => latest,
           completeTask: ({ claim }) =>
             outbox
               .succeedFenced({
@@ -494,8 +522,9 @@ it.effect.each(["general", "generation"] as const)(
         {
           admitFinalization: () => Effect.sync(() => (current ? "current" : "stale")),
           generation: {
-            forTask: ({ admitted }) =>
+            forTask: ({ admitted, sourcesCurrent }) =>
               Effect.sync(() => {
+                revalidate = sourcesCurrent;
                 generationBindings++;
                 const unsupported = () =>
                   Effect.fail(

@@ -22,11 +22,14 @@ export interface WorkerCacheInput {
   readonly workspaceRoot: string;
   readonly projectCreatedAt: string;
   readonly workerVersion: number;
+  readonly checkoutIds: ReadonlyArray<string>;
 }
 
 const REVISION = /^[a-f0-9]{64}$/;
 const encodeIdentity = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.Int])),
+  Schema.fromJsonString(
+    Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.String, Schema.Int]), [Schema.String]),
+  ),
 );
 const PRIVATE_DIRECTORY = 0o700;
 
@@ -63,9 +66,8 @@ const ensurePrivateDirectory = Effect.fn("FeatureWorkerCache.ensurePrivateDirect
 });
 
 /**
- * Returns the worker's cache directory for the project's identity (workspace root, creation time,
- * worker version). The same identity keeps its directory and contents; a new identity prunes
- * sibling revisions without following links and leaves entries not named like revisions.
+ * A different workspace root, creation time, worker version or physical checkout invalidates
+ * the derived cache. Pruning leaves entries not named like revisions alone.
  */
 export const prepareWorkerCache = Effect.fn("FeatureWorkerCache.prepare")(function* (
   input: WorkerCacheInput,
@@ -77,6 +79,7 @@ export const prepareWorkerCache = Effect.fn("FeatureWorkerCache.prepare")(functi
     input.workspaceRoot,
     input.projectCreatedAt,
     input.workerVersion,
+    ...input.checkoutIds.toSorted(),
   ]).pipe(Effect.mapError((cause) => refuse("prepareWorkerCache", cause.message)));
   const revision = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(identity));
   const cacheRoot = path.resolve(input.cacheRoot);
@@ -110,13 +113,29 @@ export const prepareWorkerCache = Effect.fn("FeatureWorkerCache.prepare")(functi
   return { directory, revision, retention: "derived" } satisfies WorkerCache as WorkerCache;
 });
 
-/** Removes one worker revision. Missing paths and removal failures are ignored. */
-export const removeWorkerCache = Effect.fn("FeatureWorkerCache.remove")(function* (
-  cache: WorkerCache,
+const removeCacheDirectory = Effect.fn("FeatureWorkerCache.removeDirectory")(function* (
+  cacheRoot: string,
+  directory: string,
+  project: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  yield* fs.remove(cache.directory, { recursive: true, force: true }).pipe(Effect.ignore);
-});
+  const path = yield* Path.Path;
+  let current = path.resolve(cacheRoot);
+  if ((yield* fs.lstat(current)).type !== "Directory") return;
+  for (const part of path.relative(current, directory).split(path.sep)) {
+    if (!part || part === ".." || path.isAbsolute(part)) return;
+    current = path.join(current, part);
+    if ((yield* fs.lstat(current)).type !== "Directory") return;
+  }
+  // Long encoded IDs may continue below this directory. Only the worker namespace belongs
+  // to this project. A nonrecursive remove leaves any longer project's subtree intact.
+  if (project) yield* fs.remove(path.join(current, "plugin"), { recursive: true, force: true });
+  yield* fs.remove(current, { recursive: !project, force: true });
+}, Effect.ignore());
+
+/** Removes one worker revision. Missing paths and removal failures are ignored. */
+export const removeWorkerCache = (cacheRoot: string, cache: WorkerCache) =>
+  removeCacheDirectory(cacheRoot, cache.directory, false);
 
 /** Removes every worker cache a plugin keeps for one project. Missing paths and removal failures are ignored. */
 export const removeProjectCaches = Effect.fn("FeatureWorkerCache.removeProject")(function* (input: {
@@ -124,12 +143,10 @@ export const removeProjectCaches = Effect.fn("FeatureWorkerCache.removeProject")
   readonly pluginId: string;
   readonly projectId: ProjectId;
 }) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  yield* fs
-    .remove(
-      projectCacheDirectory(path, path.resolve(input.cacheRoot), input.pluginId, input.projectId),
-      { recursive: true, force: true },
-    )
-    .pipe(Effect.ignore);
+  yield* removeCacheDirectory(
+    input.cacheRoot,
+    projectCacheDirectory(path, path.resolve(input.cacheRoot), input.pluginId, input.projectId),
+    true,
+  );
 });

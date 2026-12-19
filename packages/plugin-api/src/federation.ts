@@ -13,6 +13,11 @@ export function appShareKey(moduleName: string) {
   return moduleName === "contracts" ? "@t3tools/contracts" : `@t3tools/plugin-api/${moduleName}`;
 }
 
+interface NestedRemote {
+  readonly entry: string;
+  readonly exposes: Set<string>;
+}
+
 // Each compiled remote creates its own Federation instance. Remember the manifest
 // URL before its entry runs, so a child resolves against its parent even on the
 // Node artifact server's random port and Electron's custom protocol.
@@ -22,10 +27,25 @@ const containers = new Map<
   {
     host: ModuleFederation;
     manifest: string;
-    installed: boolean;
-    remotes: ReadonlyMap<string, string>;
+    remotes: ReadonlyMap<string, NestedRemote> | undefined;
   }
 >();
+
+function installedRemotes(host: ModuleFederation, manifest: string) {
+  // The snapshot collapses imports by container and can gain dynamic remotes.
+  // Only the original manifest records which exports this parent may import.
+  const source = host.snapshotHandler.manifestCache.get(manifest);
+  if (!source) throw new Error("Missing verified federation manifest.");
+  const remotes = new Map<string, NestedRemote>();
+  for (const remote of source.remotes ?? []) {
+    const { federationContainerName: name, moduleName } = remote;
+    if (!("entry" in remote)) throw new Error("Missing nested remote entry.");
+    const binding = remotes.get(name) ?? { entry: remote.entry, exposes: new Set<string>() };
+    binding.exposes.add(moduleName === "." ? "." : `./${moduleName}`);
+    remotes.set(name, binding);
+  }
+  return remotes;
+}
 
 function appContainer(host: ModuleFederation) {
   return {
@@ -42,15 +62,54 @@ function appContainer(host: ModuleFederation) {
   };
 }
 
+// Installed chunks are immutable, but an installer can withdraw the inventory
+// between page loads. Recheck the manifest before using cached browser code.
+const installedWebManifests: ModuleFederationRuntimePlugin = {
+  name: "t3-installed-web-manifests",
+  fetch(url, options, _remote, context) {
+    if (
+      context?.resourceType !== "manifest" ||
+      !new URL(url).pathname.startsWith(WEB_INSTALLED_PREFIX)
+    ) {
+      return;
+    }
+    // oxlint-disable-next-line effecttsgo/global-fetch -- The browser Federation hook requires a native Response before Effect initializes.
+    return fetch(url, {
+      ...options,
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+    }).then((response) => {
+      if (response.status !== 200) throw new Error("Installed federation manifest is unavailable.");
+      return response;
+    });
+  },
+};
+
 const nestedRemotes: ModuleFederationRuntimePlugin = {
   name: "t3-nested-remotes",
+  beforeInit(args) {
+    // Version-first initializes every child before we can check the requested export.
+    if (containers.get(args.origin.name)?.remotes?.size) {
+      args.userOptions.shareStrategy = "loaded-first";
+    }
+    return args;
+  },
   afterLoadSnapshot(args) {
     const { host, moduleInfo, remoteSnapshot } = args;
-    const root = hosts.has(host) ? host : containers.get(host.name)?.host;
-    if (!root || !("globalName" in remoteSnapshot) || !("entry" in moduleInfo)) return args;
-    const { globalName, remotesInfo } = remoteSnapshot;
-    if (!globalName) return args;
+    const parent = containers.get(host.name);
+    const root = hosts.has(host) ? host : parent?.host;
+    if (!root || !("entry" in moduleInfo)) return args;
     const manifest = moduleInfo.entry;
+    const installed = new URL(manifest).pathname.includes(WEB_INSTALLED_PREFIX);
+    const globalName = "globalName" in remoteSnapshot && remoteSnapshot.globalName;
+    if (
+      (installed && (!globalName || remoteSnapshot.version !== manifest)) ||
+      (parent?.remotes && globalName !== moduleInfo.name)
+    ) {
+      throw new Error("Plugin snapshot differs from the verified manifest.");
+    }
+    if (!globalName) return args;
     const existing = containers.get(globalName);
     if (
       globalName === root.name ||
@@ -59,24 +118,36 @@ const nestedRemotes: ModuleFederationRuntimePlugin = {
     ) {
       throw new Error(`Plugin container '${globalName}' already belongs to another artifact.`);
     }
-    // Federation can add dynamic remotes to its snapshot later. Pin only the
-    // declarations that were present when the verified manifest loaded.
-    containers.set(globalName, {
-      host: root,
-      manifest,
-      installed: new URL(manifest).pathname.includes(WEB_INSTALLED_PREFIX),
-      remotes: new Map(
-        Object.entries(remotesInfo).map(([name, info]) => [name, info.matchedVersion]),
-      ),
-    });
+    if (!existing) {
+      containers.set(globalName, {
+        host: root,
+        manifest,
+        remotes: installed ? installedRemotes(host, manifest) : undefined,
+      });
+    }
     return args;
+  },
+  afterMatchRemote({ origin, remote, expose }) {
+    const parent = containers.get(origin.name);
+    if (!parent?.remotes || !remote) return;
+    const binding = parent.remotes.get(remote.name);
+    if (
+      !binding ||
+      !("entry" in remote) ||
+      remote.entry !== new URL(binding.entry, parent.manifest).href
+    ) {
+      throw new Error("Nested remote differs from the verified manifest.");
+    }
+    if (!expose || !binding.exposes.has(expose)) {
+      throw new Error(`The verified manifest does not provide nested export '${expose}'.`);
+    }
   },
   beforeRegisterRemote(args) {
     const { origin, remote } = args;
     const parent = containers.get(origin.name);
     if (!parent) return args;
     const entry = "entry" in remote ? remote.entry : undefined;
-    if (parent.installed && (!entry || entry !== parent.remotes.get(remote.name))) {
+    if (parent.remotes && (!entry || entry !== parent.remotes.get(remote.name)?.entry)) {
       throw new Error("Nested remote differs from the verified manifest.");
     }
     if (remote.name === appRemoteName && entry === appRemoteEntry) {
@@ -104,9 +175,10 @@ export function enableNestedRemotes(
   if (hosts.has(host)) return;
   hosts.add(host);
   // The root already exists. The global hook applies to future child runtimes.
-  host.registerPlugins([nestedRemotes]);
+  const plugins = host.options.inBrowser ? [nestedRemotes, installedWebManifests] : [nestedRemotes];
+  host.registerPlugins(plugins);
   if (!registered) {
-    register([nestedRemotes]);
+    register(plugins);
     registered = true;
   }
 }

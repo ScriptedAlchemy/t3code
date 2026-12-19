@@ -263,9 +263,11 @@ const sameScope = (left: DomainIdentity["scope"], right: DomainIdentity["scope"]
   left.projectId === right.projectId &&
   left.threadId === right.threadId;
 
-const decodeCommandOwner = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Tuple([Schema.Literal("command"), Schema.String, Schema.String])),
+const commandOwner = Schema.fromJsonString(
+  Schema.Tuple([Schema.Literal("command"), Schema.String, Schema.String]),
 );
+const decodeCommandOwner = Schema.decodeUnknownOption(commandOwner);
+const encodeCommandOwner = Schema.encodeEffect(commandOwner);
 
 const fingerprintPrefix = "sha256:";
 const receiptDigest = (receipt: DomainReceipt) =>
@@ -320,29 +322,60 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           SELECT receipt_json FROM plugin_domain_commands
           WHERE plugin_id = ${pluginId} AND domain_id = ${domainId} AND command_id = ${commandId}
         `;
-        return rows[0] === undefined ? null : yield* decodeReceipt(rows[0].receipt_json);
+        if (rows[0] === undefined) return null;
+        const saved = yield* decodeReceipt(rows[0].receipt_json);
+        if (
+          saved.pluginId !== pluginId ||
+          saved.domainId !== domainId ||
+          saved.commandId !== commandId
+        )
+          return yield* new DomainError({ operation: "receipt", reason: "incompatible" });
+        return saved;
       },
       Effect.mapError(storageError("receipt")),
     );
     const replayReceipt: DomainStore["Service"]["replayReceipt"] = Effect.fn(
       "DomainStore.replayReceipt",
-    )(function* (identity) {
-      const previous = yield* receipt(identity.pluginId, identity.domainId, identity.commandId);
-      if (previous === null) return null;
-      const expected = previous.fingerprint.startsWith(fingerprintPrefix)
-        ? digestCommandIdentity(identity)
-        : identity.fingerprint;
-      if (
-        !sameScope(previous.scope, identity.scope) ||
-        previous.fingerprint !== expected ||
-        (previous.sessionId !== undefined && previous.sessionId !== identity.sessionId)
-      ) {
-        return yield* new DomainError({ operation: "replay-receipt", reason: "command-conflict" });
-      }
-      if (previous.erased === true)
-        return yield* new DomainError({ operation: "replay-receipt", reason: "erased" });
-      return previous;
-    });
+    )(
+      function* (identity) {
+        const previous = yield* receipt(identity.pluginId, identity.domainId, identity.commandId);
+        if (previous === null) return null;
+        const expected = previous.fingerprint.startsWith(fingerprintPrefix)
+          ? digestCommandIdentity(identity)
+          : identity.fingerprint;
+        if (
+          !sameScope(previous.scope, identity.scope) ||
+          previous.commandName !== identity.commandName ||
+          previous.commandVersion !== identity.commandVersion ||
+          previous.fingerprint !== expected ||
+          (previous.sessionId !== undefined && previous.sessionId !== identity.sessionId)
+        ) {
+          return yield* new DomainError({
+            operation: "replay-receipt",
+            reason: "command-conflict",
+          });
+        }
+        if (previous.sessionId === undefined && identity.sessionId !== undefined) {
+          // Older command receipts omitted the session. Only their atomic collection commits can prove it.
+          const owners = yield* sql<{ actor_session_id: string | null }>`
+            SELECT DISTINCT actor_session_id FROM plugin_project_commits
+            WHERE plugin_id = ${identity.pluginId} AND project_id = ${identity.scope.projectId}
+              AND owner_key = ${yield* encodeCommandOwner(["command", identity.domainId, identity.commandId])}
+              AND command_id = ${identity.commandId} LIMIT 2
+          `;
+          if (owners.length !== 1 || owners[0]?.actor_session_id !== identity.sessionId)
+            return yield* new DomainError({
+              operation: "replay-receipt",
+              reason: "command-conflict",
+            });
+        }
+        if (previous.erased === true)
+          return yield* new DomainError({ operation: "replay-receipt", reason: "erased" });
+        return previous;
+      },
+      (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
+      Effect.mapError(storageError("replay-receipt")),
+    );
     const inspect: DomainStore["Service"]["inspect"] = Effect.fn("DomainStore.inspect")(
       function* (identity) {
         const rows = yield* sql<{ snapshot_json: string }>`
@@ -882,6 +915,9 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
                   AND collection_id = ${intent.collectionId} AND project_id = ${write.scope.projectId}
                   AND revision = ${intent.revision}
               `;
+              // Every committed collection revision has a receipt, even after its records are deleted.
+              if (commits.length === 0)
+                return yield* new DomainError({ operation: "persist", reason: "incompatible" });
               for (const commit of commits) {
                 const owner = Option.getOrUndefined(decodeCommandOwner(commit.owner_key));
                 if (owner === undefined) continue;

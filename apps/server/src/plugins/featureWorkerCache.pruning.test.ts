@@ -8,7 +8,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import { prepareWorkerCache, type WorkerCacheInput } from "./featureWorkerCache.ts";
+import {
+  prepareWorkerCache,
+  removeProjectCaches,
+  removeWorkerCache,
+  type WorkerCacheInput,
+} from "./featureWorkerCache.ts";
 
 const projectId = ProjectId.make("project-pruning");
 const revisionName = "c".repeat(64);
@@ -21,6 +26,7 @@ const base = (cacheRoot: string): WorkerCacheInput => ({
   workspaceRoot: "/work/project",
   projectCreatedAt: "2026-12-18T00:00:00.000Z",
   workerVersion: 1,
+  checkoutIds: [],
 });
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
@@ -91,6 +97,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             movedAside,
             path.relative(pluginDirectory, first.directory),
           );
+          yield* fs.remove(pluginDirectory);
+          yield* fs.symlink(movedAside, pluginDirectory);
+          yield* removeWorkerCache(root, first);
+          yield* removeProjectCaches(base(root));
           expect(yield* fs.exists(movedRevision)).toBe(true);
         }),
       );

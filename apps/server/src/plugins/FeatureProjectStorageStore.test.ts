@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
@@ -9,7 +10,9 @@ import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -47,7 +50,7 @@ const task = (project = projectId): ProjectStorage.ProjectStorageTask["Service"]
   projectId: project,
   isCurrent: Effect.succeed(true),
 });
-const testLayer = () =>
+const testLayer = (filename?: string) =>
   ProjectStorage.layer.pipe(
     Layer.provideMerge(
       Layer.merge(
@@ -55,7 +58,11 @@ const testLayer = () =>
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
       ),
     ),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(
+      filename
+        ? SqlitePersistence.layerFromPath(filename).pipe(Layer.provide(NodeServices.layer))
+        : SqlitePersistence.layerMemory,
+    ),
   );
 const seed = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -151,6 +158,15 @@ describe("FeatureProjectStorageStore", () => {
         : put("b", 99, "second", "two");
       const duplicate = yield* binding.writer.commit("memory", accepted);
       expect(duplicate).toEqual({ revision: 1, replayed: true });
+      let replayChecks = 0;
+      const revoked = yield* binding.writer.commit("memory", accepted).pipe(
+        Effect.provideService(ProjectStorage.ProjectStorageTask, {
+          ...task(),
+          isCurrent: Effect.sync(() => ++replayChecks === 1),
+        }),
+        Effect.result,
+      );
+      expect(failureReason(revoked)).toBe("stale");
       const conflict = yield* binding.writer
         .commit("memory", { ...accepted, changes: [{ type: "clear" }] })
         .pipe(Effect.result);
@@ -275,6 +291,55 @@ describe("FeatureProjectStorageStore", () => {
   );
 
   it.effect(
+    "refuses to recreate a cleared collection whose commit history survived loss of its header",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+        const filename = (yield* Path.Path).join(root, "collections.sqlite");
+        const binding = Effect.map(ProjectStorage.FeatureProjectStorageStore, (store) =>
+          store.bind({ pluginId, environmentId, collections: [collection], isCurrent: () => true }),
+        );
+        const original = put("initial", 0, "note", "deleted on purpose");
+        yield* Effect.gen(function* () {
+          yield* seed;
+          const { writer } = yield* binding;
+          yield* writer.commit("memory", original);
+          yield* writer.commit("memory", {
+            mutationId: "clear",
+            expectedRevision: 1,
+            changes: [{ type: "clear" }],
+          });
+        }).pipe(Effect.provide(testLayer(filename)));
+        yield* Effect.gen(function* () {
+          const { reader, writer } = yield* binding;
+          const sql = yield* SqlClient.SqlClient;
+          expect(yield* writer.commit("memory", original)).toEqual({ revision: 1, replayed: true });
+          expect(yield* reader.read("memory", "note")).toEqual({ revision: 2, record: null });
+          yield* sql`PRAGMA foreign_keys = OFF`;
+          yield* sql`DELETE FROM plugin_project_collections`;
+          yield* sql`PRAGMA foreign_keys = ON`;
+        }).pipe(Effect.provide(testLayer(filename)));
+        yield* Effect.gen(function* () {
+          const { reader, writer } = yield* binding;
+          const sql = yield* SqlClient.SqlClient;
+          expect(yield* reader.list("memory", {}).pipe(Effect.flip)).toMatchObject({
+            reason: "migration-history",
+          });
+          expect(
+            yield* writer.commit("memory", { ...original, mutationId: "retry" }).pipe(Effect.flip),
+          ).toMatchObject({ reason: "migration-history" });
+          expect(yield* sql`SELECT * FROM plugin_project_records`).toHaveLength(0);
+          expect(yield* sql`SELECT * FROM plugin_project_commits`).toHaveLength(2);
+        }).pipe(Effect.provide(testLayer(filename)));
+      }).pipe(
+        Effect.provideService(FeatureServiceInvocation, invocation()),
+        Effect.provideService(ProjectStorage.ProjectStorageTask, task()),
+        Effect.scoped,
+        Effect.provide(NodeServices.layer),
+      ),
+  );
+
+  it.effect(
     "migrates records lazily, rejects changed history and blocks older writers after an upgrade",
     () =>
       Effect.gen(function* () {
@@ -340,6 +405,21 @@ describe("FeatureProjectStorageStore", () => {
         });
         expect(
           failureReason(yield* changed.reader.read("memory", "saved").pipe(Effect.result)),
+        ).toBe("migration-history");
+        const changedFloor = bind({
+          ...upgraded,
+          declaration: { ...upgraded.declaration, minimumReaderVersion: 2 },
+        });
+        expect(
+          failureReason(
+            yield* changedFloor.writer
+              .commit("memory", {
+                mutationId: "reset",
+                expectedRevision: 2,
+                changes: [{ type: "clear" }],
+              })
+              .pipe(Effect.result),
+          ),
         ).toBe("migration-history");
         const projects = yield* ProjectStore.ProjectStoreV2;
         yield* projects.apply({
@@ -522,6 +602,15 @@ describe("FeatureProjectStorageStore", () => {
         expect(Result.isSuccess(yield* settle([write("m-1", 0, "one")], command("c-1")))).toBe(
           true,
         );
+        const prior = command("c-1");
+        expect(
+          failureReason(
+            yield* settle([write("m-1", 0, "one")], {
+              ...prior,
+              source: { ...prior.source, sessionId: "session-2" },
+            }),
+          ),
+        ).toBe("replay-conflict");
         expect((yield* stored()).revision).toBe(1);
         expect(failureReason(yield* settle([write("m-1", 0, "one")], command("c-2")))).toBe(
           "conflict",

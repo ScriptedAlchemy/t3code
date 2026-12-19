@@ -49,6 +49,8 @@ export interface FeatureProviderDispatch {
   readonly outputSchema: Schema.Codec<unknown, unknown>;
   /** Fails when the task claim or the plugin's admission changed since the call began. */
   readonly assertCurrent: () => Effect.Effect<void, FeatureGenerationError>;
+  /** Run the task's evidence check only at the native transport, after discovery. */
+  readonly beforeDispatch?: Effect.Effect<void, FeatureGenerationError>;
 }
 
 export class FeatureProviders extends Context.Service<
@@ -210,6 +212,12 @@ export const make = Effect.gen(function* () {
           prompt,
           outputSchema,
           beforeDispatch: preflight.pipe(
+            // The plugin may await storage or worker reads while the account changes.
+            Effect.andThen(
+              request.beforeDispatch
+                ? request.beforeDispatch.pipe(Effect.andThen(preflight))
+                : Effect.void,
+            ),
             Effect.mapError(
               (cause) =>
                 new TextGenerationError({

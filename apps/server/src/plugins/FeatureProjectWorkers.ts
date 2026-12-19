@@ -235,6 +235,9 @@ const make = Effect.gen(function* () {
       if (!isLive()) return;
       const declaration = worker.declaration;
       const inventory = yield* repositories.projectInventory(project);
+      // Worker inventory IDs intentionally follow logical roots. The project query IDs also
+      // bind the physical checkout and Git directories, which can change while we are offline.
+      const checkouts = yield* repositories.projectRepositories(project);
       const workerId = yield* encodeIdentity([input.pluginId, declaration.localId]);
       const cache = yield* prepareWorkerCache({
         cacheRoot,
@@ -244,6 +247,7 @@ const make = Effect.gen(function* () {
         workspaceRoot: project.workspaceRoot,
         projectCreatedAt: project.createdAt,
         workerVersion: declaration.version,
+        checkoutIds: checkouts.map(({ id }) => id),
       }).pipe(Effect.provide(files));
       const scope = yield* Scope.fork(workerScope, "sequential");
       const initial = yield* random.uuidV4();
@@ -488,7 +492,8 @@ const make = Effect.gen(function* () {
             removed ? "deleted" : archived ? "archived" : "workspace-changed",
           );
           entries.delete(key);
-          if (workspaceChanged) yield* removeWorkerCache(entry.cache).pipe(Effect.provide(files));
+          if (workspaceChanged)
+            yield* removeWorkerCache(cacheRoot, entry.cache).pipe(Effect.provide(files));
         }
         if (removed || archived) continue;
         const existing = entries.get(key);

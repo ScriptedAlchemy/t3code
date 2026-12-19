@@ -1,21 +1,32 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type TextGenerationError,
 } from "@t3tools/contracts";
 import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureProviderSelection } from "@t3tools/plugin-api/feature-generation";
-import type * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import type * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
+import * as Registry from "../../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as FeatureProviders from "../../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
@@ -115,6 +126,7 @@ export const layer = ({
                 input
                   .assertCurrent()
                   .pipe(
+                    Effect.andThen(input.beforeDispatch ?? Effect.void),
                     Effect.andThen(Ref.update(providerRuns, (runs) => [...runs, input])),
                     Effect.andThen(
                       providerError ? Effect.fail(providerError) : Effect.succeed({ answer: "ok" }),
@@ -126,3 +138,89 @@ export const layer = ({
       );
     }),
   );
+
+export const layerTransport = ({
+  native = () => Effect.die("Unexpected native request"),
+  http = Effect.die("Unexpected HTTP request"),
+  account = Effect.succeed("fixture@example.invalid"),
+  kind = "openaiCompatible",
+}: {
+  readonly native?: (input: FeatureGenerationInput) => Effect.Effect<unknown, TextGenerationError>;
+  readonly http?: Effect.Effect<Response>;
+  readonly account?: Effect.Effect<string>;
+  readonly kind?: "openaiCompatible" | "anthropic";
+}) => {
+  const driver = ProviderDriverKind.make("fixture");
+  const snapshot = account.pipe(
+    Effect.map((email) => ({
+      instanceId: PROVIDER_ID,
+      driver,
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready" as const,
+      auth: { status: "authenticated" as const, email },
+      checkedAt: "2026-06-10T00:00:00.000Z",
+      models: [
+        { slug: PROVIDER_CHOICE.model, name: "Fixture", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const instance: ProviderInstance = {
+    instanceId: PROVIDER_ID,
+    driverKind: driver,
+    enabled: true,
+    displayName: undefined,
+    continuationIdentity: { driverKind: driver, continuationKey: "fixture" },
+    snapshot: {
+      getSnapshot: snapshot,
+      refresh: snapshot,
+      streamChanges: Stream.empty,
+      applyUsageLimits: () => Effect.void,
+      resolveMaintenance: () => Effect.die("Unexpected maintenance"),
+    },
+    orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+    textGeneration: {
+      ...TextGenerationOperations.fromRunner("fixture", () => Effect.die("Unexpected fallback")),
+      generateFeature: native,
+    },
+  };
+  return GenerationPort.layer.pipe(
+    Layer.provideMerge(
+      Layer.merge(
+        Layer.effect(FeatureProviders.FeatureProviders, FeatureProviders.make),
+        TextGenerators.layer,
+      ),
+    ),
+    Layer.provide(
+      Layer.mergeAll(
+        sqliteLayer,
+        Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
+        Layer.mock(ServerSecretStore.ServerSecretStore)({
+          getOrCreateRandom: (_, size) => Effect.succeed(new Uint8Array(size)),
+        }),
+        ProviderInstallationGate.layer,
+        Layer.mock(Registry.ProviderInstanceRegistry)({
+          listInstances: Effect.succeed([instance]),
+          getInstance: (id) => Effect.succeed(id === PROVIDER_ID ? instance : undefined),
+        }),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            http.pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response))),
+          ),
+        ),
+      ),
+    ),
+    Layer.provideMerge(
+      ServerSettings.layerTest({
+        providerInstances: { [PROVIDER_ID]: { driver, enabled: true } },
+        textGenerators: { [GENERATOR_ID]: { kind, baseUrl: "https://fixture.invalid/v1" } },
+      }),
+    ),
+    Layer.provide(NodeServices.layer),
+    Layer.provide(NodeCrypto.layer),
+  );
+};

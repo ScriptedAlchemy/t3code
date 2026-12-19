@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import {
-  FeatureGeneration,
+  type FeatureGeneration,
   FeatureGenerationError,
   FeatureGenerationPolicy,
   FeatureProviderSelection,
@@ -25,11 +25,29 @@ import * as FeatureProviderDispatches from "../textGeneration/FeatureProviderDis
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 
-interface GenerationTaskBinding {
+export interface GenerationTaskBinding {
   readonly claim: FeatureTaskClaim;
   readonly isCurrent: () => boolean;
   readonly admitted: Effect.Effect<boolean>;
+  readonly sourcesCurrent?: (phase: "dispatch" | "delivery") => Effect.Effect<boolean>;
 }
+
+type TaskGenerationService = FeatureGeneration["Service"] & {
+  readonly withDispatchAdmission: <A, E, R>(
+    check: Effect.Effect<void, FeatureGenerationError>,
+    operation: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
+};
+
+const DispatchAdmission = Context.Reference<
+  Effect.Effect<void, FeatureGenerationError> | undefined
+>("t3/plugins/GenerationPort/DispatchAdmission", { defaultValue: () => undefined });
+
+const withDispatchAdmission: TaskGenerationService["withDispatchAdmission"] = (check, operation) =>
+  Effect.contextWith((context: Context.Context<never>) =>
+    // The plugin must not inherit the transport's credentials, HTTP client or usage reporter.
+    Effect.provideService(operation, DispatchAdmission, Effect.setContext(check, context)),
+  );
 
 const maxOutputTokens = 16_384;
 const maxTimeoutMs = 30_000;
@@ -87,7 +105,7 @@ export class GenerationPort extends Context.Service<
   {
     readonly forTask: (
       binding: GenerationTaskBinding,
-    ) => Effect.Effect<FeatureGeneration["Service"], never, Scope.Scope>;
+    ) => Effect.Effect<TaskGenerationService, never, Scope.Scope>;
   }
 >()("t3/plugins/GenerationPort") {}
 
@@ -135,7 +153,12 @@ const make = Effect.gen(function* () {
   const dispatches = yield* FeatureProviderDispatches.make;
 
   return GenerationPort.of({
-    forTask: Effect.fn("GenerationPort.forTask")(function* ({ claim, isCurrent, admitted }) {
+    forTask: Effect.fn("GenerationPort.forTask")(function* ({
+      claim,
+      isCurrent,
+      admitted,
+      sourcesCurrent,
+    }) {
       const scope = yield* Effect.scope;
       const fence = {
         effectId: claim.taskId,
@@ -167,6 +190,24 @@ const make = Effect.gen(function* () {
         }
       });
 
+      const checkSources = Effect.fn("GenerationPort.checkSources")(function* (
+        phase: "dispatch" | "delivery",
+      ) {
+        if (sourcesCurrent && !(yield* sourcesCurrent(phase))) {
+          return yield* new FeatureGenerationError({ code: "stale", retryable: false });
+        }
+      });
+      const beforeDispatch = Effect.gen(function* () {
+        yield* checkSources("dispatch");
+        const check = yield* DispatchAdmission;
+        if (check) {
+          yield* check;
+          // Evidence reads may suspend while the user withdraws consent or cancels the task.
+          yield* checkSources("dispatch");
+        }
+        yield* assertCurrent();
+      });
+
       const execute = Effect.fn("GenerationPort.execute")(function* <Output>(
         effect: Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
         output: Schema.Codec<Output, unknown>,
@@ -176,6 +217,7 @@ const make = Effect.gen(function* () {
           yield* assertCurrent();
           const received = yield* effect.pipe(Effect.mapError(generationError));
           yield* assertCurrent();
+          yield* checkSources("delivery");
           const json = yield* decodeJson(received).pipe(Effect.mapError(invalidOutput));
           const value = yield* Schema.decodeEffect(output, { onExcessProperty: "error" })(
             json,
@@ -195,7 +237,8 @@ const make = Effect.gen(function* () {
         );
       });
 
-      return FeatureGeneration.of({
+      return {
+        withDispatchAdmission,
         provider: {
           models: Effect.gen(function* () {
             yield* assertCurrent();
@@ -217,6 +260,7 @@ const make = Effect.gen(function* () {
                 prompt,
                 outputSchema: Schema.toEncoded(request.output),
                 assertCurrent,
+                beforeDispatch,
               }),
               request.output,
               input.timeoutMs,
@@ -256,6 +300,7 @@ const make = Effect.gen(function* () {
             const runner = yield* generators.featureRunner(
               modelSelection.instanceId,
               assertCurrent().pipe(
+                Effect.andThen(beforeDispatch),
                 Effect.mapError(
                   (cause) =>
                     new TextGenerationError({
@@ -289,7 +334,7 @@ const make = Effect.gen(function* () {
           });
           return yield* execute(operation, request.output, input.timeoutMs);
         }),
-      });
+      } satisfies TaskGenerationService;
     }),
   });
 });

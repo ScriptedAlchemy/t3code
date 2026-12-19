@@ -6,7 +6,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { appRemoteEntry, appRemoteName, appShareKey } from "./federation.ts";
-import { featureClientShareKeys, featureNodeShareKeys } from "./featureSharing.ts";
+import {
+  featureClientShareKeys,
+  featureNodeShareKeys,
+  featureShareConfig,
+} from "./featureSharing.ts";
 import { providerClientShareKeys, providerNodeShareKeys } from "./sharing.ts";
 
 export { WEB_INSTALLED_PREFIX } from "./federation.ts";
@@ -110,6 +114,37 @@ const isNestedRemote = Schema.is(
   }),
 );
 
+const isHostSingleton = Schema.is(
+  Schema.Struct({
+    singleton: Schema.Literal(true),
+    fallback: Schema.optionalKey(Schema.Literal("")),
+    assets: Schema.Struct({
+      js: Schema.Struct({ sync: Schema.Tuple([]), async: Schema.Tuple([]) }),
+    }),
+  }),
+);
+
+function validateNestedShares(shared: readonly unknown[], shares: readonly string[]) {
+  for (const item of shared) {
+    const share = object(item);
+    if (!share || typeof share.name !== "string") throw new Error("Invalid federation share.");
+    const key = share.name;
+    const required = featureShareConfig(key).requiredVersion;
+    if (!shares.includes(key) && !(shares.includes("effect/") && key.startsWith("effect/"))) {
+      if (required || key.startsWith("@t3tools/plugin-api/")) {
+        throw new Error(`This host does not provide federation share '${key}'.`);
+      }
+      continue;
+    }
+    if (
+      !isHostSingleton(share) ||
+      (required && (share.version !== required || share.requiredVersion !== required))
+    ) {
+      throw new Error(`Nested federation share '${key}' must use the host singleton.`);
+    }
+  }
+}
+
 export function validateManifest(
   bytes: Uint8Array,
   manifest: string,
@@ -129,6 +164,7 @@ export function validateManifest(
     if (known) return known;
     const result = checkManifest(contents, path, files);
     const { name, remotes } = result;
+    if (path !== manifest || remotes.length) validateNestedShares(result.shared, shares);
     if (typeof name === "string") {
       if (name === appRemoteName || containers.has(name)) {
         throw new Error("Federation container names must be unique.");
@@ -233,6 +269,7 @@ function checkManifest(
   return {
     name,
     remotes,
+    shared: value.shared,
     exports: new Set(value.exposes.map((entry: unknown) => object(entry)?.name)),
   };
 }

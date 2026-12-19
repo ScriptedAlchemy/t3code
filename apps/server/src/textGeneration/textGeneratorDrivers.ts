@@ -3,7 +3,9 @@ import {
   type TextGeneratorKind,
   type TextGeneratorModel,
 } from "@t3tools/contracts";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   FetchHttpClient,
@@ -11,6 +13,8 @@ import {
   HttpClientRequest,
   type HttpClientResponse,
 } from "effect/http";
+
+import { normalizeClaudeTurnTokenUsage } from "../provider/ClaudeTurnTokenUsage.ts";
 
 /** Where a text generator is reached, with its key already read from wherever settings keep it. */
 export interface TextGeneratorConnection {
@@ -37,6 +41,7 @@ export interface TextGeneratorDriver {
     model: string,
     prompt: string,
     maxOutputTokens?: number,
+    feature?: boolean,
   ) => Effect.Effect<string, TextGeneratorRequestError, HttpClient.HttpClient>;
   readonly listModels: (
     connection: TextGeneratorConnection,
@@ -84,11 +89,62 @@ const endpoint = (connection: TextGeneratorConnection, path: string) => {
   return url.toString();
 };
 
+const decodeUsage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    usage: Schema.Struct({
+      input_tokens: Schema.optional(Schema.Unknown),
+      output_tokens: Schema.optional(Schema.Unknown),
+      output_tokens_details: Schema.optional(Schema.Unknown),
+      cache_creation_input_tokens: Schema.optional(Schema.Unknown),
+      cache_read_input_tokens: Schema.optional(Schema.Unknown),
+      prompt_tokens: Schema.optional(Schema.Unknown),
+      completion_tokens: Schema.optional(Schema.Unknown),
+      prompt_tokens_details: Schema.optional(
+        Schema.NullOr(Schema.Struct({ cached_tokens: Schema.optional(Schema.Unknown) })),
+      ),
+      completion_tokens_details: Schema.optional(
+        Schema.NullOr(Schema.Struct({ reasoning_tokens: Schema.optional(Schema.Unknown) })),
+      ),
+    }),
+  }),
+);
+
+const reportFeatureUsage = Effect.fn("TextGenerator.reportFeatureUsage")(function* (
+  kind: TextGeneratorKind,
+  body: unknown,
+  completed: boolean,
+) {
+  const parsed = decodeUsage(body);
+  if (Option.isNone(parsed)) return;
+  const { usage } = parsed.value;
+  const report = yield* TextGenerationOperations.ReportUsage;
+  const counts =
+    kind === "anthropic"
+      ? normalizeClaudeTurnTokenUsage(
+          { subtype: completed ? "success" : "error_during_execution", usage },
+          false,
+          completed ? "completed" : "failed",
+        )
+      : TextGenerationOperations.featureUsage(
+          {
+            inputTokens: usage.prompt_tokens,
+            outputTokens: usage.completion_tokens,
+            cachedInputTokens: usage.prompt_tokens_details?.cached_tokens,
+            reasoningTokens: usage.completion_tokens_details?.reasoning_tokens,
+          },
+          completed,
+        );
+  yield* report(counts).pipe(
+    Effect.catch(() => Effect.logWarning("Could not record model API usage.")),
+  );
+});
+
 /** Sends a request and decodes a 2xx JSON body; anything else becomes a readable error. */
 const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema.Top>(
   label: string,
   request: HttpClientRequest.HttpClientRequest,
   schema: S,
+  featureKind?: TextGeneratorKind,
 ) {
   const http = yield* HttpClient.HttpClient;
   const response: HttpClientResponse.HttpClientResponse = yield* http.execute(request).pipe(
@@ -104,7 +160,9 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
     ),
   );
   const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => undefined));
-  if (response.status < 200 || response.status >= 300) {
+  const success = response.status >= 200 && response.status < 300;
+  if (featureKind) yield* reportFeatureUsage(featureKind, body, success);
+  if (!success) {
     const message = decodeApiErrorBody(body).pipe((option) =>
       option._tag === "Some" ? option.value.error.message : undefined,
     );
@@ -117,7 +175,8 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
       (cause) =>
         new TextGeneratorRequestError({
           detail: `${label} returned a reply T3 Code couldn't read.`,
-          kind: "invalid-output",
+          // A missing or broken transport envelope cannot prove the model returned an answer.
+          ...(featureKind === undefined ? { kind: "invalid-output" as const } : {}),
           cause,
         }),
     ),
@@ -159,7 +218,7 @@ const OpenAIModelList = Schema.Struct({
 
 const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
-  generate: (connection, model, prompt, maxOutputTokens) => {
+  generate: (connection, model, prompt, maxOutputTokens, feature) => {
     const { label } = connection;
     let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
       HttpClientRequest.bodyJsonUnsafe({
@@ -169,7 +228,7 @@ const openAICompatible: TextGeneratorDriver = {
       }),
     );
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
-    return sendJson(label, request, ChatCompletion).pipe(
+    return sendJson(label, request, ChatCompletion, feature ? "openaiCompatible" : undefined).pipe(
       Effect.flatMap((completion) => {
         const choice = completion.choices[0];
         const text = choice?.message.content?.trim();
@@ -227,7 +286,7 @@ const anthropicRequest = (request: HttpClientRequest.HttpClientRequest, apiKey: 
 
 const anthropic: TextGeneratorDriver = {
   kind: "anthropic",
-  generate: (connection, model, prompt, maxOutputTokens) => {
+  generate: (connection, model, prompt, maxOutputTokens, feature) => {
     const { label } = connection;
     const request = anthropicRequest(
       HttpClientRequest.post(endpoint(connection, "/messages")).pipe(
@@ -239,7 +298,7 @@ const anthropic: TextGeneratorDriver = {
       ),
       connection.apiKey,
     );
-    return sendJson(label, request, AnthropicMessage).pipe(
+    return sendJson(label, request, AnthropicMessage, feature ? "anthropic" : undefined).pipe(
       Effect.flatMap((message) => {
         if (message.stop_reason === "max_tokens") {
           return Effect.fail(

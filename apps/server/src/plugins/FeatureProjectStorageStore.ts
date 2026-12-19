@@ -211,12 +211,29 @@ const make = Effect.gen(function* () {
             migrations_json AS migrations FROM plugin_project_collections
           WHERE plugin_id = ${pluginId} AND collection_id = ${collectionId} AND project_id = ${projectId}
         `.pipe(Effect.flatMap(decodeMetadata));
-        if (stored === undefined) return null;
+        if (stored === undefined) {
+          // A cleared collection still has receipts. Never treat a partial restore as revision zero.
+          const scope = sql`plugin_id = ${pluginId} AND collection_id = ${collectionId} AND project_id = ${projectId}`;
+          const [orphan] = yield* sql`
+            SELECT 1 WHERE EXISTS (SELECT 1 FROM plugin_project_records WHERE ${scope})
+              OR EXISTS (SELECT 1 FROM plugin_project_commits WHERE ${scope})
+          `;
+          if (orphan) return yield* new FeatureProjectStorageError({ reason: "migration-history" });
+          return null;
+        }
         const declaration = implementation.declaration;
+        if (
+          stored.revision < 1 ||
+          stored.minimumReaderVersion > stored.schemaVersion ||
+          (stored.schemaVersion === declaration.schemaVersion &&
+            stored.minimumReaderVersion !== declaration.minimumReaderVersion)
+        )
+          return yield* new FeatureProjectStorageError({ reason: "migration-history" });
         if (stored.minimumReaderVersion > declaration.schemaVersion)
           return yield* new FeatureProjectStorageError({ reason: "incompatible" });
         if (
           stored.migrations.length !== stored.schemaVersion - 1 ||
+          new Set(stored.migrations.map((entry) => entry.id)).size !== stored.migrations.length ||
           stored.migrations.some(
             (migration, index) =>
               migration.fromVersion !== index + 1 ||
@@ -388,15 +405,24 @@ const make = Effect.gen(function* () {
         const [receipt] = yield* sql<{
           readonly requestHash: string;
           readonly commandId: string;
+          readonly sessionId: string | null;
           readonly revision: number;
         }>`
-          SELECT request_hash AS "requestHash", command_id AS "commandId", revision FROM plugin_project_commits
+          SELECT request_hash AS "requestHash", command_id AS "commandId", actor_session_id AS "sessionId", revision FROM plugin_project_commits
           WHERE plugin_id = ${pluginId} AND collection_id = ${collectionId} AND project_id = ${projectId}
             AND owner_key = ${owner.key} AND mutation_id = ${request.mutationId}
         `;
         if (receipt !== undefined) {
-          if (receipt.requestHash !== requestHash || receipt.commandId !== owner.commandId)
+          if (
+            receipt.requestHash !== requestHash ||
+            receipt.commandId !== owner.commandId ||
+            receipt.sessionId !== (owner.sessionId ?? null)
+          )
             return yield* new FeatureProjectStorageError({ reason: "replay-conflict" });
+          if (receipt.revision < 1 || receipt.revision > (metadata?.revision ?? 0))
+            return yield* new FeatureProjectStorageError({ reason: "migration-history" });
+          if (!isCurrent() || !(yield* owner.isCurrent))
+            return yield* new FeatureProjectStorageError({ reason: "stale" });
           return Object.freeze({ revision: receipt.revision, replayed: true });
         }
         if (metadata !== null && metadata.schemaVersion > declaration.schemaVersion)

@@ -110,6 +110,7 @@ export const make = Effect.gen(function* () {
                   request.modelSelection.model,
                   request.prompt,
                   request.maxOutputTokens,
+                  request.operation === "generateFeature",
                 ),
               ),
             ),
@@ -147,17 +148,17 @@ export const make = Effect.gen(function* () {
           }),
         )) satisfies TextGenerationOperations.Runner<TextGenerationOperations.Operation>;
     }
+    const checkConfig = Effect.gen(function* () {
+      if (!Equal.equals(yield* readConfig(id), config)) {
+        return yield* new TextGeneratorRequestError({
+          detail: "The model API settings changed.",
+        });
+      }
+    });
     const beforeDispatch =
       featureAdmission === undefined
         ? Effect.void
-        : Effect.gen(function* () {
-            if (!Equal.equals(yield* readConfig(id), config)) {
-              return yield* new TextGeneratorRequestError({
-                detail: "The model API settings changed.",
-              });
-            }
-            yield* featureAdmission;
-          });
+        : checkConfig.pipe(Effect.andThen(featureAdmission), Effect.andThen(checkConfig));
     return runnerFor(config, beforeDispatch);
   });
 

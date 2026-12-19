@@ -1,16 +1,28 @@
 import { assert, it } from "@effect/vitest";
-import type { FeatureGenerationPolicy } from "@t3tools/plugin-api/feature-generation";
+import {
+  FeatureGenerationError,
+  type FeatureGenerationPolicy,
+} from "@t3tools/plugin-api/feature-generation";
 import { TextGenerationError } from "@t3tools/contracts";
+import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as HttpClient from "effect/http/HttpClient";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerSettings from "../serverSettings.ts";
+import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as GenerationPort from "./GenerationPort.ts";
 import {
   claim,
   GENERATOR_ID,
   GenerationIsolationHarness,
   layer,
+  layerTransport,
   PROVIDER_CHOICE,
 } from "./testing/GenerationIsolation.fixture.ts";
 
@@ -174,6 +186,7 @@ it.effect("sends the provider only the claim, model, revision and prompt", () =>
       const run = runs[0]!;
       assert.deepStrictEqual(Object.keys(run).toSorted(), [
         "assertCurrent",
+        "beforeDispatch",
         "claim",
         "modelSelection",
         "outputSchema",
@@ -251,4 +264,279 @@ it.effect("does not release a late response after consent is revoked", () =>
       () => Ref.get(allowed),
     );
   }),
+);
+
+const bindTransport = Effect.fn("test.bindTransport")(function* (
+  sourcesCurrent = Effect.succeed(true),
+) {
+  const port = yield* GenerationPort.GenerationPort;
+  const providers = yield* FeatureProviders.FeatureProviders;
+  const generation = yield* port.forTask({
+    claim,
+    isCurrent: () => true,
+    admitted: Effect.succeed(true),
+    sourcesCurrent: () => sourcesCurrent,
+  });
+  return { generation, rows: providers.listDispatches(claim.taskId, claim.commandId) };
+});
+
+it.effect.each(["native", "configured"] as const)(
+  "%s rechecks evidence only after reservation and transport setup, without exposing host services",
+  (route) => {
+    const events: string[] = [];
+    const transport = layerTransport({
+      native: ({ beforeDispatch }) =>
+        Effect.gen(function* () {
+          events.push("setup");
+          yield* beforeDispatch;
+          events.push("sent");
+          return { answer: "unexpected" };
+        }),
+      http: Effect.sync(() => {
+        events.push("sent");
+        return Response.json({});
+      }),
+    });
+    return Effect.gen(function* () {
+      const { generation, rows } = yield* bindTransport();
+      const { withDispatchAdmission } = generation;
+      const originalReporter = yield* ReportUsage;
+      const stale = new FeatureGenerationError({ code: "stale", retryable: false });
+      const check = Effect.gen(function* () {
+        assert.strictEqual((yield* rows)[0]?.outcome, "unknown");
+        assert.isTrue(Option.isNone(yield* Effect.serviceOption(HttpClient.HttpClient)));
+        assert.strictEqual(yield* ReportUsage, originalReporter);
+        events.push("checked");
+        return yield* stale;
+      });
+      const outcome = yield* withDispatchAdmission(
+        check,
+        Effect.gen(function* () {
+          const [modelSelection] = yield* generation.provider!.models;
+          yield* generation.capabilities(request.modelSelection);
+          assert.isEmpty(events);
+          if (route === "configured") return yield* generation.generate(request);
+          assert.isDefined(modelSelection);
+          return yield* generation.provider!.generate({ ...providerRequest, modelSelection });
+        }),
+      ).pipe(Effect.flip);
+      assert.strictEqual(outcome.code, "stale");
+      assert.isFalse(outcome.retryable);
+      assert.deepEqual(events, route === "native" ? ["setup", "checked"] : ["checked"]);
+      assert.strictEqual((yield* rows)[0]?.usage_json, null);
+      assert.strictEqual(
+        (yield* Effect.flip(generation.generate(request))).code,
+        "dispatch-already-claimed",
+      );
+    }).pipe(Effect.scoped, Effect.provide(transport));
+  },
+);
+
+it.effect.each(["account", "domain"] as const)(
+  "blocks a native send when the %s changes during evidence revalidation",
+  (changed) => {
+    let current = true;
+    const transport = layerTransport({
+      account: Effect.sync(() =>
+        changed === "account" && !current ? "new@example.invalid" : "old@example.invalid",
+      ),
+      native: ({ beforeDispatch }) =>
+        beforeDispatch.pipe(Effect.andThen(Effect.die("Unexpected send"))),
+    });
+    return Effect.gen(function* () {
+      const { generation } = yield* bindTransport(
+        Effect.sync(() => changed !== "domain" || current),
+      );
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      const failure = yield* generation
+        .withDispatchAdmission(
+          Effect.sync(() => {
+            current = false;
+          }),
+          generation.provider!.generate({ ...providerRequest, modelSelection }),
+        )
+        .pipe(Effect.flip);
+      assert.strictEqual(failure.code, "stale");
+      assert.isFalse(current);
+    }).pipe(Effect.scoped, Effect.provide(transport));
+  },
+);
+
+it.effect("an interrupted native send retains partial usage and blocks a configured retry", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const usage = {
+      usageScope: "main_agent",
+      usageStatus: "partial",
+      inputTokens: 11,
+      hasSubagents: false,
+    } as const;
+    const transport = layerTransport({
+      native: ({ beforeDispatch }) =>
+        Effect.gen(function* () {
+          yield* beforeDispatch;
+          const report = yield* ReportUsage;
+          yield* report(usage);
+          yield* Deferred.succeed(entered, undefined);
+          return yield* Effect.never;
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const { generation, rows } = yield* bindTransport();
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      const pending = yield* Effect.forkChild(
+        generation.withDispatchAdmission(
+          Effect.void,
+          generation.provider!.generate({ ...providerRequest, modelSelection }),
+        ),
+      );
+      yield* Deferred.await(entered);
+      yield* Fiber.interrupt(pending);
+      const [row] = yield* rows;
+      assert.strictEqual(row?.outcome, "interrupted");
+      assert.deepEqual(row?.usage_json, usage);
+      assert.strictEqual(
+        (yield* Effect.flip(generation.generate(request))).code,
+        "dispatch-already-claimed",
+      );
+    }).pipe(Effect.scoped, Effect.provide(transport));
+  }),
+);
+
+it.effect(
+  "a deadline interrupts pending evidence checks without sending or releasing the claim",
+  () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const { generation, rows } = yield* bindTransport();
+      const pending = yield* Effect.forkChild(
+        generation
+          .withDispatchAdmission(
+            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+            generation.generate({ ...request, timeoutMs: 100 }),
+          )
+          .pipe(Effect.flip),
+      );
+      yield* Deferred.await(entered);
+      yield* TestClock.adjust(100);
+      assert.strictEqual((yield* Fiber.join(pending)).code, "deadline");
+      assert.strictEqual((yield* rows)[0]?.outcome, "interrupted");
+      assert.strictEqual(
+        (yield* Effect.flip(generation.generate(request))).code,
+        "dispatch-already-claimed",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTransport({}))),
+);
+
+it.effect.each([
+  {
+    kind: "openaiCompatible",
+    body: {
+      usage: {
+        prompt_tokens: 15,
+        completion_tokens: 5,
+        prompt_tokens_details: { cached_tokens: 4 },
+      },
+      choices: [{ message: { content: '{"answer":"ok"}' } }],
+    },
+    counts: { usageStatus: "complete", inputTokens: 15, outputTokens: 5, cachedInputTokens: 4 },
+  },
+  {
+    kind: "anthropic",
+    body: {
+      usage: { input_tokens: 11, cache_read_input_tokens: 4 },
+      content: [{ type: "text", text: '{"answer":"ok"}' }],
+    },
+    counts: { usageStatus: "partial", inputTokens: 15, cachedInputTokens: 4 },
+  },
+] as const)(
+  "records reported $kind usage on the selected configured route",
+  ({ kind, body, counts }) =>
+    Effect.gen(function* () {
+      const { generation, rows } = yield* bindTransport();
+      const answer = yield* generation.withDispatchAdmission(
+        Effect.void,
+        generation.generate(request),
+      );
+      assert.deepEqual(answer, { answer: "ok" });
+      const [row] = yield* rows;
+      assert.strictEqual(row?.outcome, "returned");
+      assert.strictEqual(row?.route_revision, "configured-http");
+      assert.deepEqual(row?.usage_json, {
+        usageScope: "main_agent",
+        hasSubagents: false,
+        ...counts,
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerTransport({ kind, http: Effect.sync(() => Response.json(body)) })),
+    ),
+);
+
+it.effect("does not classify a lost HTTP response as model output or allow replay", () =>
+  Effect.gen(function* () {
+    const { generation, rows } = yield* bindTransport();
+    const error = yield* generation
+      .withDispatchAdmission(Effect.void, generation.generate(request))
+      .pipe(Effect.flip);
+    assert.strictEqual(error.code, "provider");
+    assert.isFalse(error.retryable);
+    assert.strictEqual((yield* rows)[0]?.usage_json, null);
+    assert.strictEqual(
+      (yield* Effect.flip(generation.generate(request))).code,
+      "dispatch-already-claimed",
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layerTransport({ http: Effect.sync(() => new Response('{"choices":[')) })),
+  ),
+);
+
+it.effect("withholds a paid reply after domain opt-out and keeps its reported usage", () => {
+  let current = true;
+  const transport = layerTransport({
+    http: Effect.sync(() => {
+      current = false;
+      return Response.json({
+        choices: [{ message: { content: '{"answer":"late"}' } }],
+        usage: { prompt_tokens: 9, completion_tokens: 3 },
+      });
+    }),
+  });
+  return Effect.gen(function* () {
+    const { generation, rows } = yield* bindTransport(Effect.sync(() => current));
+    const error = yield* generation
+      .withDispatchAdmission(Effect.void, generation.generate(request))
+      .pipe(Effect.flip);
+    assert.strictEqual(error.code, "stale");
+    const [row] = yield* rows;
+    assert.strictEqual(row?.outcome, "returned");
+    assert.strictEqual(row?.usage_json?.outputTokens, 3);
+  }).pipe(Effect.scoped, Effect.provide(transport));
+});
+
+it.effect("refuses a configured endpoint changed while checking citations", () =>
+  Effect.gen(function* () {
+    const { generation, rows } = yield* bindTransport();
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const change = settings
+      .updateSettings({
+        textGenerators: {
+          [GENERATOR_ID]: {
+            kind: "openaiCompatible",
+            baseUrl: "https://changed.invalid/v1",
+            enabled: true,
+            apiKey: "",
+          },
+        },
+      })
+      .pipe(Effect.orDie, Effect.asVoid);
+    const failure = yield* generation
+      .withDispatchAdmission(change, generation.generate(request))
+      .pipe(Effect.flip);
+    assert.isFalse(failure.retryable);
+    assert.strictEqual((yield* rows)[0]?.outcome, "failed");
+  }).pipe(Effect.scoped, Effect.provide(layerTransport({}))),
 );

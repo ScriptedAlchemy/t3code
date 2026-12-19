@@ -1,8 +1,9 @@
 import { createInstance, registerGlobalPlugins } from "@module-federation/runtime";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { validateManifest } from "./artifactInstallation.ts";
 import * as Feature from "./feature.ts";
+import { featureHostCompatibility } from "./featureSharing.ts";
 import { enableNestedRemotes } from "./federation.ts";
 
 const app = { federationContainerName: "t3_api", entry: "t3:plugin-api", moduleName: "feature" };
@@ -88,6 +89,38 @@ describe("installed federation manifests", () => {
     expect(() => check("feature-client", "feature")).toThrow("does not provide");
   });
 
+  it("refuses child upgrades with incompatible or bundled host singletons", () => {
+    const { effectVersion } = featureHostCompatibility;
+    const effect = {
+      name: "effect/Effect",
+      singleton: true,
+      version: effectVersion,
+      requiredVersion: effectVersion,
+      assets: { js: { sync: [], async: [] } },
+    };
+    const check = (share: unknown) =>
+      validateManifest(
+        bytes(parent),
+        "node/mf-manifest.json",
+        "./feature",
+        new Map(files).set("node/tools/mf-manifest.json", bytes({ ...tools, shared: [share] })),
+        "feature",
+      );
+    check(effect);
+    for (const changed of [
+      { singleton: false },
+      { version: "0.0.0" },
+      { requiredVersion: "*" },
+      { fallback: "chunk.js" },
+      { assets: { js: { sync: ["chunk.js"], async: [] } } },
+    ]) {
+      expect(() => check({ ...effect, ...changed })).toThrow("host singleton");
+    }
+    expect(() => check({ ...effect, name: "@t3tools/plugin-api/feature-client" })).toThrow(
+      "does not provide",
+    );
+  });
+
   it("checks the child's public path and dependencies even when its own assets exist", () => {
     for (const invalid of [
       { ...tools, metaData: { ...tools.metaData, publicPath: "https://example.test/" } },
@@ -102,6 +135,56 @@ describe("installed federation manifests", () => {
 });
 
 describe("nested remote registration", () => {
+  it("refuses withdrawn imports before loading the child, even after reusing a snapshot", async () => {
+    const name = "limited_parent";
+    const entry = `https://example.test/federation/installed/${"b".repeat(64)}/web/mf-manifest.json`;
+    const host = createInstance({
+      name: "limited_host",
+      remotes: [],
+      plugins: [
+        {
+          name: "parent",
+          fetch: async () => Response.json(manifest(name, [child], "feature")),
+        },
+      ],
+    });
+    enableNestedRemotes(host, registerGlobalPlugins);
+    const load = () => host.snapshotHandler.loadRemoteSnapshotInfo({ moduleInfo: { name, entry } });
+    const { remoteSnapshot } = await load();
+    remoteSnapshot.remotesInfo.added = { matchedVersion: "./added/mf-manifest.json" };
+    await load();
+
+    const requests: string[] = [];
+    const plugin = createInstance({
+      name,
+      remotes: [{ name: child.federationContainerName, alias: "tools", entry: child.entry }],
+      shareStrategy: "version-first",
+      plugins: [
+        {
+          name: "child",
+          fetch: async (url) => {
+            requests.push(url);
+            return Response.json(manifest(child.federationContainerName, [], "read", "write"));
+          },
+        },
+      ],
+    });
+    const childUrl = new URL(child.entry, entry).href;
+    plugin.initRawContainer(child.federationContainerName, childUrl, {
+      init() {},
+      get: (id) => async () => id,
+    });
+    await Promise.all(plugin.initializeSharing());
+    await expect(plugin.loadRemote("tools/write")).rejects.toThrow("verified manifest");
+    expect(() =>
+      plugin.registerRemotes([{ name: "added", entry: "./added/mf-manifest.json" }]),
+    ).toThrow("verified manifest");
+    expect(requests).toEqual([]);
+    await expect(plugin.loadRemote("tools/read")).resolves.toBe("./read");
+    await expect(plugin.loadRemote("tools/write")).rejects.toThrow("verified manifest");
+    expect(requests).toEqual([childUrl]);
+  });
+
   it.each(["http://127.0.0.1:43121/nonce", "t3code://app"])(
     "resolves children from the parent at %s and returns the host's exact API",
     async (base) => {
@@ -139,4 +222,22 @@ describe("nested remote registration", () => {
       ).toThrow("verified manifest");
     },
   );
+
+  it("refuses a withdrawn inventory even when the browser cached its manifest", async () => {
+    const name = "withdrawn_parent";
+    const entry = `https://example.test/federation/installed/${"c".repeat(64)}/web/mf-manifest.json`;
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (_, options) =>
+        options?.cache === "no-store"
+          ? new Response(null, { status: 404 })
+          : Response.json(manifest(name, [child], "feature")),
+      );
+    const host = createInstance({ name: "withdrawn_host", remotes: [] });
+    host.options.inBrowser = true;
+    enableNestedRemotes(host, registerGlobalPlugins);
+    await expect(
+      host.snapshotHandler.loadRemoteSnapshotInfo({ moduleInfo: { name, entry } }),
+    ).rejects.toThrow("manifest is unavailable");
+  });
 });

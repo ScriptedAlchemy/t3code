@@ -27,6 +27,7 @@ import {
   unavailableProjectStorage,
 } from "../plugins/FeatureProjectStorageStore.ts";
 import type { FinalizationContributions } from "../plugins/FinalizationContributions.ts";
+import type { GenerationTaskBinding } from "../plugins/GenerationPort.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 
@@ -85,16 +86,38 @@ export type TaskCommits = Pick<
   "prepareTask" | "completeTask"
 >;
 export interface TaskGeneration {
-  readonly forTask: (binding: {
-    readonly claim: FeatureTaskClaim;
-    readonly isCurrent: () => boolean;
-    readonly admitted: Effect.Effect<boolean>;
-  }) => Effect.Effect<FeatureGeneration["Service"], never, Scope.Scope>;
+  readonly forTask: (
+    binding: GenerationTaskBinding,
+  ) => Effect.Effect<FeatureGeneration["Service"], never, Scope.Scope>;
 }
 
 export interface TaskExecutionOptions {
   readonly generation?: TaskGeneration;
   readonly admitFinalization?: FinalizationContributions["Service"]["admit"];
+}
+
+function matchesTaskInputs(
+  original: DomainCommit.TaskPreparation,
+  current: DomainCommit.TaskPreparation,
+  allowThreadRefresh: boolean,
+) {
+  if (
+    current.snapshot.revision !== original.snapshot.revision ||
+    current.snapshot.stateVersion !== original.snapshot.stateVersion
+  )
+    return false;
+  if (!allowThreadRefresh || original.snapshot.relations.length > 0) {
+    return (
+      Equal.equals(current.commandScopeFence, original.commandScopeFence) &&
+      Equal.equals(current.coreRevisions, original.coreRevisions)
+    );
+  }
+  const { threadRevision } = current.commandScopeFence;
+  return (
+    current.coreRevisions.length === 1 &&
+    current.coreRevisions[0]?.revision === threadRevision &&
+    Equal.equals(current.commandScopeFence, { ...original.commandScopeFence, threadRevision })
+  );
 }
 
 export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExecutionOptions) =>
@@ -200,6 +223,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 yield* outbox.cancelFenced(fence);
                 return "settled" as const;
               }
+              const original = preparation.value;
               const generationPort =
                 request.policy.resourceClass === "generation" ? options?.generation : undefined;
               const generation =
@@ -233,8 +257,16 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                         Effect.flatMap((live) => (live ? admission : Effect.succeed(false))),
                         Effect.orElseSucceed(() => false),
                       ),
+                      // Re-preparing also verifies the original claim's declared source domains.
+                      // A thread refresh for settlement cannot authorize a new paid request.
+                      sourcesCurrent: (phase) =>
+                        commits.prepareTask(claim).pipe(
+                          Effect.map((current) =>
+                            matchesTaskInputs(original, current, phase === "delivery"),
+                          ),
+                          Effect.orElseSucceed(() => false),
+                        ),
                     });
-              const original = preparation.value;
               let settlement = original;
               let used = false;
               const beginThreadRevalidation = Effect.gen(function* () {
@@ -247,18 +279,10 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                   return false;
                 used = true;
                 const current = yield* commits.prepareTask(claim);
-                const { threadRevision } = current.commandScopeFence;
                 if (
                   closed ||
                   !registered.isCurrent() ||
-                  current.snapshot.revision !== original.snapshot.revision ||
-                  current.snapshot.stateVersion !== original.snapshot.stateVersion ||
-                  current.coreRevisions.length !== 1 ||
-                  current.coreRevisions[0]?.revision !== threadRevision ||
-                  !Equal.equals(current.commandScopeFence, {
-                    ...original.commandScopeFence,
-                    threadRevision,
-                  })
+                  !matchesTaskInputs(original, current, true)
                 )
                   return false;
                 settlement = {

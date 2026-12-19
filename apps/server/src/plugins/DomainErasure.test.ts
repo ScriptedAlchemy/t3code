@@ -105,9 +105,9 @@ const setup = Effect.gen(function* () {
     `;
     yield* sql`
       INSERT INTO plugin_project_commits
-        (plugin_id, collection_id, project_id, owner_key, mutation_id, command_id,
+        (plugin_id, collection_id, project_id, owner_key, actor_session_id, mutation_id, command_id,
          request_hash, revision)
-      VALUES (${write.pluginId}, ${collection}, ${projectId}, ${ownerKey}, ${write.commandId},
+      VALUES (${write.pluginId}, ${collection}, ${projectId}, ${ownerKey}, ${write.sessionId ?? null}, ${write.commandId},
         ${write.commandId}, 'request-hash', ${revision})
     `;
   });
@@ -272,6 +272,45 @@ describe("DomainStore receipt erasure", () => {
       expect(
         yield* store.replayReceipt({ ...write, fingerprint: "different input" }).pipe(Effect.flip),
       ).toMatchObject({ reason: "command-conflict" });
+    }).pipe(Effect.provide(storageLayer)),
+  );
+
+  it.effect("refuses to acknowledge an erasure when the original commit is missing", () =>
+    Effect.gen(function* () {
+      const { linkCommit, makeLegacy, persist, receipt } = yield* setup;
+      const write = command("missing-commit");
+      const saved = yield* persist(write);
+      yield* makeLegacy(write);
+      yield* linkCommit(write, { collection: "other" });
+      expect(yield* persist(erase(1)).pipe(Effect.flip)).toMatchObject({
+        reason: "incompatible",
+      });
+      expect(yield* receipt(erase(1))).toBeNull();
+      expect(yield* receipt(write)).toEqual({ ...saved, fingerprint: write.fingerprint });
+      yield* linkCommit(write);
+      yield* persist(erase(1));
+      expect(yield* receipt(write)).toEqual({ ...saved, value: null, erased: true });
+    }).pipe(Effect.provide(storageLayer)),
+  );
+
+  it.effect("requires a unique project commit owner to replay a sessionless legacy receipt", () =>
+    Effect.gen(function* () {
+      const { linkCommit, makeLegacy, persist, store } = yield* setup;
+      const write = command("legacy-session");
+      const caller = { ...write, sessionId: "original" };
+      const saved = yield* persist(write);
+      yield* makeLegacy(write);
+      const denied = (sessionId: string) =>
+        store.replayReceipt({ ...write, sessionId }).pipe(Effect.flip);
+      expect(yield* denied("original")).toMatchObject({ reason: "command-conflict" });
+      yield* linkCommit(caller);
+      expect((yield* store.replayReceipt(caller))?.value).toEqual(saved.value);
+      expect(yield* denied("different")).toMatchObject({ reason: "command-conflict" });
+      yield* persist(erase(1));
+      expect(yield* denied("original")).toMatchObject({ reason: "erased" });
+      expect(yield* denied("different")).toMatchObject({ reason: "command-conflict" });
+      yield* linkCommit({ ...write, sessionId: "different" }, { collection: "other" });
+      expect(yield* denied("original")).toMatchObject({ reason: "command-conflict" });
     }).pipe(Effect.provide(storageLayer)),
   );
 

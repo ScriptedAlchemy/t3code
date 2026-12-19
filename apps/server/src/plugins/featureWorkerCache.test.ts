@@ -25,6 +25,7 @@ const base = (cacheRoot: string): WorkerCacheInput => ({
   workspaceRoot: "/work/project",
   projectCreatedAt: "2026-12-18T00:00:00.000Z",
   workerVersion: 1,
+  checkoutIds: [],
 });
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("featureWorkerCache", (it) => {
@@ -69,6 +70,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("featureWorker
       ["workspace root", { workspaceRoot: "/work/moved" }],
       ["creation time", { projectCreatedAt: "2026-12-19T00:00:00.000Z" }],
       ["worker version", { workerVersion: 2 }],
+      ["physical checkout", { checkoutIds: ["replacement"] }],
     ] as const)("prunes the previous revision when the %s changes", ([, change]) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -140,8 +142,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("featureWorker
         const other = yield* prepareWorkerCache({ ...base(root), workerLocalId: "search" });
         yield* fs.writeFileString(path.join(cache.directory, "index.db"), "native");
 
-        yield* removeWorkerCache(cache);
-        yield* removeWorkerCache(cache);
+        yield* removeWorkerCache(root, cache);
+        yield* removeWorkerCache(root, cache);
 
         expect(yield* fs.exists(cache.directory)).toBe(false);
         expect(yield* fs.exists(other.directory)).toBe(true);
@@ -171,6 +173,23 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("featureWorker
       }),
     );
 
+    it.effect("preserves a longer project ID that shares complete encoded path components", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const prefix = ProjectId.make("p".repeat(125));
+        const target = { ...base(root), projectId: prefix };
+        const first = yield* prepareWorkerCache(target);
+        const second = yield* prepareWorkerCache({
+          ...target,
+          projectId: ProjectId.make(prefix + "-other"),
+        });
+        yield* removeProjectCaches(target);
+        expect(yield* fs.exists(first.directory)).toBe(false);
+        expect(yield* fs.exists(second.directory)).toBe(true);
+      }),
+    );
+
     it.effect("succeeds when the cache root was never created", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -178,7 +197,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("featureWorker
         const root = yield* fs.makeTempDirectoryScoped();
         const missing = path.join(root, "missing");
         yield* removeProjectCaches({ cacheRoot: missing, pluginId: "tracedecay", projectId });
-        yield* removeWorkerCache({
+        yield* removeWorkerCache(missing, {
           directory: path.join(missing, "a".repeat(64)),
           revision: "a".repeat(64),
           retention: "derived",
