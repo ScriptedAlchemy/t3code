@@ -20,7 +20,7 @@ import {
 import {
   FeatureClientProvider,
   type FeatureClient,
-  type FeatureScope,
+  type FeatureReadScope,
 } from "@t3tools/plugin-api/feature-client";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -36,7 +36,7 @@ import { serverEnvironment } from "../state/server";
 import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { createFeatureClientLifetime, type FeatureClientLifetime } from "./featureClientLifetime";
 
-/** A project owner has no thread; it admits only scopes for its project that name no thread. */
+/** A project owner has no thread; it admits only `{ type: "project" }` scopes for its project. */
 export interface HostFeatureScope {
   readonly environmentId: string;
   readonly projectId?: string | null;
@@ -63,14 +63,18 @@ export function createHostFeatureClient(
 ): FeatureClient {
   const projectId = owner.projectId ?? null;
   const threadId = owner.threadId ?? null;
-  const ownsScope = (scope: FeatureScope) => {
-    const scopeThread: unknown = scope.threadId;
+  // A project owner admits only an explicit project scope; a thread owner only its own thread.
+  const ownsScope = (scope: FeatureReadScope) => {
+    const { type, threadId: scopeThread } = scope as {
+      readonly type?: unknown;
+      readonly threadId?: unknown;
+    };
     return (
       scope.environmentId === owner.environmentId &&
       scope.projectId === projectId &&
       (threadId === null
-        ? scopeThread === undefined || scopeThread === null
-        : scopeThread === threadId)
+        ? type === "project" && scopeThread === undefined
+        : (type === undefined || type === "thread") && scopeThread === threadId)
     );
   };
   const availability = (

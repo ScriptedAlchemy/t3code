@@ -4,7 +4,7 @@ import * as FeatureOperations from "@t3tools/client-runtime/rpc/feature-operatio
 import * as Runtime from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
-import type { FeatureScope } from "@t3tools/plugin-api/feature-client";
+import type { FeatureReadScope } from "@t3tools/plugin-api/feature-client";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
@@ -32,8 +32,16 @@ function useFakeConnection() {
 }
 
 const identity = { pluginId: "test/context", releaseId: "v1", hostApiVersion: "1" };
-const projectScope = { environmentId: "environment-a", projectId: "project-a" };
-const threadScope = { ...projectScope, threadId: "thread-a" };
+const projectScope = {
+  type: "project",
+  environmentId: "environment-a",
+  projectId: "project-a",
+} as const;
+const threadScope = {
+  environmentId: projectScope.environmentId,
+  projectId: projectScope.projectId,
+  threadId: "thread-a",
+};
 const operation = defineFeatureOperation({
   localId: "query",
   version: "1",
@@ -44,12 +52,11 @@ const operation = defineFeatureOperation({
   error: Schema.String,
 });
 const checkoutOperation = { ...operation, requiresCheckout: true } as const;
-// Exercise the project operation shape even while the shared declarations are thread-only.
-const projectOperation = {
+const projectOperation = defineFeatureOperation({
   ...operation,
   localId: "project-query",
   scope: "project",
-} as unknown as typeof operation;
+});
 const success = { ok: true, value: "reply" } as const;
 const stubRpc = () =>
   vi.spyOn(FeatureOperations, "invokeFeatureOperation").mockReturnValue(Effect.succeed(success));
@@ -183,18 +190,26 @@ describe("host feature client", () => {
     expect(secondOptions.expectedGeneration).toBe("generation-b");
   });
 
-  // Owner admission only: the shared operation resolver still requires a thread in every scope.
-  it("admits only its own project without a thread for project-scoped owners", () => {
-    using resolve = vi
-      .spyOn(FeatureOperations, "resolveFeatureOperation")
-      .mockReturnValue({ available: true, generation: "generation-a" });
-    const scopes = [projectScope, { ...projectScope, threadId: null }];
+  it("admits only an explicit project scope for its own project on a project owner", async () => {
+    using _connection = useFakeConnection();
+    using invokeRpc = stubRpc();
+    const owners = [
+      { environmentId: projectScope.environmentId, projectId: projectScope.projectId },
+      {
+        environmentId: projectScope.environmentId,
+        projectId: projectScope.projectId,
+        threadId: null,
+      },
+    ];
     const rejected = [
       { ...projectScope, environmentId: "environment-b" },
       { ...projectScope, projectId: "project-b" },
+      { ...projectScope, threadId: "thread-a" },
+      { environmentId: projectScope.environmentId, projectId: projectScope.projectId },
+      { ...threadScope, threadId: null },
       threadScope,
     ];
-    for (const owner of scopes) {
+    for (const owner of owners) {
       const client = createHostFeatureClient(
         owner,
         fakeSession("first"),
@@ -203,21 +218,22 @@ describe("host feature client", () => {
         true,
         createFeatureClientLifetime(),
       );
-      for (const scope of scopes) {
-        resolve.mockClear();
-        expect(
-          client.availability(identity, projectOperation, scope as FeatureScope),
-        ).toMatchObject({ available: true });
-        expect(resolve).toHaveBeenCalledWith(config(), identity, projectOperation, scope);
-      }
-      resolve.mockClear();
+      expect(client.availability(identity, projectOperation, projectScope)).toMatchObject({
+        available: true,
+      });
+      // A project scope never satisfies a thread-scoped operation.
+      expect(client.availability(identity, operation, projectScope)).toEqual(invalidScope);
       for (const scope of rejected) {
-        expect(client.availability(identity, projectOperation, scope as FeatureScope)).toEqual(
+        expect(client.availability(identity, projectOperation, scope as FeatureReadScope)).toEqual(
           invalidScope,
         );
       }
-      expect(resolve).not.toHaveBeenCalled();
+      await expect(
+        client.invoke(identity, projectOperation, "input", { scope: projectScope }),
+      ).resolves.toEqual(success);
     }
+    expect(invokeRpc).toHaveBeenCalledTimes(owners.length);
+    for (const call of invokeRpc.mock.calls) expect(call[3].scope).toEqual(projectScope);
   });
 
   it("rejects a different or missing thread on a thread-scoped owner", () => {
@@ -228,9 +244,7 @@ describe("host feature client", () => {
     expect(
       client.availability(identity, operation, { ...threadScope, threadId: "thread-b" }),
     ).toEqual(invalidScope);
-    expect(client.availability(identity, operation, projectScope as FeatureScope)).toEqual(
-      invalidScope,
-    );
+    expect(client.availability(identity, projectOperation, projectScope)).toEqual(invalidScope);
   });
 
   it("forbids availability and invocation without the operation read grant", async () => {

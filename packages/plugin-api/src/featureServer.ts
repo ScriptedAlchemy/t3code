@@ -1,5 +1,5 @@
 import {
-  PluginOperationDeclaration,
+  FeatureOperationDeclaration,
   type PluginOperationJson,
   type PluginOperationScope,
 } from "@t3tools/contracts";
@@ -9,13 +9,14 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
-import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
+import type { FeatureOperation, FeatureOperationScope, FeaturePluginIdentity } from "./feature.ts";
 import {
   validateFeatureProjectWorkers,
   type FeatureProjectWorkerError,
   type FeatureProjectWorkerImplementation,
 } from "./featureProjectWorkers.ts";
 import type { FeaturePluginRelease } from "./featureRelease.ts";
+import type { FeatureServiceInvocation } from "./featureServices.ts";
 import {
   validateFeatureStateImplementation,
   type FeatureState,
@@ -70,14 +71,31 @@ export interface FeatureOperationHandler {
   readonly definition: FeatureOperation<unknown, unknown, unknown>;
   readonly handle: (
     input: unknown,
-  ) => Effect.Effect<unknown, unknown, FeatureInvocation | Scope.Scope>;
+  ) => Effect.Effect<unknown, unknown, FeatureInvocation | FeatureServiceInvocation | Scope.Scope>;
 }
 
-export function implementFeatureOperation<Input, Output, Error>(
-  definition: FeatureOperation<Input, Output, Error>,
+/**
+ * A thread operation receives `FeatureInvocation`. A project operation has no thread and receives
+ * only `FeatureServiceInvocation` with a project scope, so it cannot read a thread or checkout.
+ */
+export type FeatureOperationServices<OperationScope extends FeatureOperationScope> =
+  | ([OperationScope] extends ["project"] ? FeatureServiceInvocation : FeatureInvocation)
+  | Scope.Scope;
+
+export function implementFeatureOperation<
+  Input,
+  Output,
+  Error,
+  OperationScope extends FeatureOperationScope = FeatureOperationScope,
+>(
+  definition: FeatureOperation<Input, Output, Error, OperationScope>,
   handle: (
     input: Input,
-  ) => Effect.Effect<Output, Error | FeatureDomainReadError, FeatureInvocation | Scope.Scope>,
+  ) => Effect.Effect<
+    Output,
+    Error | FeatureDomainReadError,
+    FeatureOperationServices<NoInfer<OperationScope>>
+  >,
 ): FeatureOperationHandler {
   return Object.freeze({
     definition,
@@ -150,7 +168,7 @@ const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
 );
 const Handler = Schema.Struct({
   definition: Schema.Struct({
-    ...PluginOperationDeclaration.fields,
+    ...FeatureOperationDeclaration.fields,
     requiresCheckout: Schema.optionalKey(Schema.Literal(true)),
     input: Codec,
     output: Codec,
@@ -178,7 +196,9 @@ export function validateFeatureOperationHandlers(
       !declaration ||
       declaration.version !== definition.version ||
       declaration.scope !== definition.scope ||
-      declaration.access !== definition.access
+      declaration.access !== definition.access ||
+      // A project operation has no thread checkout to bind.
+      (definition.scope === "project" && definition.requiresCheckout !== undefined)
     ) {
       throw new Error("A feature activation returned an undeclared or duplicate operation.");
     }

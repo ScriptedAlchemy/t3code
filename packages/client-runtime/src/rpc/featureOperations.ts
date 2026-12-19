@@ -4,16 +4,16 @@ import {
   PluginOperationError,
   PluginOperationInput,
   PluginOperationJson,
-  PluginOperationScope,
+  PluginReadScope,
   WS_METHODS,
-  type PluginOperationDeclaration,
+  type FeatureOperationDeclaration,
   type ServerConfig,
 } from "@t3tools/contracts";
 import type { FeatureOperation, FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type {
   FeatureAvailability,
+  FeatureReadScope,
   FeatureResult,
-  FeatureScope,
 } from "@t3tools/plugin-api/feature-client";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -35,8 +35,10 @@ class FeatureClientFailure extends Schema.TaggedError<FeatureClientFailure>()(
   },
 ) {}
 
-const isOperationScope = Schema.is(PluginOperationScope);
-const decodeScope = Schema.decodeEffect(PluginOperationScope);
+const isReadScope = Schema.is(PluginReadScope);
+const decodeScope = Schema.decodeUnknownEffect(PluginReadScope);
+/** The scope kind must match the declaration; a thread scope never satisfies a project read. */
+const scopeKind = (scope: PluginReadScope) => (scope.type === "project" ? "project" : "thread");
 const decodeWireInput = Schema.decodeUnknownEffect(PluginOperationInput);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 
@@ -48,10 +50,11 @@ type FeatureResolution =
 export function resolveFeatureOperation(
   config: FeatureConfig | null,
   identity: FeaturePluginIdentity,
-  operation: PluginOperationDeclaration,
-  scope: FeatureScope,
+  operation: FeatureOperationDeclaration,
+  scope: FeatureReadScope,
 ): FeatureResolution {
-  if (!isOperationScope(scope)) return { available: false, code: "invalid-scope" };
+  if (!isReadScope(scope) || scopeKind(scope) !== operation.scope)
+    return { available: false, code: "invalid-scope" };
   if (config === null) return { available: false, code: "unavailable" };
   if (config.environment.environmentId !== scope.environmentId) {
     return { available: false, code: "invalid-scope" };
@@ -80,7 +83,7 @@ export function resolveFeatureOperation(
 }
 
 interface FeatureOperationRequestOptions {
-  readonly scope: FeatureScope;
+  readonly scope: FeatureReadScope;
   readonly requestId: string;
   readonly deadlineMs?: number;
   readonly expectedSession?: RpcSession;

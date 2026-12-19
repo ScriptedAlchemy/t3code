@@ -9,6 +9,15 @@ export interface FeatureScope {
   readonly threadId: string;
 }
 
+/** A project-scoped operation names its project and no thread. */
+export interface FeatureProjectScope {
+  readonly type: "project";
+  readonly environmentId: string;
+  readonly projectId: string;
+}
+
+export type FeatureReadScope = FeatureScope | FeatureProjectScope;
+
 export type FeatureFailureCode = PluginOperationError["code"] | "cancelled";
 
 export type FeatureResult<Output, Error> =
@@ -27,8 +36,8 @@ export type FeatureAvailability =
       readonly code: "unavailable" | "incompatible" | "invalid-scope" | "forbidden";
     };
 
-export interface FeatureInvocationOptions {
-  readonly scope: FeatureScope;
+export interface FeatureInvocationOptions<Scope extends FeatureReadScope = FeatureReadScope> {
+  readonly scope: Scope;
   readonly signal?: AbortSignal;
   readonly deadlineMs?: number;
 }
@@ -40,7 +49,7 @@ export interface FeatureClient {
       FeatureOperation<unknown, unknown, unknown>,
       "localId" | "version" | "scope" | "access" | "requiresCheckout"
     >,
-    scope: FeatureScope,
+    scope: FeatureReadScope,
   ) => FeatureAvailability;
   readonly invoke: <Input, Output, Error>(
     identity: FeaturePluginIdentity,

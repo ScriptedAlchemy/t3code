@@ -32,6 +32,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Command from "effect/cli/Command";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -150,8 +151,13 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
         finalizations: before.finalizations,
       }),
     );
+    const handler = handlers[0]!;
+    yield* assert("invocation", () => NodeAssert.equal(handler.definition.scope, "thread"));
+    const handle = handler.handle as (
+      input: unknown,
+    ) => Effect.Effect<unknown, unknown, FeatureInvocation | Scope.Scope>;
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external ABI erases plugin errors; this boundary maps them to a typed proof failure.
-    const result = yield* handlers[0]!.handle({}).pipe(
+    const result = yield* handle({}).pipe(
       Effect.provideService(FeatureInvocation, {
         scope,
         principal: { sessionId: "feature-proof-session" },

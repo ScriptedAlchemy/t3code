@@ -27,6 +27,24 @@ export const PluginOperationScope = Schema.Struct({
 });
 export type PluginOperationScope = typeof PluginOperationScope.Type;
 
+/** A project read names no thread. Commands, evidence and hosted legacy operations stay thread-scoped. */
+export const PluginProjectScope = Schema.Struct({
+  type: Schema.Literal("project"),
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  threadId: Schema.optionalKey(Schema.Never),
+});
+export type PluginProjectScope = typeof PluginProjectScope.Type;
+
+export const PluginReadScope = Schema.Union([
+  Schema.Struct({
+    ...PluginOperationScope.fields,
+    type: Schema.optionalKey(Schema.Literal("thread")),
+  }),
+  PluginProjectScope,
+]);
+export type PluginReadScope = typeof PluginReadScope.Type;
+
 export const PluginOperationDeclaration = Schema.Struct({
   localId: Identifier.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/)),
   version: Identifier,
@@ -39,6 +57,7 @@ export const FeatureOperationDeclaration = Schema.Struct({
   ...PluginOperationDeclaration.fields,
   scope: Schema.Literals(["thread", "project"]),
 });
+export type FeatureOperationDeclaration = typeof FeatureOperationDeclaration.Type;
 
 export const PluginSubscriptionDeclaration = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
@@ -53,7 +72,7 @@ export const PluginOperationInput = Schema.Struct({
   operationId: PluginOperationDeclaration.fields.localId,
   operationVersion: PluginOperationDeclaration.fields.version,
   requestId: Identifier,
-  scope: PluginOperationScope,
+  scope: PluginReadScope,
   input: PluginOperationJson,
   deadlineMs: Schema.optionalKey(
     Schema.Int.check(
@@ -156,6 +175,6 @@ export const ServerFeaturePlugin = Schema.Struct({
   hostApiVersion: Identifier,
   available: Schema.Boolean,
   generation: Schema.optionalKey(Identifier),
-  operations: Schema.Array(PluginOperationDeclaration),
+  operations: Schema.Array(FeatureOperationDeclaration),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;

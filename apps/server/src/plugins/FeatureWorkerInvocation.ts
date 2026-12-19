@@ -4,8 +4,13 @@ import type {
   PluginOperationScope,
 } from "@t3tools/contracts";
 import { FeatureProjectWorkerError } from "@t3tools/plugin-api/feature-project-workers";
+import {
+  FeatureServiceError,
+  type FeatureServiceInvocation,
+} from "@t3tools/plugin-api/feature-services";
 import * as Effect from "effect/Effect";
 
+import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import type * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import type * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
@@ -68,3 +73,86 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
     if (after?.root !== repository.root) return yield* unavailable();
     return result;
   }, Effect.mapError(unavailable));
+
+export interface ProjectWorkerQueryInput {
+  readonly query: QueryProjectWorker;
+  /** The project row this invocation admitted. */
+  readonly project: ProjectStore.ProjectRow;
+  /**
+   * Returns the current project row, or fails unless it is still the admitted, unarchived project
+   * at the same root and the activation is still current.
+   */
+  readonly verifyProject: Effect.Effect<ProjectStore.ProjectRow, FeatureServiceError>;
+  readonly checkouts: CheckoutIdentity.FeatureCheckoutIdentity["Service"];
+  readonly repositories: ProjectRepositories.FeatureProjectRepositories["Service"];
+}
+
+type ProjectWorkerQueries = Required<
+  Pick<
+    FeatureServiceInvocation["Service"],
+    "queryProjectRoot" | "readProjectRepositories" | "queryProjectRepository"
+  >
+>;
+
+const serviceUnavailable = () => new FeatureServiceError({ reason: "unavailable" });
+
+/**
+ * Project-scoped worker reads for an operation without a thread. Authority comes from the project
+ * row and its registered repositories, never from a thread. Each read is checked before the query
+ * and again after the reply, so a root or repository replaced while the worker ran yields nothing.
+ */
+export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): ProjectWorkerQueries => {
+  const { query, project, verifyProject, checkouts, repositories } = input;
+  const readRepositories = Effect.fn("FeatureServiceInvocation.readRepositories")(function* (
+    repositoryId?: string,
+  ) {
+    const before = yield* verifyProject;
+    const listed = yield* repositories.projectRepositories(before, repositoryId);
+    yield* verifyProject;
+    return listed;
+  });
+  const queryProjectRoot = Effect.fn("FeatureServiceInvocation.queryProjectRoot")(function* (
+    workerId: string,
+    resourceId: string,
+    value: Json,
+  ) {
+    yield* verifyProject;
+    const checkout = yield* checkouts.capture(project.workspaceRoot);
+    const result = yield* query(project.projectId, null, workerId, resourceId, value);
+    yield* verifyProject;
+    yield* checkouts.verify(checkout);
+    return result;
+  }, Effect.mapError(serviceUnavailable));
+  const readProjectRepositories = readRepositories().pipe(
+    Effect.map((listed) =>
+      Object.freeze(
+        listed.map(({ id, name }) =>
+          // A name that looks like a path would disclose the checkout location.
+          Object.freeze({ id, name: /[/\\]/.test(name) ? "Repository" : name }),
+        ),
+      ),
+    ),
+    Effect.mapError(serviceUnavailable),
+  );
+  const queryProjectRepository = Effect.fn("FeatureServiceInvocation.queryProjectRepository")(
+    function* (workerId: string, resourceId: string, value: Json, repositoryId: string) {
+      // Without a well-formed id the host would list every repository, which selects none.
+      if (typeof repositoryId !== "string") return yield* serviceUnavailable();
+      const [repository] = yield* readRepositories(repositoryId);
+      if (repository === undefined) return yield* serviceUnavailable();
+      const result = yield* query(
+        project.projectId,
+        null,
+        workerId,
+        resourceId,
+        value,
+        repository.root,
+      );
+      const [after] = yield* readRepositories(repositoryId);
+      if (after?.root !== repository.root) return yield* serviceUnavailable();
+      return result;
+    },
+    Effect.mapError(serviceUnavailable),
+  );
+  return { queryProjectRoot, readProjectRepositories, queryProjectRepository };
+};
