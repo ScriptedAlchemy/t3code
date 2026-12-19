@@ -37,7 +37,11 @@ vault is never an implicit fallback for a remote environment.
 
 Selecting a secret, unlocking a vault and permission to consume a value are separate decisions. The
 host owns approval and delivers a value only to the approved consumer. Plugin code never sees
-approval state, and values stay out of plugin state, transcripts and ordinary RPC.
+approval state, and values stay out of plugin state, transcripts and ordinary RPC. An approval
+belongs to its original request, authenticated grantor and execution lifetime. The broker reads the
+driver afresh outside the thread command lock, so Stop still works, and keeps the approval active
+through the final privileged write. A relevant configuration change invalidates the approval even
+if it is later changed back.
 
 ## Durable intent and side effects
 

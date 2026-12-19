@@ -31,6 +31,7 @@ import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
+  ClockIcon,
   EyeIcon,
   EyeOffIcon,
   KeyRoundIcon,
@@ -59,13 +60,19 @@ export function SecretRequestCard(props: {
   const { item } = props;
   const messages = useMessages();
   const display = secretRequestDisplay(item, props.visibility, messages);
-  if (display.kind === "answered" || display.kind === "pending-elsewhere") {
+  if (
+    display.kind === "answered" ||
+    display.kind === "pending-elsewhere" ||
+    display.kind === "ended"
+  ) {
     const Icon =
       display.kind === "pending-elsewhere"
         ? LockIcon
-        : display.outcome === "saved"
-          ? CheckIcon
-          : MinusIcon;
+        : display.kind === "ended"
+          ? ClockIcon
+          : display.outcome === "saved"
+            ? CheckIcon
+            : MinusIcon;
     return (
       <WorkLogRow
         data-v2-item-type={item.type}

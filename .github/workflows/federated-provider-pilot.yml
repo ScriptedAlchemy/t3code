@@ -51,6 +51,8 @@ on:
       - apps/server/src/settingsSecrets.ts
       - apps/server/src/serverSettings.ts
       - apps/server/src/secrets/**
+      - apps/server/src/scheduledTasks/**
+      - apps/server/testkit/**
       - apps/server/src/terminal/Manager.ts
       - apps/web/package.json
       - apps/web/tsconfig.json
@@ -196,6 +198,10 @@ jobs:
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
           src/secrets/SecretProviderCatalog.test.ts
+          src/secrets/ApprovedSecretUse.test.ts
+          src/secrets/SecretRequests.test.ts
+          src/mcp/toolkits/environment/handlers.test.ts
+          src/scheduledTasks/ScheduledTaskService.webhook.test.ts
           src/auth/RpcAuthorization.test.ts
           src/feedback/FeedbackReport.test.ts
           src/http.test.ts
