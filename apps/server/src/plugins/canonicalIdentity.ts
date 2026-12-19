@@ -1,3 +1,4 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Pure planners derive command-stable identities without introducing asynchronous work into decisions.
 import * as NodeCrypto from "node:crypto";
 
 function canonicalValue(value: unknown): unknown {

@@ -46,24 +46,28 @@ function observations(count: number) {
   return Array.from({ length: count }, (_, index) => ({ ...observation, sequence: index + 1 }));
 }
 
-const utf8JsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+const utf8JsonBytes = (value: unknown) =>
+  new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
 describe("feature context history contracts", () => {
   it.each([
     ["delivery", FeatureContextDeliveryQuery],
     ["observation", FeatureContextObservationQuery],
-  ] as const)("bounds the %s query limit and cursor and preserves the opaque cursor", (_, schema) => {
-    const decode = Schema.decodeUnknownSync(schema);
-    const maxCursor = cursor.padEnd(2_048, " ");
+  ] as const)(
+    "bounds the %s query limit and cursor and preserves the opaque cursor",
+    (_, schema) => {
+      const decode = Schema.decodeUnknownSync(schema);
+      const maxCursor = cursor.padEnd(2_048, " ");
 
-    expect(decode({})).toStrictEqual({});
-    roundTrip(schema, { limit: 1, cursor });
-    roundTrip(schema, { limit: 100, cursor: maxCursor });
-    for (const limit of [0, 101, 1.5, "10"]) {
-      expect(() => decode({ limit })).toThrow(Schema.SchemaError);
-    }
-    expect(() => decode({ cursor: `${maxCursor}x` })).toThrow(Schema.SchemaError);
-  });
+      expect(decode({})).toStrictEqual({});
+      roundTrip(schema, { limit: 1, cursor });
+      roundTrip(schema, { limit: 100, cursor: maxCursor });
+      for (const limit of [0, 101, 1.5, "10"]) {
+        expect(() => decode({ limit })).toThrow(Schema.SchemaError);
+      }
+      expect(() => decode({ cursor: `${maxCursor}x` })).toThrow(Schema.SchemaError);
+    },
+  );
 
   it("bounds delivery query message, source, revision, and session filters", () => {
     const decode = Schema.decodeUnknownSync(FeatureContextDeliveryQuery);
@@ -111,7 +115,9 @@ describe("feature context history contracts", () => {
       coverage: "expired",
     });
     expect(() => decode({ ...page, items: observations(101) })).toThrow(Schema.SchemaError);
-    expect(() => decode({ ...page, nextCursor: `${page.nextCursor}x` })).toThrow(Schema.SchemaError);
+    expect(() => decode({ ...page, nextCursor: `${page.nextCursor}x` })).toThrow(
+      Schema.SchemaError,
+    );
   });
 
   it("bounds observation page item count and round-trips the opaque cursor", () => {

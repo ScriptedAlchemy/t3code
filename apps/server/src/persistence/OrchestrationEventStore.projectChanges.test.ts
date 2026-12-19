@@ -19,9 +19,7 @@ import * as SqlitePersistence from "./Sqlite.ts";
 
 // The project change feed over a fully migrated in-memory database: events are appended through
 // the store, projection rows and coalesced invalidations are written as the projection would.
-const layer = OrchestrationEventStore.layer.pipe(
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-);
+const layer = OrchestrationEventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const now = DateTime.makeUnsafe("2026-12-18T00:00:00.000Z");
 const P = ProjectId.make("project-changes:p");
@@ -145,8 +143,8 @@ const readAll = Effect.fn("test.readAll")(function* (
   input: Omit<FeedInput, "afterThreadId">,
   betweenPages: Effect.Effect<
     unknown,
-    unknown,
-    SqlClient.SqlClient | OrchestrationEventStore.OrchestrationEventStore
+    Effect.Error<ReturnType<typeof append>>,
+    OrchestrationEventStore.OrchestrationEventStore
   > = Effect.void,
 ) {
   const events = yield* store;
@@ -258,11 +256,10 @@ describe("OrchestrationEventStore project changes", () => {
         assert.deepEqual(first.items.map(tuple), [
           [foreign.sequence, "thread", "thread.invalidated", A, "present"],
         ]);
-        assert.deepEqual([first.nextSequence, first.nextThreadId, first.more], [
-          foreign.sequence,
-          A,
-          true,
-        ]);
+        assert.deepEqual(
+          [first.nextSequence, first.nextThreadId, first.more],
+          [foreign.sequence, A, true],
+        );
         const second = yield* at(A);
         assert.deepEqual(second.items.map(tuple), [
           [foreign.sequence, "thread", "thread.invalidated", B, "present"],
@@ -271,20 +268,18 @@ describe("OrchestrationEventStore project changes", () => {
         const third = yield* at(B);
         // C's own event belongs to Q; it still advances the cursor.
         assert.deepEqual(third.items, []);
-        assert.deepEqual([third.nextSequence, third.nextThreadId, third.more], [
-          foreign.sequence,
-          C,
-          true,
-        ]);
+        assert.deepEqual(
+          [third.nextSequence, third.nextThreadId, third.more],
+          [foreign.sequence, C, true],
+        );
         const last = yield* at(C);
         assert.deepEqual(last.items.map(tuple), [
           [tail.sequence, "thread", "thread.pinned", A, "present"],
         ]);
-        assert.deepEqual([last.nextSequence, last.nextThreadId, last.more], [
-          throughSequence,
-          undefined,
-          false,
-        ]);
+        assert.deepEqual(
+          [last.nextSequence, last.nextThreadId, last.more],
+          [throughSequence, undefined, false],
+        );
       }).pipe(Effect.provide(Layer.fresh(layer))),
   );
 

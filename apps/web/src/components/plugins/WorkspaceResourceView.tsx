@@ -163,7 +163,7 @@ function FileResource(
   return <WorkspaceFileContent {...props} query={query} />;
 }
 
-export function WorkspaceFileContent({
+function WorkspaceFileContent({
   query,
   ...props
 }: WorkspaceResourceViewProps & {
@@ -236,7 +236,7 @@ function DiffResource(
   return <WorkspaceDiffContent {...props} item={detail.data?.item} pending={detail.isPending} />;
 }
 
-export function workspaceDiffTarget(
+function workspaceDiffTarget(
   resource: Extract<WorkspaceResource, { kind: "diff" }>,
   item: Extract<ThreadStructureTurnItem, { type: "file_change" }>,
 ) {
@@ -248,7 +248,7 @@ export function workspaceDiffTarget(
   };
 }
 
-export function WorkspaceDiffContent({
+function WorkspaceDiffContent({
   item,
   pending,
   ...props
@@ -402,7 +402,7 @@ function BrowserResource(
   );
 }
 
-export function WorkspaceBrowserContent({
+function WorkspaceBrowserContent({
   session,
   serverEpoch,
   listLoaded,
@@ -918,7 +918,7 @@ function ResourceNotice(props: { readonly children: ReactNode }) {
   );
 }
 
-export function ReferenceResource(
+function ReferenceResource(
   props: WorkspaceResourceViewProps & {
     readonly resource: Extract<WorkspaceResource, { kind: "url" | "pull-request" }>;
   },

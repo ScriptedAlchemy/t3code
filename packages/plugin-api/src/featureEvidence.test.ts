@@ -142,13 +142,19 @@ describe("linked pull request revision provenance", () => {
 
   it("refuses a reported head the detail does not carry or contradicts", () => {
     rejects(FeatureLinkedPullRequest, detail({ head: reported(head) }));
-    rejects(FeatureLinkedPullRequest, detail({ head: reported(head), value: detailValue(newerHead) }));
+    rejects(
+      FeatureLinkedPullRequest,
+      detail({ head: reported(head), value: detailValue(newerHead) }),
+    );
     rejects(FeatureLinkedPullRequest, checks({ value: checksValue(newerHead) }));
     rejects(FeatureLinkedPullRequest, checks({ value: checksValue() }));
   });
 
   it("refuses a reported revision that is not a full Git object ID", () => {
-    rejects(FeatureLinkedPullRequest, detail({ head: reported("abc123"), value: detailValue("abc123") }));
+    rejects(
+      FeatureLinkedPullRequest,
+      detail({ head: reported("abc123"), value: detailValue("abc123") }),
+    );
     rejects(FeatureLinkedPullRequest, detail({ base: reported("main") }));
     rejects(FeatureLinkedPullRequest, detail({ head: { _tag: "inferred", sha: head } }));
     const sha256Head = "f".repeat(64);
@@ -182,11 +188,22 @@ describe("linked pull request revision provenance", () => {
   it("refuses attribution to a head the host did not report for that check", () => {
     rejects(
       FeatureLinkedPullRequest,
-      checks({ head: unknown, currentHead: unknown, headCurrency: "unknown", attribution: attribution() }),
+      checks({
+        head: unknown,
+        currentHead: unknown,
+        headCurrency: "unknown",
+        attribution: attribution(),
+      }),
     );
     rejects(FeatureLinkedPullRequest, checks({ attribution: attribution(newerHead) }));
-    rejects(FeatureLinkedPullRequest, checks({ base: reported(newerHead), attribution: attribution() }));
-    roundTrip(FeatureLinkedPullRequest, checks({ base: reported(base), attribution: attribution() }));
+    rejects(
+      FeatureLinkedPullRequest,
+      checks({ base: reported(newerHead), attribution: attribution() }),
+    );
+    roundTrip(
+      FeatureLinkedPullRequest,
+      checks({ base: reported(base), attribution: attribution() }),
+    );
   });
 
   it("attributes a patch through detail only with matching Git evidence", () => {
@@ -200,7 +217,10 @@ describe("linked pull request revision provenance", () => {
     const { git: _git, ...withoutEvidence } = attribution();
     rejects(FeatureLinkedPullRequest, { ...attributed, attribution: withoutEvidence });
     // Activity never carries an attribution; decoding drops one rather than passing it on.
-    const { decoded } = roundTrip(FeatureLinkedPullRequest, activity({ attribution: attribution() }));
+    const { decoded } = roundTrip(
+      FeatureLinkedPullRequest,
+      activity({ attribution: attribution() }),
+    );
     expect("attribution" in decoded).toBe(false);
   });
 
@@ -208,7 +228,11 @@ describe("linked pull request revision provenance", () => {
     const current = roundTrip(FeatureLinkedPullRequest, checks()).decoded;
     const superseded = roundTrip(
       FeatureLinkedPullRequest,
-      checks({ currentHead: reported(newerHead), headCurrency: "superseded", attribution: attribution() }),
+      checks({
+        currentHead: reported(newerHead),
+        headCurrency: "superseded",
+        attribution: attribution(),
+      }),
     ).decoded;
     expect(current).toMatchObject({ headCurrency: "current" });
     expect(superseded).toMatchObject({
@@ -230,7 +254,11 @@ describe("linked pull request availability, truncation and observation", () => {
     const { decoded } = roundTrip(FeatureLinkedPullRequest, missing);
     expect(decoded).toMatchObject({ value: null, head: unknown, currentHead: reported(head) });
 
-    rejects(FeatureLinkedPullRequest, { ...missing, head: reported(head), headCurrency: "current" });
+    rejects(FeatureLinkedPullRequest, {
+      ...missing,
+      head: reported(head),
+      headCurrency: "current",
+    });
     rejects(FeatureLinkedPullRequest, { ...missing, attribution: attribution() });
   });
 
@@ -248,12 +276,8 @@ describe("linked pull request availability, truncation and observation", () => {
     const parts = [detail(), activity(), checks()].map(
       (part) => roundTrip(FeatureLinkedPullRequest, part).decoded.observedAt,
     );
-    expect(parts).toEqual([
-      "2026-12-18T10:00:00Z",
-      "2026-12-18T10:02:00Z",
-      "2026-12-18T10:01:00Z",
-    ]);
-    const decodedChecks = Schema.decodeUnknownSync(FeatureLinkedPullRequest)(checks());
+    expect(parts).toEqual(["2026-12-18T10:00:00Z", "2026-12-18T10:02:00Z", "2026-12-18T10:01:00Z"]);
+    const decodedChecks = roundTrip(FeatureLinkedPullRequest, checks()).decoded;
     expect((decodedChecks.value as { observedAt?: number }).observedAt).toBe(1_765_000_000_000);
 
     const { observedAt: _observedAt, ...withoutTime } = activity();
@@ -298,13 +322,39 @@ describe("evidence revision strings", () => {
     for (const revision of ["core:2:0", "core:2:17", `core:2:${Number.MAX_SAFE_INTEGER}`]) {
       roundTrip(FeatureEvidencePage, page(revision));
     }
-    for (const revision of ["core:17", "core:2:", "core:2:01", "core:2:-1", "core:3:17", "", " core:2:1", "core:2:1 "]) {
+    for (const revision of [
+      "core:17",
+      "core:2:",
+      "core:2:01",
+      "core:2:-1",
+      "core:3:17",
+      "",
+      " core:2:1",
+      "core:2:1 ",
+    ]) {
       rejects(FeatureEvidencePage, page(revision));
     }
     rejects(FeatureEvidencePage, page(`core:2:${"9".repeat(17)}`));
-    roundTrip(FeatureEvidenceRecordQuery, { kind: "message", id: "m", revision: "core:2:3", offset: 0, limit: 1 });
-    rejects(FeatureEvidenceRecordQuery, { kind: "message", id: "m", revision: "core:3", offset: 0, limit: 1 });
-    rejects(FeatureEvidenceQuery, { kind: "message", messageMetadata: true, revision: "core:3", limit: 1 });
+    roundTrip(FeatureEvidenceRecordQuery, {
+      kind: "message",
+      id: "m",
+      revision: "core:2:3",
+      offset: 0,
+      limit: 1,
+    });
+    rejects(FeatureEvidenceRecordQuery, {
+      kind: "message",
+      id: "m",
+      revision: "core:3",
+      offset: 0,
+      limit: 1,
+    });
+    rejects(FeatureEvidenceQuery, {
+      kind: "message",
+      messageMetadata: true,
+      revision: "core:3",
+      limit: 1,
+    });
   });
 
   it("accepts linked pull request revisions only in core:<sequence> form", () => {
@@ -334,16 +384,40 @@ describe("evidence bounds", () => {
     rejects(FeatureEvidenceChangesQuery, { afterSequence: 0, limit: 101 });
     rejects(FeatureEvidenceChangesQuery, { afterSequence: -1, limit: 1 });
     rejects(FeatureProjectEvidenceChangesQuery, { limit: 101 });
-    roundTrip(FeatureEvidenceRecordQuery, { kind: "run", id: "r", revision: "core:2:1", offset: 0, limit: 8_192 });
-    rejects(FeatureEvidenceRecordQuery, { kind: "run", id: "r", revision: "core:2:1", offset: 0, limit: 8_193 });
+    roundTrip(FeatureEvidenceRecordQuery, {
+      kind: "run",
+      id: "r",
+      revision: "core:2:1",
+      offset: 0,
+      limit: 8_192,
+    });
+    rejects(FeatureEvidenceRecordQuery, {
+      kind: "run",
+      id: "r",
+      revision: "core:2:1",
+      offset: 0,
+      limit: 8_193,
+    });
   });
 
   it("bounds cursors, identifiers and record text", () => {
     roundTrip(FeatureEvidenceQuery, { kind: "thread", cursor: "c".repeat(8_192), limit: 1 });
     rejects(FeatureEvidenceQuery, { kind: "thread", cursor: "c".repeat(8_193), limit: 1 });
     rejects(FeatureProjectEvidenceChangesQuery, { cursor: "c".repeat(4_097), limit: 1 });
-    rejects(FeatureEvidenceRecordQuery, { kind: "run", id: "r".repeat(2_049), revision: "core:2:1", offset: 0, limit: 1 });
-    rejects(FeatureEvidenceRecordQuery, { kind: "run", id: "", revision: "core:2:1", offset: 0, limit: 1 });
+    rejects(FeatureEvidenceRecordQuery, {
+      kind: "run",
+      id: "r".repeat(2_049),
+      revision: "core:2:1",
+      offset: 0,
+      limit: 1,
+    });
+    rejects(FeatureEvidenceRecordQuery, {
+      kind: "run",
+      id: "",
+      revision: "core:2:1",
+      offset: 0,
+      limit: 1,
+    });
     const record = (json: string) => ({
       revision: "core:2:1",
       encoding: "orchestration-v2-json",

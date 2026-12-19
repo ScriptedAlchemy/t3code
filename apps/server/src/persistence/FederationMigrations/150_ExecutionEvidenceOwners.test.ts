@@ -49,7 +49,7 @@ const event = Effect.fn("seedEvent")(function* (
     INSERT INTO orchestration_events
       (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
         actor_kind, payload_json, metadata_json, application_event_version)
-    VALUES (${`${streamId}:${eventType}:${crypto.randomUUID()}`}, ${aggregateKind}, ${streamId},
+    VALUES (lower(hex(randomblob(16))), ${aggregateKind}, ${streamId},
       (SELECT COUNT(*) FROM orchestration_events
         WHERE aggregate_kind = ${aggregateKind} AND stream_id = ${streamId}),
       ${eventType}, ${now}, 'server', ${JSON.stringify(payload)}, '{}',
@@ -121,8 +121,10 @@ const evidenceState = Effect.fn("evidenceState")(function* () {
   const sql = yield* SqlClient.SqlClient;
   return {
     providers: yield* providerRows(),
-    changes: yield* sql`SELECT * FROM orchestration_v2_execution_evidence_changes ORDER BY thread_id`,
-    metadata: yield* sql`SELECT projection_name, last_sequence FROM orchestration_v2_projection_metadata
+    changes:
+      yield* sql`SELECT * FROM orchestration_v2_execution_evidence_changes ORDER BY thread_id`,
+    metadata:
+      yield* sql`SELECT projection_name, last_sequence FROM orchestration_v2_projection_metadata
       ORDER BY projection_name`,
     schema: yield* sql`SELECT type, name, sql FROM sqlite_master ORDER BY type, name`,
   };
@@ -254,7 +256,11 @@ it.effect(
         // A's own stream stops at its detach; only the floor covers the move away from it.
         assert.isAbove(movedToB, detached);
         assert.isAtLeast(
-          yield* store.scopeRevision({ projectId: P1, threadId: A, includeExecutionInvalidations: true }),
+          yield* store.scopeRevision({
+            projectId: P1,
+            threadId: A,
+            includeExecutionInvalidations: true,
+          }),
           movedToB,
         );
       }).pipe(Effect.provide(OrchestrationEventStore.layer));
@@ -359,7 +365,11 @@ it.effect("raises the floor to a pruned log so no owner revision falls below los
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
       assert.equal(yield* store.executionEvidenceCoveredAfter, prunedThrough);
       assert.equal(
-        yield* store.scopeRevision({ projectId: P1, threadId: B, includeExecutionInvalidations: true }),
+        yield* store.scopeRevision({
+          projectId: P1,
+          threadId: B,
+          includeExecutionInvalidations: true,
+        }),
         prunedThrough,
       );
     }).pipe(Effect.provide(OrchestrationEventStore.layer));

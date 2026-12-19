@@ -34,9 +34,10 @@ const stale = () => new WorkerReadAuthorityError({ reason: "stale" });
  * Loads `start`'s parent chain from the store, keyed by the id each row was requested under.
  * Stops at a root, a repeat, a miss or one row past the link bound, which admission refuses.
  */
-export const loadThreadAncestry = Effect.fn("FeatureWorkerAncestry.loadThreadAncestry")(function* <
-  E,
->(findThread: WorkerReadRecords<E>["findThread"], start: AdmissionThread) {
+const loadThreadAncestry = Effect.fn("FeatureWorkerAncestry.loadThreadAncestry")(function* <E>(
+  findThread: WorkerReadRecords<E>["findThread"],
+  start: AdmissionThread,
+) {
   const rows = new Map<ThreadId, AdmissionThread>();
   let parentId = start.lineage.parentThreadId;
   while (
@@ -54,7 +55,7 @@ export const loadThreadAncestry = Effect.fn("FeatureWorkerAncestry.loadThreadAnc
 });
 
 /** Admits a worker read with the target's ancestry as the store holds it now. */
-export const admitWorkerReadFromStore = <E>(
+const admitWorkerReadFromStore = <E>(
   findThread: WorkerReadRecords<E>["findThread"],
   request: WorkerReadRequest,
 ): Effect.Effect<WorkerReadAdmission, E> =>

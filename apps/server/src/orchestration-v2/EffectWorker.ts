@@ -1354,6 +1354,10 @@ export const layerWithTaskCommits = (
     Layer.provide(layerPluginTaskExecution(commits, taskOptions)),
   );
 
+/**
+ * Run the worker with the host domain registry in external plugin integration tests.
+ * @public
+ */
 export const layerWithTasksAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
   Layer.unwrap(
     Effect.map(DomainCommit.DomainCommit, (commits) => layerWithTaskCommits(options, commits)),

@@ -34,7 +34,7 @@ import * as GenerationPort from "../GenerationPort.ts";
 import migrateDispatches from "../../persistence/FederationMigrations/153_FeatureProviderDispatches.ts";
 
 export const GENERATOR_ID: ProviderInstanceId = ProviderInstanceId.make("local-fake-generator");
-export const PROVIDER_ID: ProviderInstanceId = ProviderInstanceId.make("local-fake-provider");
+const PROVIDER_ID: ProviderInstanceId = ProviderInstanceId.make("local-fake-provider");
 export const PROVIDER_CHOICE: FeatureProviderSelection = {
   instanceId: PROVIDER_ID,
   model: "local-model",

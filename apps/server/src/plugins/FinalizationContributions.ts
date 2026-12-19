@@ -161,7 +161,7 @@ function bindingsFor(release: FeaturePluginRelease): ReadonlyArray<Binding> {
   });
 }
 
-export const mayFinalize = (events: ReadonlyArray<OrchestrationV2StoredEvent>): boolean =>
+const mayFinalize = (events: ReadonlyArray<OrchestrationV2StoredEvent>): boolean =>
   events.some(
     ({ event }) =>
       (event.type === "run.updated" || event.type === "run.created") &&

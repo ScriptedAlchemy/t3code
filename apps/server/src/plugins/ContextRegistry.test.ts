@@ -1,10 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type PluginOperationScope,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, type PluginOperationScope } from "@t3tools/contracts";
 import {
   FEATURE_PLUGIN_API_VERSION,
   type FeaturePluginRelease,
@@ -179,14 +174,14 @@ describe("ContextRegistry declarations", () => {
       yield* registry.configure(selected);
       const declarations = registry.declarations();
 
-      expect(
-        declarations.map((entry) => `${entry.pluginId}/${entry.declaration.localId}`),
-      ).toEqual([
-        `${pluginA}/alpha-context`,
-        `${pluginA}/zeta-context`,
-        `${pluginM}/mid-context`,
-        `${pluginZ}/beta-context`,
-      ]);
+      expect(declarations.map((entry) => `${entry.pluginId}/${entry.declaration.localId}`)).toEqual(
+        [
+          `${pluginA}/alpha-context`,
+          `${pluginA}/zeta-context`,
+          `${pluginM}/mid-context`,
+          `${pluginZ}/beta-context`,
+        ],
+      );
       expect(declarations).toHaveLength(4);
       expect(declarations.some((entry) => entry.declaration.localId === "hidden-context")).toBe(
         false,
@@ -295,38 +290,40 @@ describe("ContextRegistry registration ownership", () => {
     }),
   );
 
-  it.effect("removes a registration when its scope closes, completes closed, and allows replacement", () =>
-    Effect.gen(function* () {
-      const { registry } = yield* makeRegistry();
-      yield* registry.configure(
-        enabledSelection([
-          contextRelease(pluginA, "context-v1", [contextDeclaration(contextLocalId)]),
-        ]),
-      );
+  it.effect(
+    "removes a registration when its scope closes, completes closed, and allows replacement",
+    () =>
+      Effect.gen(function* () {
+        const { registry } = yield* makeRegistry();
+        yield* registry.configure(
+          enabledSelection([
+            contextRelease(pluginA, "context-v1", [contextDeclaration(contextLocalId)]),
+          ]),
+        );
 
-      const firstScope = yield* makeScope();
-      yield* register(
-        registry,
-        firstScope,
-        registrationInput(pluginA, contextLocalId, { generation: "generation:first" }),
-      );
-      const first = registry.get(pluginA, contextLocalId);
-      expect(first).toBeDefined();
+        const firstScope = yield* makeScope();
+        yield* register(
+          registry,
+          firstScope,
+          registrationInput(pluginA, contextLocalId, { generation: "generation:first" }),
+        );
+        const first = registry.get(pluginA, contextLocalId);
+        expect(first).toBeDefined();
 
-      yield* Scope.close(firstScope, Exit.void);
+        yield* Scope.close(firstScope, Exit.void);
 
-      expect(registry.get(pluginA, contextLocalId)).toBeUndefined();
-      expect(yield* Deferred.isDone(first!.closed)).toBe(true);
+        expect(registry.get(pluginA, contextLocalId)).toBeUndefined();
+        expect(yield* Deferred.isDone(first!.closed)).toBe(true);
 
-      const secondScope = yield* makeScope();
-      yield* register(
-        registry,
-        secondScope,
-        registrationInput(pluginA, contextLocalId, { generation: "generation:second" }),
-      );
-      expect(registry.get(pluginA, contextLocalId)?.generation).toBe("generation:second");
-      expect(yield* Deferred.isDone(first!.closed)).toBe(true);
-    }),
+        const secondScope = yield* makeScope();
+        yield* register(
+          registry,
+          secondScope,
+          registrationInput(pluginA, contextLocalId, { generation: "generation:second" }),
+        );
+        expect(registry.get(pluginA, contextLocalId)?.generation).toBe("generation:second");
+        expect(yield* Deferred.isDone(first!.closed)).toBe(true);
+      }),
   );
 
   it.effect("rejects registration into an already-closed scope with closed", () =>
@@ -350,38 +347,40 @@ describe("ContextRegistry registration ownership", () => {
     }),
   );
 
-  it.effect("closes live registrations when the registry scope closes and rejects later registration", () =>
-    Effect.gen(function* () {
-      const { registry, root } = yield* makeRegistry();
-      yield* registry.configure(
-        enabledSelection([
-          contextRelease(pluginA, "context-v1", [contextDeclaration(contextLocalId)]),
-        ]),
-      );
+  it.effect(
+    "closes live registrations when the registry scope closes and rejects later registration",
+    () =>
+      Effect.gen(function* () {
+        const { registry, root } = yield* makeRegistry();
+        yield* registry.configure(
+          enabledSelection([
+            contextRelease(pluginA, "context-v1", [contextDeclaration(contextLocalId)]),
+          ]),
+        );
 
-      const liveScope = yield* makeScope();
-      yield* register(
-        registry,
-        liveScope,
-        registrationInput(pluginA, contextLocalId, { generation: "generation:live" }),
-      );
-      const live = registry.get(pluginA, contextLocalId);
-      expect(live).toBeDefined();
+        const liveScope = yield* makeScope();
+        yield* register(
+          registry,
+          liveScope,
+          registrationInput(pluginA, contextLocalId, { generation: "generation:live" }),
+        );
+        const live = registry.get(pluginA, contextLocalId);
+        expect(live).toBeDefined();
 
-      yield* Scope.close(root, Exit.void);
+        yield* Scope.close(root, Exit.void);
 
-      expect(yield* Deferred.isDone(live!.closed)).toBe(true);
+        expect(yield* Deferred.isDone(live!.closed)).toBe(true);
 
-      const laterScope = yield* Scope.make();
-      const error = yield* register(
-        registry,
-        laterScope,
-        registrationInput(pluginA, contextLocalId, { generation: "generation:later" }),
-      ).pipe(Effect.flip);
-      expect(error).toBeInstanceOf(ContextRegistryError);
-      expect(error).toMatchObject({ reason: "closed" });
-      yield* Scope.close(laterScope, Exit.void);
-    }),
+        const laterScope = yield* Scope.make();
+        const error = yield* register(
+          registry,
+          laterScope,
+          registrationInput(pluginA, contextLocalId, { generation: "generation:later" }),
+        ).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(ContextRegistryError);
+        expect(error).toMatchObject({ reason: "closed" });
+        yield* Scope.close(laterScope, Exit.void);
+      }),
   );
 });
 
@@ -430,9 +429,7 @@ describe("ContextRegistry visibility and generations", () => {
   it.effect("hides registrations after disabling the plugin or switching its release", () =>
     Effect.gen(function* () {
       const { registry } = yield* makeRegistry();
-      const releaseV1 = contextRelease(pluginA, "context-v1", [
-        contextDeclaration(contextLocalId),
-      ]);
+      const releaseV1 = contextRelease(pluginA, "context-v1", [contextDeclaration(contextLocalId)]);
       yield* registry.configure(enabledSelection([releaseV1]));
 
       const scope = yield* makeScope();
@@ -449,9 +446,7 @@ describe("ContextRegistry visibility and generations", () => {
       yield* registry.configure(enabledSelection([releaseV1]));
       expect(registry.get(pluginA, contextLocalId)).toBeDefined();
 
-      const releaseV2 = contextRelease(pluginA, "context-v2", [
-        contextDeclaration(contextLocalId),
-      ]);
+      const releaseV2 = contextRelease(pluginA, "context-v2", [contextDeclaration(contextLocalId)]);
       yield* registry.configure(enabledSelection([releaseV2]));
       expect(registry.get(pluginA, contextLocalId)).toBeUndefined();
 
@@ -505,50 +500,55 @@ describe("ContextRegistry evidence", () => {
     }),
   );
 
-  it.effect("keeps distinct operation scopes separate and invalidates isCurrent on reconfiguration", () =>
-    Effect.gen(function* () {
-      const { registry } = yield* makeRegistry();
-      const releaseV1 = contextRelease(pluginA, "context-v1", [
-        contextDeclaration(contextLocalId),
-      ]);
-      yield* registry.configure(enabledSelection([releaseV1]));
+  it.effect(
+    "keeps distinct operation scopes separate and invalidates isCurrent on reconfiguration",
+    () =>
+      Effect.gen(function* () {
+        const { registry } = yield* makeRegistry();
+        const releaseV1 = contextRelease(pluginA, "context-v1", [
+          contextDeclaration(contextLocalId),
+        ]);
+        yield* registry.configure(enabledSelection([releaseV1]));
 
-      const scopeA = operationScope("evidence-two-a");
-      const scopeB = operationScope("evidence-two-b");
-      const recorded: Array<{
-        readonly scope: PluginOperationScope;
-        readonly isCurrent: Effect.Effect<boolean>;
-      }> = [];
-      const evidence: NonNullable<ContextRegistrationInput["evidence"]> = (opScope, isCurrent) => {
-        recorded.push({ scope: opScope, isCurrent });
-        return {} as unknown as FeatureEvidence["Service"];
-      };
+        const scopeA = operationScope("evidence-two-a");
+        const scopeB = operationScope("evidence-two-b");
+        const recorded: Array<{
+          readonly scope: PluginOperationScope;
+          readonly isCurrent: Effect.Effect<boolean>;
+        }> = [];
+        const evidence: NonNullable<ContextRegistrationInput["evidence"]> = (
+          opScope,
+          isCurrent,
+        ) => {
+          recorded.push({ scope: opScope, isCurrent });
+          return {} as unknown as FeatureEvidence["Service"];
+        };
 
-      const registrationScope = yield* makeScope();
-      yield* register(
-        registry,
-        registrationScope,
-        registrationInput(pluginA, contextLocalId, { evidence }),
-      );
-      const registration = registry.get(pluginA, contextLocalId);
+        const registrationScope = yield* makeScope();
+        yield* register(
+          registry,
+          registrationScope,
+          registrationInput(pluginA, contextLocalId, { evidence }),
+        );
+        const registration = registry.get(pluginA, contextLocalId);
 
-      registration?.evidence?.(scopeA);
-      registration?.evidence?.(scopeB);
+        registration?.evidence?.(scopeA);
+        registration?.evidence?.(scopeB);
 
-      expect(recorded).toHaveLength(2);
-      const firstCall = recorded[0]!;
-      const secondCall = recorded[1]!;
-      expect(firstCall.scope).toEqual(scopeA);
-      expect(secondCall.scope).toEqual(scopeB);
-      expect(firstCall.scope).not.toBe(scopeB);
-      expect(secondCall.scope).not.toBe(scopeA);
-      expect(firstCall.scope).not.toBe(secondCall.scope);
-      expect(yield* firstCall.isCurrent).toBe(true);
-      expect(yield* secondCall.isCurrent).toBe(true);
+        expect(recorded).toHaveLength(2);
+        const firstCall = recorded[0]!;
+        const secondCall = recorded[1]!;
+        expect(firstCall.scope).toEqual(scopeA);
+        expect(secondCall.scope).toEqual(scopeB);
+        expect(firstCall.scope).not.toBe(scopeB);
+        expect(secondCall.scope).not.toBe(scopeA);
+        expect(firstCall.scope).not.toBe(secondCall.scope);
+        expect(yield* firstCall.isCurrent).toBe(true);
+        expect(yield* secondCall.isCurrent).toBe(true);
 
-      yield* registry.configure(selection([{ enabled: false, release: releaseV1 }]));
-      expect(yield* firstCall.isCurrent).toBe(false);
-      expect(yield* secondCall.isCurrent).toBe(false);
-    }),
+        yield* registry.configure(selection([{ enabled: false, release: releaseV1 }]));
+        expect(yield* firstCall.isCurrent).toBe(false);
+        expect(yield* secondCall.isCurrent).toBe(false);
+      }),
   );
 });

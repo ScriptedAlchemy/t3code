@@ -187,7 +187,10 @@ interface Activation {
   ) => FeatureEvidence["Service"];
 }
 
-/** Verified worker resource directories by plugin, supplied from the installed artifact cache. */
+/**
+ * Verified resource directories by plugin. External host fixtures provide the same roots as the installer.
+ * @public
+ */
 export class FeatureResourceRoots extends Context.Reference<ReadonlyMap<string, string>>(
   "t3/plugins/FeatureRuntime/FeatureResourceRoots",
   { defaultValue: () => new Map() },

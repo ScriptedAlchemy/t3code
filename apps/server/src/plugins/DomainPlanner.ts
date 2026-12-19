@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Pure planners derive command-stable identities without introducing asynchronous work into decisions.
-import * as NodeCrypto from "node:crypto";
 import {
   CommandId,
   EventId,
@@ -20,24 +18,11 @@ import type { FeatureProjectStorageError } from "@t3tools/plugin-api/feature-pro
 import * as Schema from "effect/Schema";
 
 import type * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import { canonicalJson, stableId } from "./canonicalIdentity.ts";
 import type * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 
-function canonicalValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalValue);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([key, entry]) => [key, canonicalValue(entry)]),
-    );
-  }
-  return value;
-}
-
-export const canonicalJson = (value: unknown): string => JSON.stringify(canonicalValue(value));
-export const stableId = (...parts: ReadonlyArray<string>): string =>
-  `feature-${NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex")}`;
+export { canonicalJson, stableId };
 export const workerCheckout = (fence: DomainStore.CommandScopeFence) =>
   stableId("worker-checkout", canonicalJson({ ...fence, threadRevision: 0 }));
 export const allocateIds = (seed: string): ReadonlyArray<string> =>

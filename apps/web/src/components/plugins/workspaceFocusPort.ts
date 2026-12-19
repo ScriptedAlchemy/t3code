@@ -14,7 +14,7 @@ export type RuntimeRequestFocusPort = (
 ) => void;
 
 /** How long a focus request may wait for its destination to commit and take focus. */
-export const RUNTIME_REQUEST_FOCUS_TIMEOUT_MS = 1_500;
+const RUNTIME_REQUEST_FOCUS_TIMEOUT_MS = 1_500;
 
 interface FocusPortOptions {
   readonly request?: (target: WorkspaceFocusTarget, document: Document) => void;
