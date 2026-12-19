@@ -67,6 +67,6 @@ To migrate a pilot, set both package variables, unset `T3_TRACEDECAY_V12_DIR`, r
 
 Open a saved thread with `orchestration:read` and `filesystem:read` in a Git project. Choose **Find symbol**, enter a declaration name and press Enter. Escape closes the dialog and cancels the search. The plugin runs one worker at a time. A concurrent search, an unsupported checkout or a failed integrity check makes search unavailable.
 
-If a search fails, check the server's debug log for `TraceDecay search unavailable`. The reason distinguishes a busy worker or staging failure from a child process exit, an invalid reply or a worker reporting that it could not answer. A killed process alone does not prove a timeout. The log omits queries, paths and worker output.
+If a search fails, check the server's debug log for `TraceDecay search unavailable`. The reason distinguishes a busy worker or staging failure from a child process exit, an invalid reply or a worker reporting that it could not answer. After staging, `elapsed` shows how long the search ran. A killed process alone does not prove a timeout. The log omits queries, paths and worker output.
 
 To test that state, unset the package and v12 variables and restart the server. For the environment-based pilot, remove this feature from `T3CODE_FEATURE_PLUGINS`, restart the web build and server, and stop the artifact server.

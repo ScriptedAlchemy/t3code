@@ -39,7 +39,6 @@ const legacyAddon = {
   },
 };
 
-const unavailable = () => "unavailable" as const;
 const encodeFrame = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 type SearchFailureReason =
@@ -55,7 +54,7 @@ type SearchFailureReason =
 function searchFailure(reason: SearchFailureReason) {
   return Effect.andThen(
     Effect.logDebug("TraceDecay search unavailable", { reason }),
-    Effect.fail(unavailable()),
+    Effect.fail("unavailable" as const),
   );
 }
 
@@ -196,8 +195,8 @@ export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
   const directory = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-symbol-search-")),
-      catch: unavailable,
-    }),
+      catch: (): SearchFailureReason => "staging",
+    }).pipe(Effect.catch(searchFailure)),
     (path) =>
       Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true, maxRetries: 3 })),
   );
@@ -273,11 +272,7 @@ function workerEnvironment() {
 
 export function createSearchWorker(directory: string) {
   let busy = false;
-  return Effect.fn("TraceDecay.search")(function* (
-    projectId: string,
-    checkout: FeatureCheckout,
-    text: string,
-  ) {
+  function* search(projectId: string, checkout: FeatureCheckout, text: string) {
     const { workspaceRoot, worktreePath } = checkout;
     const checkoutPath = NodePath.resolve(worktreePath ?? workspaceRoot);
     const input =
@@ -310,7 +305,9 @@ export function createSearchWorker(directory: string) {
             maxBuffer: 65_536,
           },
           (error, output) => {
-            if (error) result = searchFailure(error.killed ? "killed" : "exit");
+            if (error && child.pid === undefined) result = searchFailure("launch");
+            else if (error)
+              result = searchFailure(error.killed || error.signal ? "killed" : "exit");
             else if (!NodeBuffer.isUtf8(output)) result = searchFailure("invalid-reply");
             else result = Effect.succeed(output.toString("utf8"));
           },
@@ -338,5 +335,6 @@ export function createSearchWorker(directory: string) {
       catch: (): SearchFailureReason =>
         Option.isSome(reportedUnavailable(stdout)) ? "worker-unavailable" : "invalid-reply",
     }).pipe(Effect.catch(searchFailure));
-  });
+  }
+  return Effect.fn("TraceDecay.search")(search, Effect.withLogSpan("elapsed"));
 }
