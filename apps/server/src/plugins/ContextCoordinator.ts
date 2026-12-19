@@ -372,7 +372,14 @@ export const layer = Layer.effect(
           selected.set(entry, Object.freeze(items));
         }
       }
-      return collected.map((entry) => ({ ...entry, items: selected.get(entry)! }));
+      // The turn still needs its replay fence when it carries no context.
+      // Only required policies can own a receipt without contributing items.
+      return collected.flatMap((entry) => {
+        const items = selected.get(entry)!;
+        return items.length || entry.registration.declaration.policy === "required"
+          ? [{ ...entry, items }]
+          : [];
+      });
     });
 
     const collect = Effect.fn("ContextCoordinator.collect")(function* (

@@ -594,9 +594,7 @@ describe("final plugin context delivery", () => {
               ]);
               expect(receipts.map(({ status }) => status).sort()).toEqual(["accepted", "unsent"]);
               const accepted = receipts.find(({ status }) => status === "accepted");
-              expect(
-                accepted?.plan.filter(({ items }) => items.length).map(({ pluginId }) => pluginId),
-              ).toEqual(["example/base"]);
+              expect(accepted?.plan.map(({ pluginId }) => pluginId)).toEqual(["example/base"]);
             }
           }),
         ),
