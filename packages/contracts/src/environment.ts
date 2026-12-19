@@ -109,6 +109,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   conversationSummaries: Schema.optionalKey(Schema.Boolean),
   /** Ranged/tool sources, literal summary search and intra-source expansion cursors. */
   conversationSummarySourceFormat: Schema.optionalKey(Schema.Literal(2)),
+  /** The selected TraceDecay release can read hosted summaries for this connection. */
+  hostedConversationSummaries: Schema.optionalKey(Schema.Boolean),
   externalHistory: Schema.optionalKey(Schema.Literal(1)),
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),

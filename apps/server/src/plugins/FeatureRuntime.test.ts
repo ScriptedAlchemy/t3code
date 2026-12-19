@@ -6,6 +6,8 @@ import {
   EnvironmentId,
   PLUGIN_OPERATION_MAX_BYTES,
   ProjectId,
+  RunId,
+  TurnItemId,
   EventId,
   ThreadId,
   WS_METHODS,
@@ -51,6 +53,7 @@ import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as HostedConversationSummaries from "../project/conversationSummaries/HostedConversationSummaries.ts";
 import migrateFeatureState from "../persistence/FederationMigrations/134_FeaturePluginState.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry, layer as layerContextRegistry } from "./ContextRegistry.ts";
@@ -237,6 +240,197 @@ function request(
 }
 
 describe("feature activation and operations", () => {
+  it.effect("admits hosted summary reads and preserves ordered, revision-bound evidence", () =>
+    Effect.gen(function* () {
+      const revision = "a".repeat(64);
+      const otherRevision = "b".repeat(64);
+      const runId = RunId.make("run:summary");
+      const sources = ["a", "b"].map((letter, index) => ({
+        key: letter.repeat(64),
+        runId,
+        itemId: TurnItemId.make(`item:${letter}`),
+        nodeId: null,
+        ordinal: index + 1,
+        digest: letter.repeat(64),
+        start: 0 as const,
+        end: 4,
+        role: "tool" as const,
+        provenance: "provider" as const,
+        itemType: "command_execution",
+      }));
+      const publication = {
+        runId,
+        revision,
+        ordinal: 1,
+        statements: [{ text: "Hosted summary", sourceKeys: sources.map(({ key }) => key) }],
+        sources,
+      };
+      const latest = defineFeatureOperation({
+        localId: "thread-summary",
+        version: "1",
+        scope: "thread",
+        access: "read",
+        input: Schema.Record(Schema.String, Schema.Never),
+        output: Schema.Unknown,
+        error: Schema.Never,
+      });
+      const history = defineFeatureOperation({
+        ...latest,
+        localId: "thread-summary-history",
+        input: Schema.Union([
+          Schema.Struct({ query: Schema.String, limit: Schema.optionalKey(Schema.Int) }),
+          Schema.Struct({
+            runId: RunId,
+            revision: Schema.String,
+            maxChars: Schema.optionalKey(Schema.Int),
+          }),
+        ]),
+      });
+      const readers = [latest, history];
+      const readTool = (localId: string) => ({
+        localId,
+        access: "read" as const,
+        operationId: localId,
+        title: localId,
+        description: localId,
+      });
+      let enabled = true;
+      let malformed = false;
+      const seen: unknown[] = [];
+      const hosted = {
+        format: 29,
+        pluginId: "tracedecay/workspace",
+        releaseId: "fixture-summary",
+        hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+        effectVersion: effectPackageJson.version,
+        reactVersion: "19.2.4",
+        operations: readers.map(({ localId, version, scope, access }) => ({
+          localId,
+          version,
+          scope,
+          access,
+        })),
+        tools: [readTool(latest.localId), readTool(history.localId)],
+        contributions: [],
+        artifacts: release.artifacts,
+      } satisfies FeaturePluginRelease;
+      const runtime = yield* build(
+        fixture({
+          selected: { format: 1, plugins: [{ enabled: true, release: hosted }] },
+          load: () =>
+            Promise.resolve({
+              featurePlugin: {
+                ...hosted,
+                target: "node",
+                activate: Effect.succeed([
+                  implementFeatureOperation(latest, () =>
+                    Effect.sync(() =>
+                      enabled ? { state: "ready", summary: publication } : { state: "disabled" },
+                    ),
+                  ),
+                  implementFeatureOperation(history, (input) =>
+                    Effect.sync(() => {
+                      seen.push(input);
+                      if (!enabled) return { state: "disabled" };
+                      if ("query" in input)
+                        return { state: "matches", partial: false, summaries: [publication] };
+                      if (input.revision !== revision) return { state: "stale" };
+                      return {
+                        state: "ready",
+                        summary: { ...publication, revision: malformed ? otherRevision : revision },
+                        truncated: true,
+                        excerpts: sources.map(({ key }) => ({ key, text: "🌱" })),
+                      };
+                    }),
+                  ),
+                ]),
+              },
+            }),
+        }),
+      );
+      const target = { projectId, threadId };
+      const caller = { ...principal, environmentId };
+      const call = <A, E>(
+        effect: Effect.Effect<A, E, FeatureRuntime | SecureRandom.SecureRandom>,
+      ) =>
+        effect.pipe(
+          Effect.provideService(FeatureRuntime, runtime),
+          Effect.provide(SecureRandom.layerWebCrypto),
+        );
+      expect(HostedConversationSummaries.isAvailable(runtime.tools, caller.scopes)).toBe(true);
+      expect(HostedConversationSummaries.isAvailable(runtime.tools, [])).toBe(false);
+      expect(yield* call(HostedConversationSummaries.read(target, caller))).toEqual({
+        state: "ready",
+        summary: publication,
+      });
+      const search = yield* call(
+        HostedConversationSummaries.search({ ...target, query: "summary", limit: 1 }, caller),
+      );
+      expect(search).toMatchObject({ state: "matches", summaries: [{ runId, revision }] });
+      const expansion = { ...target, runId, revision, maxChars: 4 };
+      expect(yield* call(HostedConversationSummaries.expand(expansion, caller))).toEqual({
+        state: "ready",
+        summary: publication,
+        truncated: true,
+        excerpts: sources.map(({ key }) => ({ key, text: "🌱" })),
+      });
+      expect(
+        yield* Effect.flip(
+          call(HostedConversationSummaries.expand({ ...expansion, maxChars: 3 }, caller)),
+        ),
+      ).toEqual({ _tag: "read-failed", reason: "invalid-result" });
+      expect(
+        yield* call(
+          HostedConversationSummaries.expand({ ...expansion, revision: otherRevision }, caller),
+        ),
+      ).toEqual({ state: "stale" });
+      malformed = true;
+      expect(
+        yield* Effect.flip(call(HostedConversationSummaries.expand(expansion, caller))),
+      ).toEqual({ _tag: "read-failed", reason: "invalid-result" });
+      enabled = false;
+      expect(yield* call(HostedConversationSummaries.read(target, caller))).toEqual({
+        state: "disabled",
+      });
+      expect(
+        yield* Effect.flip(
+          call(
+            HostedConversationSummaries.search(
+              { ...target, projectId: otherProjectId, query: "summary" },
+              caller,
+            ),
+          ),
+        ),
+      ).toEqual({ _tag: "thread-project-mismatch", projectId: otherProjectId, threadId });
+      expect(
+        yield* Effect.flip(
+          call(
+            HostedConversationSummaries.search(
+              { ...target, query: "summary" },
+              { ...caller, scopes: [] },
+            ),
+          ),
+        ),
+      ).toEqual({ _tag: "read-failed", reason: "plugin-failed" });
+      const empty = yield* build(fixture({ selected: { format: 1, plugins: [] } }));
+      expect(
+        yield* Effect.flip(
+          HostedConversationSummaries.read(target, caller).pipe(
+            Effect.provideService(FeatureRuntime, empty),
+            Effect.provide(SecureRandom.layerWebCrypto),
+          ),
+        ),
+      ).toEqual({ _tag: "plugin-unavailable" });
+      expect(seen).toEqual([
+        { query: "summary", limit: 1 },
+        { runId, revision, maxChars: 4 },
+        { runId, revision, maxChars: 3 },
+        { runId, revision: otherRevision, maxChars: 4 },
+        { runId, revision, maxChars: 4 },
+      ]);
+    }),
+  );
+
   it.effect("finishes an empty context catalog and releases selection ownership on close", () =>
     Effect.gen(function* () {
       const layer = fixture({ selected: { format: 1, plugins: [] } }).pipe(

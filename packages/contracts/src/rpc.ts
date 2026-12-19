@@ -1,4 +1,13 @@
 import {
+  HostedConversationSummaryError,
+  HostedConversationSummaryExpandInput,
+  HostedConversationSummaryExpansion,
+  HostedConversationSummaryRead,
+  HostedConversationSummaryReadInput,
+  HostedConversationSummarySearch,
+  HostedConversationSummarySearchInput,
+} from "./hostedConversationSummaries.ts";
+import {
   ConversationSummaryDescribeInput,
   ConversationSummaryError,
   ConversationSummaryExpandInput,
@@ -600,6 +609,9 @@ export const WS_METHODS = {
   conversationSummariesList: "conversationSummaries.list",
   conversationSummariesDescribe: "conversationSummaries.describe",
   conversationSummariesExpand: "conversationSummaries.expand",
+  conversationSummariesReadHosted: "conversationSummaries.readHosted",
+  conversationSummariesSearchHosted: "conversationSummaries.searchHosted",
+  conversationSummariesExpandHosted: "conversationSummaries.expandHosted",
   modelEvaluationsList: "modelEvaluations.list",
   modelEvaluationsClear: "modelEvaluations.clear",
   projectsList: "projects.list",
@@ -2924,6 +2936,21 @@ export const WsExternalHistoryRpcGroup = RpcGroup.make(
 ).middleware(RpcScopeAuthorization);
 
 export const WsConversationSummariesRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.conversationSummariesReadHosted, {
+    payload: HostedConversationSummaryReadInput,
+    success: HostedConversationSummaryRead,
+    error: Schema.Union([HostedConversationSummaryError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.conversationSummariesSearchHosted, {
+    payload: HostedConversationSummarySearchInput,
+    success: HostedConversationSummarySearch,
+    error: Schema.Union([HostedConversationSummaryError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.conversationSummariesExpandHosted, {
+    payload: HostedConversationSummaryExpandInput,
+    success: HostedConversationSummaryExpansion,
+    error: Schema.Union([HostedConversationSummaryError, EnvironmentAuthorizationError]),
+  }),
   Rpc.make(WS_METHODS.conversationSummariesList, {
     payload: Schema.Struct({
       ...ConversationSummaryListInput.fields,
