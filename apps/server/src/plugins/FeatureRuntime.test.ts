@@ -756,6 +756,7 @@ describe("feature activation and operations", () => {
         ...release,
         format: 29,
         pluginId: "example/unsupported",
+        contributions: [{ kind: "composer.editor", localId: "editor", order: 0 }],
         operations: [
           { localId: "project-context", version: "1", scope: "project", access: "read" },
         ],

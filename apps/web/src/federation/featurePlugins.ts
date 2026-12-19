@@ -7,11 +7,11 @@ import {
   validateFeatureHostCompatibility,
 } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import { decodeUiPluginSelection, UiPluginSelection } from "@t3tools/plugin-api/ui-release";
+import { decodeBrowserUiPluginSelection, UiPluginSelection } from "@t3tools/plugin-api/ui-release";
 import * as Schema from "effect/Schema";
 
 import { isInstalledPluginEntry } from "./host";
-import { initializeFederatedUiPlugins } from "./uiPlugins";
+import { composeUiPlugins, type RemoteLoader } from "./uiPlugins";
 
 const decodeBrowser = Schema.decodeUnknownSync(BrowserFeatureSelection, {
   onExcessProperty: "error",
@@ -22,7 +22,7 @@ const parse = (input: unknown) => (typeof input === "string" ? JSON.parse(input)
 export function initializeFederatedFeaturePlugins(
   uiInput: unknown,
   featureInput: unknown,
-  loadRemote?: Parameters<typeof initializeFederatedUiPlugins>[1],
+  loadRemote?: RemoteLoader,
 ) {
   const selection = decodeFeaturePluginSelection(parse(featureInput));
   return loadFeatures(uiInput, projectBrowserFeatures(selection), loadRemote, selection.plugins);
@@ -31,7 +31,7 @@ export function initializeFederatedFeaturePlugins(
 export function initializeInstalledFeatures(
   uiInput: unknown,
   input: unknown,
-  loadRemote?: Parameters<typeof initializeFederatedUiPlugins>[1],
+  loadRemote?: RemoteLoader,
 ) {
   const features = decodeBrowser(input);
   for (const { release } of features.plugins) {
@@ -44,7 +44,7 @@ export function initializeInstalledFeatures(
 function loadFeatures(
   uiInput: unknown,
   features: BrowserFeatureSelection,
-  loadRemote?: Parameters<typeof initializeFederatedUiPlugins>[1],
+  loadRemote?: RemoteLoader,
   selected: ReadonlyArray<{ release: { pluginId: string } }> = features.plugins,
 ) {
   // A feature may own the replacement, so resolve it only after merging both selections.
@@ -57,11 +57,13 @@ function loadFeatures(
       throw new Error(`UI plugin '${release.pluginId}' has more than one selected release.`);
     }
   }
-  const selection = decodeUiPluginSelection({
+  // UI-only releases were decoded with the narrow schema above; only projected features may carry
+  // feature contribution kinds into the merged browser selection.
+  const selection = decodeBrowserUiPluginSelection({
     ...ui,
     plugins: [...ui.plugins, ...features.plugins],
   });
-  return initializeFederatedUiPlugins(selection, loadRemote, (release) => {
+  return composeUiPlugins(selection, loadRemote, (release) => {
     const feature = features.plugins.find((entry) => entry.release.pluginId === release.pluginId);
     if (feature) validateFeatureHostCompatibility(feature.release, featureHostCompatibility);
   });

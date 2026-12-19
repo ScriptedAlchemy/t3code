@@ -114,14 +114,26 @@ describe("format 29 feature declarations", () => {
   });
   const decode = (candidate: unknown) => decodeFeaturePluginSelection(selection(candidate));
 
-  it("validates the descriptor without admitting it to the Node or browser host", () => {
+  it("admits complete format 29 declarations and projects only web metadata", () => {
     expect(decode(declaresWorker)).toEqual(selection(declaresWorker));
-    expect(() => validateFeatureReleaseCompatibility(declaresWorker, release)).toThrow(
-      "Feature manifest format 29 is unsupported by this host.",
-    );
-    expect(() => toFeatureUiRelease(declaresWorker)).toThrow(
-      "Feature manifest format 29 is unsupported by this host.",
-    );
+    validateFeatureReleaseCompatibility(declaresWorker, release);
+    expect(toFeatureUiRelease(declaresWorker)).toEqual({
+      ...toFeatureUiRelease(release),
+      contributions: [
+        { localId: "activity", order: 30, kind: "navigation.page", title: "Activity" },
+        declaresWorker.contributions[1],
+      ],
+    });
+    const unavailable = {
+      ...declaresWorker,
+      contributions: [
+        ...declaresWorker.contributions,
+        { kind: "composer.editor" as const, localId: "editor", order: 1 },
+      ],
+    };
+    expect(decode(unavailable)).toEqual(selection(unavailable));
+    expect(() => validateFeatureReleaseCompatibility(unavailable, release)).toThrow("unsupported");
+    expect(() => toFeatureUiRelease(unavailable)).toThrow("unsupported");
     expect(decode({ ...release, legacyMetadata: true })).toEqual(selection(release));
   });
 

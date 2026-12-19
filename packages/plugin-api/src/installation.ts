@@ -28,7 +28,7 @@ import {
 import { readPinnedCompanionVariant, verifyCompanionArtifact } from "./featureInstallation.ts";
 import {
   decodeFeaturePluginSelection,
-  isHostedFeatureRelease,
+  isBundledFeatureRelease,
   toFeatureUiRelease,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
@@ -378,7 +378,7 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
   );
   const plugins = yield* decodeMetadata("Unsupported local feature release.", () =>
     selection.plugins.map(({ enabled, release }) => {
-      if (!isHostedFeatureRelease(release)) throw new Error("Expected a hosted feature release.");
+      if (!isBundledFeatureRelease(release)) throw new Error("Expected a hosted feature release.");
       return { enabled, release };
     }),
   );

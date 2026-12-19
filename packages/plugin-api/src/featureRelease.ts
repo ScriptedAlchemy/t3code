@@ -31,13 +31,15 @@ import {
 import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
 import {
   FeatureUiContributionDeclaration,
+  projectFeatureUiRelease,
   validateFeatureUiContributions,
 } from "./featureReleaseUi.ts";
 import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./featureState.ts";
 import {
   UiContributionDeclaration,
-  decodeUiPluginSelection,
-  type UiPluginRelease,
+  BROWSER_UI_CONTRIBUTION_KINDS,
+  decodeBrowserUiPluginSelection,
+  type BrowserUiPluginRelease,
 } from "./uiMetadata.ts";
 
 export const FEATURE_PLUGIN_API_VERSION = "1";
@@ -192,10 +194,29 @@ export const FeaturePluginRelease = Schema.Union([
 ]);
 export type FeaturePluginRelease = typeof FeaturePluginRelease.Type;
 
-export function isHostedFeatureRelease(
+/** Formats carried by the original two-target distribution pointer. */
+export function isBundledFeatureRelease(
   release: FeaturePluginRelease,
 ): release is typeof HostedFeaturePluginRelease.Type {
   return release.format === 1 || release.format === 2;
+}
+
+/** Only admit complete releases. The metadata reader also knows about capabilities
+ * that have no execution path in this host. Never silently omit one at activation. */
+export function isHostedFeatureRelease(release: FeaturePluginRelease): boolean {
+  if (isBundledFeatureRelease(release)) return true;
+  return (
+    release.format === 29 &&
+    !release.previews &&
+    !release.subscriptions &&
+    !release.threadKinds &&
+    !release.resources &&
+    release.contributions.every(({ kind }) => BROWSER_UI_CONTRIBUTION_KINDS.has(kind)) &&
+    !release.tools?.some((tool) => tool.access === "read" && tool.resultMedia !== undefined) &&
+    [release.providedServices, release.requiredServices, release.optionalServices].every(
+      (services) => !services?.some(({ token }) => token.target !== "node"),
+    )
+  );
 }
 
 export const FeaturePluginSelection = Schema.Struct({
@@ -207,19 +228,13 @@ export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 
 const decodeSelection = Schema.decodeUnknownSync(FeaturePluginSelection);
 
-export function toFeatureUiRelease(release: FeaturePluginRelease): UiPluginRelease {
+export function toFeatureUiRelease(release: FeaturePluginRelease): BrowserUiPluginRelease {
   if (!isHostedFeatureRelease(release)) {
     throw new Error(`Feature manifest format ${release.format} is unsupported by this host.`);
   }
-  return {
-    format: 1,
-    pluginId: release.pluginId,
-    releaseId: release.releaseId,
-    hostApiVersion: release.hostApiVersion,
-    reactVersion: release.reactVersion,
-    contributions: release.contributions,
-    artifacts: { web: release.artifacts.web },
-  };
+  const browser = projectFeatureUiRelease(release);
+  if (!browser) throw new Error("Feature release has no browser contributions.");
+  return browser;
 }
 
 export function decodeFeaturePluginSelection(
@@ -259,17 +274,19 @@ export function decodeFeaturePluginSelection(
       operationIds.add(operation.localId);
     }
   }
-  decodeUiPluginSelection({
+  decodeBrowserUiPluginSelection({
     format: 1,
     plugins: selection.plugins.flatMap(({ enabled, release }) =>
-      isHostedFeatureRelease(release) ? [{ enabled, release: toFeatureUiRelease(release) }] : [],
+      isHostedFeatureRelease(release) && release.contributions.length > 0
+        ? [{ enabled, release: toFeatureUiRelease(release) }]
+        : [],
     ),
   });
   return selection;
 }
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {
-  if (isHostedFeatureRelease(release)) {
+  if (isBundledFeatureRelease(release)) {
     if (release.format === 1) {
       if (release.state !== undefined) {
         throw new Error("Stateful feature releases require manifest format 2.");

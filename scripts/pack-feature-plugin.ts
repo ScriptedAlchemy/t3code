@@ -6,7 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { canonicalizeJson } from "@t3tools/contracts";
 import {
   decodeFeaturePluginSelection,
-  isHostedFeatureRelease,
+  isBundledFeatureRelease,
 } from "@t3tools/plugin-api/feature-release";
 import {
   verifyFeatureArtifact,
@@ -61,7 +61,7 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
     });
   }
 
-  if (!isHostedFeatureRelease(selected.release)) {
+  if (!isBundledFeatureRelease(selected.release)) {
     return yield* new PackFeaturePluginError({
       message: "This packer requires a hosted Node and web feature release.",
     });

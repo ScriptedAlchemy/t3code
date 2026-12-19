@@ -2,6 +2,7 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
+  PluginCommandError,
   PluginOperationError,
   PluginOperationInput,
   PluginOperationJson,
@@ -46,6 +47,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -57,6 +59,10 @@ import effectPackageJson from "effect/package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { serveInstalledNode } from "./installedNodeArtifacts.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { IssueService } from "../issue/IssueService.ts";
+import { FeatureProviders } from "../textGeneration/FeatureProviders.ts";
+import { readGenerationModels } from "./FeatureGenerationModels.ts";
+import { readOpenIssues } from "./FeatureOpenIssues.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
@@ -64,6 +70,7 @@ import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifa
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
 import { registerFeatureContributions, type ReadDomain } from "./FeatureContributions.ts";
+import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
 import { FeatureEvidenceHost, unavailableEvidence } from "./FeatureEvidenceHost.ts";
 import {
@@ -81,9 +88,25 @@ import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
-import { admitWorkerRead } from "./featureWorkerReadAdmission.ts";
+import { authorizeWorkerRead } from "./FeatureWorkerAncestry.ts";
+import {
+  sameAdmittedThread,
+  type AdmissionThread,
+  type WorkerOperationRef,
+} from "./featureWorkerReadAdmission.ts";
+import {
+  compileFeatureTools,
+  makeToolDispatch,
+  type FeatureToolBinding,
+  type FeatureToolInput,
+  type ToolDispatch,
+} from "./FeatureToolDispatch.ts";
+
+export type { FeatureToolBinding } from "./FeatureToolDispatch.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
+const MAX_DESCENDANT_DEPTH = 16;
+const MAX_DELEGATION_LINKS = 1024;
 
 export interface FeaturePrincipal {
   readonly sessionId: string;
@@ -106,7 +129,7 @@ class FeatureHandlerError extends Schema.TaggedError<FeatureHandlerError>()("Fea
 
 export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
-  {
+  ToolDispatch & {
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
     readonly invoke: (
       input: PluginOperationInput,
@@ -135,6 +158,8 @@ const isEvidenceError = Schema.is(FeatureEvidenceError);
 
 function compileOperation(handler: FeatureOperationHandler) {
   return {
+    input: handler.definition.input,
+    output: handler.definition.output,
     version: handler.definition.version,
     scope: handler.definition.scope,
     requiresCheckout: handler.definition.requiresCheckout,
@@ -153,6 +178,8 @@ interface Activation {
   readonly queryWorker: ProjectWorkers.QueryProjectWorker | undefined;
   readonly projectStorage?: ProjectStorageBinding;
   readonly readDomain?: ReadDomain;
+  readonly openIssues?: boolean;
+  readonly hasGenerationTasks?: boolean;
   readonly bindEvidence?: (
     scope: PluginOperationScope,
     isCurrent: Effect.Effect<boolean>,
@@ -205,6 +232,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const parentScope = yield* Effect.scope;
   const activations = new Map<string, Activation & ServiceProvider>();
   const catalog: ServerFeaturePlugin[] = [];
+  const tools: FeatureToolBinding[] = [];
   const providerIdentities = providerPlugins.map(({ pluginId, releaseId, hostApiVersion }) =>
     Object.freeze({ pluginId, releaseId, hostApiVersion }),
   );
@@ -395,6 +423,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       const generation = yield* random.uuidV4();
+      const bindingsForTools = yield* Effect.try({
+        try: () =>
+          compileFeatureTools(release, generation, operations, plugin.domains, isCurrent, tools),
+        catch: (cause) => new FeatureActivationError({ cause }),
+      });
       const provider = yield* acquireFeatureServices({
         plugin,
         scope,
@@ -418,6 +451,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         generation,
         scope,
         operations,
+        bindingsForTools,
+        openIssues: release.evidence?.version === "3" && release.evidence.openIssues === true,
+        hasGenerationTasks:
+          release.domains?.some((domain) =>
+            domain.tasks.some((task) => task.resourceClass === "generation"),
+          ) ?? false,
         queryWorker,
         projectStorage,
         ...provider,
@@ -433,6 +472,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     }
     if (Exit.isSuccess(result)) {
       activations.set(release.pluginId, result.value);
+      tools.push(...result.value.bindingsForTools);
       yield* Deferred.succeed(ready, undefined);
       yield* result.value.notify;
       catalog.push(
@@ -470,9 +510,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   catalog.sort(
     (left, right) => selectedOrder.get(left.pluginId)! - selectedOrder.get(right.pluginId)!,
   );
-  const invoke = yield* makeFeatureInvoker(activations, () => closed);
+  const dispatch = yield* makeFeatureDispatch(activations, () => closed, tools, {
+    issues: Option.getOrUndefined(yield* Effect.serviceOption(IssueService)),
+    providers: Option.getOrUndefined(yield* Effect.serviceOption(FeatureProviders)),
+  });
   if (Option.isSome(contexts)) yield* contexts.value.finish;
-  return FeatureRuntime.of({ catalog: Object.freeze(catalog), invoke });
+  return FeatureRuntime.of({ catalog: Object.freeze(catalog), ...dispatch });
 });
 
 function makeEvidenceBinding(
@@ -495,22 +538,86 @@ export function compileFeatureOperations(handlers: unknown, release: FeaturePlug
   );
 }
 
-// Invocation checks the current activation on each call and again before delivery.
-// Loading and release compatibility are handled only at activation.
-export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(function* (
+// A paired invocation needs revision and coverage data, never local paths, record bodies,
+// repository lookups, domain history or a second hop.
+function peerEvidence(evidence: FeatureEvidence["Service"]): FeatureEvidence["Service"] {
+  const blocked = unavailableEvidence("unavailable");
+  return {
+    ...blocked,
+    readWorkspace: evidence.readWorkspace.pipe(
+      Effect.map(
+        ({
+          scope,
+          revision,
+          watermark,
+          projectArchived,
+          threadArchived,
+          projectDeleted,
+          threadDeleted,
+        }) =>
+          Object.freeze({
+            scope,
+            revision,
+            watermark,
+            projectArchived,
+            threadArchived,
+            projectDeleted,
+            threadDeleted,
+            projectTitle: "",
+            threadTitle: "",
+            workspaceRoot: "",
+            cwd: "",
+            worktreePath: null,
+            branch: null,
+          }),
+      ),
+    ),
+    query: (query) =>
+      (query.kind === "run" || query.kind === "message") && !query.messageMetadata
+        ? evidence.query(query)
+        : blocked.query(query),
+  };
+}
+
+interface DescendantCall {
+  readonly invoking: AdmissionThread;
+  readonly admitted: WorkerOperationRef;
+  readonly current: () => boolean;
+}
+
+interface HostReads {
+  readonly issues?: Pick<IssueService["Service"], "list"> | undefined;
+  readonly providers?: Pick<FeatureProviders["Service"], "models"> | undefined;
+}
+
+export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   activations: ReadonlyMap<string, Activation>,
   isClosed: () => boolean,
+  bindings: ReadonlyArray<FeatureToolBinding>,
+  { issues, providers }: HostReads = {},
 ) {
+  const tools = Object.freeze([...bindings]);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const checkouts = yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity);
   const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
   const environmentId = yield* identity.getEnvironmentId;
+  const delegationLinks = (caller: AdmissionThread) =>
+    threads.readDelegationLinks({
+      threadId: caller.id,
+      rootThreadId: caller.lineage.rootThreadId,
+      projectId: caller.projectId,
+      maxDepth: MAX_DESCENDANT_DEPTH,
+    });
   const invoke = Effect.fn("FeatureRuntime.invoke")(function* (
     input: PluginOperationInput,
     principal: FeaturePrincipal,
-  ) {
+    tool?: FeatureToolInput,
+    descendant?: DescendantCall,
+  ): Effect.fn.Return<PluginOperationResult, PluginOperationError> {
+    const sessionId = principal.sessionId;
+    const peer = tool?.peer;
     const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
     const failure = (code: PluginOperationError["code"], retryable = false) =>
       new PluginOperationError({ requestId, code, retryable });
@@ -560,8 +667,14 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
     const isCurrent = () =>
       !isClosed() &&
       activation.scope.state._tag !== "Closed" &&
-      activations.get(request.pluginId) === activation;
-    const storageReader = (activation.projectStorage ?? unavailableProjectStorage).reader;
+      activations.get(request.pluginId) === activation &&
+      principal.sessionId === sessionId &&
+      principal.scopes.includes(AuthOrchestrationReadScope) &&
+      (!descendant || descendant.current());
+    const storageReader =
+      peer?.mode === "incoming"
+        ? unavailableProjectStorage.reader
+        : (activation.projectStorage ?? unavailableProjectStorage).reader;
 
     const projectExecution = Effect.fn("FeatureRuntime.projectExecution")(function* (
       projectScope: PluginProjectScope,
@@ -570,9 +683,15 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
       const found = yield* projects
         .get(projectScope.projectId)
         .pipe(Effect.mapError(() => failure("internal")));
-      if (Option.isNone(found) || found.value.archivedAt !== null)
+      if (
+        Option.isNone(found) ||
+        found.value.projectId !== projectScope.projectId ||
+        found.value.archivedAt !== null ||
+        found.value.deletedAt !== null
+      )
         return yield* failure("invalid-scope");
       const project = found.value;
+      const lifetime = yield* Effect.scope;
       const serviceUnavailable = () => new FeatureServiceError({ reason: "unavailable" });
       const verifyProject = Effect.gen(function* () {
         if (!isCurrent()) return yield* serviceUnavailable();
@@ -581,6 +700,8 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
           .pipe(Effect.mapError(serviceUnavailable));
         if (
           Option.isNone(latest) ||
+          latest.value.projectId !== project.projectId ||
+          latest.value.deletedAt !== null ||
           latest.value.archivedAt !== null ||
           latest.value.createdAt !== project.createdAt ||
           latest.value.workspaceRoot !== project.workspaceRoot ||
@@ -602,7 +723,14 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
           ? makeProjectWorkerQueries({
               query: activation.queryWorker,
               project,
-              verifyProject,
+              verifyProject: verifyProject.pipe(
+                Effect.filterOrFail(
+                  () =>
+                    lifetime.state._tag !== "Closed" &&
+                    principal.scopes.includes(AuthFilesystemReadScope),
+                  serviceUnavailable,
+                ),
+              ),
               checkouts: checkouts.value,
               repositories: repositories.value,
             })
@@ -610,12 +738,32 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
       const decoded = yield* operation
         .decode(request.input)
         .pipe(Effect.mapError(() => failure("invalid-input")));
+      if (!isCurrent()) return yield* failure("unavailable");
+      const scope = Object.freeze({
+        type: "project" as const,
+        environmentId,
+        projectId: project.projectId,
+      });
       const invocation = FeatureServiceInvocation.of({
-        scope: Object.freeze({
-          type: "project" as const,
-          environmentId,
-          projectId: project.projectId,
-        }),
+        scope,
+        ...(activation.openIssues &&
+          peer?.mode !== "incoming" &&
+          issues && {
+            readOpenIssues: readOpenIssues(
+              project,
+              projects,
+              issues,
+              Effect.serviceOption(FeatureServiceInvocation).pipe(
+                Effect.map(
+                  (context) =>
+                    Option.isSome(context) &&
+                    context.value.scope === scope &&
+                    lifetime.state._tag !== "Closed" &&
+                    isCurrent(),
+                ),
+              ),
+            ),
+          }),
         principal: Object.freeze({ sessionId: principal.sessionId }),
         pluginId: request.pluginId,
         consumerPluginId: request.pluginId,
@@ -651,15 +799,19 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
         const project = yield* projects
           .get(threadScope.projectId)
           .pipe(Effect.mapError(() => failure("internal")));
-        if (Option.isNone(project)) return yield* failure("invalid-scope");
+        if (Option.isNone(project) || project.value.projectId !== threadScope.projectId)
+          return yield* failure("invalid-scope");
         const thread = yield* threads
           .findThread(threadScope.threadId)
           .pipe(Effect.mapError(() => failure("internal")));
         if (
           thread === null ||
+          thread.id !== threadScope.threadId ||
           thread.deletedAt !== null ||
+          project.value.deletedAt !== null ||
+          (tool?.requireProjectRoot && thread.worktreePath !== null) ||
           thread.projectId !== project.value.projectId ||
-          (operation.requiresCheckout &&
+          ((operation.requiresCheckout || tool || descendant) &&
             (thread.archivedAt !== null || project.value.archivedAt !== null))
         ) {
           return yield* failure("invalid-scope");
@@ -667,46 +819,91 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
         return { project: project.value, thread };
       });
       return Effect.gen(function* () {
-        if (operation.requiresCheckout && !principal.scopes.includes(AuthFilesystemReadScope))
-          return yield* failure("forbidden");
+        const incoming = peer?.mode === "incoming";
+        const filesAllowed = () => !incoming && principal.scopes.includes(AuthFilesystemReadScope);
+        if (operation.requiresCheckout && !filesAllowed()) return yield* failure("forbidden");
         const { project, thread } = yield* resolveScope;
-        const sameCheckout = Effect.gen(function* () {
-          const latest = yield* resolveScope;
+        const lifetime = yield* Effect.scope;
+        const active = () => lifetime.state._tag !== "Closed" && isCurrent();
+        const authority = !filesAllowed()
+          ? undefined
+          : yield* authorizeWorkerRead<
+              ProjectStore.ProjectStoreV2Error | ProjectionStore.ProjectionStoreV2Error
+            >(
+              {
+                findProject: (id) => projects.get(id).pipe(Effect.map(Option.getOrNull)),
+                findThread: (id) => threads.findThread(id),
+                isCurrent: active,
+              },
+              {
+                scopes: principal.scopes,
+                environmentId,
+                requestedEnvironmentId: threadScope.environmentId,
+                project,
+                invoking: descendant?.invoking ?? thread,
+                ...(descendant && {
+                  target: thread,
+                  consent: {
+                    hop: "local",
+                    declared: true,
+                    admitted: descendant.admitted,
+                    requested: request,
+                  },
+                }),
+              },
+            ).pipe(Effect.mapError(() => failure("unavailable")));
+        // Both the task and the child's lineage must still identify this delegation.
+        const verifyLink = Effect.gen(function* () {
+          if (!descendant) return;
+          const links = yield* delegationLinks(descendant.invoking).pipe(
+            Effect.mapError(() => failure("unavailable")),
+          );
           if (
-            latest.project.createdAt !== project.createdAt ||
-            latest.project.workspaceRoot !== project.workspaceRoot ||
-            latest.thread.createdAt.epochMilliseconds !== thread.createdAt.epochMilliseconds ||
-            latest.thread.worktreePath !== thread.worktreePath
+            !links.some(
+              (link) =>
+                link.threadId === thread.id &&
+                link.parentThreadId === thread.lineage.parentThreadId,
+            )
           )
             return yield* failure("invalid-scope");
         });
-        const verifyCheckout =
-          operation.requiresCheckout ||
-          activation.bindEvidence ||
-          (activation.projectStorage && activation.projectStorage !== unavailableProjectStorage)
-            ? sameCheckout
-            : Effect.void;
-        const admission = admitWorkerRead({
-          scopes: principal.scopes,
-          environmentId,
-          requestedEnvironmentId: threadScope.environmentId,
-          project,
-          invoking: thread,
-          ancestry: () => undefined,
+        const verifyWorker = Effect.gen(function* () {
+          if (!authority || !filesAllowed()) return yield* failure("forbidden");
+          yield* verifyLink;
+          yield* authority.verify.pipe(Effect.mapError(() => failure("unavailable")));
+          if (!filesAllowed()) return yield* failure("forbidden");
+        });
+        const sameCheckout = Effect.gen(function* () {
+          const latest = yield* resolveScope;
+          if (
+            latest.project.archivedAt !== project.archivedAt ||
+            !Equal.equals(latest.thread.archivedAt, thread.archivedAt) ||
+            latest.project.createdAt !== project.createdAt ||
+            latest.project.workspaceRoot !== project.workspaceRoot ||
+            !sameAdmittedThread(latest.thread, thread)
+          )
+            return yield* failure("invalid-scope");
+        });
+        const verifyCheckout = Effect.gen(function* () {
+          if (descendant && authority) yield* verifyWorker;
+          else {
+            yield* sameCheckout;
+            yield* verifyLink;
+          }
+          if (!active()) return yield* failure("unavailable");
+          if (operation.requiresCheckout && !filesAllowed()) return yield* failure("forbidden");
         });
         const queryProjectWorker =
           activation.queryWorker !== undefined &&
           Option.isSome(checkouts) &&
           Option.isSome(repositories) &&
-          admission.admitted
+          authority?.admission.admitted
             ? makeThreadWorkerQuery({
                 query: activation.queryWorker,
                 scope: threadScope,
                 workspaceRoot: project.workspaceRoot,
                 worktreePath: thread.worktreePath,
-                verifyScope: Effect.suspend(() =>
-                  isCurrent() ? sameCheckout : Effect.fail(failure("unavailable")),
-                ),
+                verifyScope: verifyWorker,
                 checkouts: checkouts.value,
                 repositories: repositories.value,
               })
@@ -722,16 +919,153 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
         const readThreadContext = Effect.succeed(
           Object.freeze({
             ...scope,
-            projectTitle: project.title.slice(0, 2048),
-            threadTitle: thread.title.slice(0, 2048),
+            projectTitle: incoming ? "" : project.title.slice(0, 2048),
+            threadTitle: incoming ? "" : thread.title.slice(0, 2048),
           }),
         );
-        const principalIdentity = Object.freeze({ sessionId: principal.sessionId });
-        const evidence =
+        const principalIdentity = Object.freeze({ sessionId });
+        const unavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
+        const withinInvocation = Effect.fn("FeatureInvocation.withinInvocation")(function* <A>(
+          read: () => Effect.Effect<A, FeatureDomainReadError>,
+        ) {
+          const context = yield* Effect.serviceOption(FeatureInvocation);
+          if (
+            !active() ||
+            Option.isNone(context) ||
+            context.value.scope !== scope ||
+            thread.archivedAt !== null ||
+            project.archivedAt !== null
+          )
+            return yield* unavailable();
+          const verify = verifyCheckout.pipe(Effect.mapError(unavailable));
+          yield* verify;
+          const result = yield* Effect.acquireUseRelease(
+            Effect.forkIn(Effect.suspend(read), lifetime),
+            Fiber.join,
+            Fiber.interrupt,
+          );
+          yield* verify;
+          return result;
+        });
+        const targetTool = (id: string) =>
+          tools.find(
+            (binding) =>
+              binding.pluginId === request.pluginId &&
+              binding.releaseId === request.releaseId &&
+              binding.generation === request.generation &&
+              binding.declaration.localId === id &&
+              binding.isCurrent(),
+          );
+        const readDescendantTool: NonNullable<
+          FeatureInvocation["Service"]["readDescendantTool"]
+        > = ({ threadId, toolId, input }) =>
+          withinInvocation(() =>
+            Effect.gen(function* () {
+              const binding = targetTool(toolId);
+              if (
+                !binding ||
+                binding.declaration.access !== "read" ||
+                !binding.declaration.descendantRead ||
+                binding.declaration.resultMedia !== undefined
+              )
+                return yield* unavailable();
+              const admitted = {
+                pluginId: binding.pluginId,
+                releaseId: binding.releaseId,
+                generation: binding.generation,
+                operationId: binding.declaration.operationId,
+                operationVersion: binding.version,
+              };
+              const result = yield* invoke(
+                {
+                  ...admitted,
+                  requestId,
+                  scope: { environmentId, projectId: scope.projectId, threadId },
+                  input,
+                },
+                principal,
+                undefined,
+                { invoking: thread, admitted, current: () => active() && binding.isCurrent() },
+              ).pipe(
+                Effect.updateContext<never, never>(() => Context.empty()),
+                Effect.mapError(unavailable),
+              );
+              return result.value;
+            }),
+          );
+        const peerReads: Pick<FeatureInvocation["Service"], "listPeers" | "readPeer"> =
+          peer?.mode === "outgoing"
+            ? {
+                listPeers: () => withinInvocation(() => peer.reads.listPeers()),
+                readPeer: (target) =>
+                  withinInvocation(() =>
+                    Effect.gen(function* () {
+                      const binding = targetTool(target.toolId);
+                      if (
+                        target.environmentId === environmentId ||
+                        !binding ||
+                        binding.declaration.access !== "read" ||
+                        !binding.declaration.linkedEnvironments ||
+                        binding.declaration.resultMedia !== undefined
+                      )
+                        return yield* unavailable();
+                      const validate = (codec: Schema.Codec<unknown, unknown>, value: unknown) =>
+                        decodeJson(value).pipe(
+                          Effect.flatMap(Schema.decodeUnknownEffect(Schema.toEncoded(codec))),
+                          Effect.flatMap(decodeJson),
+                          Effect.mapError(unavailable),
+                        );
+                      const input = yield* validate(binding.input, target.input);
+                      const value = yield* peer.reads.readPeer({ ...target, input });
+                      if (!binding.isCurrent()) return yield* unavailable();
+                      return yield* validate(binding.output, value);
+                    }),
+                  ),
+              }
+            : {};
+        const canReadDescendants = () =>
+          !incoming &&
+          !descendant &&
+          tools.some(
+            (binding) =>
+              binding.pluginId === request.pluginId &&
+              binding.releaseId === request.releaseId &&
+              binding.generation === request.generation &&
+              binding.declaration.descendantRead === true &&
+              binding.isCurrent(),
+          );
+        const readDelegationLinks = withinInvocation(() =>
+          Effect.gen(function* () {
+            if (!canReadDescendants()) return yield* unavailable();
+            const rows = yield* delegationLinks(thread).pipe(Effect.mapError(unavailable));
+            if (!canReadDescendants()) return yield* unavailable();
+            return freezeDecodedInput({
+              links: rows.slice(0, MAX_DELEGATION_LINKS),
+              partial:
+                rows.length > MAX_DELEGATION_LINKS ||
+                rows.some((row) => row.depth === MAX_DESCENDANT_DEPTH),
+            });
+          }),
+        );
+        if (descendant) yield* verifyCheckout;
+        if (!active()) return yield* failure("unavailable");
+        if (operation.requiresCheckout && !filesAllowed()) return yield* failure("forbidden");
+        const boundEvidence =
           activation.bindEvidence?.(
             scope,
-            sameCheckout.pipe(Effect.match({ onFailure: () => false, onSuccess: isCurrent })),
+            verifyCheckout.pipe(Effect.match({ onFailure: () => false, onSuccess: active })),
           ) ?? unavailableEvidence("undeclared");
+        const evidence = incoming
+          ? peerEvidence(boundEvidence)
+          : descendant && !authority
+            ? {
+                ...unavailableEvidence("unavailable"),
+                readWorkspace: boundEvidence.readWorkspace,
+                query: boundEvidence.query,
+                readRecord: boundEvidence.readRecord,
+                readChanges: boundEvidence.readChanges,
+              }
+            : boundEvidence;
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote's error is validated with its declared codec below.
         const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
           Effect.mapError((cause) => new FeatureHandlerError({ cause })),
@@ -748,8 +1082,27 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
             principal: principalIdentity,
             readThreadContext,
             readDomainSnapshot:
-              activation.readDomain?.(scope) ??
+              (incoming ? undefined : activation.readDomain?.(scope)) ??
               (() => Effect.fail(new FeatureDomainReadError({ reason: "unavailable" }))),
+            ...peerReads,
+            ...(activation.hasGenerationTasks &&
+              !incoming &&
+              !descendant &&
+              project.archivedAt === null &&
+              thread.archivedAt === null &&
+              providers && {
+                generationModels: readGenerationModels(
+                  project.projectId,
+                  providers,
+                  Effect.gen(function* () {
+                    const context = yield* Effect.serviceOption(FeatureInvocation);
+                    if (Option.isNone(context) || context.value.scope !== scope || !active())
+                      return false;
+                    return yield* verifyCheckout.pipe(Effect.isSuccess);
+                  }),
+                ),
+              }),
+            ...(canReadDescendants() && { readDescendantTool, readDelegationLinks }),
             ...(queryProjectWorker && { queryProjectWorker }),
             ...(operation.requiresCheckout
               ? {
@@ -807,8 +1160,18 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
       Fiber.interrupt,
     );
   });
-  return invoke;
+  return {
+    invoke: (request: PluginOperationInput, principal: FeaturePrincipal) =>
+      invoke(request, principal),
+    ...makeToolDispatch(tools, environmentId, projects, threads, invoke),
+  };
 });
+
+export const makeFeatureInvoker = (
+  activations: ReadonlyMap<string, Activation>,
+  isClosed: () => boolean,
+  reads?: HostReads,
+) => makeFeatureDispatch(activations, isClosed, [], reads).pipe(Effect.map(({ invoke }) => invoke));
 
 export const layerFromSelection = (
   selection: unknown,
@@ -818,6 +1181,21 @@ export const layerFromSelection = (
 
 export const layerEmpty = Layer.succeed(FeatureRuntime, {
   catalog: [],
+  tools: [],
+  invokeTool: Effect.fn("FeatureRuntime.invokeTool")(({ requestId }: FeatureToolInput) =>
+    Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false })),
+  ),
+  invokeCommandTool: Effect.fn("FeatureRuntime.invokeCommandTool")(
+    ({ requestId, commandId }: Parameters<ToolDispatch["invokeCommandTool"]>[0]) =>
+      Effect.fail(
+        new PluginCommandError({
+          requestId,
+          commandId,
+          code: "unavailable",
+          retryable: false,
+        }),
+      ),
+  ),
   invoke: Effect.fn("FeatureRuntime.invoke")(({ requestId }: PluginOperationInput) =>
     Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false })),
   ),

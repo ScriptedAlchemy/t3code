@@ -4,6 +4,8 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   EventId,
+  IssueTrackerKind,
+  ProviderInstanceId,
   ProjectId,
   ThreadId,
   type PluginOperationInput,
@@ -57,7 +59,9 @@ const projectDefinition = defineFeatureOperation({
   }),
   error: Schema.String,
 });
-const projectReader = (duringRead: Effect.Effect<void, string, Scope.Scope>) =>
+const projectReader = (
+  duringRead: Effect.Effect<void, string, Scope.Scope | FeatureServiceInvocation>,
+) =>
   implementFeatureOperation(projectDefinition, (input) =>
     Effect.gen(function* () {
       const invocation = yield* FeatureServiceInvocation;
@@ -153,7 +157,7 @@ const layerRecords = Layer.merge(ProjectStore.layer, ProjectionStore.layer).pipe
   ),
 );
 
-// Exercise the invocation boundary independently of the format 29 loading gate.
+// Exercise dispatch directly with a controlled activation and live SQLite records.
 const generation = "gen-project";
 const build = (
   duringRead: (
@@ -233,6 +237,117 @@ const failureCode = <A>(effect: Effect.Effect<A, { readonly code: string }>) =>
   Effect.flip(effect).pipe(Effect.map((error) => error.code));
 
 describe("project-scoped feature operations", () => {
+  it.effect("binds issue and model reads to a declared local invocation only", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const context = yield* Layer.build(
+        Layer.mergeAll(
+          layerRecords,
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+      );
+      let retainedIssues: FeatureServiceInvocation["Service"]["readOpenIssues"];
+      let retainedModels: FeatureInvocation["Service"]["generationModels"];
+      const operations = compileFeatureOperations(
+        [
+          projectReader(
+            Effect.gen(function* () {
+              const { readOpenIssues } = yield* FeatureServiceInvocation;
+              if (!readOpenIssues) return;
+              retainedIssues = readOpenIssues;
+              expect((yield* readOpenIssues.pipe(Effect.orDie)).issues).toEqual([]);
+            }),
+          ),
+          implementFeatureOperation(threadDefinition, () =>
+            Effect.gen(function* () {
+              const { scope, generationModels } = yield* FeatureInvocation;
+              if (generationModels) {
+                retainedModels = generationModels;
+                expect(yield* generationModels.pipe(Effect.orDie)).toMatchObject([
+                  { model: "fixture" },
+                ]);
+              }
+              return { threadId: scope.threadId };
+            }),
+          ),
+        ],
+        release,
+      );
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      for (const allowed of [false, true]) {
+        const invoke = yield* makeFeatureInvoker(
+          new Map([
+            [
+              release.pluginId,
+              {
+                releaseId: release.releaseId,
+                generation,
+                scope,
+                operations,
+                queryWorker: undefined,
+                openIssues: allowed,
+                hasGenerationTasks: allowed,
+              },
+            ],
+          ]),
+          () => false,
+          {
+            issues: {
+              list: (input) =>
+                Effect.sync(() => {
+                  calls.push(input.projectId ?? "unscoped");
+                  return {
+                    entries: [],
+                    errors: [],
+                    nextCursors: {},
+                    viewers: {},
+                    trackers: [
+                      {
+                        tracker: IssueTrackerKind.make("github"),
+                        configured: true,
+                        host: "fixture",
+                        projectCount: 1,
+                        capabilities: null,
+                        detail: null,
+                      },
+                    ],
+                  };
+                }),
+            },
+            providers: {
+              models: (id) =>
+                Effect.sync(() => {
+                  calls.push(id);
+                  return [
+                    {
+                      instanceId: ProviderInstanceId.make("fixture"),
+                      model: "fixture",
+                      revision: "one",
+                    },
+                  ];
+                }),
+            },
+          },
+        ).pipe(Effect.provide(context));
+        yield* invoke(request(), principal);
+        yield* invoke(
+          request({
+            operationId: threadDefinition.localId,
+            scope: { environmentId, projectId, threadId },
+          }),
+          principal,
+        );
+        expect(calls).toEqual(allowed ? [zeroThreadProjectId, projectId] : []);
+      }
+      if (!retainedIssues || !retainedModels) return yield* Effect.die("missing read ports");
+      expect(yield* retainedIssues.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });
+      expect(yield* retainedModels.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });
+      expect(calls).toEqual([zeroThreadProjectId, projectId]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("runs in a registered project with no threads and exposes no thread context", () =>
     Effect.gen(function* () {
       const runtime = yield* build();

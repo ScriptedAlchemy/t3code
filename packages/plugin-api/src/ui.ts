@@ -26,6 +26,25 @@ import type {
   RegisteredUiComponent,
 } from "./uiRegistry.ts";
 import type { WorkspaceResource } from "./activity.ts";
+import type { FeatureOperation } from "./feature.ts";
+import type { FeatureResult } from "./featureClient.ts";
+import type { ComposerContextCodec } from "./uiComposerContext.ts";
+import type { UiViewContribution } from "./uiViews.ts";
+export {
+  defineComposerContextCodec,
+  type ComposerContextCodec,
+  type ComposerContextScope,
+  type ComposerContextValue,
+} from "./uiComposerContext.ts";
+export {
+  UiViewSurface,
+  type UiViewContribution,
+  type UiViewData,
+  type UiViewIdentity,
+  type UiViewName,
+  type UiViewProps,
+  type UiViewScope,
+} from "./uiViews.ts";
 import type {
   OpenWorkspaceSource,
   PluginProjectNavigation,
@@ -109,6 +128,17 @@ export interface ComposerSurfaceProps {
 
 export type UiContribution =
   | PullRequestCodeViewPlugin["contributions"][number]
+  | UiViewContribution
+  | {
+      readonly localId: string;
+      readonly kind: "search.source";
+      readonly search: PluginSearch;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "composer.context.codec";
+      readonly codec: ComposerContextCodec;
+    }
   | {
       readonly localId: string;
       readonly kind: "toolbar" | "decorator" | "replacement";
@@ -146,6 +176,8 @@ export interface PluginPageProps {
   readonly pageInstance?: object;
   readonly projectNavigation?: PluginProjectNavigation;
   readonly scope: PluginPageScope;
+  /** Opaque key from a search result destination. Validate it before reading anything. */
+  readonly resultKey?: string;
   /** Opens another active page of this release in this scope. False after revocation or for unknown IDs. */
   readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
   /** Present for project pages whose active release can read project execution evidence. */
@@ -159,6 +191,39 @@ export interface PluginPageProps {
     ) => Promise<WorkspaceActionResult>;
   };
 }
+
+export type PluginSearchResult = {
+  readonly id: string;
+  readonly title: string;
+} & (
+  | { readonly pageId: string; readonly destination?: never }
+  | {
+      readonly pageId?: never;
+      readonly destination: { readonly pageId: string; readonly resultKey: string };
+    }
+);
+
+/** Invokes a read operation of the searching release in the request scope. */
+export type PluginSearchQuery = <Input, Output, Error>(
+  operation: FeatureOperation<Input, Output, Error>,
+  input: Input,
+) => Promise<FeatureResult<Output, Error>>;
+
+export interface PluginSearchRequest {
+  readonly query: string;
+  readonly scope: PluginPageScope;
+  readonly cursor?: string;
+  readonly limit: number;
+  readonly signal: AbortSignal;
+  readonly invoke: PluginSearchQuery;
+}
+
+export interface PluginSearchPage {
+  readonly results: ReadonlyArray<PluginSearchResult>;
+  readonly nextCursor?: string;
+}
+
+export type PluginSearch = (request: PluginSearchRequest) => Promise<PluginSearchPage>;
 
 export interface UiPlugin {
   readonly pluginId: string;

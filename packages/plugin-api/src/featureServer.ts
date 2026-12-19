@@ -11,6 +11,7 @@ import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeatureOperationScope, FeaturePluginIdentity } from "./feature.ts";
 import type { FeatureEvidence, FeatureEvidenceError } from "./featureEvidence.ts";
+import type { FeatureProviderSelection } from "./featureGeneration.ts";
 import {
   validateFeatureContextImplementation,
   type FeatureContextImplementation,
@@ -71,6 +72,34 @@ export class FeatureInvocation extends Context.Service<
       domainId: string,
     ) => Effect.Effect<FeatureDomainSnapshot, FeatureDomainReadError>;
     readonly checkout?: FeatureCheckout;
+    /** Active local delegation links without task prompts or results. */
+    readonly readDelegationLinks?: Effect.Effect<
+      {
+        readonly links: ReadonlyArray<{
+          readonly threadId: PluginOperationScope["threadId"];
+          readonly parentThreadId: PluginOperationScope["threadId"];
+          readonly depth: number;
+        }>;
+        readonly partial: boolean;
+      },
+      FeatureDomainReadError
+    >;
+    /** Available only during a local call with an authorized peer transport. */
+    readonly listPeers?: () => Effect.Effect<
+      ReadonlyArray<{ readonly environmentId: string; readonly label: string }>,
+      FeatureDomainReadError
+    >;
+    readonly readPeer?: (request: {
+      readonly environmentId: string;
+      readonly threadId: string;
+      readonly toolId: string;
+      readonly input: typeof PluginOperationJson.Type;
+    }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
+    /** Project-enabled choices for declared generation tasks. Listing does not dispatch a model. */
+    readonly generationModels?: Effect.Effect<
+      ReadonlyArray<FeatureProviderSelection>,
+      FeatureDomainReadError
+    >;
     /** Provided only when the host authorizes a read in a descendant's own scope. */
     readonly readDescendantTool?: (request: {
       readonly threadId: PluginOperationScope["threadId"];

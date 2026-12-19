@@ -300,7 +300,6 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as WorktreeBranches from "./orchestration-v2/WorktreeBranches.ts";
 import * as EffectOutboxV2 from "./orchestration-v2/EffectOutbox.ts";
-import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
@@ -853,6 +852,7 @@ const layerServerRestart = Layer.effect(
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   FeatureRuntime.layer.pipe(
     Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
+    Layer.provide(layerIssueService),
     Layer.provide(ProjectionStoreV2.layer),
   ),
   AgentAwarenessRelay.layer,
@@ -862,7 +862,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerIdleCompactionWorker,
   layerStorageCleanup,
   DatabaseStorage.layer.pipe(
-    Layer.provide(ProjectionMaintenance.layer),
+    Layer.provide(RuntimeLayer.layerProjectionMaintenanceProvided),
     Layer.provide(layerServerRestart),
   ),
   layerThreadPullRequestWorker,

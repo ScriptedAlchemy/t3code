@@ -1,6 +1,13 @@
 import * as Schema from "effect/Schema";
 
-import { UiContributionDeclaration, uiContributionId } from "./uiMetadata.ts";
+import {
+  BrowserUiPluginRelease,
+  UiContributionDeclaration,
+  UiContextCodecDeclaration,
+  UiViewName,
+  uiContributionId,
+  type BrowserUiContributionDeclaration,
+} from "./uiMetadata.ts";
 
 const LocalId = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/),
@@ -31,17 +38,6 @@ const uiCommandFields = {
   ),
   shortcut: Schema.optionalKey(UiCommandShortcut),
 };
-
-const UiViewName = Schema.Literals([
-  "timeline.message",
-  "timeline.actions",
-  "sidebar.thread",
-  "thread.details",
-  "file.preview",
-  "file.preview.actions",
-  "thread.linked-items",
-  "settings.section",
-]);
 
 const UiViewKind = Schema.Literals(["view.contribution", "view.decorator", "view.replacement"]);
 
@@ -132,11 +128,7 @@ export const FeatureUiContributionDeclaration = Schema.Union([
       Schema.isMaxLength(64),
     ),
   }),
-  Schema.Struct({
-    ...orderFields,
-    kind: Schema.Literal("composer.context.codec"),
-    schemaVersion: Schema.Int.check(Schema.isGreaterThan(0)),
-  }),
+  UiContextCodecDeclaration,
   Schema.Struct({
     ...orderFields,
     kind: Schema.Literal("workspace.panel"),
@@ -154,9 +146,11 @@ export const FeatureUiContributionDeclaration = Schema.Union([
   }),
 ]);
 
+export type FeatureUiContributionDeclaration = typeof FeatureUiContributionDeclaration.Type;
+
 export function validateFeatureUiContributions(
   pluginId: string,
-  contributions: ReadonlyArray<typeof FeatureUiContributionDeclaration.Type>,
+  contributions: ReadonlyArray<FeatureUiContributionDeclaration>,
 ): void {
   const localIds = new Set<string>();
   for (const contribution of contributions) {
@@ -200,3 +194,97 @@ export function validateFeatureUiContributions(
     }
   }
 }
+
+const ordering = (contribution: FeatureUiContributionDeclaration) => ({
+  localId: contribution.localId,
+  order: contribution.order,
+  ...(contribution.before !== undefined && { before: contribution.before }),
+  ...(contribution.after !== undefined && { after: contribution.after }),
+});
+
+/**
+ * Projects one feature declaration to the exact browser shape, or returns undefined when the web
+ * host cannot register that kind. Host-only fields such as page search terms are omitted.
+ */
+export function projectBrowserUiContribution(
+  contribution: FeatureUiContributionDeclaration,
+): BrowserUiContributionDeclaration | undefined {
+  switch (contribution.kind) {
+    case "toolbar":
+    case "decorator":
+    case "search.source":
+      return { ...ordering(contribution), kind: contribution.kind };
+    case "replacement":
+      return { ...ordering(contribution), kind: contribution.kind, slots: contribution.slots };
+    case "pull-request.code-view":
+      return { ...ordering(contribution), kind: contribution.kind, label: contribution.label };
+    case "composer.intent.validate":
+      return {
+        ...ordering(contribution),
+        kind: contribution.kind,
+        ...(contribution.required !== undefined && { required: contribution.required }),
+      };
+    case "navigation.page":
+    case "workspace.panel":
+      return { ...ordering(contribution), kind: contribution.kind, title: contribution.title };
+    case "view.contribution":
+      return { ...ordering(contribution), kind: contribution.kind, surface: contribution.surface };
+    case "composer.context.codec":
+      return {
+        ...ordering(contribution),
+        kind: contribution.kind,
+        schemaVersion: contribution.schemaVersion,
+      };
+    default:
+      return undefined;
+  }
+}
+
+export interface FeatureUiReleaseSource {
+  readonly pluginId: string;
+  readonly releaseId: string;
+  readonly hostApiVersion: string;
+  readonly reactVersion: string;
+  readonly contributions: ReadonlyArray<FeatureUiContributionDeclaration>;
+  readonly artifacts: {
+    readonly web?: BrowserUiPluginRelease["artifacts"]["web"] | undefined;
+  };
+}
+
+/**
+ * Builds the browser release for a feature the caller has already admitted. Returns undefined
+ * when there is nothing to register. Throws when any declared kind cannot be registered, so a
+ * release never loads with a silently missing contribution.
+ */
+export function projectFeatureUiRelease(
+  release: FeatureUiReleaseSource,
+): BrowserUiPluginRelease | undefined {
+  if (release.contributions.length === 0) return undefined;
+  const web = release.artifacts.web;
+  if (web === undefined) throw new Error("Browser contributions require a browser artifact.");
+  validateFeatureUiContributions(release.pluginId, release.contributions);
+  const unsupported = new Set<string>();
+  const contributions: BrowserUiContributionDeclaration[] = [];
+  for (const contribution of release.contributions) {
+    const projected = projectBrowserUiContribution(contribution);
+    if (projected === undefined) unsupported.add(contribution.kind);
+    else contributions.push(projected);
+  }
+  if (unsupported.size > 0)
+    throw new Error(
+      `Feature '${release.pluginId}' declares browser contributions this host cannot register: ${[...unsupported].join(", ")}.`,
+    );
+  return decodeBrowserRelease({
+    format: 1,
+    pluginId: release.pluginId,
+    releaseId: release.releaseId,
+    hostApiVersion: release.hostApiVersion,
+    reactVersion: release.reactVersion,
+    contributions,
+    artifacts: { web: { entry: web.entry, expose: web.expose } },
+  });
+}
+
+const decodeBrowserRelease = Schema.decodeUnknownSync(BrowserUiPluginRelease, {
+  onExcessProperty: "error",
+});
