@@ -3,7 +3,7 @@ import type {
   DesktopAppStageLabel,
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
-  LocalFeatureInstallPointer,
+  FeatureInstallPointer,
   ProviderInstallPointer,
 } from "@t3tools/contracts";
 import {
@@ -57,7 +57,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly configuredT3Home: Option.Option<string>;
     readonly stateDir: string;
     readonly featureActivation: Effect.Effect<
-      LocalFeatureInstallPointer | "none",
+      FeatureInstallPointer | "none",
       ProviderInstallationError
     >;
     readonly providerActivation: Effect.Effect<

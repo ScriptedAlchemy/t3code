@@ -19,13 +19,13 @@ work=$(mktemp -d)
 vp run --filter @t3tools/plugin-tracedecay-search build:federation
 node packages/plugin-tracedecay-search/scripts/selection.ts > "$work/feature.json"
 pin=$(node scripts/pack-feature-plugin.ts "$work/feature.json" packages/plugin-tracedecay-search/dist/federation "$work/release")
-node apps/server/src/bin.ts plugins feature install "$work/release" --lock-sha256 "$pin" --base-dir "$work/home"
+node apps/server/src/bin.ts plugins feature add "$work/release" --lock-sha256 "$pin" --base-dir "$work/home"
 export T3_TRACEDECAY_PACKAGE_DIR=/absolute/path/to/package
 export T3_TRACEDECAY_PACKAGE_SHA256='<trusted SHA-256>'
 vp run dev --no-seed --home-dir "$work/home"
 ```
 
-The lock digest covers the paired feature. The native worker package still needs its own trusted digest. Leave `T3CODE_FEATURE_PLUGINS` unset. To turn off the installed feature, use `node apps/server/src/bin.ts plugins feature disable --base-dir "$work/home"`, restart the server and reload the client. See [install a paired release](../../docs/operations/federated-provider-pilot.md#install-a-paired-release) for upgrades and rollback.
+The lock digest covers the paired feature. The native worker package still needs its own trusted digest. Leave `T3CODE_FEATURE_PLUGINS` unset. To turn off the installed feature, use `node apps/server/src/bin.ts plugins feature disable example/tracedecay-search --base-dir "$work/home"`, restart the server and reload the client. See [install a paired release](../../docs/operations/federated-provider-pilot.md#install-a-paired-release) for upgrades and rollback.
 
 ## Run the local pilot
 

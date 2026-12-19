@@ -111,17 +111,20 @@ const rollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
 
 function formatFeatureStatus(status: FeatureStatus | undefined) {
   if (!status) return "No installed feature selection.";
+  const singlePlugin = status.plugins.length === 1 ? status.plugins[0] : undefined;
   return [
-    `Feature lock ${status.lockSha256}`,
+    ...(singlePlugin ? [`Feature lock ${singlePlugin.lockSha256}`] : []),
+    ...(status.selectedEditor ? [`Composer editor ${status.selectedEditor}`] : []),
     status.canRollback ? "Previous feature selection saved." : "No previous feature selection.",
-    ...status.plugins.map(({ enabled, release }) => {
+    ...status.plugins.map(({ enabled, release, lockSha256 }) => {
       const unavailable = status.unavailable.find(({ pluginId }) => pluginId === release.pluginId);
       const state = unavailable
         ? `unavailable (${unavailable.reason})`
         : enabled
           ? "enabled"
           : "disabled";
-      return `${release.pluginId} ${release.releaseId} ${state}`;
+      const summary = `${release.pluginId} ${release.releaseId} ${state}`;
+      return singlePlugin ? summary : `${summary} (lock ${lockSha256})`;
     }),
   ].join("\n");
 }
@@ -140,13 +143,24 @@ const runFeature = Effect.fn("plugins.feature.run")(function* (
   yield* Console.log(formatFeatureStatus(result));
 });
 
-const featureInstall = Command.make("install", {
+const featureDistributionOptions = {
   directory: Argument.String("directory").pipe(
     Argument.withDescription("Local feature distribution from a trusted publisher."),
   ),
   lockSha256: lockSha256Flag,
   baseDir: baseDirFlag,
-}).pipe(
+};
+
+const featureAdd = Command.make("add", featureDistributionOptions).pipe(
+  Command.withDescription(
+    "Add or update a feature plugin from a trusted local distribution. Keep other features. Restart T3 Code to load it.",
+  ),
+  Command.withHandler(({ directory, lockSha256, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.add(directory, lockSha256)),
+  ),
+);
+
+const featureInstall = Command.make("install", featureDistributionOptions).pipe(
   Command.withDescription(
     "Replace the feature selection with a trusted local distribution. Restart T3 Code to load it.",
   ),
@@ -160,11 +174,33 @@ const featureStatus = Command.make("status", { baseDir: baseDirFlag }).pipe(
   Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.status())),
 );
 
-const featureDisable = Command.make("disable", { baseDir: baseDirFlag }).pipe(
-  Command.withDescription(
-    "Disable installed features and retain their files. Restart T3 Code to apply.",
+const featureDisable = Command.make("disable", {
+  pluginId: Argument.String("plugin-id").pipe(
+    Argument.withDescription("Feature plugin ID. Omit to disable all installed features."),
+    Argument.optional,
   ),
-  Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.disable())),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Disable feature plugins and retain their files. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.disable(Option.getOrUndefined(pluginId))),
+  ),
+);
+
+const featureEditor = Command.make("editor", {
+  id: Argument.String("contribution-id").pipe(
+    Argument.withDescription("Installed editor ID (plugin-id/local-id) or default."),
+  ),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Select an installed composer editor or restore the default. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ id, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.selectEditor(id === "default" ? undefined : id)),
+  ),
 );
 
 const featureRollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
@@ -174,7 +210,14 @@ const featureRollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
 
 const feature = Command.make("feature").pipe(
   Command.withDescription("Install and manage locally trusted feature plugins."),
-  Command.withSubcommands([featureInstall, featureStatus, featureDisable, featureRollback]),
+  Command.withSubcommands([
+    featureAdd,
+    featureInstall,
+    featureStatus,
+    featureDisable,
+    featureEditor,
+    featureRollback,
+  ]),
 );
 
 export const pluginsCommand = Command.make("plugins").pipe(

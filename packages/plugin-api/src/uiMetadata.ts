@@ -21,7 +21,10 @@ export const UiContributionDeclaration = Schema.Union([
     kind: Schema.Literal("pull-request.code-view"),
     label: Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(128)),
   }),
-  Schema.Struct({ ...orderFields, kind: Schema.Literals(["toolbar", "decorator"]) }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literals(["toolbar", "decorator", "composer.editor"]),
+  }),
   Schema.Struct({
     ...orderFields,
     kind: Schema.Literal("replacement"),
@@ -50,6 +53,7 @@ export const UiPluginSelection = Schema.Struct({
   format: Schema.Literal(1),
   plugins: Schema.Array(Schema.Struct({ enabled: Schema.Boolean, release: UiPluginRelease })),
   selectedReplacement: Schema.optionalKey(ContributionId),
+  selectedEditor: Schema.optionalKey(ContributionId),
 });
 export type UiPluginSelection = typeof UiPluginSelection.Type;
 
@@ -82,22 +86,27 @@ export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
       }
     }
   }
-  // A replacement whose plugin is disabled, or that no release declares, must not stop the app
-  // from booting: the composer falls back to its built-in layout.
-  const selectedReplacement = selection.plugins.some(
-    ({ enabled, release }) =>
-      enabled &&
-      release.contributions.some(
-        (entry) =>
-          entry.kind === "replacement" &&
-          uiContributionId(release.pluginId, entry.localId) === selection.selectedReplacement,
-      ),
-  )
-    ? selection.selectedReplacement
-    : undefined;
-  if (selectedReplacement === selection.selectedReplacement) return selection;
-  const { selectedReplacement: _dropped, ...rest } = selection;
-  return selectedReplacement === undefined ? rest : { ...rest, selectedReplacement };
+  // Stale selections must fall back to the built-in composer so the app can still start.
+  const declares = (kind: "replacement" | "composer.editor", id: string | undefined) =>
+    id !== undefined &&
+    selection.plugins.some(
+      ({ enabled, release }) =>
+        enabled &&
+        release.contributions.some(
+          (entry) =>
+            entry.kind === kind && uiContributionId(release.pluginId, entry.localId) === id,
+        ),
+    );
+  const { selectedReplacement, selectedEditor, ...rest } = selection;
+  const keepReplacement = declares("replacement", selectedReplacement);
+  const keepEditor = declares("composer.editor", selectedEditor);
+  if ((keepReplacement || !selectedReplacement) && (keepEditor || !selectedEditor))
+    return selection;
+  return {
+    ...rest,
+    ...(keepReplacement ? { selectedReplacement } : {}),
+    ...(keepEditor ? { selectedEditor } : {}),
+  };
 }
 
 export interface UiHostCompatibility {

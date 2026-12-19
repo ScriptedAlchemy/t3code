@@ -41,6 +41,7 @@ export interface ComposerUiRegistrySnapshot {
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
   readonly replacement: RegisteredUiComponent | null;
+  readonly editor: RegisteredUiComponent | null;
   readonly missingRequiredValidators: ReadonlyArray<string>;
   readonly diagnostics: ReadonlyArray<UiDiagnostic>;
   readonly disposed: boolean;
@@ -154,6 +155,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     const pullRequestCodeViews: RegisteredPullRequestCodeView[] = [];
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
+    let editor: RegisteredUiComponent | null = null;
     for (const entry of planned) {
       const contribution = implementation(entry);
       if (
@@ -190,6 +192,9 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         case "replacement":
           if (selection.selectedReplacement === entry.id) replacement = component;
           break;
+        case "composer.editor":
+          if (selection.selectedEditor === entry.id) editor = component;
+          break;
       }
     }
     return Object.freeze({
@@ -197,6 +202,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
       decorators: Object.freeze(decorators),
       replacement,
+      editor,
       missingRequiredValidators: Object.freeze(missingValidators()),
       diagnostics: Object.freeze([...diagnostics.values()]),
       disposed,

@@ -1,13 +1,15 @@
 import { PluginOperationDeclaration } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { ParseOptions } from "effect/SchemaAST";
+import * as Struct from "effect/Struct";
 
 import { ProviderPluginRelease } from "./release.ts";
 import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./featureState.ts";
 import {
   UiContributionDeclaration,
   decodeUiPluginSelection,
-  type UiPluginRelease,
+  UiPluginRelease,
+  UiPluginSelection,
 } from "./uiMetadata.ts";
 
 export const FEATURE_PLUGIN_API_VERSION = "1";
@@ -32,9 +34,37 @@ export const FeaturePluginSelection = Schema.Struct({
 });
 export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 
-const decodeSelection = Schema.decodeUnknownSync(FeaturePluginSelection);
+export const PackableFeatureSelection = Schema.Union([
+  FeaturePluginSelection,
+  UiPluginSelection.mapFields(Struct.omit(["selectedReplacement", "selectedEditor"])),
+]);
 
-export function toFeatureUiRelease(release: FeaturePluginRelease): UiPluginRelease {
+export const BrowserFeatureRelease = Schema.Struct({
+  ...UiPluginRelease.fields,
+  effectVersion: FeaturePluginRelease.fields.effectVersion,
+});
+export type BrowserFeatureRelease = typeof BrowserFeatureRelease.Type;
+
+export const InstalledFeatureSelection = Schema.Struct({
+  format: Schema.Literal(1),
+  plugins: Schema.Array(
+    Schema.Struct({
+      enabled: Schema.Boolean,
+      release: Schema.Union([FeaturePluginRelease, BrowserFeatureRelease]),
+    }),
+  ),
+});
+export type InstalledFeatureSelection = typeof InstalledFeatureSelection.Type;
+export type ActiveFeatureSelection = InstalledFeatureSelection &
+  Pick<UiPluginSelection, "selectedEditor">;
+export type InstalledFeatureRelease = InstalledFeatureSelection["plugins"][number]["release"];
+
+const decodeSelection = Schema.decodeUnknownSync(FeaturePluginSelection);
+const decodeInstalledSelection = Schema.decodeUnknownSync(InstalledFeatureSelection, {
+  onExcessProperty: "error",
+});
+
+export function toFeatureUiRelease(release: InstalledFeatureRelease): UiPluginRelease {
   return {
     format: 1,
     pluginId: release.pluginId,
@@ -51,13 +81,44 @@ export function decodeFeaturePluginSelection(
   options?: ParseOptions,
 ): FeaturePluginSelection {
   const selection = decodeSelection(input, options);
+  validateSelectedFeatures(selection);
+  return selection;
+}
+
+export function decodeInstalledFeatureSelection(input: unknown): InstalledFeatureSelection {
+  const selection = decodeInstalledSelection(input);
+  validateSelectedFeatures(selection);
+  return selection;
+}
+
+export function projectServerFeatures(
+  selection: InstalledFeatureSelection,
+): FeaturePluginSelection {
+  return {
+    format: 1,
+    plugins: selection.plugins.flatMap(({ enabled, release }) =>
+      "operations" in release ? [{ enabled, release }] : [],
+    ),
+  };
+}
+
+function validateSelectedFeatures(selection: InstalledFeatureSelection): void {
   const pluginIds = new Set<string>();
-  for (const { release } of selection.plugins) {
-    validateFeatureReleaseState(release);
+  const namespaces = new Set<string>();
+  for (const { enabled, release } of selection.plugins) {
     if (pluginIds.has(release.pluginId)) {
       throw new Error(`Feature plugin '${release.pluginId}' has more than one selected release.`);
     }
     pluginIds.add(release.pluginId);
+    if (!("operations" in release)) continue;
+    validateFeatureReleaseState(release);
+    if (enabled && release.state) {
+      const { namespace } = release.state;
+      if (namespaces.has(namespace)) {
+        throw new Error(`Feature state namespace '${namespace}' has more than one owner.`);
+      }
+      namespaces.add(namespace);
+    }
     const operationIds = new Set<string>();
     for (const operation of release.operations) {
       if (operationIds.has(operation.localId)) {
@@ -75,7 +136,6 @@ export function decodeFeaturePluginSelection(
       release: toFeatureUiRelease(release),
     })),
   });
-  return selection;
 }
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {

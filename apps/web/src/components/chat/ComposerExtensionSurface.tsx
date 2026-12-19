@@ -5,7 +5,7 @@ import {
   type ComposerActionButtonProps,
   type ComposerSnapshot,
 } from "@t3tools/plugin-api/ui";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { getUiComposition, hasUiComposition } from "../../federation/uiComposition";
 import { HostFeatureClientProvider } from "../../federation/featureClient";
@@ -22,6 +22,15 @@ type ComposerExtensionEdit = (
 ) => boolean;
 
 type ComposerExtensionSubmit = (origin: ComposerExtensionOrigin) => boolean;
+
+export function useHasComposerEditorExtension() {
+  const registry = getUiComposition();
+  return useSyncExternalStore(
+    registry.subscribe,
+    () => registry.getSnapshot().editor !== null,
+    () => false,
+  );
+}
 
 export function useComposerExtensionSnapshot(input: Omit<ComposerSnapshot, "revision">) {
   // Plugins are installed before the first render. Stock clients skip the extra render per edit.
@@ -91,17 +100,37 @@ function reportComposerExtensionError(error: unknown, contributionId: string) {
   console.error("A composer extension failed to render.", { contributionId, error });
 }
 
+interface ComposerExtensionSurfaceProps {
+  readonly surface?: "editor" | "footer";
+  readonly onEdit: ComposerExtensionEdit;
+  readonly onSubmit: ComposerExtensionSubmit;
+  readonly children?: ReactNode;
+}
+
+export function ComposerEditorExtensionSurface({
+  snapshot,
+  ...props
+}: Omit<ComposerExtensionSurfaceProps, "surface"> & {
+  readonly snapshot: ComposerSnapshot | null;
+}) {
+  if (!snapshot) return props.children;
+  return (
+    <ComposerExtensionSurface
+      {...props}
+      key={JSON.stringify([snapshot.environmentId, snapshot.draftKey])}
+      surface="editor"
+      snapshot={snapshot}
+    />
+  );
+}
+
 export function ComposerExtensionSurface({
+  surface = "footer",
   snapshot,
   onEdit,
   onSubmit,
   children,
-}: {
-  readonly snapshot: ComposerSnapshot;
-  readonly onEdit: ComposerExtensionEdit;
-  readonly onSubmit: ComposerExtensionSubmit;
-  readonly children?: ReactNode;
-}) {
+}: ComposerExtensionSurfaceProps & { readonly snapshot: ComposerSnapshot }) {
   const edit = useStableCallback(onEdit);
   const submit = useStableCallback(onSubmit);
   const [owner] = useState(() => createHostComposerController(snapshot, edit, submit));
@@ -115,8 +144,9 @@ export function ComposerExtensionSurface({
   useLayoutEffect(() => owner.publish(snapshot), [owner, snapshot]);
 
   const registry = getUiComposition();
-  const surface = (
+  const composition = (
     <PublicComposerExtensionSurface
+      surface={surface}
       registry={registry}
       controller={owner.controller}
       ActionButton={ComposerExtensionActionButton}
@@ -126,7 +156,9 @@ export function ComposerExtensionSurface({
     </PublicComposerExtensionSurface>
   );
   const { toolbar, decorators, replacement } = registry.getSnapshot();
-  if (toolbar.length === 0 && decorators.length === 0 && replacement === null) return surface;
+  if (surface === "footer" && toolbar.length === 0 && decorators.length === 0 && !replacement) {
+    return composition;
+  }
   return (
     <HostFeatureClientProvider
       key={JSON.stringify([
@@ -137,7 +169,7 @@ export function ComposerExtensionSurface({
       ])}
       snapshot={snapshot}
     >
-      {surface}
+      {composition}
     </HostFeatureClientProvider>
   );
 }
