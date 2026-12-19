@@ -17,6 +17,7 @@ import {
   ThreadId,
   ThreadTokenUsageSnapshot,
 } from "@t3tools/contracts";
+import type { FinalizationContributions } from "../plugins/FinalizationContributions.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -92,7 +93,8 @@ export class FeatureCommitHooks extends Context.Service<
   {
     readonly prepareFinalization?: (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
-    ) => Effect.Effect<Effect.Effect<void, unknown>, unknown>;
+    ) => Effect.Effect<Effect.Effect<void, unknown> | undefined, unknown>;
+    readonly admitFinalization?: FinalizationContributions["Service"]["admit"];
     readonly recordHostEvents?: (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
     ) => Effect.Effect<void, unknown>;
@@ -1357,6 +1359,26 @@ const layerBase: Layer.Layer<
             (fence !== undefined && !(yield* effectOutbox.isClaimCurrent(fence)))
           ) {
             return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+          }
+          if (fence !== undefined && featureHooks?.admitFinalization !== undefined) {
+            // A finalization can be revoked while the handler is running. Check its
+            // original release under the same write lock as the result and receipt.
+            const task = yield* effectOutbox.get(fence.effectId);
+            if (Option.isNone(task) || task.value.request.type !== "plugin.task") {
+              return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+            }
+            const request = task.value.request;
+            const admission = yield* featureHooks.admitFinalization({
+              pluginId: request.pluginId,
+              releaseId: request.releaseId,
+              taskKey: request.task.key,
+            });
+            if (admission === "stale") {
+              return yield* new DomainStore.DomainError({
+                operation: "task-sources",
+                reason: "stale",
+              });
+            }
           }
           const previous = yield* featureDomains.check(input.write);
           if (previous !== null) {

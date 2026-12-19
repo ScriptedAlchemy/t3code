@@ -178,6 +178,12 @@ export const layer = Layer.effect(
     const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
     const environmentId = yield* environment.getEnvironmentId;
 
+    // An enabled row from a previous process cannot grant access to new answers.
+    // Until selection reconciliation commits, trust only releases installed in this scope.
+    let beforeReconcile: Set<string> | undefined = new Set();
+    const admitted = (pluginId: string) =>
+      beforeReconcile === undefined || beforeReconcile.has(pluginId);
+
     const getBindings = (release: FeaturePluginRelease) =>
       Effect.try({ try: () => bindingsFor(release), catch: storageError("declaration") });
 
@@ -205,6 +211,11 @@ export const layer = Layer.effect(
               `;
             }
           }
+          yield* sql.afterCommit(
+            Effect.sync(() => {
+              beforeReconcile = undefined;
+            }),
+          );
         },
         (effect) => sql.withTransaction(effect),
         Effect.mapError(storageError("reconcile")),
@@ -237,13 +248,18 @@ export const layer = Layer.effect(
           }
           if (!isCurrent())
             return yield* new FinalizationError({ operation: "install", reason: "unavailable" });
+          yield* sql.afterCommit(
+            Effect.sync(() => {
+              beforeReconcile?.add(release.pluginId);
+            }),
+          );
         },
         (effect) => sql.withTransaction(effect),
         Effect.mapError(storageError("install")),
       ),
       prepare: Effect.fn("FinalizationContributions.prepare")(
         function* (events) {
-          if (!mayFinalize(events)) return [];
+          if (beforeReconcile?.size === 0 || !mayFinalize(events)) return [];
           const rows = yield* sql<{ release_id: string; definition_json: string }>`
             SELECT release_id, definition_json FROM plugin_finalization_definitions WHERE enabled = 1
             ORDER BY plugin_id, local_id, version
@@ -285,8 +301,10 @@ export const layer = Layer.effect(
               phases.push("checkpoint-ready");
             for (const phase of phases) {
               const matching = bindings.filter(
-                ({ declaration }) =>
-                  declaration.phase === phase && declaration.statuses.includes(status),
+                ({ declaration, pluginId }) =>
+                  admitted(pluginId) &&
+                  declaration.phase === phase &&
+                  declaration.statuses.includes(status),
               );
               if (matching.length > 0)
                 triggers.push({ phase, run, threadId, occurredAt, bindings: matching });
@@ -328,7 +346,7 @@ export const layer = Layer.effect(
             >();
             for (const binding of trigger.bindings) {
               // A binding disabled or replaced since prepare must not schedule.
-              if (!(yield* isActive(binding))) continue;
+              if (!admitted(binding.pluginId) || !(yield* isActive(binding))) continue;
               const { declaration } = binding;
               const includeResultText = declaration.includeResultText !== false;
               let delivery = payloads.get(includeResultText);
@@ -412,7 +430,9 @@ export const layer = Layer.effect(
           `;
           const row = rows[0];
           if (row === undefined) return "not-finalization";
-          return row.enabled === 1 && row.release_id === releaseId ? "current" : "stale";
+          return admitted(pluginId) && row.enabled === 1 && row.release_id === releaseId
+            ? "current"
+            : "stale";
         },
         Effect.mapError(storageError("admit")),
       ),

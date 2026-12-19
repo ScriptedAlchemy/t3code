@@ -1310,8 +1310,9 @@ const layerWorkerWithOptions = (
       );
 
       return OrchestrationEffectWorkerV2.of({
-        awaitWork: (lane) =>
-          Effect.raceFirst(outbox.awaitAvailable(lane), pluginTasks.awaitAvailable),
+        awaitWork: Effect.fnUntraced(function* (lane) {
+          yield* Effect.raceFirst(outbox.awaitAvailable(lane), pluginTasks.awaitAvailable);
+        }),
         runOnce,
         runRecoveryOnce: runOnce({ excludeRestartContinuations: true }),
         // Idle workers poll this; a span per poll would bury useful traces.
@@ -1358,7 +1359,15 @@ export const layerWithTasksAndOptions = (options: OrchestrationEffectWorkerOptio
     Effect.map(DomainCommit.DomainCommit, (commits) => layerWithTaskCommits(options, commits)),
   );
 
-export const layer = layerWithOptions();
+export const layer = Layer.unwrap(
+  Effect.map(Effect.serviceOption(PluginTaskExecution), (tasks) =>
+    Option.isSome(tasks)
+      ? layerWorkerWithOptions().pipe(
+          Layer.provide(Layer.succeed(PluginTaskExecution, tasks.value)),
+        )
+      : layerWithOptions(),
+  ),
+);
 
 export interface OrchestrationEffectLaneOptions {
   readonly concurrency: number;

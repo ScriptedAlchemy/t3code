@@ -62,7 +62,18 @@ it.effect("deduplicates a terminal trigger replayed after the service reopens", 
     const replayed = yield* reopen(
       filename,
       Effect.gen(function* () {
-        const contributions = yield* restoreSelection;
+        const contributions = yield* FinalizationContributions.FinalizationContributions;
+        const pending = {
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          taskKey: first.receipts[0]!.effectId,
+        };
+        assert.equal(yield* contributions.admit(pending), "stale");
+        const another = run("run:before-selection", "completed", null, 2);
+        assert.deepEqual(yield* commit([runEvent("unselected", another, "run.created")]), []);
+        assert.deepEqual(yield* receipts, first.receipts);
+        yield* contributions.reconcile(selection);
+        assert.equal(yield* contributions.admit(pending), "current");
         // A crash after projection but before acknowledgement re-delivers the prepared trigger.
         yield* contributions.enqueue(first.triggers);
         const reprepared = yield* commit([runEvent("completed-replayed", completed)]);
