@@ -15,6 +15,7 @@ import {
   CodexSettings,
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -24,6 +25,7 @@ import {
   ServerSettingsPatch,
   withIdleCompaction,
 } from "./settings.ts";
+import type { ThreadPolicySelection } from "./threadPolicy.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
@@ -433,3 +435,53 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("ServerSettings thread policy defaults", () => {
+  const projectId = ProjectId.make("project");
+  const selection: ThreadPolicySelection = {
+    kind: { pluginId: "example/workflow", localId: "review", contractVersion: "1" },
+    configVersion: 2,
+    config: { label: "Review", retained: { unknownToHost: [1, null, true] } },
+  };
+
+  it("round-trips selections, distribution opt-in and explicit project nulls", () => {
+    expect(decodeServerSettings({}).defaultThreadPolicySelection).toBeNull();
+    const input = {
+      defaultThreadPolicySelection: selection,
+      projectSettingsOverrides: {
+        distribution: { defaultThreadPolicySelection: "distribution" },
+        chat: { defaultThreadPolicySelection: null },
+        inherited: { defaultAutoPull: true },
+      },
+    };
+    const { defaultThreadPolicySelection, projectSettingsOverrides } = encodeServerSettings(
+      decodeServerSettings(input),
+    );
+    expect({ defaultThreadPolicySelection, projectSettingsOverrides }).toEqual(input);
+  });
+
+  it("refuses malformed defaults instead of decoding them as ordinary chat", () => {
+    for (const invalid of [
+      { ...selection, configVersion: 0 },
+      { ...selection, kind: { ...selection.kind, localId: "invalid kind" } },
+      { ...selection, config: { text: "x".repeat(65_536) } },
+      "builtin",
+    ]) {
+      for (const input of [
+        { defaultThreadPolicySelection: invalid },
+        { projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: invalid } } },
+      ]) {
+        expect(() => decodeServerSettings(input)).toThrow(Schema.SchemaError);
+        expect(() => decodeServerSettingsPatch(input)).toThrow(Schema.SchemaError);
+      }
+    }
+  });
+
+  it("requires execution authority for an environment default", () => {
+    for (const value of [selection, null, "distribution"] as const) {
+      expect(requiredScopesForServerSettingsPatch({ defaultThreadPolicySelection: value })).toEqual(
+        ["settings:write", "orchestration:operate"],
+      );
+    }
+  });
+});

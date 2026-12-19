@@ -1439,6 +1439,7 @@ export const AuthAccessWsRpcGroup = pickServerWsRpcGroup(AUTH_ACCESS_WS_RPC_TAGS
 const ORCHESTRATION_READ_WS_RPC_TAGS = [
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+  ORCHESTRATION_V2_WS_METHODS.getThreadPolicy,
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,
   ORCHESTRATION_V2_WS_METHODS.subscribeThread,
   ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
@@ -2666,9 +2667,19 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            // A project override replacement can change the policy future threads inherit.
+            const authority = {
+              allowThreadPolicyDefaultChanges: currentSession.scopes.includes(
+                AuthOrchestrationOperateScope,
+              ),
+            };
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch)
-              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
+              ? serverSettings.updateSettings(nextPatch, authority)
+              : serverSettings.updateProviderInstance(
+                  providerInstanceMutation,
+                  nextPatch,
+                  authority,
+                );
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
@@ -3235,6 +3246,17 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
             ...(input.compactIds === true ? { idTable: true as const } : {}),
           })),
         ),
+      [ORCHESTRATION_V2_WS_METHODS.getThreadPolicy]: (input) =>
+        threadManagement.getThreadPolicy(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2GetThreadProjectionError({
+                threadId: input.threadId,
+                message: "Failed to read the thread policy.",
+                cause,
+              }),
+          ),
+        ),
       [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
         const pruneOffWindowMessages = input.acceptPrunedOffWindowMessages === true;
         const omitCheckpointFiles = input.omitCheckpointFiles === true;
@@ -3454,6 +3476,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,
                       commandType: command.type,
+                      ...(cause._tag === "ThreadPolicyRefusal" ? { policyRefusal: cause } : {}),
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
                       cause,
@@ -4009,6 +4032,9 @@ const layerWsRpc = (
                         workspaceStrategy,
                       });
                       return yield* ThreadMessageIntake.launchThread({
+                        ...(input.policySelection === undefined
+                          ? {}
+                          : { policySelection: input.policySelection }),
                         ...(projectCheckStartedAt && { projectCheckStartedAt }),
                         commandId: input.commandId,
                         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),

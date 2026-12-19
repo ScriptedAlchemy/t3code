@@ -28,6 +28,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as RecordUtils from "effect/Record";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
@@ -46,6 +47,36 @@ const ServerObservabilitySettingsJson = fromLenientJson(
 const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
 );
+
+const equivalentThreadPolicyDefault = Schema.toEquivalence(
+  ServerSettings.fields.defaultThreadPolicySelection,
+);
+
+/** Whether `next` selects a different policy for future threads anywhere. An absent project override inherits; null selects chat. */
+export function changesThreadPolicyDefaults(
+  current: ServerSettings,
+  next: ServerSettings,
+): boolean {
+  if (
+    !equivalentThreadPolicyDefault(
+      current.defaultThreadPolicySelection,
+      next.defaultThreadPolicySelection,
+    )
+  )
+    return true;
+  const projectIds = new Set([
+    ...RecordUtils.keys(current.projectSettingsOverrides),
+    ...RecordUtils.keys(next.projectSettingsOverrides),
+  ]);
+  for (const projectId of projectIds) {
+    const before = current.projectSettingsOverrides[projectId]?.defaultThreadPolicySelection;
+    const after = next.projectSettingsOverrides[projectId]?.defaultThreadPolicySelection;
+    if (before === undefined || after === undefined) {
+      if (before !== after) return true;
+    } else if (!equivalentThreadPolicyDefault(before, after)) return true;
+  }
+  return false;
+}
 
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
@@ -657,6 +688,9 @@ export function applyServerSettingsPatch(
             ).filter(([, entry]) => Object.keys(entry).length > 0),
           ),
         }
+      : {}),
+    ...(patch.defaultThreadPolicySelection !== undefined
+      ? { defaultThreadPolicySelection: patch.defaultThreadPolicySelection }
       : {}),
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }

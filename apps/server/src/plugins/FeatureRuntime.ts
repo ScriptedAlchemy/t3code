@@ -70,6 +70,7 @@ import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
+import { ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
 import { registerFeatureContributions, type ReadDomain } from "./FeatureContributions.ts";
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
@@ -226,6 +227,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     plugins: selected.plugins.filter(({ release }) => isHostedFeatureRelease(release)),
   };
   if (Option.isSome(contexts)) yield* contexts.value.configure(admitted);
+  const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry);
+  if (Option.isSome(threadPolicies)) {
+    yield* threadPolicies.value
+      .configure(admitted)
+      .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
+  }
   if (Option.isSome(finalizations)) {
     yield* finalizations.value
       .reconcile(admitted)
@@ -520,6 +527,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     providers: Option.getOrUndefined(yield* Effect.serviceOption(FeatureProviders)),
   });
   if (Option.isSome(contexts)) yield* contexts.value.finish;
+  if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
   return FeatureRuntime.of({ catalog: Object.freeze(catalog), ...dispatch });
 });
 
@@ -1197,7 +1205,18 @@ export const layerFromSelection = (
   selection: unknown,
   remoteLoader: FeatureRemoteLoader = loadRemote,
   providerPlugins: ReadonlyArray<FeaturePluginIdentity> = [],
-) => Layer.effect(FeatureRuntime, make(selection, remoteLoader, providerPlugins));
+) =>
+  Layer.effect(
+    FeatureRuntime,
+    make(selection, remoteLoader, providerPlugins).pipe(
+      // A failed start must not leave plugin thread policies waiting for activation.
+      Effect.onError(() =>
+        Effect.serviceOption(ThreadPolicyRegistry).pipe(
+          Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (r) => r.finish })),
+        ),
+      ),
+    ),
+  );
 
 export const layerEmpty = Layer.succeed(FeatureRuntime, {
   catalog: [],

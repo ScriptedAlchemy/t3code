@@ -25,7 +25,9 @@ export function initializeFederatedFeaturePlugins(
   loadRemote?: RemoteLoader,
 ) {
   const selection = decodeFeaturePluginSelection(parse(featureInput));
-  return loadFeatures(uiInput, projectBrowserFeatures(selection), loadRemote, selection.plugins);
+  // The browser has no use for the distribution's thread policy default.
+  const { plugins } = selection;
+  return loadFeatures(uiInput, projectBrowserFeatures({ format: 1, plugins }), loadRemote, plugins);
 }
 
 export function initializeInstalledFeatures(

@@ -34,6 +34,12 @@ export const federationEntries = [
     ["plugin_context_deliveries"],
   ],
   [
+    138,
+    "ThreadPolicyBindings",
+    () => import("./FederationMigrations/138_ThreadPolicyBindings.ts"),
+    ["orchestration_v2_thread_policy_history"],
+  ],
+  [
     143,
     "FeatureContextHistory",
     () => import("./FederationMigrations/143_FeatureContextHistory.ts"),
@@ -108,6 +114,12 @@ export const federationTable = "federation_sql_migrations";
 
 export type MigrationRow = { readonly id: number; readonly name: string };
 
+/** Entries the ledger has not recorded, including ones added below an id it already recorded. */
+export const pendingFederationEntries = (federation: ReadonlyArray<MigrationRow> | undefined) => {
+  const recorded = new Set(federation?.map(({ id }) => id));
+  return federationEntries.filter(([id]) => !recorded.has(id));
+};
+
 // Preflight and startup must recognize the same schema, including names SQLite matches case-insensitively.
 export const migrationSchemaSql = `SELECT lower(name) AS name, type FROM sqlite_schema
   WHERE type IN ('table', 'view', 'index')`;
@@ -143,14 +155,16 @@ export function migrationSchemaError(
   if (federation !== undefined && !base) {
     return badState("Federation history without its base migration history.");
   }
-  for (const [index, { id, name }] of (federation ?? []).entries()) {
-    const entry = federationEntries[index];
-    if (!entry || entry[0] !== id || entry[1] !== name) {
+  const names = new Map<number, string>(federationEntries.map(([id, name]) => [id, name]));
+  for (const { id, name } of federation ?? []) {
+    if (names.get(id) !== name) {
       return badState(`Unsupported federation migration ${id}_${name}.`);
     }
   }
-  for (const [index, [id, , , required]] of federationEntries.entries()) {
-    const applied = index < (federation?.length ?? 0);
+  // An unrecorded entry may fill a gap only while the schema agrees it never ran.
+  const recorded = new Set(federation?.map(({ id }) => id));
+  for (const [id, , , required] of federationEntries) {
+    const applied = recorded.has(id);
     const expectedType = id === 144 ? "index" : "table";
     for (const table of required) {
       if (applied ? schema.get(table) !== expectedType : schema.has(table)) {

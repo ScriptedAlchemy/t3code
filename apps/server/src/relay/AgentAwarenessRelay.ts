@@ -112,6 +112,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.tool-overrides-updated":
     case "thread.visited":
     case "thread.visit-recorded":
+    case "thread.policy-bound":
     case "thread.marked-unread":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":

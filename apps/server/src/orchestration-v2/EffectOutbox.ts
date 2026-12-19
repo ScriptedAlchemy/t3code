@@ -1320,7 +1320,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             SET status = 'pending', lease_owner = NULL, attempt_count = attempt_count - 1,
               available_at = ${availableAt}, updated_at = ${now}, last_error = NULL
             WHERE effect_id = ${effectId}
-              AND effect_type = 'plugin.task'
+              AND effect_type IN ('plugin.task', 'provider-turn.start')
               AND status = 'running'
               AND lease_owner = ${workerId} AND attempt_count = ${attemptCount}
             RETURNING effect_id

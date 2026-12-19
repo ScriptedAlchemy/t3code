@@ -635,6 +635,43 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("needs execution authority to change the policy a project's threads inherit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const project = ProjectId.make("project");
+        const settingsOnly = { allowThreadPolicyDefaultChanges: false };
+        yield* service.updateSettings({
+          projectSettingsOverrides: {
+            [project]: { defaultThreadPolicySelection: "distribution", defaultAutoPull: true },
+          },
+        });
+        // An edit that keeps the selector needs only settings authority.
+        yield* service.updateSettings(
+          {
+            projectSettingsOverrides: {
+              [project]: { defaultThreadPolicySelection: "distribution", defaultAutoPull: false },
+            },
+          },
+          settingsOnly,
+        );
+        // Clearing an override reveals the inherited default, which is also a change.
+        for (const patch of [
+          { projectSettingsOverrides: { [project]: { defaultAutoPull: false } } },
+          { projectSettingsOverrides: { [project]: null } },
+          { defaultThreadPolicySelection: "distribution" as const },
+        ]) {
+          const refused = yield* service.updateSettings(patch, settingsOnly).pipe(Effect.flip);
+          assert.strictEqual(refused.operation, "write-thread-policy-default");
+        }
+        const kept = yield* service.getSettings;
+        assert.strictEqual(
+          kept.projectSettingsOverrides[project]?.defaultThreadPolicySelection,
+          "distribution",
+        );
+      }),
+    ).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

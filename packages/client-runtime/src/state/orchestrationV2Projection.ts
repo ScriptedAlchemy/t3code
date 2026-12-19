@@ -348,6 +348,8 @@ export function applyOrchestrationV2ProjectionEvent(
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
   const base = event.cleanup === true ? projection : { ...projection, updatedAt: event.occurredAt };
   switch (event.type) {
+    case "thread.policy-bound":
+      return { ...base, thread: { ...projection.thread, policyBinding: event.payload.binding } };
     case "thread.pull-request-link-updated":
       return {
         ...projection,

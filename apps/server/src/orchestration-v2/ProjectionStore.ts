@@ -6,6 +6,13 @@ import {
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
   ProviderRequestKind,
+  threadPolicyBindingOf,
+  THREAD_POLICY_HISTORY_MAX_BYTES,
+  ThreadPolicyBinding,
+  ThreadPolicyHistoryEntry,
+  ThreadPolicyRefusal,
+  type ThreadPolicyHistoryInput,
+  type ThreadPolicyHistoryPage,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
@@ -909,6 +916,18 @@ export interface ProjectionStoreV2Shape {
   readonly getThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread, ProjectionStoreV2Error>;
+  readonly getThreadPolicyHistory: (
+    threadId: ThreadId,
+    options?: Pick<ThreadPolicyHistoryInput, "beforeRevision" | "limit">,
+  ) => Effect.Effect<
+    { readonly binding: ThreadPolicyBinding; readonly history: ThreadPolicyHistoryPage },
+    ProjectionStoreV2Error
+  >;
+  /** The current binding, when it is at `expectedBindingRevision` and the thread has no unfinished work. */
+  readonly assertThreadPolicyRebindAllowed: (
+    threadId: ThreadId,
+    expectedBindingRevision: number,
+  ) => Effect.Effect<ThreadPolicyBinding, ProjectionStoreV2Error | ThreadPolicyRefusal>;
   /** Like getThread, but a missing thread is null, so an expected miss is not an error span. */
   readonly findThread: (
     threadId: ThreadId,
@@ -1406,6 +1425,16 @@ function canActivateProviderThread(
   );
 }
 
+/** Only `thread.policy-bound` changes a binding; a snapshot event cannot carry a stale one back. */
+function keepPolicyBinding(
+  current: OrchestrationV2AppThread,
+  next: OrchestrationV2AppThread,
+): OrchestrationV2AppThread {
+  return current.policyBinding === undefined
+    ? next
+    : { ...next, policyBinding: current.policyBinding };
+}
+
 export function applyToProjection(
   projection: OrchestrationV2ThreadProjection,
   event: OrchestrationV2DomainEvent,
@@ -1423,6 +1452,8 @@ export function applyToProjection(
         };
 
   switch (event.type) {
+    case "thread.policy-bound":
+      return { ...base, thread: { ...base.thread, policyBinding: event.payload.binding } };
     case "thread.pull-request-link-updated":
       return {
         ...projection,
@@ -1448,7 +1479,7 @@ export function applyToProjection(
     case "thread.guest-share-updated":
       return {
         ...base,
-        thread: event.payload,
+        thread: keepPolicyBinding(projection.thread, event.payload),
       };
     // Reordering and PR refreshes preserve the orchestrator's activity timestamp.
     case "thread.active-reordered":
@@ -1458,14 +1489,14 @@ export function applyToProjection(
     case "thread.issue-synced":
       return {
         ...base,
-        thread: event.payload,
+        thread: keepPolicyBinding(projection.thread, event.payload),
         updatedAt: event.payload.updatedAt,
       };
     case "thread.visited":
     case "thread.marked-unread":
       return {
         ...projection,
-        thread: event.payload,
+        thread: keepPolicyBinding(projection.thread, event.payload),
       };
     case "thread.visit-recorded":
       return {
@@ -1781,6 +1812,14 @@ const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undef
 
 const encodeThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
+);
+const encodeThreadPolicyBinding = Schema.encodeEffect(Schema.fromJsonString(ThreadPolicyBinding));
+const decodeThreadPolicyBinding = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ThreadPolicyBinding),
+);
+const decodeThreadPolicyHistoryEntry = Schema.decodeUnknownEffect(ThreadPolicyHistoryEntry);
+const encodeThreadPolicyHistoryEntry = Schema.encodeEffect(
+  Schema.fromJsonString(ThreadPolicyHistoryEntry),
 );
 const encodeThreadUpdatedAt = Schema.encodeEffect(
   OrchestrationV2AppThreadJsonSchema.fields.updatedAt,
@@ -3119,6 +3158,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             writes.push(threadTouch(sql, rewrittenThreadId, deferredUpdatedAt));
           }
           switch (event.type) {
+            case "thread.policy-bound": {
+              if (writes.length > 0) yield* sql.batch(writes.splice(0));
+              const { previousBinding, binding } = event.payload;
+              const bindingJson = yield* encodeThreadPolicyBinding(binding);
+              const selectedAt = yield* encodePayloadTimestamp(event.occurredAt);
+              const updated = yield* sql<{ readonly thread_id: string }>`
+                UPDATE orchestration_v2_projection_threads
+                SET payload_json = json_set(payload_json, '$.policyBinding', json(${bindingJson}))
+                WHERE thread_id = ${event.threadId} AND deleted_at IS NULL
+                  AND json_extract(payload_json, '$.policyBinding.revision') = ${previousBinding.revision}
+                  AND ${binding.revision} = ${previousBinding.revision} + 1
+                RETURNING thread_id
+              `;
+              if (updated.length !== 1)
+                return yield* new ProjectionStoreApplyEventError({
+                  eventType: event.type,
+                  cause: new ThreadPolicyRefusal({
+                    threadId: event.threadId,
+                    reason: "stale-binding",
+                    expectedRevision: previousBinding.revision,
+                  }),
+                });
+              writes.push(sql`
+                INSERT INTO orchestration_v2_thread_policy_history (thread_id, revision, binding_json, selected_at)
+                VALUES (${event.threadId}, ${binding.revision}, ${bindingJson}, ${selectedAt})
+              `);
+              break;
+            }
             case "thread.pull-request-link-updated": {
               if (writes.length > 0) yield* sql.batch(writes.splice(0));
               const thread = yield* getThread(event.threadId);
@@ -3273,8 +3340,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at = excluded.updated_at,
                 archived_at = excluded.archived_at,
                 deleted_at = excluded.deleted_at,
-                payload_json = excluded.payload_json
+                payload_json = CASE
+                  WHEN json_type(orchestration_v2_projection_threads.payload_json, '$.policyBinding') IS NOT NULL
+                  THEN json_set(excluded.payload_json, '$.policyBinding',
+                    json_extract(orchestration_v2_projection_threads.payload_json, '$.policyBinding'))
+                  ELSE excluded.payload_json
+                END
             `);
+              if (event.type === "thread.created" && event.payload.deletedAt === null) {
+                const binding = threadPolicyBindingOf(event.payload);
+                writes.push(sql`
+                  INSERT INTO orchestration_v2_thread_policy_history (thread_id, revision, binding_json, selected_at)
+                  VALUES (${event.threadId}, ${binding.revision},
+                    ${yield* encodeThreadPolicyBinding(binding)}, ${stringField(payload, "createdAt")})
+                  ON CONFLICT(thread_id, revision) DO NOTHING
+                `);
+              }
+              if (event.type === "thread.deleted") {
+                writes.push(
+                  sql`DELETE FROM orchestration_v2_thread_policy_history WHERE thread_id = ${event.threadId}`,
+                );
+              }
               // EventSink applies committed events serially; retries retain the original membership.
               if (event.type === "thread.created" && event.payload.forkedFrom?.type === "run") {
                 const fork = event.payload.forkedFrom;
@@ -8192,6 +8278,92 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const findThread: ProjectionStoreV2Shape["findThread"] = Effect.fn(
       "ProjectionStore.findThread",
     )(selectThread);
+
+    const getThreadPolicyHistory: ProjectionStoreV2Shape["getThreadPolicyHistory"] = Effect.fn(
+      "ProjectionStore.getThreadPolicyHistory",
+    )(
+      function* (threadId, options = {}) {
+        const thread = yield* getThread(threadId);
+        if (thread.deletedAt !== null)
+          return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+        const limit = Math.min(100, Math.max(1, options.limit ?? 50));
+        const rows = yield* sql<{ readonly binding_json: string; readonly selected_at: string }>`
+          SELECT binding_json, selected_at FROM orchestration_v2_thread_policy_history
+          WHERE thread_id = ${threadId}
+            AND (${options.beforeRevision ?? null} IS NULL OR revision < ${options.beforeRevision ?? null})
+          ORDER BY revision DESC LIMIT ${limit + 1}
+        `;
+        const entries: ThreadPolicyHistoryEntry[] = [];
+        // The page envelope and separators stay within this allowance.
+        let pageBytes = 128;
+        let hasMore = rows.length > limit;
+        for (const row of rows.slice(0, limit)) {
+          const entry = yield* decodeThreadPolicyHistoryEntry({
+            binding: yield* decodeThreadPolicyBinding(row.binding_json),
+            selectedAt: row.selected_at,
+          });
+          const entryBytes =
+            new TextEncoder().encode(yield* encodeThreadPolicyHistoryEntry(entry)).byteLength + 1;
+          if (entries.length > 0 && pageBytes + entryBytes > THREAD_POLICY_HISTORY_MAX_BYTES) {
+            hasMore = true;
+            break;
+          }
+          entries.push(entry);
+          pageBytes += entryBytes;
+        }
+        return {
+          binding: threadPolicyBindingOf(thread),
+          history: {
+            entries,
+            nextBeforeRevision: hasMore ? (entries.at(-1)?.binding.revision ?? null) : null,
+          },
+        };
+      },
+      (effect, threadId) =>
+        sql
+          .withTransaction(effect)
+          .pipe(
+            Effect.mapError((cause) =>
+              isProjectionStoreThreadNotFoundError(cause) || isProjectionStoreReadError(cause)
+                ? cause
+                : new ProjectionStoreReadError({ threadId, cause }),
+            ),
+          ),
+    );
+
+    const assertThreadPolicyRebindAllowed: ProjectionStoreV2Shape["assertThreadPolicyRebindAllowed"] =
+      Effect.fn("ProjectionStore.assertThreadPolicyRebindAllowed")(
+        function* (threadId, expectedBindingRevision) {
+          const thread = yield* getThread(threadId);
+          if (thread.deletedAt !== null)
+            return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+          const binding = threadPolicyBindingOf(thread);
+          if (binding.revision !== expectedBindingRevision)
+            return yield* new ThreadPolicyRefusal({
+              threadId,
+              reason: "stale-binding",
+              expectedRevision: expectedBindingRevision,
+              actualRevision: binding.revision,
+            });
+          // A binding applies to a thread's next work, so it changes only between pieces of work.
+          const busy = yield* sql`
+            SELECT 1 WHERE EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs
+              WHERE thread_id = ${threadId} AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+            ) OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests
+              WHERE thread_id = ${threadId} AND status = 'pending'
+            ) OR EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${threadId} AND status IN ('pending', 'running')
+                AND effect_type IN ('provider-turn.start', 'provider-turn.steer',
+                  'provider-turn.restart', 'provider-runtime.continue')
+            )
+          `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+          if (busy.length > 0) return yield* new ThreadPolicyRefusal({ threadId, reason: "busy" });
+          return binding;
+        },
+      );
 
     const hasProviderThread: ProjectionStoreV2Shape["hasProviderThread"] = Effect.fn(
       "ProjectionStore.hasProviderThread",
@@ -13560,6 +13732,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findThreadIdByNativeThreadId: readOnReader(findThreadIdByNativeThreadId),
       findOwnedNativeThreadIds: readOnReader(findOwnedNativeThreadIds),
       getThread: readOnReader(getThread),
+      getThreadPolicyHistory: readOnReader(getThreadPolicyHistory),
+      assertThreadPolicyRebindAllowed: readOnReader(assertThreadPolicyRebindAllowed),
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),

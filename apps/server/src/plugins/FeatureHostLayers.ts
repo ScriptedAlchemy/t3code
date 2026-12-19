@@ -22,6 +22,7 @@ import * as FeatureWorkerResources from "./FeatureWorkerResources.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as GenerationPort from "./GenerationPort.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
+import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 
 const stores = Layer.mergeAll(ProjectStore.layer, ProjectionStore.layer, EffectOutbox.layer);
 
@@ -53,6 +54,7 @@ export const layerEvents = Layer.effect(
       FinalizationContributions.layer,
       ContextDeliveryStore.layer,
       ContextRegistry.layer,
+      ThreadPolicyRegistry.layer,
       DomainStore.layer,
     ),
   ),

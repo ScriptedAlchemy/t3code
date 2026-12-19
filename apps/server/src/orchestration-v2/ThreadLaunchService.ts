@@ -21,6 +21,7 @@ import {
   type ProviderInteractionMode,
   type ThreadGroup,
   type ThreadToolOverrides,
+  type ThreadPolicySelection,
   ProjectId,
   type RunId,
   type RuntimeMode,
@@ -109,6 +110,7 @@ export interface ThreadLaunchInitialMessage {
 }
 
 export interface ThreadLaunchInput {
+  readonly policySelection?: ThreadPolicySelection;
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
@@ -1523,6 +1525,13 @@ const make = Effect.gen(function* () {
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
     function* (request) {
+      if (request.reuseExistingThread === true && request.policySelection !== undefined) {
+        return yield* mapError(
+          request,
+          "update-thread",
+          request.threadId,
+        )("Change a thread policy with thread.policy.rebind before reusing the thread.");
+      }
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =
@@ -1652,6 +1661,9 @@ const make = Effect.gen(function* () {
             })
           : threads.dispatch({
               type: "thread.create",
+              ...(input.policySelection === undefined
+                ? {}
+                : { policySelection: input.policySelection }),
               commandId: input.commandId,
               threadId: candidateThreadId,
               projectId: input.projectId,

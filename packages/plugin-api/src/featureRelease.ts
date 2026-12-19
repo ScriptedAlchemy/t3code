@@ -3,7 +3,9 @@ import {
   PluginOperationDeclaration,
   PluginPreviewDeclaration,
   PluginSubscriptionDeclaration,
+  BUILTIN_CHAT_POLICY_BINDING,
   ThreadKindDeclaration,
+  ThreadPolicySelection,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { ParseOptions } from "effect/SchemaAST";
@@ -212,7 +214,10 @@ export function isHostedFeatureRelease(release: FeaturePluginRelease): boolean {
     release.format === 29 &&
     !release.previews &&
     !release.subscriptions &&
-    !release.threadKinds &&
+    // Plugin routing and continuation hooks have no host execution path yet.
+    !release.threadKinds?.some(
+      ({ routing, continuation }) => routing.type !== "builtin" || continuation.type !== "builtin",
+    ) &&
     !release.resources &&
     release.contributions.every(({ kind }) => BROWSER_UI_CONTRIBUTION_KINDS.has(kind)) &&
     !release.tools?.some((tool) => tool.access === "read" && tool.resultMedia !== undefined) &&
@@ -223,9 +228,10 @@ export function isHostedFeatureRelease(release: FeaturePluginRelease): boolean {
 }
 
 export const FeaturePluginSelection = Schema.Struct({
-  format: Schema.Literal(1),
+  format: Schema.Literals([1, 2]),
   plugins: Schema.Array(Schema.Struct({ enabled: Schema.Boolean, release: FeaturePluginRelease })),
-  defaultThreadPolicySelection: unsupportedDeclaration,
+  /** Format 2. Settings opt in with `defaultThreadPolicySelection: "distribution"`. */
+  defaultThreadPolicySelection: Schema.optionalKey(ThreadPolicySelection),
 });
 export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 
@@ -255,6 +261,7 @@ export type ActiveFeatureSelection = InstalledFeatureSelection &
 export type InstalledFeatureRelease = InstalledFeatureSelection["plugins"][number]["release"];
 
 const decodeSelection = Schema.decodeUnknownSync(FeaturePluginSelection);
+const sameThreadPolicySelection = Schema.toEquivalence(ThreadPolicySelection);
 const decodeInstalledSelection = Schema.decodeUnknownSync(InstalledFeatureSelection, {
   onExcessProperty: "error",
 });
@@ -274,7 +281,34 @@ export function decodeFeaturePluginSelection(
 ): FeaturePluginSelection {
   const selection = decodeSelection(input, options);
   validateSelectedFeatures(selection);
+  validateDistributionThreadPolicy(selection);
   return selection;
+}
+
+/** A distribution default must name built-in chat or a kind its enabled, hosted release declares. */
+export function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
+  const policy = selection.defaultThreadPolicySelection;
+  if (policy === undefined) return;
+  if (selection.format < 2)
+    throw new Error("A distribution thread policy default requires selection format 2.");
+  if (policy.kind.pluginId === BUILTIN_CHAT_POLICY_BINDING.kind.pluginId) {
+    if (!sameThreadPolicySelection(policy, BUILTIN_CHAT_POLICY_BINDING))
+      throw new Error("The distribution's built-in thread policy is incompatible.");
+    return;
+  }
+  const selected = selection.plugins.find(
+    ({ enabled, release }) =>
+      enabled && release.pluginId === policy.kind.pluginId && isHostedFeatureRelease(release),
+  );
+  const kind = selected?.release.threadKinds?.find(
+    ({ localId }) => localId === policy.kind.localId,
+  );
+  if (
+    kind === undefined ||
+    kind.contractVersion !== policy.kind.contractVersion ||
+    kind.configVersion !== policy.configVersion
+  )
+    throw new Error("The distribution default requires an enabled compatible thread kind.");
 }
 
 export function decodeInstalledFeatureSelection(input: unknown): InstalledFeatureSelection {
@@ -297,7 +331,7 @@ export function projectServerFeatures(selection: InstalledFeatureSelection) {
   };
 }
 
-function validateSelectedFeatures(selection: InstalledFeatureSelection): void {
+function validateSelectedFeatures(selection: Pick<InstalledFeatureSelection, "plugins">): void {
   const total = (count: (release: FeaturePluginRelease) => number) =>
     selection.plugins.reduce(
       (sum, { release }) => sum + ("operations" in release ? count(release) : 0),
