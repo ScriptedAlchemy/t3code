@@ -71,6 +71,16 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
       link: path.join(modules, "@t3tools", name),
     });
   }
+  for (const name of ["typescript-legacy", "jszip"]) {
+    queue.push({
+      source: path.join(root, "scripts/node_modules", name),
+      link: path.join(modules, name),
+    });
+  }
+  queue.push({
+    source: path.join(root, "packages/plugin-api/node_modules/@module-federation/runtime"),
+    link: path.join(modules, "@module-federation/runtime"),
+  });
   for (const name of [
     "@module-federation/rsbuild-plugin",
     "@rslib/core",
@@ -199,6 +209,11 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
     catch: (error) => new ExportError({ message: String(error) }),
   });
   yield* fs.copyFile(path.join(root, "LICENSE"), path.join(stage, "LICENSE"));
+  yield* fs.makeDirectory(path.join(stage, "scripts/feature-types"), { recursive: true });
+  yield* fs.copyFile(
+    path.join(root, "scripts/feature-types/index.ts"),
+    path.join(stage, "scripts/feature-types/index.ts"),
+  );
   yield* fs.writeFileString(
     path.join(stage, "feature-sdk.json"),
     yield* encodeDescriptor({

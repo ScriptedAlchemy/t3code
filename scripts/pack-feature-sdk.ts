@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { exportFeatureSdk } from "./export-feature-sdk.ts";
 import { inspectSdkTree } from "./lib/feature-sdk-tree.ts";
@@ -154,6 +155,7 @@ export const packFeatureSdk = Effect.fn("packFeatureSdk")(function* (
     (yield* encodeJson({
       name,
       version,
+      type: "module",
       description: "T3 feature build inputs. Extract with tar; npm install drops its links.",
       license: "MIT",
       os: [platform],
@@ -162,6 +164,19 @@ export const packFeatureSdk = Effect.fn("packFeatureSdk")(function* (
       gitHead: revision,
     })) + "\n",
   );
+  // Run the relocated CLI so declarations describe the packaged sources, even during local edits.
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  for (const target of ["web", "node"]) {
+    const exit = yield* spawner.exitCode(
+      ChildProcess.make(
+        yield* HostProcess.ExecutablePath,
+        ["scripts/feature-types/index.ts", "generate", target, `feature-types/${target}`],
+        { cwd: sdk, stdout: 2, stderr: "inherit" },
+      ),
+    );
+    if (exit !== 0)
+      return yield* new PackError({ message: `Could not generate ${target} SDK declarations.` });
+  }
   const staged = yield* fs.makeTempDirectoryScoped({ directory: path.dirname(destination) });
   const distribution = path.join(staged, "distribution");
   yield* fs.makeDirectory(distribution);

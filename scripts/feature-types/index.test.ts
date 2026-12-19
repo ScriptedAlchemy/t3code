@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import ts from "typescript-legacy";
-import { consume, generate } from "./index.ts";
+import { consume, generate, sync } from "./index.ts";
 
 it.live.each(["web", "node"] as const)(
   "types only the %s t3_api exports in a standalone plugin",
@@ -109,6 +109,25 @@ it.live.each(["web", "node"] as const)(
         diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")),
         [],
       );
+      if (target === "web") {
+        const api = path.join(archive, "@mf-types.d.ts");
+        const complete = yield* fs.readFileString(api);
+        const published = path.join(types, "t3_api/apis.d.ts");
+        const previous = yield* fs.readFileString(published);
+        yield* fs.writeFileString(api, complete.slice(0, complete.indexOf("type PackageType")));
+        const partial = yield* Effect.flip(sync(target, types, archive));
+        assert.match(partial.message, /PackageType/);
+        assert.equal(yield* fs.readFileString(published), previous);
+
+        yield* fs.writeFileString(api, complete + "\n");
+        yield* sync(target, types, archive);
+        assert.equal(yield* fs.readFileString(published), previous + "\n");
+        const local = path.join(types, "local.ts");
+        yield* fs.writeFileString(local, "export {}");
+        const modified = yield* Effect.flip(sync(target, types, archive));
+        assert.match(modified.message, /modified or unrelated/);
+        assert.equal(yield* fs.readFileString(local), "export {}");
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 

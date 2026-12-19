@@ -156,12 +156,84 @@ export const checkFeatureSdkArchive = Effect.fn("checkFeatureSdkArchive")(functi
       PATH: "/usr/bin:/bin",
       HOME: home,
       TMPDIR: tmp,
+      NODE_OPTIONS: "--import=" + (yield* path.toFileUrl(path.join(cwd, "isolate.mjs"))).href,
       FEATURE_SDK_ALLOWED_ROOTS: yield* encodeJson(allowed),
     };
-    return yield* run(process.execPath, ["--import", path.join(cwd, "isolate.mjs"), ...args], {
-      cwd,
-      env,
-    });
+    return yield* run(process.execPath, args, { cwd, env });
+  });
+
+  const checkTypes = Effect.fn("checkTypes")(function* (target: "web" | "node") {
+    const consumer = path.join(temp, target + " author");
+    yield* fs.makeDirectory(consumer);
+    yield* fs.copyFile(path.join(fixture, "isolate.mjs"), path.join(consumer, "isolate.mjs"));
+    // Unlike an SDK build, the author's project has only the public peers.
+    for (const peer of [
+      "effect",
+      "@types/node",
+      "@module-federation/runtime",
+      ...(target === "web" ? ["react", "@types/react"] : []),
+    ]) {
+      const file = path.join(consumer, "node_modules", peer);
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fs.symlink(path.join(sdk, "node_modules", peer), file);
+    }
+    const result = yield* isolated([sdk, consumer], consumer, [
+      path.join(sdk, "scripts/feature-types/index.ts"),
+      "consume",
+      target,
+      path.join(sdk, "feature-types", target),
+      "@mf-types",
+    ]);
+    if (result.exitCode !== 0)
+      return yield* new ArchiveCheckError({
+        message: `${target} type extraction failed:\n${result.output}`,
+      });
+    const [entry, other] =
+      target === "web"
+        ? ["feature-client", "feature-server"]
+        : ["feature-server", "feature-client"];
+    yield* fs.writeFileString(
+      path.join(consumer, "entry.ts"),
+      `
+      import { loadRemote } from "@module-federation/runtime";
+      import * as host from "t3_api/${entry}";
+      const remote = await loadRemote("t3_api/${entry}");
+      const api: typeof host = remote;
+      // @ts-expect-error loadRemote must preserve named exports
+      remote.unknownMember;
+      // @ts-expect-error target-specific APIs cannot cross hosts
+      import * as other from "t3_api/${other}";
+      // @ts-expect-error the SDK checkout is not an authoring dependency
+      import * as internal from "@t3tools/plugin-api/feature";
+    `,
+    );
+    yield* fs.writeFileString(
+      path.join(consumer, "tsconfig.json"),
+      yield* encodeJson({
+        extends: "./@mf-types/tsconfig.json",
+        compilerOptions: {
+          target: "ESNext",
+          module: "ESNext",
+          moduleResolution: "Bundler",
+          strict: true,
+          exactOptionalPropertyTypes: true,
+          allowImportingTsExtensions: true,
+          noEmit: true,
+          skipLibCheck: true,
+          types: ["node"],
+        },
+        files: ["entry.ts", "@mf-types/index.d.ts"],
+      }),
+    );
+    const check = yield* isolated([sdk, consumer], consumer, [
+      path.join(sdk, "node_modules/typescript-legacy/bin/tsc"),
+      "-p",
+      "tsconfig.json",
+    ]);
+    if (check.exitCode !== 0)
+      return yield* new ArchiveCheckError({
+        message: `${target} declaration check failed:\n${check.output}`,
+      });
   });
 
   const build = Effect.fn("build")(function* (label: string) {
@@ -224,6 +296,8 @@ export const checkFeatureSdkArchive = Effect.fn("checkFeatureSdkArchive")(functi
   yield* fs.makeDirectory(path.dirname(relocated));
   yield* fs.rename(sdk, relocated);
   sdk = relocated;
+  yield* checkTypes("node");
+  yield* checkTypes("web");
   const first = yield* build("first build");
   const moved = path.join(temp, "moved again", "renamed sdk");
   yield* fs.makeDirectory(path.dirname(moved));
