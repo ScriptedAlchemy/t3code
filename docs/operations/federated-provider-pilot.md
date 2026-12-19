@@ -386,9 +386,11 @@ A release can also declare `browser.navigation.deny` with canonical HTTP(S) orig
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Preview renderer              | Refuses address-bar submissions and extension navigation before dispatch.                                                                                              |
 | Desktop Electron guest        | Refuses direct navigation, page and frame navigation, server redirects and popup destinations. Permission requests from a denied origin fail. Denied downloads cancel. |
-| Server-owned headless browser | Aborts navigation requests to denied origins. Closes popups opened at a denied origin. Cancels and deletes denied downloads before they are kept.                      |
+| Server-owned headless browser | Checks document navigations at each redirect. Closes popups at denied origins and cancels and deletes denied downloads.                                                |
 
-Headless routing sees the first request of a redirect chain, not later hops, and does not see requests a service worker handles or browser permission decisions.
+When rules are active, the server bypasses service workers for the tab and denies clipboard, location, notification, camera and microphone permissions to listed origins. The rules apply to document navigation. They do not filter every request a page makes.
+
+If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
 
 ## Remaining limits
 
