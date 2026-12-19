@@ -169,6 +169,14 @@ describe("host feature client", () => {
     await expect(
       project.command(identity, "notes", record, "data", options),
     ).resolves.toMatchObject({ ok: false, code: "invalid-scope", uncertain: false });
+    for (const scope of [projectScope, { ...projectScope, threadId: threadScope.threadId }]) {
+      await expect(
+        client.command(identity, "notes", record, "data", {
+          ...options,
+          scope: scope as typeof threadScope,
+        }),
+      ).resolves.toMatchObject({ ok: false, code: "invalid-scope", uncertain: false });
+    }
     expect(dispatch).not.toHaveBeenCalled();
   });
 
@@ -274,10 +282,11 @@ describe("host feature client", () => {
     expect(secondOptions.expectedGeneration).toBe("generation-b");
   });
 
-  it("admits only an explicit project scope for its own project on a project owner", async () => {
+  it("lets project pages and thread panels read their own project without a thread", async () => {
     using _connection = useFakeConnection();
     using invokeRpc = stubRpc();
     const owners = [
+      threadScope,
       { environmentId: projectScope.environmentId, projectId: projectScope.projectId },
       {
         environmentId: projectScope.environmentId,
@@ -328,7 +337,7 @@ describe("host feature client", () => {
     expect(
       client.availability(identity, operation, { ...threadScope, threadId: "thread-b" }),
     ).toEqual(invalidScope);
-    expect(client.availability(identity, projectOperation, projectScope)).toEqual(invalidScope);
+    expect(client.availability(identity, operation, projectScope)).toEqual(invalidScope);
   });
 
   it("forbids availability and invocation without the operation read grant", async () => {
@@ -342,6 +351,7 @@ describe("host feature client", () => {
       createFeatureClientLifetime(),
     );
     expect(client.availability(identity, operation, threadScope)).toEqual(forbidden);
+    expect(client.availability(identity, projectOperation, projectScope)).toEqual(forbidden);
     await expect(
       client.invoke(identity, operation, "input", { scope: threadScope }),
     ).resolves.toEqual({ ok: false, code: "forbidden", retryable: false });

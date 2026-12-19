@@ -71,25 +71,24 @@ export function createHostFeatureClient(
 ): FeatureClient {
   const projectId = owner.projectId ?? null;
   const threadId = owner.threadId ?? null;
-  // A project owner admits only an explicit project scope; a thread owner only its own thread.
-  const ownsScope = (scope: FeatureReadScope) => {
-    const { type, threadId: scopeThread } = scope as {
-      readonly type?: unknown;
-      readonly threadId?: unknown;
-    };
-    return (
-      scope.environmentId === owner.environmentId &&
-      scope.projectId === projectId &&
-      (threadId === null
-        ? type === "project" && scopeThread === undefined
-        : (type === undefined || type === "thread") && scopeThread === threadId)
-    );
-  };
+  const ownsProject = (scope: FeatureReadScope) =>
+    projectId !== null &&
+    scope.environmentId === owner.environmentId &&
+    scope.projectId === projectId;
+  const ownsThread = (scope: FeatureReadScope) =>
+    threadId !== null &&
+    ownsProject(scope) &&
+    "threadId" in scope &&
+    scope.threadId === threadId &&
+    (!("type" in scope) || scope.type === undefined || scope.type === "thread");
   const availability = (
     ...[identity, operation, scope]: Parameters<FeatureClient["availability"]>
   ): ReturnType<typeof resolveFeatureOperation> => {
     if (!lifetime.isActive()) return { available: false, code: "unavailable" };
-    if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
+    // A panel may read its containing project without sending its thread to a project handler.
+    const projectRead = "type" in scope && scope.type === "project" && !("threadId" in scope);
+    if (!(projectRead ? ownsProject(scope) : ownsThread(scope)))
+      return { available: false, code: "invalid-scope" };
     if (session === null) return { available: false, code: "unavailable" };
     if (!canRead || (operation.requiresCheckout && !canReadFiles))
       return { available: false, code: "forbidden" };
@@ -141,7 +140,7 @@ export function createHostFeatureClient(
     ...[identity, domainId, definition, scope]: Parameters<FeatureClient["commandAvailability"]>
   ): ReturnType<typeof resolveFeatureCommand> => {
     if (!lifetime.isActive() || session === null) return { available: false, code: "unavailable" };
-    if (!threadId || !ownsScope(scope)) return { available: false, code: "invalid-scope" };
+    if (!ownsThread(scope)) return { available: false, code: "invalid-scope" };
     if (!canOperate) return { available: false, code: "forbidden" };
     return resolveFeatureCommand(config, identity, domainId, definition, scope);
   };
