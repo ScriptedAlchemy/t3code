@@ -37,7 +37,10 @@ export function validateUiPluginIdentity(module: unknown, release: UiPluginRelea
     const declared = release.contributions.find((entry) => entry.localId === contribution.localId);
     if (!declared || contribution.kind !== declared.kind)
       throw new Error("A UI remote has an undeclared contribution.");
-    if (declared.kind === "composer.intent.validate") {
+    if (declared.kind === "search.source") {
+      if (typeof contribution.search !== "function")
+        throw new Error("A UI search source must export a search function.");
+    } else if (declared.kind === "composer.intent.validate") {
       if (typeof contribution.validate !== "function") {
         throw new Error("A UI remote has an invalid contribution implementation.");
       }

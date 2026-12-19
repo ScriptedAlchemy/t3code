@@ -1,6 +1,10 @@
 import type { ComponentType } from "react";
 
+import type { FeaturePluginIdentity } from "./feature.ts";
+
 import type {
+  PluginPageProps,
+  PluginSearch,
   ComposerIntent,
   PullRequestCodeViewProps,
   ComposerSurfaceProps,
@@ -11,6 +15,7 @@ import {
   decodeUiPluginSelection,
   uiContributionId,
   validateUiPluginIdentity,
+  type PluginSettingField,
   type UiContributionDeclaration,
   type UiPluginRelease,
   type UiPluginSelection,
@@ -36,7 +41,27 @@ export interface RegisteredPullRequestCodeView {
   readonly Component: ComponentType<PullRequestCodeViewProps>;
 }
 
+export interface RegisteredPluginPage {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly instanceId: number;
+  readonly kind: "navigation.page" | "settings.page";
+  readonly title: string;
+  readonly searchTerms: ReadonlyArray<string>;
+  readonly fields: ReadonlyArray<PluginSettingField>;
+  readonly Component: ComponentType<PluginPageProps>;
+}
+
+export interface RegisteredPluginSearch {
+  readonly id: string;
+  readonly instanceId: number;
+  readonly identity: FeaturePluginIdentity;
+  readonly search: PluginSearch;
+}
+
 export interface ComposerUiRegistrySnapshot {
+  readonly searchSources: ReadonlyArray<RegisteredPluginSearch>;
+  readonly pages: ReadonlyArray<RegisteredPluginPage>;
   readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
@@ -64,9 +89,12 @@ interface PlannedContribution {
 }
 
 interface Registration {
+  readonly instanceId: number;
   readonly contributions: ReadonlyMap<string, UiContribution>;
   readonly cleanup: () => void;
 }
+
+let nextUiInstanceId = 0;
 
 function orderContributions(selection: UiPluginSelection): ReadonlyArray<PlannedContribution> {
   const declared = selection.plugins.flatMap(({ enabled, release }) =>
@@ -151,6 +179,8 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       )
       .map((entry) => entry.id);
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
+    const searchSources: RegisteredPluginSearch[] = [];
+    const pages: RegisteredPluginPage[] = [];
     const toolbar: RegisteredUiComponent[] = [];
     const pullRequestCodeViews: RegisteredPullRequestCodeView[] = [];
     const decorators: RegisteredUiComponent[] = [];
@@ -164,6 +194,50 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         failedRenders.has(entry.id)
       )
         continue;
+      if (contribution.kind === "search.source") {
+        searchSources.push(
+          Object.freeze({
+            id: entry.id,
+            instanceId: registrations.get(entry.release.pluginId)!.instanceId,
+            identity: {
+              pluginId: entry.release.pluginId,
+              releaseId: entry.release.releaseId,
+              hostApiVersion: entry.release.hostApiVersion,
+            },
+            search: contribution.search,
+          }),
+        );
+        continue;
+      }
+      if (contribution.kind === "navigation.page" || contribution.kind === "settings.page") {
+        const declaration = entry.declaration;
+        if (declaration.kind !== contribution.kind) continue;
+        pages.push(
+          Object.freeze({
+            id: entry.id,
+            instanceId: registrations.get(entry.release.pluginId)!.instanceId,
+            kind: contribution.kind,
+            pluginId: entry.release.pluginId,
+            title: declaration.title,
+            fields: Object.freeze(
+              structuredClone(
+                declaration.kind === "settings.page" ? (declaration.fields ?? []) : [],
+              ),
+            ),
+            searchTerms: Object.freeze([
+              ...(declaration.searchTerms ?? []),
+              ...(declaration.kind === "settings.page"
+                ? (declaration.fields ?? []).flatMap((field) => [
+                    field.label,
+                    ...(field.searchTerms ?? []),
+                  ])
+                : []),
+            ]),
+            Component: contribution.Component,
+          }),
+        );
+        continue;
+      }
       if (contribution.kind === "pull-request.code-view") {
         if (entry.declaration.kind === contribution.kind) {
           pullRequestCodeViews.push(
@@ -198,6 +272,8 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       }
     }
     return Object.freeze({
+      pages: Object.freeze(pages),
+      searchSources: Object.freeze(searchSources),
       toolbar: Object.freeze(toolbar),
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
       decorators: Object.freeze(decorators),
@@ -266,6 +342,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
           throw new Error("UI activation must complete synchronously and register owned cleanup.");
         }
         const registration: Registration = {
+          instanceId: ++nextUiInstanceId,
           contributions: new Map(
             plugin.contributions.map((entry) => [entry.localId, Object.freeze({ ...entry })]),
           ),

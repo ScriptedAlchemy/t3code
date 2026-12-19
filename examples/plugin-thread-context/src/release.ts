@@ -22,6 +22,20 @@ export function threadContextRelease(
   };
 }
 
+export function threadContextSearchRelease(
+  webEntry = "/federation/thread-context/mf-manifest.json",
+): FeaturePluginRelease {
+  const base = threadContextRelease("file:///unused-search-fixture/mf-manifest.json", webEntry);
+  return {
+    ...base,
+    contributions: [
+      { kind: "navigation.page", localId: "details", order: 0, title: "Scoped lookup" },
+      { kind: "search.source", localId: "lookup", order: 0 },
+    ],
+    artifacts: { ...base.artifacts, web: { entry: webEntry, expose: "./search-fixture" } },
+  };
+}
+
 export function threadContextStateV1Release(
   nodeEntry: string,
   webEntry = "/federation/thread-context/mf-manifest.json",

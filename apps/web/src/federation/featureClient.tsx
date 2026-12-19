@@ -37,7 +37,7 @@ import { serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
 
-function createHostFeatureClient(
+export function createHostFeatureClient(
   owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">,
   session: RpcSession | null,
   config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
