@@ -501,6 +501,14 @@
   "529c1788b5185f6f": "Abgelaufen. Bitte erneut anfragen",
   "a21e711d7c0fed69": "Widerrufen. Bitte erneut anfragen",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
+  "5fb4815acc6947ae": "Konto",
+  "8da03f673567b074": [
+    "Das Konto-Kürzel, die Anmeldeadresse ohne ",
+    ["scheme"],
+    " oder die ID, die ",
+    ["command"],
+    " anzeigt."
+  ],
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
   "a033a865a7861bfe": ["Authentifiziert als ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifiziert als ", ["account"]],

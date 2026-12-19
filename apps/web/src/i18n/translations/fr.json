@@ -501,6 +501,14 @@
   "529c1788b5185f6f": "Expiré. Demandez-en un nouveau",
   "a21e711d7c0fed69": "Révoqué. Demandez-en un nouveau",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
+  "5fb4815acc6947ae": "Compte",
+  "8da03f673567b074": [
+    "Le raccourci du compte, l’adresse de connexion sans ",
+    ["scheme"],
+    ", ou l’ID affiché par ",
+    ["command"],
+    "."
+  ],
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
   "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],

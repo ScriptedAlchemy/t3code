@@ -469,6 +469,14 @@
   "529c1788b5185f6f": "Expired. Ask again for a fresh one",
   "a21e711d7c0fed69": "Revoked. Ask again for a fresh one",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
+  "5fb4815acc6947ae": "Account",
+  "8da03f673567b074": [
+    "The account shorthand, sign-in address without ",
+    ["scheme"],
+    ", or ID that ",
+    ["command"],
+    " shows."
+  ],
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
   "a033a865a7861bfe": ["Authenticated as ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authenticated as ", ["account"]],

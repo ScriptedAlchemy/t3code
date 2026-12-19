@@ -5128,6 +5128,14 @@
   "529c1788b5185f6f": "Wygasło. Poproś ponownie",
   "a21e711d7c0fed69": "Odwołano. Poproś ponownie",
   "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
+  "5fb4815acc6947ae": "Konto",
+  "8da03f673567b074": [
+    "Skrót konta, adres logowania bez ",
+    ["scheme"],
+    " lub identyfikator pokazywany przez ",
+    ["command"],
+    "."
+  ],
   "5f6aaaac8ca19fe2": "Podaj poprawną referencję sekretu.",
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],

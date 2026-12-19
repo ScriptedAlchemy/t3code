@@ -4980,6 +4980,14 @@
   "529c1788b5185f6f": "Caducado. Vuelve a pedirlo",
   "a21e711d7c0fed69": "Revocado. Vuelve a pedirlo",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
+  "5fb4815acc6947ae": "Cuenta",
+  "8da03f673567b074": [
+    "La abreviatura de la cuenta, la dirección de inicio de sesión sin ",
+    ["scheme"],
+    " o el ID que muestra ",
+    ["command"],
+    "."
+  ],
   "5f6aaaac8ca19fe2": "Introduce una referencia de secreto válida.",
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],

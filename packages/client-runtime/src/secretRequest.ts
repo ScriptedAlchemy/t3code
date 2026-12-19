@@ -275,18 +275,24 @@ export function secretProviderReferenceIsValid(kind: string, reference: string):
   );
 }
 
-// Secret provider packages author this text in English; the same English, translatable here.
-const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
+// Secret provider packages author descriptor text in English. Keying on that English keeps the
+// wire small and never shows a stale translation after a plugin rewords its copy.
+const SECRET_PROVIDER_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
   [
     "Use a 1Password reference like op://vault/item/field.",
     msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
   ],
+  ["Account", msg({ context: "1Password account setting" })`Account`],
+  [
+    "The account shorthand, sign-in address without https://, or ID that op account list shows.",
+    msg`The account shorthand, sign-in address without ${{ scheme: "https://" }}, or ID that ${{ command: "op account list" }} shows.`,
+  ],
 ]);
 
-/** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
-export function invalidSecretReferenceText(message: string, resolve: M = mSource): string {
-  const translated = INVALID_REFERENCE_MESSAGES.get(message);
-  return translated === undefined ? message : resolve(translated);
+/** Secret provider descriptor text in the UI language when it is known; otherwise as authored. */
+export function secretProviderText(text: string, resolve: M = mSource): string {
+  const translated = SECRET_PROVIDER_MESSAGES.get(text);
+  return translated === undefined ? text : resolve(translated);
 }
 const decodeConfigByKind = new Map(
   builtInSecretProviderDefinitions.definitions.map((definition) => [
@@ -335,7 +341,7 @@ export function configuredSecretSources(
         isReference: (reference: string) =>
           secretProviderReferenceIsValid(provider.kind, reference),
         referencePlaceholder: definition?.referencePlaceholder ?? "",
-        invalidReferenceMessage: invalidSecretReferenceText(
+        invalidReferenceMessage: secretProviderText(
           definition?.invalidReferenceMessage ?? resolve(msg("Enter a valid secret reference.")),
           resolve,
         ),

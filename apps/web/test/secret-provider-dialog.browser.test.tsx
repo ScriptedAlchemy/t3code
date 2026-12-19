@@ -173,3 +173,26 @@ it("configures an independent vault, retains a failed save and preserves its ref
   await expect.element(reference).toBeEnabled();
   await expect.element(reference).toHaveValue("fixture://api-token");
 });
+
+it("translates known provider field copy and keeps a plugin's own English", async () => {
+  using _environment = installFakeEnvironment([]);
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <SettingsFlow providers={{}} catalog={catalog} />
+    </AppAtomRegistryProvider>,
+    { locale: "de" },
+  );
+  await expect.element(page.getByRole("textbox", { name: "Konto", exact: true })).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "Das Konto-Kürzel, die Anmeldeadresse ohne https:// oder die ID, die op account list anzeigt.",
+      ),
+    )
+    .toBeVisible();
+  await userEvent.click(page.getByRole("combobox"));
+  await userEvent.click(page.getByRole("option", { name: "Fixture vault" }));
+  await expect
+    .element(page.getByText("A synthetic account for the independent federation proof."))
+    .toBeVisible();
+});

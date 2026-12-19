@@ -4,6 +4,7 @@ import type {
   SecretProviderDescriptor,
   SecretProviderId,
 } from "@t3tools/contracts";
+import { secretProviderText } from "@t3tools/client-runtime/secret-request";
 import * as Result from "effect/Result";
 import { useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -190,7 +191,7 @@ export function SecretProviderDialog({
                   : undefined;
               return (
                 <div key={field.key} className="grid gap-1.5">
-                  <Label htmlFor={fieldId}>{field.label}</Label>
+                  <Label htmlFor={fieldId}>{secretProviderText(field.label, messages)}</Label>
                   <Input
                     id={fieldId}
                     placeholder={field.placeholder}
@@ -215,7 +216,9 @@ export function SecretProviderDialog({
                     </p>
                   ) : null}
                   {field.description !== undefined ? (
-                    <p className="text-xs text-muted-foreground">{field.description}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {secretProviderText(field.description, messages)}
+                    </p>
                   ) : null}
                 </div>
               );

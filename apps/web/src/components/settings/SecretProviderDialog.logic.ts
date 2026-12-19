@@ -1,3 +1,4 @@
+import { secretProviderText } from "@t3tools/client-runtime/secret-request";
 import {
   SecretProviderId,
   SecretProviderLabel,
@@ -113,7 +114,10 @@ export function secretProviderFromDraft(
       Object.hasOwn(draft.fields, field.key) ? (draft.fields[field.key] ?? "") : ""
     ).trim();
     if (value.length === 0) {
-      if (field.required) fields[field.key] = resolve(msg`Enter ${{ field: field.label }}.`);
+      if (field.required)
+        fields[field.key] = resolve(
+          msg`Enter ${{ field: secretProviderText(field.label, resolve) }}.`,
+        );
       continue;
     }
     if (value.length > field.maxLength) {

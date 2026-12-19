@@ -496,6 +496,14 @@
   "529c1788b5185f6f": "Expirado. Peça novamente",
   "a21e711d7c0fed69": "Revogado. Peça novamente",
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
+  "5fb4815acc6947ae": "Conta",
+  "8da03f673567b074": [
+    "O atalho da conta, o endereço de login sem ",
+    ["scheme"],
+    " ou o ID que ",
+    ["command"],
+    " mostra."
+  ],
   "6e0ac92f285866e9": ["Indisponível neste servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],

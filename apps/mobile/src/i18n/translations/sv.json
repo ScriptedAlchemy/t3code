@@ -4933,6 +4933,14 @@
   "529c1788b5185f6f": "Utgått. Be om en ny",
   "a21e711d7c0fed69": "Återkallad. Be om en ny",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
+  "5fb4815acc6947ae": "Konto",
+  "8da03f673567b074": [
+    "Kontots kortnamn, inloggningsadressen utan ",
+    ["scheme"],
+    " eller id:t som ",
+    ["command"],
+    " visar."
+  ],
   "5f6aaaac8ca19fe2": "Ange en giltig hemlighetsreferens.",
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
   "a033a865a7861bfe": ["Autentiserad som ", ["account"], " · ", ["detail"]],

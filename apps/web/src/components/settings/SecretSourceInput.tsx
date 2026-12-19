@@ -6,8 +6,8 @@ import {
 } from "@t3tools/contracts";
 import {
   configuredSecretSources,
-  invalidSecretReferenceText,
   secretProviderReferenceIsValid,
+  secretProviderText,
 } from "@t3tools/client-runtime/secret-request";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { useAtomValue } from "@effect/atom-react";
@@ -340,7 +340,7 @@ export function SecretSourceInput({
         {rejectedReference !== null ? (
           <p id={rejectedReferenceErrorId} role="alert" className="text-2xs text-destructive">
             {providerSource?.invalidReferenceMessage
-              ? invalidSecretReferenceText(providerSource.invalidReferenceMessage, messages)
+              ? secretProviderText(providerSource.invalidReferenceMessage, messages)
               : gt`Enter a valid secret reference.`}
           </p>
         ) : null}
