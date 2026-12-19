@@ -521,6 +521,11 @@ const migrationEntries = [
     "HomeWidgetInlineWorkOutput",
     () => import("./Migrations/173_HomeWidgetInlineWorkOutput.ts"),
   ],
+  [
+    174,
+    "DropProjectCodeFileHistory",
+    () => import("./Migrations/174_DropProjectCodeFileHistory.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

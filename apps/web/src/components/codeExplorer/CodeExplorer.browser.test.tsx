@@ -242,7 +242,7 @@ function setup(options?: {
   readonly index?: ProjectCodeIndexInfo["state"];
   readonly empty?: boolean;
 }) {
-  state.capabilities = { projectCode: true, projectCodePath: true, projectCodeFreshness: true };
+  state.capabilities = { projectCode: true };
   state.freshnessRequests = 0;
   state.atoms.clear();
   state.queries.length = 0;
@@ -419,16 +419,4 @@ it("says the index is not ready instead of drawing an empty graph", async () => 
   await expect.element(screen.getByText(/No static callers or callees found/)).toBeVisible();
   expect(graph(screen, "greet").query()).toBeNull();
   await expect.element(screen.getByText("Not indexed")).toBeVisible();
-});
-
-it("keeps the legacy explorer usable without sending unsupported path or freshness queries", async () => {
-  const registry = setup();
-  state.capabilities = { projectCode: true };
-  await using screen = await renderHost(registry);
-  await expect.element(graph(screen, "greet")).toBeVisible();
-  await expect.element(screen.getByText("Update the server to use call paths.")).toBeVisible();
-  expect(screen.getByRole("searchbox", { name: "Path target symbol" }).query()).toBeNull();
-  expect(state.queries).not.toContainEqual(expect.objectContaining({ operation: "path" }));
-  expect(state.queries).not.toContainEqual(expect.objectContaining({ operation: "search" }));
-  expect(state.freshnessRequests).toBe(0);
 });

@@ -1,6 +1,6 @@
 # TraceDecay symbol search
 
-**Find symbol** searches the Git checkout of the current thread in the web and desktop composer. The client sends only the search text. The server returns up to ten names, kinds and relative locations from a sample of files. An empty result can miss declarations outside that sample. The built-in search and code intelligence tools stay available.
+**Find symbol** searches the Git checkout of the current thread in the web and desktop composer. The client sends only the search text. The server returns up to ten names, kinds and relative locations from a sample of files. An empty result can miss declarations outside that sample. Code relationships, the code explorer and `t3_project_code_query` use the full TraceDecay workspace plugin instead.
 
 ## Set up the server
 

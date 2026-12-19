@@ -1,10 +1,9 @@
 import * as PstackPackTestkit from "../pstack/PstackPack.testkit.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as PullRequestOracle from "../pullRequest/PullRequestOracle.ts";
-import * as CodeIntelligence from "../project/knowledge/CodeIntelligence.ts";
-import * as FileHistory from "../project/knowledge/FileHistory.ts";
 import * as ConversationSummaries from "../project/conversationSummaries/ConversationSummaries.ts";
 import * as ExternalHistory from "../project/externalHistory/ExternalHistory.ts";
+import * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
 import * as ToolSearch from "../orchestration-v2/ToolSearch.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -105,7 +104,6 @@ import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts"
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import * as DocumentText from "./DocumentText.ts";
@@ -323,13 +321,9 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provide(
     Layer.mergeAll(
       ToolSearch.layer,
-      CodeIntelligence.layer.pipe(
-        Layer.provide(GitVcsDriver.layerVcs),
-        Layer.provide(WorkspaceEntries.layer),
-      ),
-      FileHistory.layer,
       ConversationSummaries.layer,
       ExternalHistory.layer,
+      FeatureRuntime.layerEmpty,
     ),
   ),
   Layer.provide(layerPeersAndHandoff),

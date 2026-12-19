@@ -23,7 +23,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pluginsInvoke]: AuthOrchestrationReadScope,
   [WS_METHODS.pluginsCommand]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectCodeQuery]: AuthFilesystemReadScope,
-  [WS_METHODS.projectCodeFileHistory]: AuthOrchestrationReadScope,
   [WS_METHODS.projectKnowledgeMutate]: AuthOrchestrationOperateScope,
   [WS_METHODS.modelEvaluationsClear]: AuthSettingsWriteScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,

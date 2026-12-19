@@ -1,9 +1,5 @@
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import * as CodeIntelligence from "../../project/knowledge/CodeIntelligence.ts";
-import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
-import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import * as FileHistory from "../../project/knowledge/FileHistory.ts";
 import { EnvironmentToolkit } from "./environment/tools.ts";
 import { expect, it } from "@effect/vitest";
 import {
@@ -58,6 +54,7 @@ import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
@@ -1264,16 +1261,6 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     ),
   );
 });
-const layerProjectCodeToolkit = McpHttpServer.layerProjectCodeToolkit.pipe(
-  Layer.provide(
-    CodeIntelligence.layer.pipe(
-      Layer.provide(WorkspaceEntries.layer),
-      Layer.provide(GitVcsDriver.layerVcs),
-    ),
-  ),
-  Layer.provide(FileHistory.layer),
-);
-
 it.effect(
   "registers the read-only project code query and denies credentials without filesystem access",
   () =>
@@ -1282,7 +1269,7 @@ it.effect(
       const tool = server.tools.find(({ tool }) => tool.name === "t3_project_code_query")?.tool;
       expect(tool?.annotations?.readOnlyHint).toBe(true);
       expect(tool?.annotations?.destructiveHint).toBe(false);
-      expect(tool?.description).toContain("code graph before broad reads");
+      expect(tool?.description).toContain("through the TraceDecay plugin");
 
       const denied = yield* server
         .callTool({
@@ -1300,30 +1287,11 @@ it.effect(
           Effect.provideService(McpSchema.McpServerClient, client),
         );
       expect(declaredFailure(denied)).toMatchObject({ code: "capability_denied" });
-
-      const history = server.tools.find(
-        ({ tool }) => tool.name === "t3_project_file_history",
-      )?.tool;
-      expect(history?.annotations?.readOnlyHint).toBe(true);
-      expect(history?.description).toContain("presence is not authorship");
-      // File history joins files to threads, so it needs thread access, not filesystem access.
-      const historyDenied = yield* server
-        .callTool({
-          name: "t3_project_file_history",
-          arguments: { projectId: ProjectId.make("mcp-code-project"), path: "src/a.ts" },
-        })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, {
-            ...scope,
-            capabilities: new Set(["project-code"] as const),
-          }),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(declaredFailure(historyDenied)).toMatchObject({ code: "capability_denied" });
     }).pipe(
       Effect.provide(
-        layerProjectCodeToolkit.pipe(
+        McpHttpServer.layerProjectCodeToolkit.pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(FeatureRuntime.layerEmpty),
           Layer.provide(
             layerCoreSupport({ seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)] }),
           ),

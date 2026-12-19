@@ -1,8 +1,8 @@
 import { part, plural } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { isLikelyTestPath } from "@t3tools/shared/testPaths";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  AuthOrchestrationReadScope,
   CommandId,
   type EnvironmentId,
   type ProjectCodeEdge,
@@ -15,7 +15,6 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { NetworkIcon } from "lucide-react";
 import { useState } from "react";
 import { msg, T, useMessages } from "gt-react";
@@ -33,8 +32,7 @@ import { projectCode } from "~/state/projectCode";
 import { projectKnowledge } from "~/state/projectKnowledge";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
-import { buildThreadRouteParams } from "~/threadRoutes";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { useEnvironmentScope } from "~/state/session";
 import { useOpenCodeExplorer } from "../codeExplorer/openCodeExplorer";
 import { CodeIndexBadge } from "./CodeIndexBadge";
 import {
@@ -52,7 +50,7 @@ const RESULT_LIMIT = 50;
 const MAX_ENTITIES = 32;
 
 type RelationMode = "callers" | "callees" | "references" | "impact" | "tests";
-type Tab = "symbols" | "decisions" | "history";
+type Tab = "symbols" | "decisions";
 
 interface Location {
   readonly key: string;
@@ -238,7 +236,6 @@ function RelationResults(props: {
   readonly projectId: ProjectId;
   readonly threadRef: ScopedThreadRef;
   readonly symbol: ProjectCodeSymbol;
-  readonly canQueryTests: boolean;
 }) {
   const m = useMessages();
   const [mode, setMode] = useState<RelationMode>("callers");
@@ -248,16 +245,14 @@ function RelationResults(props: {
     line: props.symbol.startLine,
   };
   const relation = useEnvironmentQuery(
-    mode === "tests" && !props.canQueryTests
-      ? null
-      : projectCode.query({
-          environmentId: props.environmentId,
-          input: {
-            projectId: props.projectId,
-            threadId: props.threadRef.threadId,
-            query: { operation: mode, symbol, limit: RESULT_LIMIT },
-          },
-        }),
+    projectCode.query({
+      environmentId: props.environmentId,
+      input: {
+        projectId: props.projectId,
+        threadId: props.threadRef.threadId,
+        query: { operation: mode, symbol, limit: RESULT_LIMIT },
+      },
+    }),
     m,
   );
   const data = relation.data;
@@ -283,9 +278,7 @@ function RelationResults(props: {
           </Toggle>
         ))}
       </ToggleGroup>
-      {mode === "tests" && !props.canQueryTests ? (
-        <EmptyNote>{m(msg("Update the server to use tests."))}</EmptyNote>
-      ) : data === null ? (
+      {data === null ? (
         <QueryState pending error={relation.error} onRetry={relation.refresh} />
       ) : data.selection.state === "ambiguous" ? (
         <EmptyNote>
@@ -352,7 +345,6 @@ function SymbolsTab(props: {
   readonly projectId: ProjectId;
   readonly threadRef: ScopedThreadRef;
   readonly relativePath: string;
-  readonly canQueryTests: boolean;
 }) {
   const m = useMessages();
   const [selected, setSelected] = useState<ProjectCodeSymbol | null>(null);
@@ -455,7 +447,6 @@ function SymbolsTab(props: {
           projectId={props.projectId}
           threadRef={props.threadRef}
           symbol={selected}
-          canQueryTests={props.canQueryTests}
         />
       ) : null}
     </>
@@ -678,113 +669,9 @@ function DecisionPages(props: {
   );
 }
 
-/**
- * Threads whose turn checkpoints listed this file. A checkpoint records every change in its
- * workspace, including other people's, so rows say "present at checkpoint", never "authored".
- */
-function PriorWorkTab(props: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly relativePath: string;
-}) {
-  const m = useMessages();
-  const navigate = useNavigate();
-  const history = useEnvironmentQuery(
-    projectCode.fileHistory({
-      environmentId: props.environmentId,
-      input: { projectId: props.projectId, path: props.relativePath, limit: 20 },
-    }),
-    m,
-  );
-  const data = history.data;
-  if (data === null) {
-    return (
-      <QueryState
-        pending
-        error={history.error}
-        onRetry={history.refresh}
-        pendingLabel={m(msg("Reading checkpoint history…"))}
-      />
-    );
-  }
-  return (
-    <div className="flex flex-col gap-1">
-      <p className="px-2 text-2xs text-muted-foreground">
-        <T>
-          Present at checkpoint: the file changed in that thread's workspace during a turn, by the
-          agent or anyone sharing the workspace.
-        </T>
-      </p>
-      {data.entries.length === 0 ? (
-        <EmptyNote>
-          {m(msg("No thread checkpoint in this project has listed this file."))}
-        </EmptyNote>
-      ) : (
-        <div
-          role="list"
-          aria-label={m(msg("Threads present at checkpoints"))}
-          className="flex flex-col"
-        >
-          {data.entries.map((entry) => (
-            <div role="listitem" key={entry.threadId}>
-              <LocationRow
-                label={entry.title}
-                location={m(
-                  msg`present at ${plural(
-                    {
-                      count: entry.checkpoints,
-                    },
-                    {
-                      one: part`${{
-                        count: entry.checkpoints,
-                      }} checkpoint`,
-                      other: part`${{
-                        count: entry.checkpoints,
-                      }} checkpoints`,
-                    },
-                  )} · ${{
-                    time: formatRelativeTimeLabel(entry.lastCheckpointAt, undefined, m),
-                  }}`,
-                )}
-                detail={entry.archived ? m(msg("archived")) : null}
-                onOpen={() =>
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(
-                      scopeThreadRef(props.environmentId, entry.threadId),
-                    ),
-                  })
-                }
-              />
-            </div>
-          ))}
-        </div>
-      )}
-      {data.limitReached ? (
-        <EmptyNote>{m(msg("Showing the 20 most recent threads."))}</EmptyNote>
-      ) : null}
-      {data.index.state === "catching-up" ? (
-        <div className="flex items-center gap-2 px-2 text-2xs text-muted-foreground">
-          <span className="min-w-0 flex-1">
-            {m(
-              msg`${{
-                count: data.index.pendingCheckpoints,
-              }} older checkpoints are not indexed yet.`,
-            )}
-          </span>
-          <Button variant="ghost-muted" size="micro" onClick={history.refresh}>
-            <T>Continue</T>
-          </Button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 const TAB_LABEL: Record<Tab, string> = {
   symbols: msg("Symbols"),
   decisions: msg("Decisions"),
-  history: msg("Prior work"),
 };
 
 /**
@@ -800,8 +687,7 @@ export function FileCodeRelationships(props: {
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const canQueryCode = useAtomValue(projectCode.query.permissionAtom(props.environmentId));
-  // File history and knowledge search both need thread read; history's guard carries it.
-  const canReadThreads = useAtomValue(projectCode.fileHistory.permissionAtom(props.environmentId));
+  const canReadThreads = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
   const thread = useQuietThreadShell(props.threadRef);
   const [expanded, setExpanded] = useState(false);
   const [chosenTab, setChosenTab] = useState<Tab>("symbols");
@@ -809,7 +695,6 @@ export function FileCodeRelationships(props: {
   const available: Record<Tab, boolean> = {
     symbols: capabilities?.projectCode === true && canQueryCode,
     decisions: capabilities?.projectKnowledge === true && canReadThreads,
-    history: capabilities?.projectCode === true && canReadThreads,
   };
   const tabs = (Object.keys(TAB_LABEL) as Tab[]).filter((tab) => available[tab]);
   if (thread === null || tabs.length === 0) return null;
@@ -861,23 +746,14 @@ export function FileCodeRelationships(props: {
                 projectId={thread.projectId}
                 threadRef={props.threadRef}
                 relativePath={props.relativePath}
-                canQueryTests={capabilities?.projectCodeTests === true}
               />
-            ) : tab === "decisions" ? (
+            ) : (
               <DecisionsTab
                 environmentId={props.environmentId}
                 projectId={thread.projectId}
                 threadId={thread.id}
                 relativePath={props.relativePath}
                 canReadCode={available.symbols}
-              />
-            ) : capabilities?.projectCodeFileHistory !== true ? (
-              <EmptyNote>{m(msg("Update the server to use prior work."))}</EmptyNote>
-            ) : (
-              <PriorWorkTab
-                environmentId={props.environmentId}
-                projectId={thread.projectId}
-                relativePath={props.relativePath}
               />
             )}
           </div>

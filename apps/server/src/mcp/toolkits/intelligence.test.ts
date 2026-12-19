@@ -4,15 +4,15 @@ import {
   OrchestratorMcpFailure,
   type ProjectKnowledgeContext,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as ConversationSummaries from "../../project/conversationSummaries/ConversationSummaries.ts";
-import * as CodeIntelligence from "../../project/knowledge/CodeIntelligence.ts";
-import * as FileHistory from "../../project/knowledge/FileHistory.ts";
 import * as ProjectKnowledge from "../../project/knowledge/ProjectKnowledge.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
@@ -71,8 +71,8 @@ const server = (
       Layer.mergeAll(
         knowledge,
         Layer.mock(ConversationSummaries.ConversationSummaries)({}),
-        Layer.mock(CodeIntelligence.CodeIntelligence)({}),
-        Layer.mock(FileHistory.FileHistory)({}),
+        FeatureRuntime.layerEmpty,
+        SecureRandom.layerWebCrypto,
         Layer.mock(ThreadManagement.ThreadManagementService)({}),
       ),
     ),
@@ -135,7 +135,6 @@ it.effect.each([
     "t3_project_code_query",
     { projectId: "project", threadId: "thread", query: { operation: "status" } },
   ],
-  ["t3_project_file_history", { projectId: "project", path: "src/cache.ts" }],
 ] as const)("routes %s to its selected environment before reading local ids", ([tool, input]) =>
   Effect.gen(function* () {
     const forwarded: Array<Forwarded> = [];
@@ -179,6 +178,20 @@ it.effect.each([undefined, here, there])(
       expect(result).toContain("filesystem:read");
       expect(forwarded).toEqual([]);
     }),
+);
+
+it.effect("reports a code query as unavailable until TraceDecay is selected", () =>
+  Effect.gen(function* () {
+    const forwarded: Array<Forwarded> = [];
+    const result = yield* call("t3_project_code_query", {
+      projectId: "project",
+      threadId: "thread",
+      query: { operation: "status" },
+    }).pipe(Effect.provide(server(forwarded)));
+    expect(result).toContain("provider_unavailable");
+    expect(result).toContain("TraceDecay plugin installed and selected");
+    expect(forwarded).toEqual([]);
+  }),
 );
 
 it.effect("rechecks a linked caller's mutation ceiling at the destination", () =>

@@ -252,11 +252,10 @@ function useConversationGroup(target: ProjectSearchTarget, query: string | null)
 }
 
 // Project code errors are tagged data, not Errors, so the generic message would say nothing.
-const PROJECT_CODE_ERROR_MESSAGE: Partial<Record<ProjectCodeError["_tag"], string>> = {
-  "project-not-found": msg("This project is no longer available."),
+const PROJECT_CODE_ERROR_MESSAGE: Record<ProjectCodeError["_tag"], string> = {
+  "plugin-unavailable": msg("Install and select the TraceDecay plugin to search code."),
+  "thread-required": msg("Start a thread in this project to search its code."),
   "thread-project-mismatch": msg("This thread belongs to another project."),
-  "authority-failed": msg("The code index could not read this workspace."),
-  "path-outside-checkout": msg("A symbol path is outside this checkout."),
   "analysis-failed": msg("Code analysis failed for this workspace."),
 };
 
@@ -277,13 +276,14 @@ function useSymbolGroups(target: ProjectSearchTarget, query: string | null): Sym
   const canQuery = useAtomValue(projectCode.query.permissionAtom(target.environmentId));
   const openExplorer = useOpenCodeExplorer();
   const available = config?.environment.capabilities.projectCode === true;
+  const threadId = target.serverThreadId;
   const search = useEnvironmentQuery(
-    available && canQuery && query !== null
+    available && canQuery && threadId !== null && query !== null
       ? projectCode.query({
           environmentId: target.environmentId,
           input: {
             projectId: target.projectId,
-            ...(target.serverThreadId ? { threadId: target.serverThreadId } : {}),
+            threadId,
             query: { operation: "search", text: query, limit: GROUP_LIMIT },
           },
         })
@@ -294,13 +294,19 @@ function useSymbolGroups(target: ProjectSearchTarget, query: string | null): Sym
   if (!available) {
     return only({
       status: "unavailable",
-      message: m(msg("Code search is not available on this server.")),
+      message: m(PROJECT_CODE_ERROR_MESSAGE["plugin-unavailable"]),
     });
   }
   if (!canQuery) {
     return only({
       status: "unavailable",
       message: m(msg("This connection cannot read project files.")),
+    });
+  }
+  if (threadId === null) {
+    return only({
+      status: "unavailable",
+      message: m(PROJECT_CODE_ERROR_MESSAGE["thread-required"]),
     });
   }
   if (search.error) {
