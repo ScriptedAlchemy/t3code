@@ -89,7 +89,7 @@ const FeatureReadToolMetadata = {
   operationId: PluginOperationDeclaration.fields.localId,
   descendantRead: Schema.optionalKey(Schema.Literal(true)),
 };
-const FeatureToolDeclaration = Schema.Union([
+export const FeatureToolDeclaration = Schema.Union([
   Schema.Struct({
     ...FeatureReadToolMetadata,
     resultMedia: Schema.Literal("preview-observation"),
@@ -112,6 +112,8 @@ const FeatureToolDeclaration = Schema.Union([
     effects: Schema.Literals(["data", "host"]),
   }),
 ]);
+
+export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 const newerReleaseFields = {
   ...releaseFields,

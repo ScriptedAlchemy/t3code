@@ -1941,6 +1941,65 @@ it.effect("record reads filter notification sources without dropping matching me
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "reads delegation links only for live descendants confirmed by local tasks and lineage",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const projectId = ProjectId.make("project:family");
+      const root = ThreadId.make("thread:root");
+      const child = ThreadId.make("thread:child");
+      const grandchild = ThreadId.make("thread:grandchild");
+      yield* store.apply(threadCreatedEvent("root-created", makeThread(root, now, { projectId })));
+      for (const [id, parent, origin] of [
+        [child, root, "app_owned"],
+        [grandchild, child, "app_owned"],
+        ["foreign", root, "app_owned"],
+        ["side-chat", root, "app_owned"],
+        ["other-root", root, "app_owned"],
+        ["mismatched", root, "app_owned"],
+        ["archived", root, "app_owned"],
+        ["deleted", root, "app_owned"],
+        ["fork", root, "app_owned"],
+        ["native", root, "provider_native"],
+        ["no-task", root, null],
+      ] as const) {
+        const thread = makeThread(ThreadId.make(id), now, {
+          projectId: id === "foreign" ? ProjectId.make("other") : projectId,
+          lineage: {
+            parentThreadId: id === "mismatched" ? child : parent,
+            rootThreadId: id === "other-root" ? child : root,
+            relationshipToParent: id === "fork" ? "fork" : "subagent",
+            ...(id === "side-chat" && { sideChat: true }),
+          },
+          archivedAt: id === "archived" ? now : null,
+          deletedAt: id === "deleted" ? now : null,
+        });
+        yield* store.apply(threadCreatedEvent(`created:${id}`, thread));
+        if (origin)
+          yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+          subagent_id, thread_id, child_thread_id, parent_node_id, provider, origin, status, updated_at, payload_json
+        ) VALUES (${"task:" + id}, ${parent}, ${id}, 'node', 'codex', ${origin}, 'completed', ${DateTime.formatIso(now)}, '{}')`;
+      }
+      const input = { threadId: root, rootThreadId: root, projectId, maxDepth: 64 };
+      const first = { threadId: child, parentThreadId: root, depth: 1 };
+      assert.deepEqual(yield* store.readDelegationLinks(input), [
+        first,
+        { threadId: grandchild, parentThreadId: child, depth: 2 },
+      ]);
+      assert.deepEqual(yield* store.readDelegationLinks({ ...input, maxDepth: 1 }), [first]);
+      assert.deepEqual(yield* store.readDelegationLinks({ ...input, threadId: child }), [
+        { threadId: grandchild, parentThreadId: child, depth: 1 },
+      ]);
+      assert.deepEqual(
+        yield* store.readDelegationLinks({ ...input, projectId: ProjectId.make("other") }),
+        [],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads a delegated child's recent, unfinished and task runs without its history", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
