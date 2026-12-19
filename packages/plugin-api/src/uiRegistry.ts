@@ -5,16 +5,22 @@ import type {
   PullRequestCodeViewProps,
   ComposerSurfaceProps,
   ComposerValidationResult,
+  PluginPageProps,
+  PluginSearch,
   UiContribution,
 } from "./ui.ts";
+import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import {
-  decodeUiPluginSelection,
+  decodeBrowserUiPluginSelection,
   uiContributionId,
   validateUiPluginIdentity,
-  type UiContributionDeclaration,
-  type UiPluginRelease,
-  type UiPluginSelection,
+  type BrowserUiContributionDeclaration,
+  type BrowserUiPluginRelease,
+  type BrowserUiPluginSelection,
+  type UiViewName,
 } from "./uiRelease.ts";
+import type { UiViewContribution } from "./uiViews.ts";
+import type { WorkspacePanelProps } from "./workspace.ts";
 
 export interface UiDiagnostic {
   readonly pluginId: string;
@@ -36,8 +42,57 @@ export interface RegisteredPullRequestCodeView {
   readonly Component: ComponentType<PullRequestCodeViewProps>;
 }
 
+export interface RegisteredPluginPage {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly releaseId: string;
+  readonly instanceId: number;
+  readonly kind: "navigation.page";
+  readonly title: string;
+  readonly Component: ComponentType<PluginPageProps>;
+}
+
+export interface RegisteredWorkspacePanel {
+  readonly followActiveThread?: true;
+  readonly id: string;
+  readonly pluginId: string;
+  readonly releaseId: string;
+  /** Changes on every registration, so retained capabilities from an earlier load stay fenced. */
+  readonly instanceId: number;
+  readonly title: string;
+  readonly Component: ComponentType<WorkspacePanelProps>;
+}
+
+/** Every entry changes `instanceId` on registration, so capabilities from an earlier load stay fenced. */
+interface RegisteredFeatureContribution {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly releaseId: string;
+  readonly instanceId: number;
+}
+
+export type RegisteredUiView = RegisteredFeatureContribution & {
+  readonly kind: "view.contribution";
+  readonly surface: UiViewName;
+  readonly Component: UiViewContribution["Component"];
+};
+
+export interface RegisteredSearchSource extends RegisteredFeatureContribution {
+  readonly search: PluginSearch;
+}
+
+export interface RegisteredContextCodec extends RegisteredFeatureContribution {
+  readonly schemaVersion: number;
+  readonly codec: ComposerContextCodec;
+}
+
 export interface ComposerUiRegistrySnapshot {
+  readonly pages: ReadonlyArray<RegisteredPluginPage>;
+  readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
   readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
+  readonly views: ReadonlyArray<RegisteredUiView>;
+  readonly searchSources: ReadonlyArray<RegisteredSearchSource>;
+  readonly contextCodecs: ReadonlyArray<RegisteredContextCodec>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
   readonly replacement: RegisteredUiComponent | null;
@@ -48,7 +103,7 @@ export interface ComposerUiRegistrySnapshot {
 }
 
 export interface ComposerUiRegistry {
-  readonly register: (release: UiPluginRelease, module: unknown) => () => void;
+  readonly register: (release: BrowserUiPluginRelease, module: unknown) => () => void;
   readonly markUnavailable: (pluginId: string, error: unknown) => void;
   readonly reportRenderFailure: (contributionId: string, error: unknown) => void;
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
@@ -59,16 +114,19 @@ export interface ComposerUiRegistry {
 
 interface PlannedContribution {
   readonly id: string;
-  readonly release: UiPluginRelease;
-  readonly declaration: UiContributionDeclaration;
+  readonly release: BrowserUiPluginRelease;
+  readonly declaration: BrowserUiContributionDeclaration;
 }
 
 interface Registration {
+  readonly instanceId: number;
   readonly contributions: ReadonlyMap<string, UiContribution>;
   readonly cleanup: () => void;
 }
 
-function orderContributions(selection: UiPluginSelection): ReadonlyArray<PlannedContribution> {
+function orderContributions(
+  selection: BrowserUiPluginSelection,
+): ReadonlyArray<PlannedContribution> {
   const declared = selection.plugins.flatMap(({ enabled, release }) =>
     release.contributions.map((declaration) => ({
       id: uiContributionId(release.pluginId, declaration.localId),
@@ -118,11 +176,16 @@ function orderContributions(selection: UiPluginSelection): ReadonlyArray<Planned
   return Object.freeze(ordered);
 }
 
+const renderedKind = (kind: BrowserUiContributionDeclaration["kind"]) =>
+  kind !== "composer.intent.validate" &&
+  kind !== "search.source" &&
+  kind !== "composer.context.codec";
+
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const allow = Object.freeze({ decision: "allow" } as const);
 
-export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRegistry {
-  const selection = decodeUiPluginSelection(input);
+export function createComposerUiRegistry(input: BrowserUiPluginSelection): ComposerUiRegistry {
+  const selection = decodeBrowserUiPluginSelection(input);
   const planned = orderContributions(selection);
   const selected = new Map(
     selection.plugins
@@ -134,10 +197,13 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
   const failedRenders = new Set<string>();
   const listeners = new Set<() => void>();
   let disposed = false;
+  let nextInstanceId = 0;
+  let revision = 0;
 
   const record = (diagnostic: UiDiagnostic) => {
     const key = `${diagnostic.stage}:${diagnostic.contributionId ?? diagnostic.pluginId}`;
     diagnostics.set(key, Object.freeze(diagnostic));
+    revision++;
   };
   const implementation = (entry: PlannedContribution) =>
     registrations.get(entry.release.pluginId)?.contributions.get(entry.declaration.localId);
@@ -154,6 +220,11 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     const toolbar: RegisteredUiComponent[] = [];
     const pullRequestCodeViews: RegisteredPullRequestCodeView[] = [];
     const decorators: RegisteredUiComponent[] = [];
+    const workspacePanels: RegisteredWorkspacePanel[] = [];
+    const pages: RegisteredPluginPage[] = [];
+    const views: RegisteredUiView[] = [];
+    const searchSources: RegisteredSearchSource[] = [];
+    const contextCodecs: RegisteredContextCodec[] = [];
     let replacement: RegisteredUiComponent | null = null;
     let editor: RegisteredUiComponent | null = null;
     for (const entry of planned) {
@@ -164,12 +235,83 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         failedRenders.has(entry.id)
       )
         continue;
+      const owner = {
+        id: entry.id,
+        pluginId: entry.release.pluginId,
+        releaseId: entry.release.releaseId,
+        instanceId: registrations.get(entry.release.pluginId)!.instanceId,
+      };
+      if (contribution.kind === "view.contribution") {
+        if (
+          entry.declaration.kind === contribution.kind &&
+          entry.declaration.surface === contribution.surface
+        )
+          views.push(
+            Object.freeze({
+              ...owner,
+              kind: contribution.kind,
+              surface: contribution.surface,
+              Component: contribution.Component,
+            }) as RegisteredUiView,
+          );
+        continue;
+      }
+      if (contribution.kind === "search.source") {
+        if (entry.declaration.kind === contribution.kind)
+          searchSources.push(Object.freeze({ ...owner, search: contribution.search }));
+        continue;
+      }
+      if (contribution.kind === "composer.context.codec") {
+        if (entry.declaration.kind === contribution.kind)
+          contextCodecs.push(
+            Object.freeze({
+              ...owner,
+              schemaVersion: entry.declaration.schemaVersion,
+              codec: contribution.codec,
+            }),
+          );
+        continue;
+      }
       if (contribution.kind === "pull-request.code-view") {
         if (entry.declaration.kind === contribution.kind) {
           pullRequestCodeViews.push(
             Object.freeze({
               id: entry.id,
               label: entry.declaration.label,
+              Component: contribution.Component,
+            }),
+          );
+        }
+        continue;
+      }
+      if (contribution.kind === "navigation.page") {
+        if (entry.declaration.kind === contribution.kind) {
+          pages.push(
+            Object.freeze({
+              id: entry.id,
+              pluginId: entry.release.pluginId,
+              releaseId: entry.release.releaseId,
+              instanceId: registrations.get(entry.release.pluginId)!.instanceId,
+              kind: contribution.kind,
+              title: entry.declaration.title,
+              Component: contribution.Component,
+            }),
+          );
+        }
+        continue;
+      }
+      if (contribution.kind === "workspace.panel") {
+        if (entry.declaration.kind === contribution.kind) {
+          workspacePanels.push(
+            Object.freeze({
+              ...(contribution.followActiveThread === true && {
+                followActiveThread: true as const,
+              }),
+              id: entry.id,
+              pluginId: entry.release.pluginId,
+              releaseId: entry.release.releaseId,
+              instanceId: registrations.get(entry.release.pluginId)!.instanceId,
+              title: entry.declaration.title,
               Component: contribution.Component,
             }),
           );
@@ -198,8 +340,13 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       }
     }
     return Object.freeze({
+      pages: Object.freeze(pages),
+      workspacePanels: Object.freeze(workspacePanels),
       toolbar: Object.freeze(toolbar),
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
+      views: Object.freeze(views),
+      searchSources: Object.freeze(searchSources),
+      contextCodecs: Object.freeze(contextCodecs),
       decorators: Object.freeze(decorators),
       replacement,
       editor,
@@ -213,14 +360,31 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     snapshot = buildSnapshot();
     for (const listener of listeners) listener();
   };
-  const runCleanups = (pluginId: string, cleanups: ReadonlyArray<() => void>) => {
+  // A cleanup failure belongs to the registration being cleaned up. Once a newer
+  // registration of the same plugin exists, the failure must not mark it unhealthy.
+  const runCleanups = (
+    pluginId: string,
+    owner: () => Registration | undefined,
+    cleanups: ReadonlyArray<() => void>,
+  ) => {
     for (let index = cleanups.length - 1; index >= 0; index--) {
       try {
         cleanups[index]!();
       } catch (error) {
-        record({ pluginId, stage: "cleanup", message: errorMessage(error) });
+        const current = registrations.get(pluginId);
+        if (current === undefined || current === owner())
+          record({ pluginId, stage: "cleanup", message: errorMessage(error) });
       }
     }
+  };
+  // Publish the removal before plugin cleanup runs, so capabilities retained by the
+  // removed registration already observe it as gone if cleanup calls back into them.
+  // Cleanup can then record diagnostics; publish once more only when it did.
+  const publishAround = (cleanup: () => void) => {
+    publish();
+    const before = revision;
+    cleanup();
+    if (revision !== before) publish();
   };
 
   return Object.freeze({
@@ -232,7 +396,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         listeners.delete(listener);
       };
     },
-    register: (release: UiPluginRelease, module: unknown) => {
+    register: (release: BrowserUiPluginRelease, module: unknown) => {
       if (disposed) throw new Error("The composer UI registry is disposed.");
       const expected = selected.get(release.pluginId);
       if (
@@ -246,11 +410,13 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       const cleanups: Array<() => void> = [];
       let acceptingCleanups = true;
       let cleaned = false;
+      let owned: Registration | undefined;
+      const owner = () => owned;
       const cleanup = () => {
         if (cleaned) return;
         cleaned = true;
         acceptingCleanups = false;
-        runCleanups(release.pluginId, cleanups);
+        runCleanups(release.pluginId, owner, cleanups);
       };
       try {
         const plugin = validateUiPluginIdentity(module, expected);
@@ -258,7 +424,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
           if (typeof finalizer !== "function")
             throw new Error("A UI activation cleanup must be a function.");
           if (acceptingCleanups) cleanups.push(finalizer);
-          else runCleanups(release.pluginId, [finalizer]);
+          else runCleanups(release.pluginId, owner, [finalizer]);
         });
         acceptingCleanups = false;
         if (activated !== undefined) {
@@ -266,11 +432,13 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
           throw new Error("UI activation must complete synchronously and register owned cleanup.");
         }
         const registration: Registration = {
+          instanceId: ++nextInstanceId,
           contributions: new Map(
             plugin.contributions.map((entry) => [entry.localId, Object.freeze({ ...entry })]),
           ),
           cleanup,
         };
+        owned = registration;
         registrations.set(release.pluginId, registration);
         for (const [key, diagnostic] of diagnostics)
           if (diagnostic.pluginId === release.pluginId) diagnostics.delete(key);
@@ -280,8 +448,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         return () => {
           if (registrations.get(release.pluginId) !== registration) return;
           registrations.delete(release.pluginId);
-          cleanup();
-          publish();
+          publishAround(cleanup);
         };
       } catch (error) {
         cleanup();
@@ -294,17 +461,14 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       if (!selected.has(pluginId)) throw new Error(`UI plugin '${pluginId}' is not selected.`);
       const registration = registrations.get(pluginId);
       registrations.delete(pluginId);
-      registration?.cleanup();
+      // Record the load failure before cleanup: a replacement registered from inside
+      // cleanup clears this plugin's diagnostics, so the newer load stays healthy.
       record({ pluginId, stage: "load", message: errorMessage(error) });
-      publish();
+      publishAround(() => registration?.cleanup());
     },
     reportRenderFailure: (contributionId: string, error: unknown) => {
       const entry = planned.find((candidate) => candidate.id === contributionId);
-      if (
-        !entry ||
-        entry.declaration.kind === "composer.intent.validate" ||
-        failedRenders.has(contributionId)
-      )
+      if (!entry || !renderedKind(entry.declaration.kind) || failedRenders.has(contributionId))
         return;
       failedRenders.add(contributionId);
       record({
@@ -377,8 +541,9 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       disposed = true;
       const active = [...registrations.values()];
       registrations.clear();
-      for (let index = active.length - 1; index >= 0; index--) active[index]!.cleanup();
-      publish();
+      publishAround(() => {
+        for (let index = active.length - 1; index >= 0; index--) active[index]!.cleanup();
+      });
       listeners.clear();
     },
   });

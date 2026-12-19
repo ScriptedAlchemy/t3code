@@ -12,7 +12,9 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, use, useState } from "react";
+import { useUiComposition } from "../../federation/uiComposition";
+import { BackgroundThreadContext } from "./backgroundThread";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
@@ -39,6 +41,11 @@ import {
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
+const HostWorkspacePanel = lazy(() =>
+  import("../plugins/HostWorkspacePanel").then((module) => ({
+    default: module.HostWorkspacePanel,
+  })),
+);
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
@@ -77,7 +84,35 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
+function WorkspacePanelContent(props: {
+  readonly contributionId: string;
+  readonly threadRef: ScopedThreadRef;
+  readonly projectId: ProjectId;
+  readonly workspaceRoot: string | undefined;
+  readonly followSession: object | undefined;
+  readonly composerDraftTarget: ScopedThreadRef | DraftId;
+}) {
+  const background = use(BackgroundThreadContext);
+  const registry = useUiComposition();
+  const [owner, setOwner] = useState({ registry, revision: 0 });
+  if (owner.registry !== registry) setOwner({ registry, revision: owner.revision + 1 });
+  if (background) return null;
+  return (
+    <Suspense fallback={null}>
+      <HostWorkspacePanel
+        key={JSON.stringify([owner.revision, props.workspaceRoot])}
+        contributionId={props.contributionId}
+        threadRef={props.threadRef}
+        projectId={props.projectId}
+        followSession={props.followSession}
+        composerDraftTarget={props.composerDraftTarget}
+      />
+    </Suspense>
+  );
+}
+
 export function RightPanelSurfaceContent(props: {
+  readonly followSession?: object | undefined;
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
@@ -111,6 +146,21 @@ export function RightPanelSurfaceContent(props: {
   const gt = useGT();
   if (surface === null) return null;
   switch (surface.kind) {
+    case "plugin-panel":
+      return visible &&
+        props.activeSurfaceId === surface.id &&
+        props.files.projectId &&
+        props.serverThreadRef &&
+        scopedThreadKey(props.serverThreadRef) === scopedThreadKey(threadRef) ? (
+        <WorkspacePanelContent
+          contributionId={surface.contributionId}
+          threadRef={threadRef}
+          projectId={props.files.projectId}
+          workspaceRoot={props.files.workspaceRoot}
+          followSession={props.followSession}
+          composerDraftTarget={props.composerDraftTarget}
+        />
+      ) : null;
     case "preview":
       return (
         <Suspense fallback={null}>

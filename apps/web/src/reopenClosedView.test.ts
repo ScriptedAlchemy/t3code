@@ -3,11 +3,19 @@ import {
   type PreviewSessionSnapshot,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as previewRuntime from "./browser/previewRuntime";
 import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
+import {
+  followedFile,
+  followWorkspacePanel,
+  openRegisteredWorkspacePanel,
+} from "./components/plugins/useFollowWorkspacePanel";
+import { installUiComposition } from "./federation/uiComposition";
 import { __setClientSettingsForTests } from "./hooks/useSettings";
 import { readThreadPreviewState, resetPreviewStateForTests } from "./previewStateStore";
 import { planNextReopen, type ReopenOwnerState, reopenClosedView } from "./reopenClosedView";
@@ -39,6 +47,144 @@ beforeEach(() => {
   resetPreviewStateForTests();
   useClosedViewStore.setState({ entries: [] });
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
+});
+
+function installPanels() {
+  const release: UiPluginRelease = {
+    format: 1,
+    pluginId: "example/workspace",
+    releaseId: "v1",
+    hostApiVersion: "1",
+    reactVersion: "19.3.0",
+    contributions: [
+      { kind: "workspace.panel", localId: "pane", title: "Inspection", order: 0 },
+      { kind: "workspace.panel", localId: "fixed", title: "Fixed", order: 1 },
+    ],
+    artifacts: { web: { entry: "/plugins/workspace/mf-manifest.json", expose: "./ui" } },
+  };
+  const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+  const register = () =>
+    registry.register(release, {
+      uiPlugin: {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "web",
+        contributions: [
+          {
+            kind: "workspace.panel",
+            localId: "pane",
+            Component: () => null,
+            followActiveThread: true,
+          },
+          { kind: "workspace.panel", localId: "fixed", Component: () => null },
+        ],
+      },
+    });
+  const unregister = register();
+  const [panel, fixed] = registry.getSnapshot().workspacePanels;
+  return {
+    registry,
+    panel: panel!,
+    fixed: fixed!,
+    register,
+    unregister,
+    [Symbol.dispose]: installUiComposition(registry),
+  };
+}
+
+describe("workspace panel lifetime", () => {
+  it("reopens against the current registration and refuses stale launch actions", async () => {
+    using owner = installPanels();
+    const { registry, panel } = owner;
+    const store = useRightPanelStore.getState();
+    store.open(threadRef, "diff");
+    store.openPluginPanel(threadRef, panel.id, "Previous title");
+    const tab = store.openPluginPanel(threadRef, panel.id, "Saved title")!;
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "diff",
+      "plugin-panel:example%2Fworkspace%2Fpane",
+    ]);
+    store.closeSurface(threadRef, tab.id);
+    const closed = useClosedViewStore.getState().entries[0]!;
+    expect(closed).toMatchObject({ kind: "panel-tab", threadRef, surface: tab });
+    owner.unregister();
+    const openPreview = vi.fn();
+    expect(await reopenClosedView(closed, { workspaceAvailable: true, openPreview })).toBe(false);
+    owner.register();
+    expect(openRegisteredWorkspacePanel(threadRef, registry, panel)).toBeNull();
+    expect(await reopenClosedView(closed, { workspaceAvailable: false, openPreview })).toBe(false);
+    expect(state().activeSurfaceId).toBe("diff");
+    using replacement = installPanels();
+    expect(replacement.panel.instanceId).toBe(panel.instanceId);
+    expect(openRegisteredWorkspacePanel(threadRef, registry, panel)).toBeNull();
+    expect(await reopenClosedView(closed, { workspaceAvailable: true, openPreview })).toBe(true);
+    expect(state().surfaces).toEqual([
+      { id: "diff", kind: "diff" },
+      { ...tab, title: "Inspection" },
+    ]);
+    expect(openPreview).not.toHaveBeenCalled();
+  });
+
+  it("follows only a visible opt-in panel and ties its file hint to the destination tabs and checkout", () => {
+    using owner = installPanels();
+    const { registry, panel, fixed } = owner;
+    const store = useRightPanelStore.getState();
+    const destination = { ...threadRef, threadId: "other" as ScopedThreadRef["threadId"] };
+    const panels = registry.getSnapshot().workspacePanels;
+    const follow = (target = destination) =>
+      followWorkspacePanel(threadRef, target, "/checkout", registry, panels);
+    const file = (root = "/checkout") => followedFile(destination, panel.id, root);
+    const state = (target = destination) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, target);
+    store.openFile(destination, "src/file.ts");
+    openRegisteredWorkspacePanel(threadRef, registry, fixed);
+    follow();
+    expect(state().activeSurfaceId).toBe("file:src/file.ts");
+    const origin = openRegisteredWorkspacePanel(threadRef, registry, panel)!;
+    store.close(threadRef);
+    follow();
+    expect(state().activeSurfaceId).toBe("file:src/file.ts");
+    store.activateSurface(threadRef, origin.id);
+    store.setMaximized(threadRef, true);
+    const remote = { ...destination, environmentId: "remote" as ScopedThreadRef["environmentId"] };
+    follow(remote);
+    expect(state(remote).surfaces).toEqual([]);
+    follow();
+    expect(state().activeSurfaceId).toBe(origin.id);
+    expect(state().maximized).toBe(true);
+    expect(file()).toBe("src/file.ts");
+    expect(file("/other")).toBeUndefined();
+    expect(file()).toBeUndefined();
+
+    store.activateSurface(destination, "file:src/file.ts");
+    follow();
+    expect(file()).toBe("src/file.ts");
+    store.closeSurface(destination, "file:src/file.ts");
+    store.openFile(destination, "src/file.ts");
+    store.activateSurface(destination, origin.id);
+    expect(file()).toBeUndefined();
+
+    store.openFile(destination, "../secret");
+    follow();
+    expect(file()).toBeUndefined();
+    store.openFile(destination, "src/other.ts");
+    const dispose = follow();
+    expect(file()).toBe("src/other.ts");
+    dispose?.();
+    expect(file()).toBeUndefined();
+    store.activateSurface(destination, "file:src/other.ts");
+    follow();
+    expect(file()).toBe("src/other.ts");
+    owner.unregister();
+    owner.register();
+    expect(file()).toBeUndefined();
+    store.activateSurface(destination, "file:src/other.ts");
+    follow();
+    expect(state().activeSurfaceId).toBe("file:src/other.ts");
+  });
 });
 
 describe("reopenClosedView", () => {

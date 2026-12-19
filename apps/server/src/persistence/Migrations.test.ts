@@ -1584,3 +1584,31 @@ it.effect(
       assert.deepEqual(yield* runMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect("resumes after feature state and rejects a missing federation step or task index", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
+    yield* sql`CREATE TABLE federation_sql_migrations (
+      migration_id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )`;
+    yield* sql`CREATE TRIGGER pause_upgrade BEFORE INSERT ON federation_sql_migrations
+      WHEN NEW.migration_id = 135 BEGIN SELECT RAISE(ABORT, 'interrupted upgrade'); END`;
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+    yield* sql`DROP TRIGGER pause_upgrade`;
+    yield* sql`INSERT INTO plugin_feature_state(namespace, plugin_id, schema_version, value_json)
+      VALUES ('saved', 'test', 1, '{"kept":true}')`;
+    assert.deepEqual(yield* runMigrations(), federationManifest.slice(1));
+    assert.deepEqual(yield* runMigrations(), []);
+    yield* sql`DELETE FROM federation_sql_migrations WHERE migration_id = 135`;
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+    yield* sql`INSERT INTO federation_sql_migrations(migration_id, name)
+      VALUES (135, 'FeatureDomainTransactions')`;
+    assert.deepEqual(yield* runMigrations(), []);
+    yield* sql`DROP INDEX plugin_task_coalescing`;
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+    assert.deepEqual(yield* sql`SELECT value_json FROM plugin_feature_state`, [
+      { value_json: '{"kept":true}' },
+    ]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

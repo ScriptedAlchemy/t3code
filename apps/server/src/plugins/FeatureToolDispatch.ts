@@ -1,0 +1,290 @@
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  CommandId,
+  PluginCommandError,
+  PluginCommandInput,
+  PluginOperationError,
+  PluginOperationInput,
+  PluginOperationJson,
+  type EnvironmentId,
+  type PluginCommandResult,
+  type PluginOperationResult,
+  type PluginOperationScope,
+  type ThreadId,
+} from "@t3tools/contracts";
+import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
+import type {
+  FeaturePluginRelease,
+  FeatureToolDeclaration,
+} from "@t3tools/plugin-api/feature-release";
+import type { FeatureInvocation, ServerFeaturePlugin } from "@t3tools/plugin-api/feature-server";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as DomainCommit from "./DomainCommit.ts";
+import { stableId } from "./DomainPlanner.ts";
+import type { FeaturePrincipal, compileFeatureOperations } from "./FeatureRuntime.ts";
+import { sameAdmittedThread } from "./featureWorkerReadAdmission.ts";
+
+export interface FeatureToolBinding extends FeaturePluginIdentity {
+  readonly name: string;
+  readonly generation: string;
+  readonly declaration: FeatureToolDeclaration;
+  readonly version: string;
+  readonly input: Schema.Codec<unknown, unknown>;
+  readonly output: Schema.Codec<unknown, unknown>;
+  readonly isCurrent: () => boolean;
+}
+
+export type FeaturePeerAccess =
+  | { readonly mode: "incoming" }
+  | {
+      readonly mode: "outgoing";
+      readonly projectId: PluginOperationScope["projectId"];
+      readonly reads: Required<Pick<FeatureInvocation["Service"], "listPeers" | "readPeer">>;
+    };
+
+export interface FeatureToolInput {
+  readonly requireProjectRoot?: boolean;
+  readonly peer?: FeaturePeerAccess;
+  readonly projectId?: PluginOperationScope["projectId"];
+  readonly name: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly requestId: string;
+  readonly input: unknown;
+}
+
+interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer" | "projectId"> {
+  readonly commandId: CommandId;
+  readonly expectedRevision?: number;
+}
+
+export interface ToolDispatch {
+  readonly tools: ReadonlyArray<FeatureToolBinding>;
+  readonly invokeTool: (
+    input: FeatureToolInput,
+    principal: FeaturePrincipal,
+  ) => Effect.Effect<PluginOperationResult, PluginOperationError>;
+  readonly invokeCommandTool: (
+    input: FeatureCommandToolInput,
+    principal: FeaturePrincipal,
+  ) => Effect.Effect<PluginCommandResult, PluginCommandError, DomainCommit.DomainCommit>;
+}
+
+export function compileFeatureTools(
+  release: FeaturePluginRelease,
+  generation: string,
+  operations: ReturnType<typeof compileFeatureOperations>,
+  domains: ServerFeaturePlugin["domains"],
+  isCurrent: () => boolean,
+  registered: ReadonlyArray<FeatureToolBinding> = [],
+): ReadonlyArray<FeatureToolBinding> {
+  const names = new Set(registered.map(({ name }) => name));
+  const tools: FeatureToolBinding[] = [];
+  for (const declaration of release.tools ?? []) {
+    if (declaration.access === "read" && declaration.resultMedia !== undefined) continue;
+    const key = stableId(release.pluginId, declaration.localId).slice(
+      "feature-".length,
+      "feature-".length + 16,
+    );
+    const name = `t3_plugin_${key}_${declaration.localId}`;
+    if (names.has(name)) throw new Error("A feature tool name is already registered.");
+    names.add(name);
+    const definition =
+      declaration.access === "read"
+        ? operations.get(declaration.operationId)
+        : domains
+            ?.find((domain) => domain.declaration.localId === declaration.domainId)
+            ?.commands.find(
+              (command) =>
+                command.localId === declaration.commandId &&
+                command.version === declaration.commandVersion,
+            );
+    if (!definition || ("scope" in definition && definition.scope !== "thread"))
+      throw new Error("A feature tool has no matching thread implementation.");
+    if (
+      "requiresCheckout" in definition &&
+      definition.requiresCheckout &&
+      declaration.linkedEnvironments
+    )
+      throw new Error("A linked feature tool cannot require a checkout.");
+    Schema.toJsonSchemaDocument(Schema.toEncoded(definition.input));
+    Schema.toJsonSchemaDocument(Schema.toEncoded(definition.output));
+    tools.push(
+      Object.freeze({
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        generation,
+        name,
+        declaration: Object.freeze({ ...declaration }),
+        version: definition.version,
+        input: definition.input,
+        output: definition.output,
+        isCurrent,
+      }),
+    );
+  }
+  return Object.freeze(tools);
+}
+
+const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const decodeCommandRequest = Schema.decodeUnknownEffect(PluginCommandInput);
+const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
+const isCommandId = Schema.is(CommandId);
+
+export function makeToolDispatch(
+  tools: ReadonlyArray<FeatureToolBinding>,
+  environmentId: EnvironmentId,
+  projects: ProjectStore.ProjectStoreV2["Service"],
+  threads: ProjectionStore.ProjectionStoreV2["Service"],
+  invoke: (
+    request: PluginOperationInput,
+    principal: FeaturePrincipal,
+    tool: FeatureToolInput,
+  ) => Effect.Effect<PluginOperationResult, PluginOperationError>,
+): ToolDispatch {
+  const invokeTool: ToolDispatch["invokeTool"] = Effect.fn("FeatureRuntime.invokeTool")(
+    function* (input, principal) {
+      const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
+      const failure = (code: PluginOperationError["code"]) =>
+        new PluginOperationError({ requestId, code, retryable: false });
+      if (!principal.scopes.includes(AuthOrchestrationReadScope))
+        return yield* failure("forbidden");
+      if (input.environmentId !== environmentId) return yield* failure("invalid-scope");
+      const tool = tools.find((entry) => entry.name === input.name);
+      if (!tool?.isCurrent()) return yield* failure("unavailable");
+      if (
+        tool.declaration.access !== "read" ||
+        tool.declaration.resultMedia !== undefined ||
+        (input.peer?.mode === "incoming" && !tool.declaration.linkedEnvironments)
+      )
+        return yield* failure("forbidden");
+      if (!isRequestId(input.requestId)) return yield* failure("invalid-input");
+      const sessionId = principal.sessionId;
+      const thread = yield* threads
+        .findThread(input.threadId)
+        .pipe(Effect.mapError(() => failure("internal")));
+      if (
+        !thread ||
+        thread.id !== input.threadId ||
+        thread.deletedAt !== null ||
+        (input.projectId !== undefined && input.projectId !== thread.projectId) ||
+        (input.peer?.mode === "outgoing" && input.peer.projectId !== thread.projectId)
+      )
+        return yield* failure("invalid-scope");
+      const value = yield* decodeJson(input.input).pipe(
+        Effect.mapError(() => failure("invalid-input")),
+      );
+      if (!tool.isCurrent() || sessionId !== principal.sessionId)
+        return yield* failure("unavailable");
+      return yield* invoke(
+        {
+          pluginId: tool.pluginId,
+          releaseId: tool.releaseId,
+          generation: tool.generation,
+          operationId: tool.declaration.operationId,
+          operationVersion: tool.version,
+          requestId,
+          scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
+          input: value,
+        },
+        principal,
+        input,
+      );
+    },
+  );
+
+  const invokeCommandTool: ToolDispatch["invokeCommandTool"] = Effect.fn(
+    "FeatureRuntime.invokeCommandTool",
+  )(function* (input, principal) {
+    const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
+    const commandId = isCommandId(input.commandId)
+      ? input.commandId
+      : CommandId.make("invalid-command");
+    const failure = (code: PluginCommandError["code"]) =>
+      new PluginCommandError({ requestId, commandId, code, retryable: false });
+    if (!principal.scopes.includes(AuthOrchestrationOperateScope) || "peer" in input)
+      return yield* failure("forbidden");
+    if (input.environmentId !== environmentId) return yield* failure("invalid-scope");
+    const tool = tools.find((entry) => entry.name === input.name);
+    if (!tool?.isCurrent()) return yield* failure("unavailable");
+    if (tool.declaration.access !== "command") return yield* failure("forbidden");
+    if (!isCommandId(input.commandId) || !isRequestId(input.requestId))
+      return yield* failure("invalid-input");
+    const sessionId = principal.sessionId;
+    const resolve = Effect.gen(function* () {
+      const thread = yield* threads
+        .findThread(input.threadId)
+        .pipe(Effect.mapError(() => failure("internal")));
+      if (
+        !thread ||
+        thread.id !== input.threadId ||
+        thread.deletedAt !== null ||
+        thread.archivedAt !== null ||
+        (input.requireProjectRoot && thread.worktreePath !== null)
+      )
+        return yield* failure("invalid-scope");
+      const project = yield* projects
+        .get(thread.projectId)
+        .pipe(Effect.mapError(() => failure("internal")));
+      if (
+        Option.isNone(project) ||
+        project.value.archivedAt !== null ||
+        project.value.deletedAt !== null
+      )
+        return yield* failure("invalid-scope");
+      if (!tool.isCurrent() || principal.sessionId !== sessionId)
+        return yield* failure("unavailable");
+      if (!principal.scopes.includes(AuthOrchestrationOperateScope))
+        return yield* failure("forbidden");
+      return { thread, project: project.value };
+    });
+    const { thread, project } = yield* resolve;
+    const request = yield* decodeCommandRequest({
+      pluginId: tool.pluginId,
+      releaseId: tool.releaseId,
+      generation: tool.generation,
+      domainId: tool.declaration.domainId,
+      commandName: tool.declaration.commandId,
+      commandVersion: tool.declaration.commandVersion,
+      requestId,
+      commandId: CommandId.make(
+        stableId("mcp", sessionId, tool.name, tool.declaration.effects, commandId),
+      ),
+      scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
+      input: input.input,
+      ...(input.expectedRevision === undefined ? {} : { expectedRevision: input.expectedRevision }),
+    }).pipe(Effect.mapError(() => failure("invalid-input")));
+    const commits = yield* DomainCommit.DomainCommit;
+    const outcome = yield* Effect.result(
+      commits.execute(request, principal, { effects: tool.declaration.effects }),
+    );
+    const latest = yield* resolve;
+    if (
+      !sameAdmittedThread(latest.thread, thread) ||
+      latest.project.createdAt !== project.createdAt ||
+      latest.project.workspaceRoot !== project.workspaceRoot
+    )
+      return yield* failure("invalid-scope");
+    const result = yield* Effect.fromResult(outcome).pipe(
+      Effect.mapError(
+        ({ code, retryable, pluginError }) =>
+          new PluginCommandError({
+            requestId,
+            commandId,
+            code,
+            retryable,
+            ...(pluginError !== undefined && { pluginError }),
+          }),
+      ),
+    );
+    return { ...result, commandId };
+  });
+  return { tools, invokeTool, invokeCommandTool };
+}

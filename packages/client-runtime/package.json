@@ -227,6 +227,10 @@
       "types": "./src/errors/index.ts",
       "default": "./src/errors/index.ts"
     },
+    "./rpc/feature-commands": {
+      "types": "./src/rpc/featureCommands.ts",
+      "default": "./src/rpc/featureCommands.ts"
+    },
     "./rpc/feature-operations": {
       "types": "./src/rpc/featureOperations.ts",
       "default": "./src/rpc/featureOperations.ts"
@@ -574,6 +578,10 @@
     "./state/pending-user-input": {
       "types": "./src/state/pendingUserInput.ts",
       "default": "./src/state/pendingUserInput.ts"
+    },
+    "./state/plugin-activity": {
+      "types": "./src/state/pluginActivity.ts",
+      "default": "./src/state/pluginActivity.ts"
     },
     "./state/thread-requests": {
       "types": "./src/state/threadRequests.ts",

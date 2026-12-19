@@ -43,6 +43,332 @@ const release: FeaturePluginRelease = {
   },
 };
 
+describe("format 29 feature declarations", () => {
+  const target = { platforms: ["darwin"], architectures: ["arm64"] } as const;
+  const engine = {
+    ...target,
+    localId: "engine",
+    kind: "node-worker",
+    protocol: "query-v1",
+    path: "engine.mjs",
+    size: 256,
+    sha256: "a".repeat(64),
+    maxInputBytes: 65_536,
+    maxFrameBytes: 65_536,
+  } as const;
+  const addon = {
+    ...target,
+    localId: "addon",
+    kind: "data",
+    path: "engine.node.gz",
+    size: 1024,
+    sha256: "b".repeat(64),
+    gzip: { size: 4096, sha256: "c".repeat(64) },
+    maxInputBytes: 65_536,
+    maxFrameBytes: 65_536,
+  } as const;
+  const worker = {
+    localId: "project",
+    version: 17,
+    evidence: { version: "2" },
+    restart: { attempts: 3, delayMs: 500 },
+    resources: [engine, addon],
+  } as const;
+  const context = {
+    localId: "recall",
+    version: 3,
+    order: 30,
+    policy: "optional",
+    maxTokens: 1024,
+    phases: ["start", "steer"],
+    sessionTransition: "1",
+  } as const;
+  const readTool = {
+    localId: "summary",
+    title: "Read thread summary",
+    description: "Read the latest cited summary for this thread.",
+    access: "read",
+    operationId: "summary",
+    descendantRead: true,
+  } as const;
+  const navigation = {
+    localId: "activity",
+    order: 30,
+    kind: "navigation.page",
+    title: "Activity",
+    searchTerms: ["project activity"],
+  } as const;
+  const declaresWorker = {
+    ...release,
+    format: 29,
+    evidence: { version: "3", openIssues: true },
+    contributions: [
+      navigation,
+      { localId: "agents", order: 30, kind: "workspace.panel", title: "Agents" },
+    ],
+    contexts: [context],
+    tools: [readTool],
+    projectWorkers: [worker],
+  } satisfies FeaturePluginRelease;
+  const selection = (candidate: unknown) => ({
+    format: 1,
+    plugins: [{ enabled: true, release: candidate }],
+  });
+  const decode = (candidate: unknown) => decodeFeaturePluginSelection(selection(candidate));
+
+  it("admits complete format 29 declarations and projects only web metadata", () => {
+    expect(decode(declaresWorker)).toEqual(selection(declaresWorker));
+    validateFeatureReleaseCompatibility(declaresWorker, release);
+    expect(toFeatureUiRelease(declaresWorker)).toEqual({
+      ...toFeatureUiRelease(release),
+      contributions: [
+        { localId: "activity", order: 30, kind: "navigation.page", title: "Activity" },
+        declaresWorker.contributions[1],
+      ],
+    });
+    const unavailable = {
+      ...declaresWorker,
+      contributions: [
+        ...declaresWorker.contributions,
+        { kind: "browser.toolbar" as const, localId: "editor", order: 1 },
+      ],
+    };
+    expect(decode(unavailable)).toEqual(selection(unavailable));
+    expect(() => validateFeatureReleaseCompatibility(unavailable, release)).toThrow("unsupported");
+    expect(() => toFeatureUiRelease(unavailable)).toThrow("unsupported");
+    expect(decode({ ...release, legacyMetadata: true })).toEqual(selection(release));
+  });
+
+  it("retains the selected Node implementations and rejects missing or mismatched exports", () => {
+    const collection = {
+      localId: "notes",
+      schemaVersion: 1,
+      minimumReaderVersion: 1,
+      migrations: [],
+    };
+    const domain = {
+      localId: "history",
+      stateVersion: 1,
+      commands: [{ localId: "save", version: "1" }],
+      events: [],
+      tasks: [],
+    };
+    const token = { id: "example/text", version: "1", scope: "thread", target: "node" } as const;
+    const service = { localId: "text", token };
+    const selected = decode({
+      ...declaresWorker,
+      projectStorage: [collection],
+      domains: [domain],
+      providedServices: [service],
+    }).plugins[0]!.release;
+    const featurePlugin = {
+      pluginId: selected.pluginId,
+      releaseId: selected.releaseId,
+      hostApiVersion: selected.hostApiVersion,
+      target: "node",
+      activate: Effect.succeed([]),
+      projectWorkers: [{ declaration: worker, run: Effect.void }],
+      projectStorage: [{ declaration: collection, schema: Schema.String, migrations: [] }],
+      domains: [
+        {
+          declaration: domain,
+          state: Schema.String,
+          initialState: "",
+          commands: [
+            {
+              ...domain.commands[0],
+              input: Schema.String,
+              output: Schema.String,
+              error: Schema.Never,
+              decide: () => Effect.die("unused"),
+            },
+          ],
+          events: [],
+          tasks: [],
+        },
+      ],
+      contexts: [
+        {
+          declaration: context,
+          collect: () => Effect.succeed([]),
+          revalidate: () => Effect.succeed(true),
+          transition: () => Effect.die("unused"),
+        },
+      ],
+      providedServices: [
+        {
+          ...service,
+          definition: {
+            ...token,
+            input: Schema.String,
+            output: Schema.String,
+            error: Schema.Never,
+          },
+          acquire: Effect.succeed((text: string) => Effect.succeed(text)),
+        },
+      ],
+    };
+    const validate = (overrides: object) =>
+      validateServerFeaturePluginIdentity(
+        { featurePlugin: { ...featurePlugin, ...overrides } },
+        selected,
+      );
+    const validated = validate({});
+    expect(validated.projectStorage?.[0]?.schema).toBe(Schema.String);
+    expect(validated.domains?.[0]?.state).toBe(Schema.String);
+    expect(validated.contexts?.[0]?.collect).toBe(featurePlugin.contexts[0]!.collect);
+    expect(validated.providedServices?.[0]?.acquire).toBe(
+      featurePlugin.providedServices[0]!.acquire,
+    );
+    for (const field of [
+      "projectStorage",
+      "projectWorkers",
+      "domains",
+      "contexts",
+      "providedServices",
+    ]) {
+      expect(() => validate({ [field]: [] })).toThrow();
+    }
+    for (const mismatch of [
+      {
+        projectStorage: [
+          { ...featurePlugin.projectStorage[0], declaration: { ...collection, localId: "other" } },
+        ],
+      },
+      { domains: [{ ...featurePlugin.domains[0], initialState: 42 }] },
+      {
+        contexts: [{ ...featurePlugin.contexts[0], declaration: { ...context, maxTokens: 4096 } }],
+      },
+      {
+        providedServices: [
+          { ...featurePlugin.providedServices[0], token: { ...token, version: "2" } },
+        ],
+      },
+    ])
+      expect(() => validate(mismatch)).toThrow();
+  });
+
+  it("accepts a worker resource shared by disjoint machine variants", () => {
+    const candidate = {
+      ...declaresWorker,
+      projectWorkers: [
+        {
+          ...worker,
+          resources: [
+            engine,
+            { ...engine, platforms: ["linux"] },
+            { ...addon, platforms: ["darwin", "linux"] },
+          ],
+        },
+      ],
+    };
+    expect(decode(candidate)).toEqual(selection(candidate));
+  });
+
+  it.each([
+    [
+      "mismatched OS",
+      [engine, { ...addon, platforms: ["linux"] }],
+      "available for each declared target",
+    ],
+    [
+      "mismatched CPU",
+      [engine, { ...addon, architectures: ["x64"] }],
+      "available for each declared target",
+    ],
+    [
+      "repeated OS",
+      [{ ...engine, platforms: ["darwin", "darwin"] }, addon],
+      "a target more than once",
+    ],
+    [
+      "overlapping staged file",
+      [{ ...engine, path: "engine.node" }, addon],
+      "overlap on a supported target",
+    ],
+    [
+      "query protocol on data",
+      [engine, { ...addon, protocol: "query-v1" }],
+      "Only workers can accept queries",
+    ],
+  ])("refuses %s", (_case, resources, problem) => {
+    expect(() => decode({ ...declaresWorker, projectWorkers: [{ ...worker, resources }] })).toThrow(
+      problem,
+    );
+  });
+
+  it.each([
+    [
+      "misspelled optional worker protocol",
+      { projectWorkers: [{ ...worker, resources: [{ ...engine, protcol: "query-v1" }, addon] }] },
+    ],
+    [
+      "incomplete expanded resource pin",
+      { projectWorkers: [{ ...worker, resources: [engine, { ...addon, gzip: { size: 4096 } }] }] },
+    ],
+    [
+      "duplicate sidebar fields",
+      {
+        contributions: [
+          {
+            localId: "rows",
+            kind: "sidebar.collection",
+            order: 30,
+            fields: ["visibility", "visibility"],
+          },
+        ],
+      },
+    ],
+    [
+      "duplicate settings scopes",
+      {
+        contributions: [
+          {
+            ...navigation,
+            kind: "settings.page",
+            fields: [
+              {
+                id: "enabled",
+                label: "Enabled",
+                kind: "boolean",
+                default: true,
+                scopes: ["project", "project"],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    ["malformed navigation search terms", { contributions: [{ ...navigation, searchTerms: [1] }] }],
+    [
+      "command fields on a read tool",
+      { tools: [{ ...readTool, domainId: "summary", commandId: "generate" }] },
+    ],
+    ["transition without start phase", { contexts: [{ ...context, phases: ["steer"] }] }],
+  ])("refuses %s in a format 29 declaration", (_case, invalid) => {
+    expect(() => decode({ ...declaresWorker, ...invalid })).toThrow();
+  });
+
+  it("requires a matching artifact for a required or optional service", () => {
+    const dependency = {
+      localId: "activity",
+      token: { id: "example/activity", version: "1", scope: "project", target: "web" },
+      providers: ["example/provider"],
+    } as const;
+    for (const field of ["requiredServices", "optionalServices"]) {
+      const candidate = { ...declaresWorker, [field]: [dependency] };
+      expect(decode(candidate)).toEqual(selection(candidate));
+      expect(() =>
+        decode({
+          ...candidate,
+          contributions: [],
+          artifacts: { node: release.artifacts.node },
+        }),
+      ).toThrow("A feature service dependency requires an artifact for its own target.");
+    }
+  });
+});
+
 describe("paired feature release admission", () => {
   it("requires the state manifest format before loading while preserving the UI contract", () => {
     const state: FeatureStateDeclaration = {
@@ -167,6 +493,8 @@ describe("paired feature release admission", () => {
     { operations: [release.operations[0], release.operations[0]] },
     { operations: [{ ...release.operations[0], access: "write" }] },
     { operations: [{ ...release.operations[0], scope: "environment" }] },
+    { operations: [{ ...release.operations[0], scope: "project" }] },
+    { projectWorkers: [{ localId: "index", version: 1 }] },
     { operations: [{ ...release.operations[0], localId: "../summary" }] },
     { operations: [{ ...release.operations[0], version: "" }] },
     { contributions: [release.contributions[0], release.contributions[0]] },
@@ -178,6 +506,119 @@ describe("paired feature release admission", () => {
         plugins: [{ enabled: true, release: { ...release, ...invalid } }],
       }),
     ).toThrow();
+  });
+
+  it("requires the manifest format for each evidence version", () => {
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    const evidenceRelease = { ...release, format: 22, evidence: { version: "1" } };
+    expect(decode(evidenceRelease).plugins[0]?.release).toEqual(evidenceRelease);
+    expect(() => decode({ ...evidenceRelease, format: 21 })).toThrow("format 22");
+    expect(decode(release).plugins[0]?.release.evidence).toBeUndefined();
+    const canonical = { ...evidenceRelease, format: 28, evidence: { version: "2" } };
+    expect(decode(canonical).plugins[0]?.release.evidence?.version).toBe("2");
+    expect(() => decode({ ...canonical, format: 27 })).toThrow("format 28");
+    const worker = { localId: "index", version: 1, evidence: { version: "1" } };
+    expect(
+      decode({ ...canonical, projectWorkers: [worker] }).plugins[0]?.release.projectWorkers,
+    ).toEqual([worker]);
+    expect(() => decode({ ...evidenceRelease, format: 27, projectWorkers: [worker] })).toThrow(
+      "format 28",
+    );
+    const execution = { ...canonical, format: 29, evidence: { version: "3" } };
+    expect(decode(execution).plugins[0]?.release.evidence?.version).toBe("3");
+    expect(() => decode({ ...execution, format: 28 })).toThrow("format 29");
+    const executionWorker = { ...worker, evidence: { version: "2" } };
+    expect(
+      decode({ ...execution, projectWorkers: [executionWorker] }).plugins[0]?.release
+        .projectWorkers,
+    ).toEqual([executionWorker]);
+    expect(() => decode({ ...canonical, projectWorkers: [executionWorker] })).toThrow("format 29");
+    const openIssues = { ...execution, evidence: { version: "3", openIssues: true } };
+    expect(decode(openIssues).plugins[0]?.release.evidence).toEqual(openIssues.evidence);
+    expect(() => decode({ ...canonical, evidence: { version: "2", openIssues: true } })).toThrow(
+      "version 3",
+    );
+  });
+
+  it("bounds services, contexts and thread kinds across the whole selection", () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `c${index}`);
+    const token = (id: string) => ({ id, version: "1", scope: "thread", target: "node" }) as const;
+    const plugin = (
+      index: number,
+      counts: {
+        provided?: number;
+        required?: number;
+        optional?: number;
+        contexts?: number;
+        threadKinds?: number;
+      },
+    ) => {
+      const dependencies = (prefix: string, count = 0) =>
+        count === 0
+          ? {}
+          : {
+              [`${prefix}Services`]: ids(count).map((id) => ({
+                localId: `${prefix}-${id}`,
+                token: token(`dep-${id}`),
+                providers: ["example/provider"],
+              })),
+            };
+      return {
+        enabled: true,
+        release: {
+          ...release,
+          format: 29,
+          pluginId: `example/feature-${index}`,
+          operations: [],
+          contributions: [],
+          artifacts: { node: release.artifacts.node },
+          ...(counts.provided && {
+            providedServices: ids(counts.provided).map((id) => ({
+              localId: id,
+              token: token(`provided-${id}`),
+            })),
+          }),
+          ...dependencies("required", counts.required),
+          ...dependencies("optional", counts.optional),
+          ...(counts.contexts && {
+            contexts: ids(counts.contexts).map((localId) => ({
+              localId,
+              version: 1,
+              order: 0,
+              policy: "optional",
+              maxTokens: 100,
+              phases: ["start"],
+            })),
+          }),
+          ...(counts.threadKinds && {
+            threadKinds: ids(counts.threadKinds).map((localId) => ({
+              localId,
+              contractVersion: "1",
+              configVersion: 1,
+              routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+              continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+            })),
+          }),
+        },
+      };
+    };
+    const decode = (plugins: ReadonlyArray<ReturnType<typeof plugin>>) =>
+      decodeFeaturePluginSelection({ format: 1, plugins });
+    const full = { provided: 32, required: 32, optional: 32 };
+    const services = [plugin(0, full), plugin(1, full), plugin(2, { ...full, optional: 0 })];
+    expect(decode(services).plugins).toHaveLength(3);
+    expect(() => decode([...services.slice(0, 2), plugin(2, { ...full, optional: 1 })])).toThrow(
+      "declared service limit",
+    );
+    for (const [field, limit] of [
+      ["contexts", "context contributor limit"],
+      ["threadKinds", "thread kind limit"],
+    ] as const) {
+      const withinLimit = [0, 1, 2, 3].map((index) => plugin(index, { [field]: 32 }));
+      expect(decode(withinLimit).plugins).toHaveLength(4);
+      expect(() => decode([...withinLimit, plugin(4, { [field]: 1 })])).toThrow(limit);
+    }
   });
 
   it("admits a locked UI-only release without accepting partial paired metadata", () => {
@@ -235,6 +676,10 @@ describe("paired feature release admission", () => {
       { hostApiVersion: "2" },
       { target: "web" },
       { activate: () => [] },
+      { domains: [{}] },
+      { contexts: [{}] },
+      { projectStorage: [{}] },
+      { providedServices: [{}] },
     ]) {
       expect(() =>
         validateServerFeaturePluginIdentity(

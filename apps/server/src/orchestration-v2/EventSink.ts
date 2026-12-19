@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2StoredEvent,
+  type PluginOperationScope,
   ProviderThreadId,
   RunAttemptId,
   RunId,
@@ -16,6 +17,7 @@ import {
   ThreadId,
   ThreadTokenUsageSnapshot,
 } from "@t3tools/contracts";
+import type { FinalizationContributions } from "../plugins/FinalizationContributions.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -26,6 +28,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type * as Statement from "effect/sql/Statement";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
 import * as Semaphore from "effect/Semaphore";
@@ -40,6 +43,10 @@ import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
 import { deliveryScrubEffect } from "../project/knowledge/deliveryScrubSchedule.ts";
+
+import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
+import * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import * as DomainStore from "../plugins/DomainStore.ts";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -79,6 +86,26 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
 export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
+const isDomainError = Schema.is(DomainStore.DomainError);
+
+export class FeatureCommitHooks extends Context.Service<
+  FeatureCommitHooks,
+  {
+    readonly prepareFinalization?: (
+      events: ReadonlyArray<OrchestrationV2StoredEvent>,
+    ) => Effect.Effect<Effect.Effect<void, unknown> | undefined, unknown>;
+    readonly admitFinalization?: FinalizationContributions["Service"]["admit"];
+    readonly recordHostEvents?: (
+      events: ReadonlyArray<OrchestrationV2StoredEvent>,
+    ) => Effect.Effect<void, unknown>;
+    readonly eraseProjectSource?: (
+      scope: PluginOperationScope,
+      pluginId: string,
+      sourceId: string,
+    ) => Effect.Effect<void, unknown>;
+  }
+>()("t3/orchestration-v2/EventSink/FeatureCommitHooks") {}
+
 interface ProviderBatchPublication {
   readonly publish: Array<Effect.Effect<void>>;
   readonly projection: ProjectionStore.ProviderBatchProjection;
@@ -102,6 +129,12 @@ type EffectCancellation = Omit<
 >;
 
 export interface EventSinkV2Shape {
+  readonly commitFeatureCommand: (
+    input: DomainPlanner.CompiledDomainPlan,
+  ) => Effect.Effect<
+    { readonly receipt: DomainStore.DomainReceipt; readonly replayed: boolean },
+    DomainStore.DomainError
+  >;
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
     source: Stream.Stream<A, E, R>,
@@ -159,6 +192,11 @@ export interface EventSinkV2Shape {
     readonly runId: RunId;
     readonly activeAttemptId: RunAttemptId;
     readonly expectedStatus: OrchestrationV2Run["status"];
+    /** Host-only checks for abandoning or delivering to a native session. */
+    readonly contextTransition?: {
+      readonly isCurrent: Effect.Effect<boolean>;
+      readonly isGenerationCurrent: () => boolean;
+    };
     /** Also refuse while this run interrupt request is stored without its result. */
     readonly unlessInterruptRequested?: {
       readonly requestId: OrchestrationV2TurnItem["id"];
@@ -306,6 +344,10 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const featureDomains = Option.getOrUndefined(
+      yield* Effect.serviceOption(DomainStore.DomainStore),
+    );
+    const featureHooks = Option.getOrUndefined(yield* Effect.serviceOption(FeatureCommitHooks));
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -410,11 +452,17 @@ const layerBase: Layer.Layer<
     const commitThenPublishNow = <A, E, R>(
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
+      check?: (committed: A) => Effect.Effect<void, E>,
     ) =>
       publishInOrder(
         (takeLane, restore) =>
-          sql.withTransaction(Effect.tap(restore(transaction), () => takeLane)),
-        publish,
+          sql.withTransaction(
+            Effect.tap(restore(transaction), (result) =>
+              takeLane.pipe(Effect.andThen(check?.(result) ?? Effect.void)),
+            ),
+          ),
+        // A caller may own the outer transaction. A released savepoint is still reversible.
+        (result) => sql.afterCommit(publish(result)),
       );
 
     // A user can answer after terminal normalization reads the pending request.
@@ -590,6 +638,10 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+        const enqueueFinalization =
+          featureHooks?.prepareFinalization === undefined
+            ? undefined
+            : yield* featureHooks.prepareFinalization(storedEvents);
         const removals = new Map<ProjectId, string>();
         let start = 0;
         for (const [index, stored] of storedEvents.entries()) {
@@ -621,6 +673,23 @@ const layerBase: Layer.Layer<
               deliveryScrubEffect({ projectId, removalId }),
             ),
           );
+        if (featureHooks?.recordHostEvents !== undefined && storedEvents.length > 0)
+          yield* featureHooks.recordHostEvents(storedEvents);
+        if (enqueueFinalization !== undefined) {
+          yield* enqueueFinalization;
+          yield* sql.afterCommit(effectOutbox.notifyAvailable());
+        }
+        if (featureDomains !== undefined && storedEvents.length > 0) {
+          // A provider transfer can also clear the selection of a thread absent from the event.
+          const owners = yield* sql<{ thread_id: ThreadId }>`
+            SELECT thread_id FROM orchestration_v2_execution_evidence_changes
+            WHERE sequence BETWEEN ${storedEvents[0]!.sequence} AND ${storedEvents.at(-1)!.sequence}
+          `;
+          yield* featureDomains.bumpCoreRevisions([
+            ...projectedThreadIds(storedEvents.map(({ event }) => event)),
+            ...owners.map((row) => row.thread_id),
+          ]);
+        }
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return { runs: yield* runOutcomes.prepare(storedEvents), scrub: removals.size > 0 };
       });
@@ -906,7 +975,8 @@ const layerBase: Layer.Layer<
             if (
               current === undefined ||
               current.status !== input.expectedStatus ||
-              current.active_attempt_id !== input.activeAttemptId
+              current.active_attempt_id !== input.activeAttemptId ||
+              (input.contextTransition !== undefined && !(yield* input.contextTransition.isCurrent))
             ) {
               return {
                 committed: false as const,
@@ -965,6 +1035,15 @@ const layerBase: Layer.Layer<
               }
               yield* publishStoredEvents(result.storedEvents, result.outcomes);
             }),
+          "background",
+          input.contextTransition === undefined
+            ? undefined
+            : (result) =>
+                Effect.suspend(() =>
+                  !result.committed || input.contextTransition!.isGenerationCurrent()
+                    ? Effect.void
+                    : Effect.fail(new EventSinkWriteError({ eventCount: input.events.length })),
+                ),
         );
       },
     );
@@ -1213,10 +1292,22 @@ const layerBase: Layer.Layer<
             commandId: input.commandId,
             events: normalized,
           });
+          const featureCancelled =
+            featureDomains !== undefined &&
+            (input.commandType === "thread.stop" || input.commandType === "thread.delete")
+              ? yield* featureDomains.cancelThreadWork(input.threadId, {
+                  deleted: input.commandType === "thread.delete",
+                })
+              : [];
           // A Stop that changes nothing can still queue the stop of its delegated tasks.
           const sequence =
             storedEvents.at(-1)?.sequence ??
-            (input.effects.length === 0
+            (input.effects.length === 0 &&
+            featureCancelled.length === 0 &&
+            !(
+              featureDomains !== undefined &&
+              (input.commandType === "thread.stop" || input.commandType === "thread.delete")
+            )
               ? undefined
               : yield* eventStore.latestSequence({ threadId: input.threadId }));
           if (sequence === undefined) {
@@ -1240,7 +1331,13 @@ const layerBase: Layer.Layer<
             error: null,
           };
           yield* commandReceipts.upsert(receipt);
-          return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
+          return {
+            receipt,
+            storedEvents,
+            outcomes,
+            committed: true as const,
+            cancelledEffectIds: [...cancelledEffectIds, ...featureCancelled],
+          };
         }),
         (result) =>
           Effect.gen(function* () {
@@ -1261,6 +1358,223 @@ const layerBase: Layer.Layer<
         committed: result.committed,
         cancelledEffectCount: result.cancelledEffectIds.length,
       };
+    });
+
+    const commitFeatureCommand = Effect.fn("EventSink.commitFeatureCommand")(function* (
+      input: DomainPlanner.CompiledDomainPlan,
+    ) {
+      if (featureDomains === undefined) {
+        return yield* new DomainStore.DomainError({ operation: "commit", reason: "unavailable" });
+      }
+      const fence =
+        input.taskClaim === undefined
+          ? undefined
+          : {
+              effectId: input.taskClaim.taskId,
+              workerId: input.taskClaim.workerId,
+              attemptCount: input.taskClaim.attempt,
+            };
+      const result = yield* commitThenPublish(
+        input.write.coreRevisions.map((entry) => entry.threadId),
+        Effect.gen(function* () {
+          if (
+            !input.isCurrent() ||
+            (fence !== undefined && !(yield* effectOutbox.isClaimCurrent(fence)))
+          ) {
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+          }
+          if (fence !== undefined && featureHooks?.admitFinalization !== undefined) {
+            // A finalization can be revoked while the handler is running. Check its
+            // original release under the same write lock as the result and receipt.
+            const task = yield* effectOutbox.get(fence.effectId);
+            if (Option.isNone(task) || task.value.request.type !== "plugin.task") {
+              return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+            }
+            const request = task.value.request;
+            const admission = yield* featureHooks.admitFinalization({
+              pluginId: request.pluginId,
+              releaseId: request.releaseId,
+              taskKey: request.task.key,
+            });
+            if (admission === "stale") {
+              return yield* new DomainStore.DomainError({
+                operation: "task-sources",
+                reason: "stale",
+              });
+            }
+          }
+          const previous = yield* featureDomains.check(input.write);
+          if (previous !== null) {
+            if (fence !== undefined && !(yield* effectOutbox.succeedFenced(fence))) {
+              return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+            }
+            return {
+              receipt: previous,
+              replayed: true,
+              events: [],
+              outcomes: { runs: [], scrub: false },
+              cancelled: [],
+            };
+          }
+          const project = yield* projectStore.get(input.write.scope.projectId);
+          if (Option.isNone(project)) {
+            return yield* new DomainStore.DomainError({
+              operation: "commit",
+              reason: "invalid-scope",
+            });
+          }
+          const modeLimit = yield* DispatchModeLimit;
+          for (const { threadId } of input.write.coreRevisions) {
+            const thread = yield* projectionStore.findThread(threadId);
+            if (
+              thread === null ||
+              thread.deletedAt !== null ||
+              thread.projectId !== input.write.scope.projectId
+            ) {
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "invalid-scope",
+              });
+            }
+            if (threadId === input.write.scope.threadId && modeLimit !== undefined) {
+              const exceeded = exceededDispatchModeLimit(modeLimit, thread);
+              if (exceeded !== undefined) {
+                if (modeLimit.refused !== undefined) {
+                  yield* Ref.set(modeLimit.refused, {
+                    threadId,
+                    mode: exceeded,
+                    runtimeMode: thread.runtimeMode,
+                    interactionMode: thread.interactionMode,
+                  });
+                }
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "refused",
+                });
+              }
+            }
+          }
+          for (const effect of input.effects) {
+            const existing = yield* effectOutbox.get(effect.id);
+            if (Option.isNone(existing)) continue;
+            if (
+              existing.value.request.type !== "plugin.task" ||
+              effect.request.type !== "plugin.task"
+            ) {
+              return yield* new DomainStore.DomainError({
+                operation: "task-key",
+                reason: "command-conflict",
+              });
+            }
+            const { releaseId: _oldRelease, ...oldRequest } = existing.value.request;
+            const { releaseId: _newRelease, ...newRequest } = effect.request;
+            if (
+              DomainPlanner.canonicalJson(oldRequest) !== DomainPlanner.canonicalJson(newRequest)
+            ) {
+              return yield* new DomainStore.DomainError({
+                operation: "task-key",
+                reason: "command-conflict",
+              });
+            }
+          }
+          if (input.projectWrites !== undefined) {
+            yield* input.projectWrites.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new DomainStore.DomainError({
+                    operation: "project-writes",
+                    reason:
+                      cause.reason === "conflict"
+                        ? "conflict"
+                        : cause.reason === "stale"
+                          ? "stale"
+                          : cause.reason === "replay-conflict"
+                            ? "command-conflict"
+                            : cause.reason === "unavailable"
+                              ? "invalid-scope"
+                              : cause.reason === "incompatible" ||
+                                  cause.reason === "migration-history"
+                                ? "incompatible"
+                                : "storage",
+                    cause,
+                  }),
+              ),
+            );
+          }
+          const normalized = yield* normalizeEvents(input.events);
+          const events = yield* eventStore.append({
+            commandId: CommandId.make(input.write.commandId),
+            events: normalized,
+          });
+          const outcomes = yield* applyStoredEvents(events);
+          const coreSequence =
+            events.at(-1)?.sequence ??
+            (yield* eventStore.latestSequence({ threadId: input.write.scope.threadId }));
+          const cancelled = yield* featureDomains.cancelOwnedWork(
+            input.write,
+            input.taskClaim?.taskId,
+          );
+          const receipt = yield* featureDomains.persist(input.write, coreSequence);
+          for (const intent of input.write.plan.intents) {
+            if (intent.type.startsWith("related-work."))
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "unavailable",
+              });
+            if (intent.type !== "context-source.erase") continue;
+            if (featureHooks?.eraseProjectSource === undefined)
+              return yield* new DomainStore.DomainError({
+                operation: "erase-context",
+                reason: "unavailable",
+              });
+            yield* featureHooks
+              .eraseProjectSource(input.write.scope, input.write.pluginId, intent.sourceId)
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new DomainStore.DomainError({
+                      operation: "erase-context",
+                      reason: "storage",
+                      cause,
+                    }),
+                ),
+              );
+          }
+          if (fence !== undefined && !(yield* effectOutbox.succeedFenced(fence))) {
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+          }
+          yield* effectOutbox.enqueue(input.effects);
+          if (!input.isCurrent()) {
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+          }
+          return { receipt, replayed: false, events, outcomes, cancelled };
+        }),
+        (committed) =>
+          Effect.gen(function* () {
+            yield* effectOutbox.signalCancellations(committed.cancelled);
+            if (fence !== undefined) yield* effectOutbox.notifySettled([fence.effectId]);
+            if (!committed.replayed) {
+              if (input.effects.length > 0)
+                yield* effectOutbox.notifyAvailable(
+                  EffectOutbox.lanesForEffects(input.effects),
+                  input.effects.length,
+                );
+              yield* publishStoredEvents(committed.events, committed.outcomes);
+            }
+          }),
+        "background",
+        (committed) =>
+          committed.replayed || input.isCurrent()
+            ? Effect.void
+            : Effect.fail(new DomainStore.DomainError({ operation: "commit", reason: "stale" })),
+      ).pipe(
+        Effect.mapError((cause) =>
+          isDomainError(cause)
+            ? cause
+            : new DomainStore.DomainError({ operation: "commit", reason: "storage", cause }),
+        ),
+      );
+      return { receipt: result.receipt, replayed: result.replayed };
     });
 
     const commitRejectedCommandEffect = Effect.fn(
@@ -1483,19 +1797,21 @@ const layerBase: Layer.Layer<
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
       priority: "command" | "background" = "background",
+      check?: (committed: A) => Effect.Effect<void, E>,
     ) =>
       Effect.flatMap(CurrentProviderBatch, (batch) =>
         batch === undefined
           ? Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) =>
               Option.isSome(existing)
-                ? commitThenPublishNow(transaction, publish)
+                ? commitThenPublishNow(transaction, publish, check)
                 : coordinator.barrier(
-                    commitThenPublishNow(transaction, publish),
+                    commitThenPublishNow(transaction, publish, check),
                     threadIds,
                     priority,
                   ),
             )
           : transaction.pipe(
+              Effect.tap((committed) => check?.(committed) ?? Effect.void),
               Effect.tap((committed) =>
                 Effect.sync(() => {
                   batch.publish.push(publish(committed));
@@ -1595,6 +1911,7 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
+      commitFeatureCommand,
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
@@ -1733,6 +2050,21 @@ const layerBase: Layer.Layer<
 
 /** Share the worker's outbox instance: enqueue wakeups are in-memory. */
 export const layerFromStores = layerBase;
+
+export const layerFromStoresWithDomains = Layer.unwrap(
+  Effect.gen(function* () {
+    const domains = yield* DomainStore.DomainStore;
+    const hooks = yield* Effect.serviceOption(FeatureCommitHooks);
+    return layerBase.pipe(
+      Layer.provide(
+        Layer.merge(
+          Layer.succeed(DomainStore.DomainStore, domains),
+          Option.isSome(hooks) ? Layer.succeed(FeatureCommitHooks, hooks.value) : Layer.empty,
+        ),
+      ),
+    );
+  }),
+);
 
 export const layer: Layer.Layer<
   EventSinkV2,

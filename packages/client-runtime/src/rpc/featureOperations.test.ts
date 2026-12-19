@@ -235,6 +235,82 @@ describe("feature operation client", () => {
     ).toEqual({ available: false, code: "invalid-scope" });
   });
 
+  it.effect("sends a project operation with its project scope and no thread", () =>
+    Effect.gen(function* () {
+      const requests: PluginOperationInput[] = [];
+      const projectOperation = defineFeatureOperation({ ...operation, scope: "project" });
+      const projectConfig: ServerConfig = {
+        ...config,
+        featurePlugins: [
+          { ...plugin, operations: [{ ...plugin.operations[0]!, scope: "project" }] },
+        ],
+      };
+      const current = session((request) => {
+        requests.push(request);
+        return Effect.succeed({ requestId: request.requestId, value: { total: "7" } });
+      }, Effect.succeed(projectConfig));
+      const { supervisor } = yield* makeHarness(current);
+      const projectScope = {
+        type: "project" as const,
+        environmentId: scope.environmentId,
+        projectId: scope.projectId,
+      };
+      const result = yield* invokeFeatureOperation(
+        identity,
+        projectOperation,
+        { limit: 3 },
+        { scope: projectScope, requestId: "request-a" },
+      ).pipe(withReadAccess(supervisor));
+      expect(result).toEqual({ ok: true, value: { total: 7 } });
+      expect(requests.map((request) => request.scope)).toEqual([projectScope]);
+
+      // A thread scope cannot reach a project operation, nor a project scope a thread one.
+      const confused = yield* invokeFeatureOperation(
+        identity,
+        projectOperation,
+        { limit: 3 },
+        { ...options, requestId: "request-b" },
+      ).pipe(withReadAccess(supervisor));
+      expect(confused).toMatchObject({ ok: false, code: "invalid-scope" });
+      expect(requests).toHaveLength(1);
+    }),
+  );
+
+  it("requires the scope kind to match the declared operation scope", () => {
+    const projectOperation = { ...operation, scope: "project" as const };
+    const projectScope = {
+      type: "project" as const,
+      environmentId: scope.environmentId,
+      projectId: scope.projectId,
+    };
+    const projectConfig = {
+      ...config,
+      featurePlugins: [{ ...plugin, operations: [{ ...plugin.operations[0]!, scope: "project" }] }],
+    } as ServerConfig;
+    const invalid = { available: false, code: "invalid-scope" };
+    expect(
+      resolveFeatureOperation(projectConfig, identity, projectOperation, projectScope),
+    ).toEqual({ available: true, generation: "generation-a" });
+    expect(resolveFeatureOperation(projectConfig, identity, projectOperation, scope)).toEqual(
+      invalid,
+    );
+    expect(resolveFeatureOperation(config, identity, operation, projectScope)).toEqual(invalid);
+    for (const confused of [
+      { ...projectScope, threadId: scope.threadId },
+      { environmentId: scope.environmentId, projectId: scope.projectId },
+      { ...scope, type: "project" },
+    ]) {
+      expect(
+        resolveFeatureOperation(projectConfig, identity, projectOperation, confused as never),
+      ).toEqual(invalid);
+    }
+    // The catalog entry must declare the same scope as the caller's definition.
+    expect(resolveFeatureOperation(config, identity, projectOperation, projectScope)).toEqual({
+      available: false,
+      code: "incompatible",
+    });
+  });
+
   it.effect(
     "rejects invalid scope, stale sessions, generations, inputs and deadlines before transport",
     () =>

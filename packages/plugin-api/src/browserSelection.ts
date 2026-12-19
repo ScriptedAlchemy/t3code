@@ -1,14 +1,12 @@
 import * as Schema from "effect/Schema";
-import { UiPluginSelection } from "./uiMetadata.ts";
-import {
-  BrowserFeatureRelease,
-  type ActiveFeatureSelection,
-  toFeatureUiRelease,
-} from "./featureRelease.ts";
+import { type ActiveFeatureSelection, isHostedFeatureRelease } from "./featureRelease.ts";
+import { projectFeatureUiRelease } from "./featureReleaseUi.ts";
+import { BrowserUiPluginRelease, UiPluginSelection } from "./uiMetadata.ts";
 
 import {
   BrowserProviderRelease,
   ProviderPluginSelection,
+  ProviderPluginRelease,
   validateRemoteProviderUrl,
 } from "./release.ts";
 
@@ -67,19 +65,28 @@ export const BrowserFeatureSelection = Schema.Struct({
   plugins: Schema.Array(
     Schema.Struct({
       enabled: Schema.Boolean,
-      release: BrowserFeatureRelease,
+      release: Schema.Struct({
+        ...BrowserUiPluginRelease.fields,
+        effectVersion: ProviderPluginRelease.fields.effectVersion,
+      }),
     }),
   ),
 });
 export type BrowserFeatureSelection = typeof BrowserFeatureSelection.Type;
 
+/**
+ * Project the same supported releases as the Node host, omitting Node-only features.
+ */
 export function projectBrowserFeatures(selection: ActiveFeatureSelection): BrowserFeatureSelection {
   return {
     format: 1,
     ...(selection.selectedEditor === undefined ? {} : { selectedEditor: selection.selectedEditor }),
-    plugins: selection.plugins.map(({ enabled, release }) => ({
-      enabled,
-      release: { ...toFeatureUiRelease(release), effectVersion: release.effectVersion },
-    })),
+    plugins: selection.plugins.flatMap(({ enabled, release }) => {
+      if ("operations" in release && !isHostedFeatureRelease(release)) return [];
+      const browser = projectFeatureUiRelease(release);
+      return browser
+        ? [{ enabled, release: { ...browser, effectVersion: release.effectVersion } }]
+        : [];
+    }),
   };
 }

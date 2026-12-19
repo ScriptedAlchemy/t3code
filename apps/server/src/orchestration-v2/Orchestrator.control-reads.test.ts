@@ -2225,7 +2225,8 @@ it.effect("records a new thread and delegates work without reading the parent's 
         column === key || renamed.includes(column)
           ? `CASE WHEN ${column} = '${parentThreadId}' THEN ${column} ELSE ${column} || ':history:' || history.n END`
           : column === "ordinal"
-            ? "ordinal + history.n"
+            ? `(SELECT MAX(ordinal) FROM ${name})
+               + ROW_NUMBER() OVER (ORDER BY history.n, ordinal, ${key})`
             : column,
       );
       copy.exec(`WITH RECURSIVE history(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 300)

@@ -1,9 +1,11 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
+import { getUiComposition } from "./federation/uiComposition";
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import {
+  decodePluginPanelSurface,
   rightPanelHostRef,
   type RightPanelSurface,
   selectThreadRightPanelState,
@@ -121,6 +123,14 @@ export async function reopenClosedView(
   )
     return false;
   switch (surface.kind) {
+    case "plugin-panel": {
+      if (!options.workspaceAvailable || decodePluginPanelSurface(surface)?.id !== surface.id)
+        return false;
+      const panel = getUiComposition()
+        .getSnapshot()
+        .workspacePanels.find((entry) => entry.id === surface.contributionId);
+      return !!panel && panels.openPluginPanel(ref, panel.id, panel.title) !== null;
+    }
     case "preview":
       if (surface.resourceId !== null) return false;
       panels.openBrowser(ref, null);

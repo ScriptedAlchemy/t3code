@@ -1,12 +1,15 @@
 import type { UiPlugin } from "./ui.ts";
-import type { UiPluginRelease } from "./uiMetadata.ts";
+import type { BrowserUiPluginRelease } from "./uiMetadata.ts";
 
 export * from "./uiMetadata.ts";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-export function validateUiPluginIdentity(module: unknown, release: UiPluginRelease): UiPlugin {
+export function validateUiPluginIdentity(
+  module: unknown,
+  release: BrowserUiPluginRelease,
+): UiPlugin {
   if (!isRecord(module) || !isRecord(module.uiPlugin))
     throw new Error("A UI remote must export uiPlugin.");
   const plugin = module.uiPlugin;
@@ -41,7 +44,34 @@ export function validateUiPluginIdentity(module: unknown, release: UiPluginRelea
       if (typeof contribution.validate !== "function") {
         throw new Error("A UI remote has an invalid contribution implementation.");
       }
-    } else if (typeof contribution.Component !== "function") {
+      continue;
+    }
+    if (declared.kind === "search.source") {
+      if (typeof contribution.search !== "function")
+        throw new Error("A UI search source must export a search function.");
+      continue;
+    }
+    if (declared.kind === "composer.context.codec") {
+      const codec = contribution.codec;
+      if (
+        !isRecord(codec) ||
+        codec.schemaVersion !== declared.schemaVersion ||
+        typeof codec.decode !== "function" ||
+        typeof codec.prepare !== "function"
+      )
+        throw new Error("A UI remote has an incompatible context codec.");
+      continue;
+    }
+    if (declared.kind === "view.contribution" && contribution.surface !== declared.surface)
+      throw new Error("A UI remote changed its declared view surface.");
+    if (
+      declared.kind === "workspace.panel" &&
+      contribution.followActiveThread !== undefined &&
+      contribution.followActiveThread !== true
+    ) {
+      throw new Error("A UI remote has an invalid contribution implementation.");
+    }
+    if (typeof contribution.Component !== "function") {
       throw new Error(
         "A UI remote has an invalid contribution implementation: export a function or class component; wrap memo, lazy, or forwardRef in a function.",
       );

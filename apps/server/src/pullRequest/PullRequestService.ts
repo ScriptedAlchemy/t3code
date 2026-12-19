@@ -1,4 +1,5 @@
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -17,10 +18,13 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
+  PULL_REQUEST_REVISION_FILE_MAX_BYTES,
   PullRequestOperationError,
+  PullRequestRevisionFileInput,
   PullRequestUnavailableError,
   resolvePullRequestAuthorFilter,
   type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
   type ProjectId,
   type PullRequestAction,
   type PullRequestActionInput,
@@ -33,6 +37,7 @@ import {
   type PullRequestCheckFailure,
   type PullRequestDiffFileContentsInput,
   type PullRequestDiffFileContentsResult,
+  type PullRequestRevisionFileResult,
   type PullRequestDiffStat,
   type PullRequestDiffInput,
   type PullRequestChangeBreakdown,
@@ -315,6 +320,13 @@ export class PullRequestService extends Context.Service<
     readonly diffFileContents: (
       input: PullRequestDiffFileContentsInput,
     ) => Effect.Effect<PullRequestDiffFileContentsResult, PullRequestError>;
+    readonly readRevisionFile: (
+      input: PullRequestRevisionFileInput,
+      readThread: Effect.Effect<Pick<
+        OrchestrationV2ThreadShell,
+        "id" | "projectId" | "deletedAt" | "worktreePath" | "pullRequests"
+      > | null>,
+    ) => Effect.Effect<PullRequestRevisionFileResult, PullRequestError>;
     readonly filesViewed: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestFilesViewedResult, PullRequestError>;
@@ -758,6 +770,9 @@ function withRateLimitBackoff(
     ...(api.getDiffFileContents === undefined
       ? {}
       : { getDiffFileContents: wrap("getDiffFileContents", api.getDiffFileContents) }),
+    ...(api.getReviewedFile === undefined
+      ? {}
+      : { getReviewedFile: wrap("getReviewedFile", api.getReviewedFile) }),
     ...(api.getFilesViewed === undefined
       ? {}
       : { getFilesViewed: wrap("getFilesViewed", api.getFilesViewed) }),
@@ -5188,6 +5203,97 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const isRevisionFileInput = Schema.is(PullRequestRevisionFileInput);
+  const readRevisionFile: PullRequestService["Service"]["readRevisionFile"] = Effect.fn(
+    "PullRequestService.readRevisionFile",
+  )(function* (input, readThread) {
+    const unavailable = { status: "unavailable" } as const;
+    if (!isRevisionFileInput(input)) return unavailable;
+
+    const host = input.host.toLowerCase();
+    const repository = input.repository.toLowerCase();
+    const readOwner = Effect.gen(function* () {
+      const thread = yield* readThread;
+      if (
+        !thread ||
+        thread.id !== input.threadId ||
+        thread.deletedAt !== null ||
+        thread.projectId !== input.projectId
+      )
+        return null;
+      const link = visibleThreadPullRequests(thread.pullRequests ?? []).find(
+        (link) =>
+          link.host.toLowerCase() === host &&
+          link.repository.toLowerCase() === repository &&
+          link.number === input.number,
+      );
+      if (!link) return null;
+      const project = Option.getOrNull(yield* projects.getShell(input.projectId));
+      if (!project) return null;
+      return {
+        cwd: thread.worktreePath ?? project.workspaceRoot,
+        topology: projectTopologySignature(project),
+        worktreePath: thread.worktreePath,
+        linkedAt: link.linkedAt,
+        url: link.url,
+        source: link.source,
+      };
+    }).pipe(Effect.orElseSucceed(() => null));
+    const owner = yield* readOwner;
+    if (!owner) return unavailable;
+
+    // The general PR router can choose another project or read a public repo without a checkout.
+    const { supported } = yield* listWorkspaceProjects({ projectId: input.projectId });
+    const project = supported.find(
+      (candidate) =>
+        candidate.project.id === input.projectId &&
+        candidate.host === host &&
+        candidate.repository.toLowerCase() === repository,
+    );
+    const read = project?.api.getReviewedFile;
+    const verifyCredential = project?.api.withVerifiedCredential;
+    const identity = project?.project.repositoryIdentity;
+    if (!project || !read || !verifyCredential || !identity) return unavailable;
+
+    const ownsSource = Effect.gen(function* () {
+      const checkout = yield* repositoryIdentities.resolve(owner.cwd, { refresh: true });
+      const latest = yield* readOwner;
+      return (
+        checkout !== null &&
+        sourceControlDefinitions.canonicalRepositoryKey(checkout.canonicalKey) ===
+          sourceControlDefinitions.canonicalRepositoryKey(identity.canonicalKey) &&
+        latest !== null &&
+        latest.topology === owner.topology &&
+        latest.worktreePath === owner.worktreePath &&
+        latest.linkedAt === owner.linkedAt &&
+        latest.url === owner.url &&
+        latest.source === owner.source
+      );
+    }).pipe(Effect.orElseSucceed(() => false));
+    if (!(yield* ownsSource)) return unavailable;
+
+    const ref = { cwd: owner.cwd, repository: project.repository, host: project.host };
+    const reviewed = { side: input.side, commit: input.commit.toLowerCase(), path: input.path };
+    return yield* verifyCredential(ref, ({ accountId }) =>
+      Effect.gen(function* () {
+        if (
+          (input.expectedAccountId !== undefined && input.expectedAccountId !== accountId) ||
+          !(yield* ownsSource)
+        )
+          return unavailable;
+        const file = yield* read({ ...ref, number: input.number, ...reviewed });
+        if (!(yield* ownsSource)) return unavailable;
+        if (!("text" in file)) return file;
+        return Buffer.byteLength(file.text) > PULL_REQUEST_REVISION_FILE_MAX_BYTES
+          ? { status: "too-large" as const }
+          : { text: file.text, reviewed };
+      }),
+    ).pipe(
+      Effect.mapError(toPullRequestError("readRevisionFile")),
+      Effect.timeoutOrElse({ duration: "25 seconds", orElse: () => Effect.succeed(unavailable) }),
+    );
+  });
+
   return PullRequestService.of({
     withSharedProjectReads,
     routing,
@@ -5236,6 +5342,7 @@ const make = Effect.gen(function* () {
     threadComments,
     diff: credentialCached(diff),
     diffFileContents,
+    readRevisionFile,
     filesViewed: credentialCached(filesViewed),
     setFilesViewed,
     changeBreakdown: credentialCached((input) =>

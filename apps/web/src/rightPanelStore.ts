@@ -32,6 +32,7 @@ const RIGHT_PANEL_KINDS = [
   "issue",
   "thread",
   "linked-thread",
+  "plugin-panel",
   "workflow-run",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
@@ -48,6 +49,12 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
+  | {
+      id: `plugin-panel:${string}`;
+      kind: "plugin-panel";
+      contributionId: string;
+      title: string;
+    }
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
@@ -142,6 +149,31 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
   return threadId === "" ? null : threadSurface(ThreadId.make(threadId));
 }
 
+export function decodePluginPanelSurface(
+  value: object,
+): Extract<RightPanelSurface, { kind: "plugin-panel" }> | null {
+  const { contributionId, title } = value as Record<string, unknown>;
+  if (
+    typeof contributionId !== "string" ||
+    contributionId.trim().length === 0 ||
+    contributionId.length > 512 ||
+    typeof title !== "string" ||
+    title.trim().length === 0 ||
+    title.length > 128
+  )
+    return null;
+  try {
+    return {
+      id: `plugin-panel:${encodeURIComponent(contributionId)}`,
+      kind: "plugin-panel",
+      contributionId,
+      title,
+    };
+  } catch {
+    return null;
+  }
+}
+
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const RIGHT_PANEL_STORAGE_VERSION = 17;
 
@@ -168,6 +200,8 @@ const isPullRequestsPanelKey = (threadKey: string) =>
 export interface ThreadRightPanelState {
   isOpen: boolean;
   activeSurfaceId: string | null;
+  /** Only while the child opened from this panel remains in front. Never persisted. */
+  returnTarget?: { childId: string; originId: string };
   surfaces: RightPanelSurface[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
@@ -213,11 +247,23 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "plugin-panel"
+      | "workflow-run"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
-  openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
+  openThread: (ref: ScopedThreadRef, threadId: ThreadId, returnToSurfaceId?: string) => void;
+  openPluginPanel: (
+    ref: ScopedThreadRef,
+    contributionId: string,
+    title: string,
+  ) => Extract<RightPanelSurface, { kind: "plugin-panel" }> | null;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
@@ -347,6 +393,7 @@ const singletonSurface = (
     | "issue"
     | "thread"
     | "linked-thread"
+    | "plugin-panel"
     | "workflow-run"
   >,
 ): RightPanelSurface => {
@@ -530,7 +577,17 @@ const updateThreadStateMap = (
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): Record<string, ThreadRightPanelState> => {
   const current = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const next = updater(current);
+  let next = updater(current);
+  const target = next.returnTarget;
+  if (
+    target &&
+    (!next.isOpen ||
+      next.activeSurfaceId !== target.childId ||
+      !next.surfaces.some((surface) => surface.id === target.originId))
+  ) {
+    const { returnTarget: _settled, ...rest } = next;
+    next = rest;
+  }
   if (
     !next.isOpen &&
     next.activeSurfaceId === null &&
@@ -699,7 +756,11 @@ const withoutSurfaces = (
     const fallbackIndex = current.surfaces
       .slice(0, activeIndex)
       .filter((surface) => !closing.has(surface.id)).length;
-    activeSurfaceId = surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? null;
+    const originId = current.returnTarget?.originId;
+    activeSurfaceId =
+      originId && surfaces.some((surface) => surface.id === originId)
+        ? originId
+        : (surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? null);
   }
   return {
     ...current,
@@ -795,6 +856,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     }
                     // Also drops kinds this build does not know, such as one a newer build saved.
                     if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
+                    if (surface.kind === "plugin-panel") {
+                      const decoded = decodePluginPanelSurface(surface);
+                      return decoded === null ? [] : [decoded];
+                    }
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
@@ -1148,13 +1213,39 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             );
           }),
         ),
-      openThread: (ref, threadId) =>
+      openPluginPanel: (ref, contributionId, title) => {
+        const surface = decodePluginPanelSurface({ contributionId, title });
+        if (!surface || rightPanelHostRef(ref) !== ref) return null;
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const next = upsertSurface(current, surface);
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
+            };
+          }),
+        );
+        return surface;
+      },
+      openThread: (ref, threadId, returnToSurfaceId) =>
         set((state) =>
           rightPanelHostRef(ref).threadId === threadId
             ? state
-            : userAction(state, scopedThreadKey(ref), (current) =>
-                upsertSurface(current, threadSurface(threadId)),
-              ),
+            : userAction(state, scopedThreadKey(ref), (current) => {
+                const surface = threadSurface(threadId);
+                const next = upsertSurface(current, surface);
+                if (
+                  !returnToSurfaceId ||
+                  current.activeSurfaceId !== returnToSurfaceId ||
+                  !current.isOpen ||
+                  returnToSurfaceId === surface.id
+                )
+                  return next;
+                return {
+                  ...next,
+                  returnTarget: { childId: surface.id, originId: returnToSurfaceId },
+                };
+              }),
         ),
       openLinkedThread: (ref, target) =>
         set((state) =>
@@ -1600,6 +1691,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const surfaces = current.surfaces.filter(
             (surface) =>
               surface.kind !== "files" &&
+              surface.kind !== "plugin-panel" &&
               (surface.kind !== "file" || surface.attachment !== undefined),
           );
           if (surfaces.length === current.surfaces.length) return current;
@@ -1749,15 +1841,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       ),
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
-          Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
-            isPullRequestsPanelKey(threadKey)
-              ? []
-              : [
-                  [
-                    threadKey,
-                    { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
+          Object.entries(state.byThreadKey).flatMap(
+            ([threadKey, { returnTarget: _target, ...threadState }]) =>
+              isPullRequestsPanelKey(threadKey)
+                ? []
+                : [
+                    [
+                      threadKey,
+                      { ...threadState, surfaces: threadState.surfaces.map(withoutReveal) },
+                    ],
                   ],
-                ],
           ),
         ),
         threadPanelVisibilityByThreadKey: Object.fromEntries(

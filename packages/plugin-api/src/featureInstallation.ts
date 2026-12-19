@@ -1,0 +1,317 @@
+import { LocalProviderInstallPointer } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import { FeaturePluginRelease, decodeFeaturePluginSelection } from "./featureRelease.ts";
+import { featureResourceDirectory } from "./featureResources.ts";
+import {
+  ArtifactPath,
+  MAX_METADATA_BYTES,
+  ProviderInstallationError,
+  WEB_INSTALLED_PREFIX,
+  assertArtifactPath,
+  invalidFederationManifest,
+  parseJson,
+  readPluginFile,
+  requireDirectory,
+  validateManifest,
+  readArtifactFiles,
+  validateArtifactPaths,
+} from "./artifactInstallation.ts";
+import { ProviderPluginRelease } from "./release.ts";
+
+export const FEATURE_COMPANION_MANIFEST = "federation-artifacts.json";
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+const MAX_FEATURE_BYTES = 512 * 1024 * 1024;
+
+export const FeatureSha256 = LocalProviderInstallPointer.fields.lockSha256;
+const Platform = Schema.Literals(["linux", "darwin", "win32"]);
+const Architecture = Schema.Literals(["arm64", "x64"]);
+const variantFields = {
+  architecture: Architecture,
+  minNapi: Schema.Int.check(Schema.isGreaterThan(0)),
+  release: FeaturePluginRelease,
+  inventorySha256: FeatureSha256,
+};
+const CompanionVariant = Schema.Union([
+  Schema.Struct({ platform: Schema.Literals(["darwin", "win32"]), ...variantFields }),
+  Schema.Struct({
+    platform: Schema.Literal("linux"),
+    libc: Schema.Literals(["glibc", "musl"]),
+    ...variantFields,
+  }),
+]);
+export type FeatureCompanionVariant = typeof CompanionVariant.Type;
+
+const CompanionManifest = Schema.Struct({
+  format: Schema.Literal(1),
+  pluginId: ProviderPluginRelease.fields.pluginId,
+  releaseId: ProviderPluginRelease.fields.releaseId,
+  variants: Schema.NonEmptyArray(CompanionVariant).check(Schema.isMaxLength(16)),
+});
+
+const FeatureInventory = Schema.Struct({
+  format: Schema.Literal(1),
+  pluginId: CompanionManifest.fields.pluginId,
+  releaseId: CompanionManifest.fields.releaseId,
+  platforms: Schema.NonEmptyArray(Platform),
+  architectures: Schema.NonEmptyArray(Architecture),
+  targets: Schema.Struct({ node: ArtifactPath, web: ArtifactPath, resources: ArtifactPath }),
+  files: Schema.NonEmptyArray(
+    Schema.Struct({
+      path: ArtifactPath,
+      sha256: FeatureSha256,
+      size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_FILE_BYTES })),
+      mode: Schema.Literals([0o444, 0o555]),
+    }),
+  ).check(Schema.isMaxLength(16_384)),
+});
+type FeatureInventory = typeof FeatureInventory.Type;
+
+const strict = { onExcessProperty: "error" } as const;
+const decodeManifest = Schema.decodeUnknownSync(CompanionManifest);
+const decodeInventory = Schema.decodeUnknownSync(FeatureInventory);
+
+export const NodeApiVersion = Context.Reference<number>(
+  "@t3tools/plugin-api/featureInstallation/NodeApiVersion",
+  { defaultValue: () => Number(process.versions.napi) },
+);
+
+const invalid = (problem: string) => (cause: unknown) =>
+  new ProviderInstallationError({ problem, cause });
+
+export const verifyCompanionPin = Effect.fn("FeatureInstallation.verifyPin")(function* (
+  bytes: Uint8Array,
+  pin: string,
+) {
+  const digest = yield* Digest.Digest;
+  if ((yield* digest.digestHex(Digest.sha256, bytes)) !== pin) {
+    return yield* new ProviderInstallationError({
+      problem: "Companion manifest SHA-256 differs from the trusted pin.",
+    });
+  }
+});
+
+export const selectCompanionVariant = Effect.fn("FeatureInstallation.selectVariant")(function* (
+  bytes: Uint8Array,
+) {
+  const manifest = yield* Effect.try({
+    try: () => decodeManifest(parseJson(bytes), strict),
+    catch: invalid("Invalid companion manifest."),
+  });
+  const platform = yield* HostProcess.Platform;
+  const architecture = yield* HostProcess.Architecture;
+  const libc =
+    platform === "linux" ? ((yield* HostProcess.LinuxLibc) === "gnu" ? "glibc" : "musl") : "";
+  const napi = yield* NodeApiVersion;
+  const targets = new Set<string>();
+  for (const variant of manifest.variants) {
+    const target = `${variant.platform}/${variant.architecture}/${"libc" in variant ? variant.libc : ""}`;
+    if (
+      targets.has(target) ||
+      variant.release.pluginId !== manifest.pluginId ||
+      variant.release.releaseId !== manifest.releaseId
+    ) {
+      return yield* new ProviderInstallationError({
+        problem: "Companion variants must share one release and use distinct targets.",
+      });
+    }
+    yield* Effect.try({
+      try: () => {
+        decodeFeaturePluginSelection({
+          format: 1,
+          plugins: [{ enabled: true, release: variant.release }],
+        });
+        for (const worker of variant.release.projectWorkers ?? []) {
+          for (const resource of worker.resources ?? []) {
+            if (
+              resource.platforms.length !== 1 ||
+              resource.platforms[0] !== variant.platform ||
+              resource.architectures.length !== 1 ||
+              resource.architectures[0] !== variant.architecture
+            ) {
+              throw new Error("Worker resource target differs from the companion variant.");
+            }
+          }
+        }
+      },
+      catch: invalid("Invalid feature release in the companion manifest."),
+    });
+    targets.add(target);
+  }
+  const variant = manifest.variants.find(
+    (candidate) =>
+      candidate.platform === platform &&
+      candidate.architecture === architecture &&
+      ("libc" in candidate ? candidate.libc : "") === libc &&
+      candidate.minNapi <= napi,
+  );
+  if (!variant) {
+    return yield* new ProviderInstallationError({
+      problem: `No companion variant supports ${platform}/${architecture}${libc ? `/${libc}` : ""} with Node-API ${napi}.`,
+    });
+  }
+  return variant;
+});
+
+function validateFeatureInventory(inventory: FeatureInventory, variant: FeatureCompanionVariant) {
+  const { release, inventorySha256, platform, architecture } = variant;
+  const { targets } = inventory;
+  if (
+    inventory.pluginId !== release.pluginId ||
+    inventory.releaseId !== release.releaseId ||
+    inventory.platforms.length !== 1 ||
+    inventory.platforms[0] !== platform ||
+    inventory.architectures.length !== 1 ||
+    inventory.architectures[0] !== architecture ||
+    (release.artifacts.web !== undefined &&
+      release.artifacts.web.entry !== `${WEB_INSTALLED_PREFIX}${inventorySha256}/${targets.web}`)
+  ) {
+    throw new Error("Feature inventory identity or target differs from the companion variant.");
+  }
+  for (const target of ["node", "web", "resources"] as const) {
+    assertArtifactPath(targets[target]);
+    if (!targets[target].startsWith(`${target}/`)) {
+      throw new Error("Feature targets must be in their own directories.");
+    }
+  }
+  const directories = validateArtifactPaths(inventory.files, MAX_FEATURE_BYTES, true);
+  const files = new Map(inventory.files.map((file) => [file.path, file]));
+  const workers = "projectWorkers" in release ? (release.projectWorkers ?? []) : [];
+  const resources = workers.flatMap((worker) => worker.resources ?? []);
+  const releaseResourceTarget =
+    "resources/" + featureResourceDirectory(release.pluginId, release.releaseId);
+  if (resources.length > 0 && targets.resources !== releaseResourceTarget) {
+    throw new Error("Worker resources must be in their release directory.");
+  }
+  for (const resource of resources) {
+    const file = files.get(`${targets.resources}/${resource.path}`);
+    if (
+      resource.platforms.length !== 1 ||
+      resource.platforms[0] !== platform ||
+      resource.architectures.length !== 1 ||
+      resource.architectures[0] !== architecture ||
+      file?.sha256 !== resource.sha256 ||
+      file.size !== resource.size ||
+      (resource.kind === "native-worker" && file.mode !== 0o555)
+    ) {
+      throw new Error("Worker resource differs from its declaration.");
+    }
+  }
+  return {
+    directories,
+    hasReleaseResources:
+      targets.resources === releaseResourceTarget && directories.has(releaseResourceTarget),
+  };
+}
+
+const verifyCompanionInventory = Effect.fn("FeatureInstallation.verifyCompanionInventory")(
+  function* (inventoryBytes: Uint8Array, variant: FeatureCompanionVariant) {
+    const digest = yield* Digest.Digest;
+    if ((yield* digest.digestHex(Digest.sha256, inventoryBytes)) !== variant.inventorySha256) {
+      return yield* new ProviderInstallationError({
+        problem: "Inventory SHA-256 differs from the companion manifest.",
+      });
+    }
+    return yield* Effect.try({
+      try: () => {
+        const inventory = decodeInventory(parseJson(inventoryBytes), strict);
+        return { inventory, ...validateFeatureInventory(inventory, variant) };
+      },
+      catch: invalid("Invalid feature inventory or worker resources."),
+    });
+  },
+);
+
+export const readPinnedCompanionVariant = Effect.fn("FeatureInstallation.readPinnedVariant")(
+  function* (lockBytes: Uint8Array, pin: string) {
+    yield* verifyCompanionPin(lockBytes, pin);
+    return yield* selectCompanionVariant(lockBytes);
+  },
+);
+
+const verifyCompanionManifests = Effect.fn("FeatureInstallation.verifyCompanionManifests")(
+  function* (
+    inventory: FeatureInventory,
+    variant: FeatureCompanionVariant,
+    files: ReadonlyMap<string, Uint8Array>,
+  ) {
+    yield* Effect.try({
+      try: () => {
+        const { node, web } = variant.release.artifacts;
+        for (const [entry, artifact] of [
+          [inventory.targets.node, node],
+          [inventory.targets.web, web],
+        ] as const) {
+          if (artifact === undefined) continue;
+          const bytes = files.get(entry);
+          if (!bytes) throw new Error("Artifact is missing its federation manifest.");
+          validateManifest(bytes, entry, artifact.expose, files, "feature");
+        }
+      },
+      catch: invalidFederationManifest,
+    });
+  },
+);
+
+const companionArtifact = (
+  inventoryBytes: Uint8Array,
+  inventory: FeatureInventory,
+  files: ReadonlyMap<string, Uint8Array>,
+) => ({
+  inventoryBytes,
+  files,
+  targets: inventory.targets,
+  modes: new Map(inventory.files.map((file) => [file.path, file.mode])),
+});
+
+export const verifyCompanionArtifact = Effect.fn("FeatureInstallation.verifyCompanionArtifact")(
+  function* (directory: string, variant: FeatureCompanionVariant) {
+    const path = yield* Path.Path;
+    const fileRoot = path.join(directory, "files");
+    yield* requireDirectory(directory);
+    yield* requireDirectory(fileRoot);
+    const inventoryBytes = yield* readPluginFile(
+      path.join(directory, "inventory.json"),
+      MAX_METADATA_BYTES,
+    );
+    const { inventory, directories, hasReleaseResources } = yield* verifyCompanionInventory(
+      inventoryBytes,
+      variant,
+    );
+    const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
+    yield* verifyCompanionManifests(inventory, variant, files);
+    const resourceRoot = hasReleaseResources ? path.join(fileRoot, "resources") : undefined;
+    return { ...companionArtifact(inventoryBytes, inventory, files), resourceRoot };
+  },
+);
+
+export const acquireCompanionArtifact = Effect.fn("FeatureInstallation.acquireCompanionArtifact")(
+  function* <E, R>(
+    variant: FeatureCompanionVariant,
+    readFile: (file: string, limit: number, exactSize?: number) => Effect.Effect<Uint8Array, E, R>,
+  ) {
+    const digest = yield* Digest.Digest;
+    const inventoryBytes = yield* readFile("inventory.json", MAX_METADATA_BYTES);
+    const { inventory } = yield* verifyCompanionInventory(inventoryBytes, variant);
+    const files = new Map<string, Uint8Array>();
+    for (const file of inventory.files) {
+      const bytes = yield* readFile("files/" + file.path, file.size, file.size);
+      if (
+        bytes.length !== file.size ||
+        (yield* digest.digestHex(Digest.sha256, bytes)) !== file.sha256
+      ) {
+        return yield* new ProviderInstallationError({
+          problem: "Artifact file size or SHA-256 differs from inventory.",
+        });
+      }
+      files.set(file.path, bytes);
+    }
+    yield* verifyCompanionManifests(inventory, variant, files);
+    return companionArtifact(inventoryBytes, inventory, files);
+  },
+);

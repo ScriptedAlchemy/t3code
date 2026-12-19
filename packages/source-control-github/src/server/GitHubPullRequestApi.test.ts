@@ -738,6 +738,7 @@ it.effect(
             Layer.provideMerge(SourceControlRateLimit.layer),
             Layer.merge(TestSourceControlHost.layer()),
             Layer.provideMerge(NodeServices.layer),
+            Layer.provideMerge(NodeCrypto.layerDigest),
           ),
         ),
       );
@@ -778,6 +779,88 @@ it.effect(
 );
 
 layer("GitHubPullRequestApi.layer", (it) => {
+  it.effect("reads only the pinned regular file on the exact reviewed side", () =>
+    Effect.gen(function* () {
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const tip = "a".repeat(40);
+      const base = "b".repeat(40);
+      const head = "c".repeat(40);
+      const oldTree = "d".repeat(40);
+      const newTree = "e".repeat(40);
+      const oldBlob = "82e53d44b4956f28cd0479cf85f3c21da593b725";
+      const newBlob = "193c976076bf742a9899b9771b7f89f45ccad038";
+      const oldText = 'export const value = "base";\n';
+      const newText = 'export const value = "head";\n';
+      const oldPath = "src/old.ts";
+      const path = "src/new.ts";
+      const refs = encodeJson({ base: { sha: tip }, head: { sha: head } });
+      const tree = (sha: string, path: string, blob: string, mode = "100644") =>
+        encodeJson({ sha, truncated: false, tree: [{ path, type: "blob", mode, sha: blob }] });
+      const answers = new Map([
+        ["pulls/7", output(refs)],
+        [
+          `compare/${tip}...${head}?per_page=1&page=1`,
+          output(
+            encodeJson({
+              merge_base_commit: { sha: base, commit: { tree: { sha: oldTree } } },
+              files: [{ filename: path, previous_filename: oldPath, status: "renamed" }],
+            }),
+          ),
+        ],
+        [`git/commits/${head}`, output(encodeJson({ sha: head, tree: { sha: newTree } }))],
+        [`git/trees/${oldTree}?recursive=1`, output(tree(oldTree, oldPath, oldBlob))],
+        [`git/trees/${newTree}?recursive=1`, output(tree(newTree, path, newBlob))],
+        [`git/blobs/${oldBlob}`, output(oldText)],
+        [`git/blobs/${newBlob}`, output(newText)],
+      ]);
+      const calls: string[] = [];
+      let advanceHead = false;
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind !== "rest") return Effect.die("Unexpected GraphQL request");
+        const prefix = "repos/acme/web/";
+        if (!call.path.startsWith(prefix)) return Effect.die("Unexpected repository");
+        const request = call.path.slice(prefix.length);
+        calls.push(request);
+        const answer = answers.get(request);
+        if (!answer) return Effect.die(`Unexpected fixture request ${request}`);
+        if (advanceHead && request === `git/blobs/${newBlob}`) {
+          answers.set("pulls/7", output(encodeJson({ base: { sha: tip }, head: { sha: base } })));
+        }
+        return Effect.succeed(answer);
+      });
+
+      const read = (side: "base" | "head", commit: string, path: string) =>
+        api.getReviewedFile({ ...pullRequestInput, side, commit, path });
+      expect(yield* read("base", base, oldPath)).toEqual({ text: oldText });
+      expect(yield* read("head", head, path)).toEqual({ text: newText });
+      calls.length = 0;
+      for (const input of [
+        read("head", tip, path),
+        read("base", tip, oldPath),
+        read("base", base, path),
+        read("head", head, "unchanged.ts"),
+      ]) {
+        expect(yield* input).toEqual({ status: "unavailable" });
+      }
+      expect(calls.some((request) => request.startsWith("git/"))).toBe(false);
+
+      answers.set(
+        `git/trees/${newTree}?recursive=1`,
+        output(tree(newTree, path, newBlob, "120000")),
+      );
+      expect(yield* read("head", head, path)).toEqual({ status: "unavailable" });
+      expect(calls).not.toContain(`git/blobs/${newBlob}`);
+      answers.set(`git/trees/${newTree}?recursive=1`, output(tree(newTree, path, newBlob)));
+      answers.set(`git/blobs/${newBlob}`, output(oldText));
+      expect(yield* read("head", head, path)).toEqual({ status: "unavailable" });
+      answers.set(`git/blobs/${newBlob}`, output(newText, true));
+      expect(yield* read("head", head, path)).toEqual({ status: "too-large" });
+      answers.set(`git/blobs/${newBlob}`, output(newText));
+      advanceHead = true;
+      expect(yield* read("head", head, path)).toEqual({ status: "unavailable" });
+    }),
+  );
+
   it.effect.each([false, true])(
     "reads checks directly across pages without mixing heads (head changed: %s)",
     (headChanged) =>

@@ -109,7 +109,7 @@ const layerStores = Layer.mergeAll(
 export const layerEventSink = EventSink.layerFromStores.pipe(
   Layer.provide(Layer.mergeAll(layerStores, ProjectionStore.layer, ThreadViewers.layer)),
 );
-const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
+export const layerProjectionMaintenanceProvided = ProjectionMaintenance.layerFromEventStore.pipe(
   Layer.provide(layerStores),
 );
 const layerLegacyV1ThreadImporterProvided = LegacyV1ThreadImporter.layer.pipe(

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createComposerController, type ComposerIntent, type UiPlugin } from "./ui.ts";
 import { createComposerUiRegistry } from "./uiRegistry.ts";
-import type { UiPluginRelease, UiPluginSelection } from "./uiRelease.ts";
+import type { BrowserUiPluginRelease, UiPluginRelease, UiPluginSelection } from "./uiRelease.ts";
 
 const release = (overrides: Partial<UiPluginRelease> = {}): UiPluginRelease => ({
   format: 1,
@@ -201,6 +201,85 @@ describe("composer UI composition registry", () => {
     registry.dispose();
   });
 
+  it("orders pages and workspace panels by declaration and fences a re-registered release", () => {
+    const tools = release({
+      pluginId: "example/tools",
+      contributions: [
+        { localId: "later", kind: "workspace.panel", title: "Later", order: 5 },
+        { localId: "index", kind: "navigation.page", title: "Index", order: 1 },
+        { localId: "first", kind: "workspace.panel", title: "First", order: 0 },
+      ],
+    });
+    const notes = release({
+      pluginId: "example/notes",
+      contributions: [
+        {
+          localId: "pane",
+          kind: "workspace.panel",
+          title: "Notes",
+          order: 0,
+          after: ["example/tools/later"],
+        },
+        { localId: "page", kind: "navigation.page", title: "Notes", order: 0 },
+      ],
+    });
+    const registry = createComposerUiRegistry(selection([notes, tools]));
+    const followModule = (selected: UiPluginRelease) =>
+      moduleFor(selected, {
+        contributions: selected.contributions.map((entry) =>
+          entry.kind === "workspace.panel"
+            ? {
+                localId: entry.localId,
+                kind: entry.kind,
+                followActiveThread: true as const,
+                Component: () => null,
+              }
+            : { localId: entry.localId, kind: "navigation.page" as const, Component: () => null },
+        ),
+      });
+    registry.register(notes, moduleFor(notes));
+    const removeTools = registry.register(tools, followModule(tools));
+    const first = registry.getSnapshot();
+    expect(first.workspacePanels.map(({ id, title }) => [id, title])).toEqual([
+      ["example/tools/first", "First"],
+      ["example/tools/later", "Later"],
+      ["example/notes/pane", "Notes"],
+    ]);
+    expect(first.workspacePanels.map((panel) => panel.followActiveThread)).toEqual([
+      true,
+      true,
+      undefined,
+    ]);
+    expect(first.pages.map(({ id, title }) => [id, title])).toEqual([
+      ["example/notes/page", "Notes"],
+      ["example/tools/index", "Index"],
+    ]);
+    const firstInstance = first.workspacePanels[0]!.instanceId;
+    expect(first.pages[1]!.instanceId).toBe(firstInstance);
+    expect(first.pages[0]!.instanceId).not.toBe(firstInstance);
+
+    removeTools();
+    expect(registry.getSnapshot().workspacePanels.map((panel) => panel.id)).toEqual([
+      "example/notes/pane",
+    ]);
+    registry.register(tools, moduleFor(tools));
+    removeTools();
+    const second = registry.getSnapshot();
+    expect(second.workspacePanels.map((panel) => panel.id)).toEqual(
+      first.workspacePanels.map((panel) => panel.id),
+    );
+    expect(second.workspacePanels[0]).toMatchObject({ releaseId: "v1" });
+    expect(second.workspacePanels[0]!.followActiveThread).toBeUndefined();
+    const secondInstances = new Set(
+      [...second.pages, ...second.workspacePanels]
+        .filter((entry) => entry.pluginId === tools.pluginId)
+        .map((entry) => entry.instanceId),
+    );
+    expect(secondInstances.size).toBe(1);
+    expect(secondInstances.has(firstInstance)).toBe(false);
+    registry.dispose();
+  });
+
   it("owns partial activation cleanup and runs every finalizer once despite failures", () => {
     const selected = release();
     const registry = createComposerUiRegistry(selection([selected]));
@@ -396,5 +475,145 @@ describe("retained composer controller", () => {
     expect(text).toBe("reconnected");
     unsubscribe();
     owner.dispose();
+  });
+});
+
+describe("feature browser contribution registration", () => {
+  const feature: BrowserUiPluginRelease = {
+    ...release({ pluginId: "tracedecay/workspace" }),
+    contributions: [
+      { kind: "workspace.panel", localId: "agents", title: "TraceDecay Agents", order: 30 },
+      {
+        kind: "view.contribution",
+        surface: "file.preview.actions",
+        localId: "file-relationships",
+        order: 30,
+      },
+      { kind: "navigation.page", localId: "squad", title: "TraceDecay Squad", order: 30 },
+      { kind: "search.source", localId: "background-consumers", order: 40 },
+      {
+        kind: "composer.context.codec",
+        localId: "background-context",
+        order: 40,
+        schemaVersion: 1,
+      },
+    ],
+  };
+  const search = async () => ({ results: [] });
+  const codec = Object.freeze({
+    schemaVersion: 1,
+    decode: (value: unknown) => value,
+    prepare: () => ({ text: "", sources: [] }),
+  });
+  const featureModule = (cleanup?: () => void) => ({
+    uiPlugin: {
+      pluginId: feature.pluginId,
+      releaseId: feature.releaseId,
+      hostApiVersion: feature.hostApiVersion,
+      target: "web",
+      contributions: [
+        { kind: "workspace.panel", localId: "agents", Component: () => null },
+        {
+          kind: "view.contribution",
+          surface: "file.preview.actions",
+          localId: "file-relationships",
+          Component: () => null,
+        },
+        { kind: "navigation.page", localId: "squad", Component: () => null },
+        { kind: "search.source", localId: "background-consumers", search },
+        { kind: "composer.context.codec", localId: "background-context", codec },
+      ],
+      ...(cleanup && {
+        activate: (onCleanup: (cleanup: () => void) => void) => onCleanup(cleanup),
+      }),
+    },
+  });
+  const registered = (registry: ReturnType<typeof createComposerUiRegistry>) => {
+    const snapshot = registry.getSnapshot();
+    return {
+      panels: snapshot.workspacePanels.map(({ id }) => id),
+      pages: snapshot.pages.map(({ id }) => id),
+      views: snapshot.views.map(({ id, surface }) => [id, surface]),
+      searchSources: snapshot.searchSources.map(({ id }) => id),
+      contextCodecs: snapshot.contextCodecs.map(({ id, schemaVersion }) => [id, schemaVersion]),
+    };
+  };
+
+  it("registers all five kinds with one fenced instance and removes them on cleanup", () => {
+    const registry = createComposerUiRegistry({
+      format: 1,
+      plugins: [{ enabled: true, release: feature }],
+    });
+    let cleaned = 0;
+    const unregister = registry.register(
+      feature,
+      featureModule(() => cleaned++),
+    );
+    expect(registered(registry)).toEqual({
+      panels: ["tracedecay/workspace/agents"],
+      pages: ["tracedecay/workspace/squad"],
+      views: [["tracedecay/workspace/file-relationships", "file.preview.actions"]],
+      searchSources: ["tracedecay/workspace/background-consumers"],
+      contextCodecs: [["tracedecay/workspace/background-context", 1]],
+    });
+    const snapshot = registry.getSnapshot();
+    expect(snapshot.searchSources[0]).toMatchObject({ pluginId: feature.pluginId, search });
+    expect(snapshot.contextCodecs[0]?.codec).toBe(codec);
+    const instances = new Set(
+      [
+        ...snapshot.workspacePanels,
+        ...snapshot.pages,
+        ...snapshot.views,
+        ...snapshot.searchSources,
+        ...snapshot.contextCodecs,
+      ].map(({ instanceId }) => instanceId),
+    );
+    expect(instances.size).toBe(1);
+    // Search and codec contributions do not render, so a render failure cannot disable them.
+    registry.reportRenderFailure("tracedecay/workspace/background-consumers", new Error("x"));
+    registry.reportRenderFailure("tracedecay/workspace/background-context", new Error("x"));
+    expect(registry.getSnapshot().diagnostics).toEqual([]);
+    registry.reportRenderFailure("tracedecay/workspace/file-relationships", new Error("x"));
+    expect(registry.getSnapshot().views).toEqual([]);
+
+    unregister();
+    expect(cleaned).toBe(1);
+    expect(registered(registry)).toEqual({
+      panels: [],
+      pages: [],
+      views: [],
+      searchSources: [],
+      contextCodecs: [],
+    });
+    registry.register(feature, featureModule());
+    const next = registry.getSnapshot().searchSources[0]?.instanceId;
+    expect(next).not.toBe([...instances][0]);
+    expect(registry.getSnapshot().views).toHaveLength(1);
+    registry.dispose();
+    expect(registered(registry).searchSources).toEqual([]);
+  });
+
+  it("leaves nothing registered when a declared handler is missing", () => {
+    const registry = createComposerUiRegistry({
+      format: 1,
+      plugins: [{ enabled: true, release: feature }],
+    });
+    let cleaned = 0;
+    const module = featureModule(() => cleaned++);
+    const broken = {
+      uiPlugin: {
+        ...module.uiPlugin,
+        contributions: module.uiPlugin.contributions.map((entry) =>
+          entry.kind === "search.source" ? { ...entry, search: undefined } : entry,
+        ),
+      },
+    };
+    expect(() => registry.register(feature, broken)).toThrow("search function");
+    expect(cleaned).toBe(0);
+    expect(registered(registry).panels).toEqual([]);
+    expect(registry.getSnapshot().diagnostics).toMatchObject([
+      { pluginId: feature.pluginId, stage: "activation" },
+    ]);
+    registry.dispose();
   });
 });

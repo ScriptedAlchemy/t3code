@@ -13,12 +13,30 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import {
+  ArtifactPath,
+  MAX_METADATA_BYTES,
+  ProviderInstallationError,
+  WEB_INSTALLED_PREFIX,
+  assertArtifactPath,
+  invalidFederationManifest,
+  isProviderInstallationError,
+  parseJson,
+  readArtifactFiles,
+  readPluginFile,
+  requireDirectory,
+  validateArtifactPaths,
+  validateManifest,
+} from "./artifactInstallation.ts";
+import { readPinnedCompanionVariant, verifyCompanionArtifact } from "./featureInstallation.ts";
+import {
   decodeInstalledFeatureSelection,
+  isBundledFeatureRelease,
   toFeatureUiRelease,
+  validateFeatureReleaseCompatibility,
   validateFeatureHostCompatibility,
   type ActiveFeatureSelection,
   type BrowserFeatureRelease,
-  type InstalledFeatureRelease,
+  type FeaturePluginRelease,
   type InstalledFeatureSelection,
 } from "./featureRelease.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
@@ -30,18 +48,24 @@ import {
   validateRemoteProviderUrl,
 } from "./release.ts";
 
-export const WEB_SELECTION_PATH = "/federation/provider-plugins.json";
-export const WEB_INSTALLED_PREFIX = "/federation/installed/";
+export {
+  MAX_METADATA_BYTES,
+  ProviderInstallationError,
+  WEB_INSTALLED_PREFIX,
+  isProviderInstallationError,
+  readPluginFile,
+  requireDirectory,
+} from "./artifactInstallation.ts";
 
-export const MAX_METADATA_BYTES = 8 * 1024 * 1024;
+export const WEB_SELECTION_PATH = "/federation/provider-plugins.json";
+
 const MAX_ACTIVATION_BYTES = 2 * MAX_METADATA_BYTES + 1024;
 export const MAX_INSTALLATION_BYTES = 64 * 1024 * 1024;
+// Keep the former single-companion byte ceiling across all companions in a selection.
+const MAX_COMPANION_SELECTION_BYTES = 512 * 1024 * 1024;
 const MAX_SELECTED_PLUGINS = 128;
 const Sha256 = LocalProviderInstallPointer.fields.lockSha256;
-const ArtifactPath = Schema.String.check(
-  Schema.isMaxLength(512),
-  Schema.isPattern(/^[a-zA-Z0-9_@.+/-]+$/),
-);
+const isSha256 = Schema.is(Sha256);
 const identityFields = {
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
@@ -82,25 +106,17 @@ const Activation = Schema.Struct({
 const decodeInventory = Schema.decodeUnknownSync(Inventory);
 const decodeLock = Schema.decodeUnknownSync(Lock);
 const decodeLocalProviderPointer = Schema.decodeUnknownSync(LocalProviderInstallPointer);
-const decodeLocalFeaturePointer = Schema.decodeUnknownSync(LocalFeatureInstallPointer);
 const decodeFeaturePointer = Schema.decodeUnknownSync(FeatureInstallPointer);
+type FeatureDistributionPointer = Extract<LocalFeatureInstallPointer, { format: 1 }>;
+type CompanionPointer = Extract<LocalFeatureInstallPointer, { format: 2 }>;
+const decodeFeatureDistributionPointer = Schema.decodeUnknownSync(
+  LocalFeatureInstallPointer.members[0],
+);
 const decodePointer = Schema.decodeUnknownSync(ProviderInstallPointer);
 const decodeActivation = Schema.decodeUnknownSync(Activation);
 const decodeSelection = Schema.decodeEffect(Schema.fromJsonString(ProviderPluginSelection));
 const strict = { onExcessProperty: "error" } as const;
-const decoder = new TextDecoder("utf-8", { fatal: true });
 const encoder = new TextEncoder();
-
-export class ProviderInstallationError extends Schema.TaggedError<ProviderInstallationError>()(
-  "ProviderInstallationError",
-  { problem: Schema.String, cause: Schema.optionalKey(Schema.Defect()) },
-) {
-  override get message(): string {
-    return this.problem;
-  }
-}
-
-export const isProviderInstallationError = Schema.is(ProviderInstallationError);
 
 interface VerifiedRelease {
   readonly digest: string;
@@ -109,6 +125,7 @@ interface VerifiedRelease {
 }
 
 export type LocalRelease = Pick<ProviderPluginRelease, "pluginId" | "releaseId" | "artifacts">;
+type LocalFeatureRelease = Extract<FeaturePluginRelease, { format: 1 | 2 }> | BrowserFeatureRelease;
 type LocalArtifactRelease = LocalRelease | BrowserFeatureRelease;
 type PluginKind = "provider" | "feature";
 export interface LocalSelection<Release extends LocalArtifactRelease> {
@@ -124,162 +141,12 @@ interface LocalInstallation<Selection> {
 }
 
 export type ProviderInstallation = LocalInstallation<ProviderPluginSelection>;
-export type FeatureInstallation = LocalInstallation<ActiveFeatureSelection>;
+export type FeatureInstallation = LocalInstallation<ActiveFeatureSelection> & {
+  readonly resourceRoots: ReadonlyMap<string, string>;
+};
 
 const decodeMetadata = <A>(problem: string, parse: () => A) =>
   Effect.try({ try: parse, catch: (cause) => new ProviderInstallationError({ problem, cause }) });
-
-const parseJson = (bytes: Uint8Array): unknown => JSON.parse(decoder.decode(bytes));
-
-function assertArtifactPath(value: string) {
-  if (
-    !/^[a-zA-Z0-9_@.+/-]{1,512}$/.test(value) ||
-    value
-      .split("/")
-      .some(
-        (part) =>
-          part.length === 0 ||
-          part.endsWith(".") ||
-          /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part),
-      )
-  ) {
-    throw new Error("Artifact paths must be confined relative paths.");
-  }
-}
-
-export const readPluginFile = Effect.fn("PluginInstallation.readFile")(function* (
-  filename: string,
-  limit: number,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const found = yield* fs.lstat(filename);
-  if (found.type !== "File" || found.size > BigInt(limit)) {
-    return yield* new ProviderInstallationError({ problem: "Invalid artifact file type or size." });
-  }
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      const file = yield* fs.open(filename, { noFollow: !(yield* HostProcess.isWindows) });
-      const info = yield* file.stat;
-      if (
-        info.type !== "File" ||
-        info.size !== found.size ||
-        (info.nlink._tag === "Some" && info.nlink.value !== 1n) ||
-        info.dev !== found.dev ||
-        (info.ino._tag === "Some" &&
-          found.ino._tag === "Some" &&
-          info.ino.value !== found.ino.value)
-      ) {
-        return yield* new ProviderInstallationError({ problem: "Artifact changed while opening." });
-      }
-      const size = Number(info.size);
-      const bytes = new Uint8Array(size + 1);
-      let length = 0;
-      while (length < bytes.length) {
-        const read = yield* file.read(bytes.subarray(length));
-        if (read === 0) break;
-        length += read;
-      }
-      if (length !== size) {
-        return yield* new ProviderInstallationError({ problem: "Artifact changed while reading." });
-      }
-      return bytes.subarray(0, size);
-    }),
-  );
-});
-
-const requireDirectory = Effect.fn("ProviderInstallation.requireDirectory")(function* (
-  directory: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  if ((yield* fs.lstat(directory)).type !== "Directory") {
-    return yield* new ProviderInstallationError({ problem: "Invalid artifact directory." });
-  }
-});
-
-function object(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function validateManifest(
-  bytes: Uint8Array,
-  manifest: string,
-  expose: string,
-  files: ReadonlyMap<string, Uint8Array>,
-  effectVersion?: string,
-) {
-  const value = object(parseJson(bytes));
-  const metadata = object(value?.metaData);
-  if (
-    !value ||
-    !metadata ||
-    (metadata.publicPath !== "auto" &&
-      metadata.publicPath !== "" &&
-      metadata.publicPath !== undefined) ||
-    (metadata.ssrPublicPath !== undefined && metadata.ssrPublicPath !== "") ||
-    (metadata.getPublicPath !== undefined && metadata.getPublicPath !== "") ||
-    (value.remotes !== undefined && (!Array.isArray(value.remotes) || value.remotes.length > 0))
-  ) {
-    throw new Error("Federation manifests must resolve within the verified artifact tree.");
-  }
-  const base = manifest.slice(0, manifest.lastIndexOf("/") + 1);
-  const checkFile = (asset: unknown) => {
-    if (typeof asset !== "string") throw new Error("Invalid federation asset.");
-    assertArtifactPath(asset);
-    if (!files.has(base + asset)) throw new Error("Federation asset is absent from inventory.");
-  };
-  const checkEntry = (input: unknown) => {
-    const entry = object(input);
-    if (!entry || typeof entry.name !== "string" || typeof entry.path !== "string") {
-      throw new Error("Federation manifests must declare their entry.");
-    }
-    const directory = entry.path === "." ? "" : entry.path.replace(/^\.\//, "").replace(/\/$/, "");
-    checkFile(directory ? `${directory}/${entry.name}` : entry.name);
-  };
-  checkEntry(metadata.remoteEntry);
-  if (metadata.ssrRemoteEntry !== undefined) checkEntry(metadata.ssrRemoteEntry);
-  if (
-    !Array.isArray(value.shared) ||
-    !Array.isArray(value.exposes) ||
-    !value.exposes.some((entry: unknown) => object(entry)?.name === expose.slice(2))
-  ) {
-    throw new Error("Federation manifest is missing the declared export.");
-  }
-  if (effectVersion !== undefined) {
-    for (const shared of value.shared) {
-      const share = object(shared);
-      if (share?.name !== "effect" && share?.name !== "effect/Schema") continue;
-      const exactVersion =
-        typeof share.requiredVersion === "string"
-          ? /^=?\s*v?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)$/.exec(
-              share.requiredVersion.trim(),
-            )?.[1]
-          : undefined;
-      if (exactVersion !== undefined && exactVersion !== effectVersion) {
-        throw new Error("The web federation manifest requires a different Effect version.");
-      }
-    }
-  }
-  const pending: unknown[] = [value.exposes, value.shared];
-  while (pending.length) {
-    const current = pending.pop();
-    if (Array.isArray(current)) {
-      for (const item of current) pending.push(item);
-      continue;
-    }
-    const fields = object(current);
-    if (!fields) continue;
-    for (const [key, nested] of Object.entries(fields)) {
-      if (key === "sync" || key === "async") {
-        if (!Array.isArray(nested)) throw new Error("Invalid federation asset list.");
-        for (const asset of nested) checkFile(asset);
-      } else {
-        pending.push(nested);
-      }
-    }
-  }
-}
 
 const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* (
   kind: PluginKind,
@@ -288,7 +155,6 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
   inventorySha256: string,
   remainingBytes = MAX_INSTALLATION_BYTES,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const fileRoot = path.join(directory, "files");
@@ -329,62 +195,23 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
       }),
   });
 
-  const expected = new Map(inventory.files.map((file) => [file.path, file]));
-  const files = new Map<string, Uint8Array>();
-  const pending = [""];
-  while (pending.length) {
-    const relative = pending.pop()!;
-    const parent = path.join(fileRoot, relative);
-    if (relative) yield* requireDirectory(parent);
-    for (const entry of yield* fs.readDirectoryEntries(parent)) {
-      const name = relative ? `${relative}/${entry.name}` : entry.name;
-      if (entry.type === "Directory" && directories.has(name)) {
-        pending.push(name);
-        continue;
-      }
-      const file = expected.get(name);
-      if (entry.type !== "File" || !file) {
-        return yield* new ProviderInstallationError({
-          problem: "Artifact contains an undeclared entry.",
-        });
-      }
-      const bytes = yield* readPluginFile(path.join(parent, entry.name), file.size);
-      if (
-        bytes.length !== file.size ||
-        (yield* digest.digestHex(Digest.sha256, bytes)) !== file.sha256
-      ) {
-        return yield* new ProviderInstallationError({
-          problem: "Artifact file size or SHA-256 differs from inventory.",
-        });
-      }
-      files.set(name, bytes);
-    }
-  }
-  if (files.size !== expected.size) {
-    return yield* new ProviderInstallationError({ problem: "Artifact is missing declared files." });
-  }
+  const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
   yield* Effect.try({
     try: () => {
       const { artifacts } = release;
-      const checkManifest = (entry: string, expose: string, effectVersion?: string) => {
+      const checkManifest = (entry: string, expose: string) => {
         const bytes = files.get(entry);
         if (!bytes) throw new Error("Artifact is missing its federation manifest.");
-        validateManifest(bytes, entry, expose, files, effectVersion);
+        validateManifest(bytes, entry, expose, files, kind);
+        return bytes;
       };
-      if ("node" in artifacts) {
-        checkManifest(artifacts.node.entry, artifacts.node.expose);
+      if ("node" in artifacts) checkManifest(artifacts.node.entry, artifacts.node.expose);
+      const web = checkManifest(inventory.targets.web, artifacts.web.expose);
+      if (!("node" in artifacts) && "effectVersion" in release) {
+        validateBrowserEffectVersion(web, release.effectVersion);
       }
-      checkManifest(
-        inventory.targets.web,
-        artifacts.web.expose,
-        !("node" in artifacts) && "effectVersion" in release ? release.effectVersion : undefined,
-      );
     },
-    catch: (cause) =>
-      new ProviderInstallationError({
-        problem: "Invalid or unconfined federation manifest.",
-        cause,
-      }),
+    catch: invalidFederationManifest,
   });
   return { digest: inventorySha256, inventoryBytes, files };
 });
@@ -398,9 +225,33 @@ export const verifyProviderArtifact = (
 
 export const verifyFeatureArtifact = (
   directory: string,
-  release: InstalledFeatureRelease,
+  release: LocalFeatureRelease,
   inventorySha256: string,
 ) => verifyArtifact("feature", directory, release, inventorySha256);
+
+const decodeWebShares = Schema.decodeUnknownSync(
+  Schema.Struct({
+    shared: Schema.Array(
+      Schema.Struct({ name: Schema.String, requiredVersion: Schema.optionalKey(Schema.Unknown) }),
+    ),
+  }),
+);
+
+function validateBrowserEffectVersion(manifest: Uint8Array, effectVersion: string) {
+  const { shared } = decodeWebShares(parseJson(manifest));
+  for (const share of shared) {
+    if (share.name !== "effect" && !share.name.startsWith("effect/")) continue;
+    const exactVersion =
+      typeof share.requiredVersion === "string"
+        ? /^=?\s*v?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)$/.exec(
+            share.requiredVersion.trim(),
+          )?.[1]
+        : undefined;
+    if (exactVersion !== undefined && exactVersion !== effectVersion) {
+      throw new Error("The web federation manifest requires a different Effect version.");
+    }
+  }
+}
 
 function validateInventory(
   inventory: Inventory,
@@ -424,34 +275,10 @@ function validateInventory(
       throw new Error("Manifests must be in their own target directories.");
     }
   }
-  const files = new Set<string>();
-  const directories = new Map<string, string>();
-  let size = 0;
-  for (const file of inventory.files) {
-    assertArtifactPath(file.path);
-    const folded = file.path.toLowerCase();
-    if (
-      files.has(folded) ||
-      directories.has(folded) ||
-      !(file.path.startsWith("web/") || (node !== undefined && file.path.startsWith("node/")))
-    ) {
-      throw new Error("Artifact paths must be unique and belong to a plugin target.");
-    }
-    files.add(folded);
-    for (let end = folded.lastIndexOf("/"); end > 0; end = folded.lastIndexOf("/", end - 1)) {
-      const key = folded.slice(0, end);
-      const directory = file.path.slice(0, end);
-      const previous = directories.get(key);
-      if (previous === directory) break;
-      if (previous !== undefined || files.has(key)) {
-        throw new Error("Artifact paths conflict on case-insensitive filesystems.");
-      }
-      directories.set(key, directory);
-    }
-    size += file.size;
+  if (node === undefined && inventory.files.some(({ path }) => !path.startsWith("web/"))) {
+    throw new Error("Browser-only artifacts must contain only web files.");
   }
-  if (size > remainingBytes) throw new Error("Verified artifacts exceed the size limit.");
-  return new Set(directories.values());
+  return validateArtifactPaths(inventory.files, remainingBytes, false);
 }
 
 export const providerInstallationRoot = Effect.fn("ProviderInstallation.root")(function* (
@@ -555,7 +382,10 @@ export const readProviderDistribution = Effect.fn("ProviderInstallation.readDist
 
 export const readFeatureDistribution = Effect.fn("FeatureInstallation.readDistribution")(
   function* (root: string, pin: string) {
-    const pointer = yield* readDistributionPointer(root, pin, decodeLocalFeaturePointer);
+    if (!isSha256(pin)) {
+      return yield* new ProviderInstallationError({ problem: "Expected a trusted SHA-256 pin." });
+    }
+    const pointer = yield* readDistributionPointer(root, pin, decodeFeatureDistributionPointer);
     return yield* verifyLocalFeatureInstallation(root, pointer, "distribution");
   },
   Effect.mapError((cause) =>
@@ -585,7 +415,7 @@ const verifyLocalProviderInstallation = Effect.fn("ProviderInstallation.verifyLo
 
 const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLocal")(function* (
   root: string,
-  pointer: LocalFeatureInstallPointer,
+  pointer: FeatureDistributionPointer,
   mode: InstallationMode,
   remainingBytes = MAX_INSTALLATION_BYTES,
 ) {
@@ -600,18 +430,28 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
       problem: "Expected one enabled feature release.",
     });
   }
-  return yield* verifyLocalInstallation(
+  const { enabled, release } = selection.plugins[0]!;
+  if ("operations" in release && !isBundledFeatureRelease(release)) {
+    return yield* new ProviderInstallationError({ problem: "Unsupported local feature release." });
+  }
+  const verified = yield* verifyLocalInstallation(
     "feature",
     root,
     pointer,
-    selection,
+    { format: 1, plugins: [{ enabled, release }] },
     mode,
     (release) => {
-      validateFeatureHostCompatibility(release, featureHostCompatibility);
+      if ("operations" in release)
+        validateFeatureReleaseCompatibility(release, featureHostCompatibility);
+      else validateFeatureHostCompatibility(release, featureHostCompatibility);
       validateUiReleaseCompatibility(toFeatureUiRelease(release), featureHostCompatibility);
     },
     remainingBytes,
   );
+  return {
+    ...verified,
+    installation: { ...verified.installation, resourceRoots: new Map<string, string>() },
+  };
 });
 
 const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
@@ -866,22 +706,121 @@ export const readProviderInstallation = Effect.fn("ProviderInstallation.read")(f
   return (yield* verifyProviderInstallation(root, pointer)).installation;
 });
 
+const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstalledCompanion")(
+  function* (root: string, pointer: CompanionPointer) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const canonicalRoot = yield* fs.realPath(root);
+    const locks = path.join(canonicalRoot, "locks");
+    yield* requireDirectory(locks);
+    const lockBytes = yield* readPluginFile(
+      path.join(locks, pointer.lockSha256 + ".json"),
+      MAX_METADATA_BYTES,
+    );
+    const variant = yield* readPinnedCompanionVariant(lockBytes, pointer.lockSha256);
+    const { release, inventorySha256 } = variant;
+    const { web } = release.artifacts;
+    if (web === undefined) {
+      return yield* new ProviderInstallationError({
+        problem: "This feature host requires a companion with a browser artifact.",
+      });
+    }
+    const selected = { ...release, artifacts: { node: release.artifacts.node, web } };
+    const requested = { enabled: pointer.enabled, release: selected };
+    const requestedSelection = { format: 1 as const, plugins: [requested] };
+    const nodeFiles = new Map<string, Uint8Array>();
+    const webFiles = new Map<string, Uint8Array>();
+    const resourceRoots = new Map<string, string>();
+    const unavailable: Array<{ pluginId: string; reason: string }> = [];
+    let plugin = requested;
+    let companionBytes = 0;
+    if (pointer.enabled) {
+      const installed = path.join(canonicalRoot, "installed");
+      const artifact = yield* Effect.try({
+        try: () => {
+          validateFeatureReleaseCompatibility(release, featureHostCompatibility);
+          if (release.reactVersion !== featureHostCompatibility.reactVersion) {
+            throw new Error("Feature companion requires a different React version.");
+          }
+        },
+        catch: (cause) =>
+          new ProviderInstallationError({
+            problem: cause instanceof Error ? cause.message : "Unsupported feature companion.",
+            cause,
+          }),
+      }).pipe(
+        Effect.andThen(requireDirectory(installed)),
+        Effect.andThen(verifyCompanionArtifact(path.join(installed, inventorySha256), variant)),
+        Effect.result,
+      );
+      if (artifact._tag === "Failure") {
+        unavailable.push({
+          pluginId: release.pluginId,
+          reason: isProviderInstallationError(artifact.failure)
+            ? artifact.failure.message
+            : "Cannot read installed feature companion files.",
+        });
+        plugin = { ...plugin, enabled: false };
+      } else {
+        const { files, targets, resourceRoot } = artifact.success;
+        if (resourceRoot !== undefined) resourceRoots.set(release.pluginId, resourceRoot);
+        for (const [file, bytes] of files) {
+          companionBytes += bytes.length;
+          const pathname = WEB_INSTALLED_PREFIX + inventorySha256 + "/" + file;
+          if (file.startsWith("web/")) webFiles.set(pathname, bytes);
+          if (file.startsWith("node/")) nodeFiles.set(pathname, bytes);
+        }
+        plugin = {
+          ...plugin,
+          release: {
+            ...selected,
+            artifacts: { web, node: { ...release.artifacts.node, entry: targets.node } },
+          },
+        };
+      }
+    }
+    const installation = {
+      selection: { ...requestedSelection, plugins: [plugin] },
+      nodeFiles,
+      webFiles,
+      resourceRoots,
+      unavailable,
+    };
+    return { pointer, installation, requestedSelection, companionBytes };
+  },
+);
+
 export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")(
   function* (root: string, input: unknown) {
     const pointer = yield* decodeMetadata("Invalid feature activation pointer.", () =>
       decodeFeaturePointer(input, strict),
     );
     yield* requireDirectory(root);
-    const entries = pointer.format === 1 ? [pointer] : pointer.entries;
+    const entries =
+      pointer.format === 2 && pointer.entries !== undefined ? pointer.entries : [pointer];
     const requested: InstalledFeatureSelection["plugins"][number][] = [];
     const plugins: InstalledFeatureSelection["plugins"][number][] = [];
     const unavailable: FeatureInstallation["unavailable"][number][] = [];
     const webFiles = new Map<string, Uint8Array>();
     const nodeFiles = new Map<string, Uint8Array>();
+    const resourceRoots = new Map<string, string>();
     let remainingBytes = MAX_INSTALLATION_BYTES;
+    let remainingCompanionBytes = MAX_COMPANION_SELECTION_BYTES;
     for (const entry of entries) {
-      const local = yield* verifyLocalFeatureInstallation(root, entry, "installed", remainingBytes);
-      remainingBytes = local.remainingBytes;
+      const local = yield* entry.format === 2
+        ? verifyCompanionInstallation(root, entry)
+        : verifyLocalFeatureInstallation(root, entry, "installed", remainingBytes);
+      if ("companionBytes" in local) {
+        remainingCompanionBytes -= local.companionBytes;
+        if (remainingCompanionBytes < 0) {
+          return yield* new ProviderInstallationError({
+            problem: "Verified companions exceed the size limit.",
+          });
+        }
+      } else {
+        remainingBytes = local.remainingBytes;
+      }
+      for (const [id, path] of local.installation.resourceRoots) resourceRoots.set(id, path);
       requested.push(...local.requestedSelection.plugins);
       plugins.push(...local.installation.selection.plugins);
       unavailable.push(...local.installation.unavailable);
@@ -908,6 +847,7 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
       unavailable,
       webFiles,
       nodeFiles,
+      resourceRoots,
     };
     return { pointer, entries, installation, requestedSelection };
   },

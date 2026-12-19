@@ -134,6 +134,7 @@ describe("project query refresh", () => {
       const query = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
       expect(projectMocks.readFile).not.toHaveBeenCalled();
       expect(query.data).toBeNull();
+      expect(query.savedData).toBeNull();
       expect(query.error).toBe("This connection cannot read host files.");
       expect(query.isPending).toBe(false);
       const entries = useProjectEntriesQuery(environmentId, "/repo");
@@ -141,6 +142,33 @@ describe("project query refresh", () => {
       expect(entries.data).toBeNull();
       expect(entries.error).toBe("This connection cannot read host files.");
       expect(entries.isPending).toBe(false);
+    } finally {
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("exposes only settled saved bytes for the requested path to file contributions", () => {
+    const saved = file("saved");
+    const read = Atom.make(AsyncResult.success(saved)).pipe(Atom.keepAlive);
+    const draft = Atom.make<{ data: ProjectReadFileResult } | null>(null).pipe(Atom.keepAlive);
+    projectMocks.readFile.mockReturnValue(read);
+    projectMocks.optimisticFile.mockReturnValue(draft);
+    const registry = AtomRegistry.make();
+    atomHooks.registry = registry;
+    const query = () => useProjectFileQuery(environmentId, "/repo", saved.relativePath);
+    try {
+      expect(query().savedData).toEqual(saved);
+      registry.set(draft, { data: file("unsaved") });
+      expect(query().data?.contents).toBe("unsaved");
+      expect(query().savedData).toBeNull();
+      registry.set(draft, null);
+      registry.set(read, AsyncResult.success(saved, { waiting: true }));
+      expect(query().savedData).toBeNull();
+      registry.set(read, AsyncResult.success({ ...saved, relativePath: "another.ts" }));
+      expect(query().savedData).toBeNull();
+      registry.set(read, AsyncResult.success(file("saved again")));
+      expect(query().savedData?.contents).toBe("saved again");
     } finally {
       registry.dispose();
       atomHooks.registry = null;
@@ -178,6 +206,7 @@ describe("project query refresh", () => {
       expect(query.error).not.toBeNull();
       // Keeping the old contents leaves the editor live, and its autosave recreates the file.
       expect(query.data).toBeNull();
+      expect(query.savedData).toBeNull();
       expect(query.isFile).toBe(false);
     } finally {
       registry.dispose();

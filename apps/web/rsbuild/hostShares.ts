@@ -1,11 +1,16 @@
 import { rspack, type RsbuildPlugin } from "@rsbuild/core";
+import { featureEffectModules } from "@t3tools/plugin-api/feature-sharing";
+import * as EffectModules from "effect";
 
-// Rspack provides a shared package only when the host graph resolves it, so a key the
-// app never imports would leave remotes without it. The never-called imports below put
-// every configured key in the graph without loading any of them at startup.
+// Rspack only provides requests in the host graph. Include Effect subpaths
+// used solely by remotes and keep the other shares lazy.
 export function pluginProvideHostShares(root: string, keys: ReadonlyArray<string>): RsbuildPlugin {
   const path = `${root}/rsbuild/.host-shares.virtual.js`;
-  const source = `export const hostShares = [\n${keys
+  const eager = Object.keys(featureEffectModules(EffectModules))
+    .map((key) => `import ${JSON.stringify(key)};`)
+    .join("\n");
+  const source = `${eager}\nexport const hostShares = [\n${keys
+    .filter((key) => key !== "effect" && key !== "effect/")
     .map((key) => `  () => import(${JSON.stringify(key)}),`)
     .join("\n")}\n];\n`;
   return {

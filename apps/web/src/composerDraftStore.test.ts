@@ -18,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
+  AuthSessionId,
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
@@ -551,6 +552,59 @@ describe("composerDraftStore context persistence", () => {
   };
 
   beforeEach(resetComposerDraftStore);
+
+  it("keeps cited extension requests scoped across reload, move, removal and send", () => {
+    const scope = { ...threadRef, projectId: ProjectId.make("project") };
+    const context = {
+      scope,
+      pluginId: "example/plugin",
+      codecId: "example/plugin/citation",
+      schemaVersion: 1,
+      releaseId: "release",
+      generation: "generation",
+      label: "Decision 1",
+      reference: "1",
+      projectCreatedAt: "project-created",
+      threadCreatedAt: "thread-created",
+      workspaceRoot: "/project",
+      worktreePath: null,
+      sessionId: AuthSessionId.make("session"),
+      command: "recall 1",
+      source: { sourceId: "decision-1", sourceRevision: "v1" },
+    };
+    const state = useComposerDraftStore.getState();
+    const other = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("another-thread"));
+    expect(state.setExtensionContext(other, context)).toBe(false);
+    expect(state.setExtensionContext(threadRef, context)).toBe(true);
+    state.moveComposerContent(threadRef, other);
+    expect(state.getComposerDraft(other)).toBeNull();
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    const hydrate = (record: unknown) =>
+      useComposerDraftStore.persist.getOptions().merge!(
+        JSON.parse(JSON.stringify(record)),
+        useComposerDraftStore.getInitialState(),
+      );
+    const key = scopedThreadKey(threadRef);
+    const hydrated = hydrate(persisted);
+    expect(hydrated.draftsByThreadKey[key]).toMatchObject({
+      prompt: "",
+      extensionContext: context,
+    });
+    const foreign = {
+      ...persisted,
+      draftsByThreadKey: { [scopedThreadKey(other)]: persisted.draftsByThreadKey[key] },
+    };
+    expect(hydrate(foreign).draftsByThreadKey[scopedThreadKey(other)]).toBeUndefined();
+    useComposerDraftStore.setState(hydrated);
+    expect(state.setExtensionContext(threadRef, null)).toBe(true);
+    expect(state.getComposerDraft(threadRef)).toBeNull();
+    state.setPrompt(threadRef, "Unrelated draft");
+    expect(state.setExtensionContext(threadRef, context)).toBe(false);
+    state.clearComposerContent(threadRef);
+    expect(state.setExtensionContext(threadRef, context)).toBe(true);
+    state.clearComposerContent(threadRef);
+    expect(state.getComposerDraft(threadRef)).toBeNull();
+  });
 
   it("persists only scoped knowledge references and removes their prompt tokens on clear", () => {
     const record = projectKnowledgeContextRecord({

@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./federation": {
+      "types": "./src/federation.ts",
+      "import": "./src/federation.ts"
+    },
     "./provider-preparation": {
       "types": "./src/providerPreparation.ts",
       "import": "./src/providerPreparation.ts"
@@ -15,9 +19,17 @@
       "types": "./src/browserSelection.ts",
       "import": "./src/browserSelection.ts"
     },
+    "./artifacts": {
+      "types": "./src/artifacts.ts",
+      "import": "./src/artifacts.ts"
+    },
     "./installation": {
       "types": "./src/installation.ts",
       "import": "./src/installation.ts"
+    },
+    "./feature-installation": {
+      "types": "./src/featureInstallation.ts",
+      "import": "./src/featureInstallation.ts"
     },
     "./server": {
       "types": "./src/server.ts",
@@ -51,6 +63,30 @@
       "types": "./src/feature.ts",
       "import": "./src/feature.ts"
     },
+    "./feature-domain": {
+      "types": "./src/featureDomain.ts",
+      "import": "./src/featureDomain.ts"
+    },
+    "./feature-project-storage": {
+      "types": "./src/featureProjectStorage.ts",
+      "import": "./src/featureProjectStorage.ts"
+    },
+    "./feature-services": {
+      "types": "./src/featureServices.ts",
+      "import": "./src/featureServices.ts"
+    },
+    "./feature-dependency-plan": {
+      "types": "./src/featureDependencyPlan.ts",
+      "import": "./src/featureDependencyPlan.ts"
+    },
+    "./feature-generation": {
+      "types": "./src/featureGeneration.ts",
+      "import": "./src/featureGeneration.ts"
+    },
+    "./feature-finalization": {
+      "types": "./src/featureFinalization.ts",
+      "import": "./src/featureFinalization.ts"
+    },
     "./feature-release": {
       "types": "./src/featureRelease.ts",
       "import": "./src/featureRelease.ts"
@@ -58,6 +94,14 @@
     "./feature-server": {
       "types": "./src/featureServer.ts",
       "import": "./src/featureServer.ts"
+    },
+    "./feature-project-workers": {
+      "types": "./src/featureProjectWorkers.ts",
+      "import": "./src/featureProjectWorkers.ts"
+    },
+    "./feature-resources": {
+      "types": "./src/featureResources.ts",
+      "import": "./src/featureResources.ts"
     },
     "./feature-state": {
       "types": "./src/featureState.ts",
@@ -70,6 +114,18 @@
     "./feature-sharing": {
       "types": "./src/featureSharing.ts",
       "import": "./src/featureSharing.ts"
+    },
+    "./activity": {
+      "types": "./src/activity.ts",
+      "import": "./src/activity.ts"
+    },
+    "./feature-context": {
+      "types": "./src/featureContext.ts",
+      "import": "./src/featureContext.ts"
+    },
+    "./feature-evidence": {
+      "types": "./src/featureEvidence.ts",
+      "import": "./src/featureEvidence.ts"
     }
   },
   "scripts": {
@@ -85,6 +141,7 @@
     "react": "catalog:"
   },
   "devDependencies": {
+    "@module-federation/runtime": "2.9.4",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "vite-plus": "catalog:"

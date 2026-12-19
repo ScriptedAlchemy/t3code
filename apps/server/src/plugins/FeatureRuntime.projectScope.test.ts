@@ -1,0 +1,510 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  AuthOrchestrationReadScope,
+  EnvironmentId,
+  EventId,
+  IssueTrackerKind,
+  ProviderInstanceId,
+  ProjectId,
+  ThreadId,
+  type PluginOperationInput,
+} from "@t3tools/contracts";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import {
+  FEATURE_PLUGIN_API_VERSION,
+  decodeFeaturePluginSelection,
+} from "@t3tools/plugin-api/feature-release";
+import { FeatureInvocation, implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
+import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import effectPackageJson from "effect/package.json" with { type: "json" };
+
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { compileFeatureOperations, makeFeatureInvoker } from "./FeatureRuntime.ts";
+
+const environmentId = EnvironmentId.make("environment:project-features");
+const projectId = ProjectId.make("project:with-thread");
+const zeroThreadProjectId = ProjectId.make("project:zero-thread");
+const threadId = ThreadId.make("thread:project-features");
+const now = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
+const principal = { sessionId: "session:reader", scopes: [AuthOrchestrationReadScope] };
+
+const projectDefinition = defineFeatureOperation({
+  localId: "read-project",
+  version: "1",
+  scope: "project",
+  access: "read",
+  input: Schema.Struct({ echo: Schema.String }),
+  output: Schema.Struct({
+    scope: Schema.Struct({
+      type: Schema.Literal("project"),
+      environmentId: Schema.String,
+      projectId: Schema.String,
+    }),
+    echo: Schema.String,
+    sessionId: Schema.String,
+    threadVisible: Schema.Boolean,
+    canQueryWorker: Schema.Boolean,
+  }),
+  error: Schema.String,
+});
+const projectReader = (
+  duringRead: Effect.Effect<void, string, Scope.Scope | FeatureServiceInvocation>,
+) =>
+  implementFeatureOperation(projectDefinition, (input) =>
+    Effect.gen(function* () {
+      const invocation = yield* FeatureServiceInvocation;
+      const thread = yield* Effect.serviceOption(FeatureInvocation);
+      yield* duringRead;
+      return {
+        scope: invocation.scope as Extract<typeof invocation.scope, { readonly type: "project" }>,
+        echo: input.echo,
+        sessionId: (invocation.principal as { readonly sessionId: string }).sessionId,
+        threadVisible: Option.isSome(thread),
+        canQueryWorker:
+          invocation.queryProjectRoot !== undefined ||
+          invocation.queryProjectRepository !== undefined,
+      };
+    }),
+  );
+const threadDefinition = defineFeatureOperation({
+  localId: "read-thread",
+  version: "1",
+  scope: "thread",
+  access: "read",
+  input: Schema.Struct({ echo: Schema.String }),
+  output: Schema.Struct({ threadId: Schema.String }),
+  error: Schema.Never,
+});
+const readThread = implementFeatureOperation(threadDefinition, () =>
+  FeatureInvocation.useSync(({ scope }) => ({ threadId: scope.threadId })),
+);
+
+const release = decodeFeaturePluginSelection({
+  format: 1,
+  plugins: [
+    {
+      enabled: true,
+      release: {
+        format: 29,
+        pluginId: "example/project",
+        releaseId: "project-v1",
+        hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+        effectVersion: effectPackageJson.version,
+        reactVersion: "19.2.4",
+        operations: [
+          { localId: projectDefinition.localId, version: "1", scope: "project", access: "read" },
+          { localId: threadDefinition.localId, version: "1", scope: "thread", access: "read" },
+        ],
+        contributions: [],
+        artifacts: {
+          node: {
+            entry: "https://plugins.example.test/project/v1/node/mf-manifest.json",
+            expose: "./feature",
+          },
+          web: { entry: "/federation/project/v1/web/mf-manifest.json", expose: "./feature" },
+        },
+      },
+    },
+  ],
+}).plugins[0]!.release;
+
+const layerRecords = Layer.merge(ProjectStore.layer, ProjectionStore.layer).pipe(
+  Layer.provide(NodeCrypto.layerDigest),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.tap((context) =>
+    Effect.gen(function* () {
+      const projects = Context.get(context, ProjectStore.ProjectStoreV2);
+      const threads = Context.get(context, ProjectionStore.ProjectionStoreV2);
+      const at = DateTime.formatIso(now);
+      for (const [sequence, id] of [projectId, zeroThreadProjectId].entries()) {
+        yield* projects.apply({
+          aggregateKind: "project",
+          aggregateId: id,
+          occurredAt: at,
+          sequence: sequence + 1,
+          eventId: EventId.make(`event:${id}`),
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId: id,
+            title: "Registered project",
+            workspaceRoot: `/workspace/${id}`,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+      }
+      const thread = makeThread(threadId, now, { projectId, title: "Thread" });
+      yield* threads.apply(threadCreatedEvent("event:thread:created", thread));
+    }),
+  ),
+);
+
+// Exercise dispatch directly with a controlled activation and live SQLite records.
+const generation = "gen-project";
+const build = (
+  duringRead: (
+    projects: ProjectStore.ProjectStoreV2["Service"],
+  ) => Effect.Effect<void, string, Scope.Scope> = () => Effect.void,
+) =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(
+      Layer.merge(
+        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(environmentId),
+        }),
+        layerRecords,
+      ),
+    );
+    const projects = Context.get(context, ProjectStore.ProjectStoreV2);
+    const operations = compileFeatureOperations(
+      [projectReader(duringRead(projects)), readThread],
+      release,
+    );
+    const scope = yield* Scope.fork(yield* Effect.scope);
+    const active = new Map([
+      [
+        release.pluginId,
+        {
+          releaseId: release.releaseId,
+          generation,
+          scope,
+          operations,
+          queryWorker: undefined,
+        },
+      ],
+    ]);
+    const invoke = yield* makeFeatureInvoker(active, () => false).pipe(Effect.provide(context));
+    return { invoke, projects };
+  });
+
+const projectScope = { type: "project" as const, environmentId, projectId: zeroThreadProjectId };
+
+const updateProject = (
+  projects: ProjectStore.ProjectStoreV2["Service"],
+  change: { readonly workspaceRoot: string } | { readonly archivedAt: string },
+) => {
+  const at = DateTime.formatIso(now);
+  return projects
+    .apply({
+      aggregateKind: "project",
+      aggregateId: zeroThreadProjectId,
+      occurredAt: at,
+      sequence: 3,
+      eventId: EventId.make("event:project:updated"),
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.meta-updated",
+      payload: { projectId: zeroThreadProjectId, updatedAt: at, ...change },
+    })
+    .pipe(Effect.orDie);
+};
+
+function request(patch: Partial<PluginOperationInput> = {}): PluginOperationInput {
+  return {
+    pluginId: release.pluginId,
+    releaseId: release.releaseId,
+    generation,
+    operationId: projectDefinition.localId,
+    operationVersion: "1",
+    requestId: "request:project",
+    scope: projectScope,
+    input: { echo: "hello" },
+    ...patch,
+  };
+}
+
+const failureCode = <A>(effect: Effect.Effect<A, { readonly code: string }>) =>
+  Effect.flip(effect).pipe(Effect.map((error) => error.code));
+
+describe("project-scoped feature operations", () => {
+  it.effect("binds issue and model reads to a declared local invocation only", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const context = yield* Layer.build(
+        Layer.mergeAll(
+          layerRecords,
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+      );
+      let retainedIssues: FeatureServiceInvocation["Service"]["readOpenIssues"];
+      let retainedModels: FeatureInvocation["Service"]["generationModels"];
+      const operations = compileFeatureOperations(
+        [
+          projectReader(
+            Effect.gen(function* () {
+              const { readOpenIssues } = yield* FeatureServiceInvocation;
+              if (!readOpenIssues) return;
+              retainedIssues = readOpenIssues;
+              expect((yield* readOpenIssues.pipe(Effect.orDie)).issues).toEqual([]);
+            }),
+          ),
+          implementFeatureOperation(threadDefinition, () =>
+            Effect.gen(function* () {
+              const { scope, generationModels } = yield* FeatureInvocation;
+              if (generationModels) {
+                retainedModels = generationModels;
+                expect(yield* generationModels.pipe(Effect.orDie)).toMatchObject([
+                  { model: "fixture" },
+                ]);
+              }
+              return { threadId: scope.threadId };
+            }),
+          ),
+        ],
+        release,
+      );
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      for (const allowed of [false, true]) {
+        const invoke = yield* makeFeatureInvoker(
+          new Map([
+            [
+              release.pluginId,
+              {
+                releaseId: release.releaseId,
+                generation,
+                scope,
+                operations,
+                queryWorker: undefined,
+                openIssues: allowed,
+                hasGenerationTasks: allowed,
+              },
+            ],
+          ]),
+          () => false,
+          {
+            issues: {
+              list: (input) =>
+                Effect.sync(() => {
+                  calls.push(input.projectId ?? "unscoped");
+                  return {
+                    entries: [],
+                    errors: [],
+                    nextCursors: {},
+                    viewers: {},
+                    trackers: [
+                      {
+                        tracker: IssueTrackerKind.make("github"),
+                        configured: true,
+                        host: "fixture",
+                        projectCount: 1,
+                        capabilities: null,
+                        detail: null,
+                      },
+                    ],
+                  };
+                }),
+            },
+            providers: {
+              models: (id) =>
+                Effect.sync(() => {
+                  calls.push(id);
+                  return [
+                    {
+                      instanceId: ProviderInstanceId.make("fixture"),
+                      model: "fixture",
+                      revision: "one",
+                    },
+                  ];
+                }),
+            },
+          },
+        ).pipe(Effect.provide(context));
+        yield* invoke(request(), principal);
+        yield* invoke(
+          request({
+            operationId: threadDefinition.localId,
+            scope: { environmentId, projectId, threadId },
+          }),
+          principal,
+        );
+        expect(calls).toEqual(allowed ? [zeroThreadProjectId, projectId] : []);
+      }
+      if (!retainedIssues || !retainedModels) return yield* Effect.die("missing read ports");
+      expect(yield* retainedIssues.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });
+      expect(yield* retainedModels.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });
+      expect(calls).toEqual([zeroThreadProjectId, projectId]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs in a registered project with no threads and exposes no thread context", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build();
+      // An ambient FeatureInvocation from the caller must not leak into the project handler.
+      const result = yield* runtime.invoke(request(), principal).pipe(
+        Effect.provideService(FeatureInvocation, {
+          scope: { environmentId, projectId, threadId },
+          principal: { sessionId: "ambient" },
+          readThreadContext: Effect.succeed({
+            environmentId,
+            projectId,
+            threadId,
+            projectTitle: "Ambient project",
+            threadTitle: "Ambient thread",
+          }),
+          readDomainSnapshot: (domainId) =>
+            Effect.succeed({
+              pluginId: release.pluginId,
+              domainId,
+              scope: { environmentId, projectId, threadId },
+              stateVersion: 1,
+              revision: 0,
+              state: null,
+              relations: [],
+            }),
+        }),
+      );
+      expect(result).toEqual({
+        requestId: "request:project",
+        value: {
+          scope: projectScope,
+          echo: "hello",
+          sessionId: "session:reader",
+          threadVisible: false,
+          // No project worker is registered and the caller lacks file read access.
+          canQueryWorker: false,
+        },
+      });
+      // A project that also has threads is admitted the same way, without naming one.
+      expect(
+        yield* runtime.invoke(request({ scope: { ...projectScope, projectId } }), principal),
+      ).toMatchObject({ value: { scope: { projectId } } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails closed when the scope kind does not match the declared operation", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build();
+      const threadScope = { environmentId, projectId, threadId };
+      expect(yield* failureCode(runtime.invoke(request({ scope: threadScope }), principal))).toBe(
+        "invalid-scope",
+      );
+      expect(
+        yield* failureCode(
+          runtime.invoke(
+            request({ operationId: threadDefinition.localId, scope: projectScope }),
+            principal,
+          ),
+        ),
+      ).toBe("invalid-scope");
+      // The thread path is unchanged for a thread operation.
+      expect(
+        yield* runtime.invoke(
+          request({ operationId: threadDefinition.localId, scope: threadScope }),
+          principal,
+        ),
+      ).toMatchObject({ value: { threadId } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rejects a project scope that names a thread or omits its kind", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build();
+      for (const scope of [
+        { ...projectScope, threadId },
+        { environmentId, projectId: zeroThreadProjectId },
+        { environmentId, projectId, threadId, type: "project" },
+      ]) {
+        expect(
+          yield* failureCode(
+            runtime.invoke(request({ scope: scope as PluginOperationInput["scope"] }), principal),
+          ),
+        ).toBe("invalid-input");
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rejects unknown projects, foreign environments and missing read access", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build();
+      for (const scope of [
+        { ...projectScope, projectId: ProjectId.make("project:unknown") },
+        { ...projectScope, environmentId: EnvironmentId.make("environment:other") },
+      ]) {
+        expect(yield* failureCode(runtime.invoke(request({ scope }), principal))).toBe(
+          "invalid-scope",
+        );
+      }
+      expect(yield* failureCode(runtime.invoke(request(), { ...principal, scopes: [] }))).toBe(
+        "forbidden",
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("withholds a successful result when the workspace moved during the read", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build((projects) =>
+        updateProject(projects, { workspaceRoot: "/moved" }),
+      );
+      expect(yield* failureCode(runtime.invoke(request(), principal))).toBe("unavailable");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("withholds a plugin error when the project was archived during the read", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build((projects) =>
+        updateProject(projects, { archivedAt: DateTime.formatIso(now) }).pipe(
+          Effect.andThen(Effect.fail("private details")),
+        ),
+      );
+      const error = yield* Effect.flip(runtime.invoke(request(), principal));
+      expect(error.code).toBe("unavailable");
+      expect(error.pluginError).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rechecks the project after the handler's finalizers run", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build((projects) =>
+        Effect.addFinalizer(() => updateProject(projects, { workspaceRoot: "/moved" })),
+      );
+      expect(yield* failureCode(runtime.invoke(request(), principal))).toBe("unavailable");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("returns the declared error while the project is current", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build(() => Effect.fail("read failed"));
+      const error = yield* Effect.flip(runtime.invoke(request(), principal));
+      expect(error).toMatchObject({ code: "plugin-error", pluginError: "read failed" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rejects an already archived project before running the handler", () =>
+    Effect.gen(function* () {
+      const runtime = yield* build(() => Effect.die("unexpected handler call"));
+      yield* updateProject(runtime.projects, { archivedAt: DateTime.formatIso(now) });
+      expect(yield* failureCode(runtime.invoke(request(), principal))).toBe("invalid-scope");
+    }).pipe(Effect.scoped),
+  );
+
+  it("refuses activation when a project operation requires a thread checkout", () => {
+    const readProject = projectReader(Effect.void);
+    const checkoutProject = {
+      ...readProject,
+      definition: { ...readProject.definition, requiresCheckout: true },
+    };
+    expect(() => compileFeatureOperations([checkoutProject, readThread], release)).toThrow();
+  });
+});

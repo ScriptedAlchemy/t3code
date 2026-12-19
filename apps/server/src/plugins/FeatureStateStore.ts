@@ -88,7 +88,7 @@ export class FeatureStateStore extends Context.Service<
 const decodeJson = Schema.decodeUnknownEffect(FeatureStateJson);
 const decodeStoredJson = Schema.decodeUnknownEffect(Schema.fromJsonString(FeatureStateJson));
 const encodeStoredJson = Schema.encodeEffect(Schema.fromJsonString(FeatureStateJson));
-const decodeAdoption = Schema.decodeUnknownEffect(Adoption);
+const decodeAdoption = Schema.decodeUnknownEffect(Adoption, { onExcessProperty: "error" });
 const encodeSource = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const isFeatureStateError = Schema.is(FeatureStateError);
 
@@ -220,6 +220,13 @@ const make = Effect.gen(function* () {
     const row = yield* reserveOwner(release.pluginId, namespace, operation);
     const receipts = yield* readReceipts(namespace);
     yield* validateHistory(row, receipts, operation, declaration);
+    if (row.schemaVersion === 0) {
+      // Cleanup retains the original receipt. Fresh defaults would make a stale import look successful.
+      const [prior] =
+        yield* sql`SELECT 1 FROM plugin_feature_state_adoptions WHERE namespace = ${namespace}`;
+      if (prior)
+        return yield* new FeatureStateError({ operation, namespace, reason: "missing-state" });
+    }
     if (
       row.schemaVersion === declaration.schemaVersion &&
       row.minimumReaderVersion !== declaration.minimumReaderVersion
@@ -329,7 +336,7 @@ const make = Effect.gen(function* () {
     adopt: Effect.fn("FeatureStateStore.adopt")(function* (release, implementation, input) {
       const namespace = release.state?.namespace ?? "undeclared";
       const { source, sourceBytes } = yield* Effect.gen(function* () {
-        const source = yield* decodeAdoption(input);
+        const source = structuredClone(yield* decodeAdoption(input));
         const sourceBytes = yield* encodeSource(canonicalizeJson(source));
         return { source, sourceBytes };
       }).pipe(
@@ -369,7 +376,7 @@ const make = Effect.gen(function* () {
                   reason: "adoption",
                 });
               }
-              if (row.schemaVersion === 0)
+              if (row.schemaVersion < source.schemaVersion)
                 return yield* new FeatureStateError({
                   operation: "adopt",
                   namespace,
@@ -384,6 +391,12 @@ const make = Effect.gen(function* () {
                 reason: "existing-state",
               });
             }
+            if (release.state && source.schemaVersion > release.state.schemaVersion)
+              return yield* new FeatureStateError({
+                operation: "adopt",
+                namespace,
+                reason: "incompatible",
+              });
             const valueJson = yield* encodeStoredJson(source.value);
             yield* validateHistory(
               {

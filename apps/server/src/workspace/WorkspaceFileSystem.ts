@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -13,7 +14,7 @@ import type {
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isNetworkPath } from "@t3tools/shared/path";
+import { isHostPath, isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -298,6 +299,17 @@ export const make = Effect.gen(function* () {
   ) {
     const resolveRealpath = yield* Realpath;
     const requestedPath = input.relativePath;
+    if (
+      input.includeSourceIdentity &&
+      (isHostPath(requestedPath) ||
+        /[\\:\p{Cc}]/u.test(requestedPath) ||
+        requestedPath.split("/").some((part) => part === "" || part === "." || part === ".."))
+    ) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: requestedPath,
+      });
+    }
     const hostPath =
       requestedPath.startsWith("~/") || requestedPath.startsWith("~\\")
         ? expandHomePath(requestedPath, yield* HostProcess.HomeDirectory)
@@ -334,7 +346,12 @@ export const make = Effect.gen(function* () {
           () => Effect.succeed(null),
         ),
       );
-      return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
+      return {
+        relativePath: requestedPath,
+        realTargetPath,
+        outsideRoot: false,
+        realWorkspaceRoot: null,
+      };
     }
 
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
@@ -362,7 +379,18 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (realWorkspaceRoot === null) {
-      return { relativePath: target.relativePath, realTargetPath: null, outsideRoot: false };
+      return {
+        relativePath: target.relativePath,
+        realTargetPath: null,
+        outsideRoot: false,
+        realWorkspaceRoot: null,
+      };
+    }
+    if (input.includeSourceIdentity && !(yield* knownWorkspaces.contains(realWorkspaceRoot))) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: requestedPath,
+      });
     }
     const resolved = yield* Effect.tryPromise({
       try: async () => {
@@ -406,7 +434,7 @@ export const make = Effect.gen(function* () {
     });
     // A link out of the workspace reads like an absolute path would; writes still refuse it.
     const outsideRoot = !isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath);
-    if (outsideRoot && isNetworkPath(resolved.realTargetPath)) {
+    if (outsideRoot && (input.includeSourceIdentity || isNetworkPath(resolved.realTargetPath))) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
@@ -418,6 +446,7 @@ export const make = Effect.gen(function* () {
       relativePath: target.relativePath,
       realTargetPath: resolved.exists ? resolved.realTargetPath : null,
       outsideRoot,
+      realWorkspaceRoot,
     };
   });
 
@@ -468,7 +497,7 @@ export const make = Effect.gen(function* () {
       (handle) =>
         Effect.gen(function* () {
           if (handle === null) return absentResult;
-          const stat = yield* Effect.tryPromise({
+          const readStat = Effect.tryPromise({
             try: () => handle.stat(),
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
@@ -480,6 +509,7 @@ export const make = Effect.gen(function* () {
                 cause,
               }),
           });
+          const stat = yield* readStat;
           if (!stat.isFile()) {
             return yield* new WorkspacePathNotFileError({
               workspaceRoot: input.cwd,
@@ -523,11 +553,26 @@ export const make = Effect.gen(function* () {
               new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
             catch: binaryFileError,
           });
+          const root = target.realWorkspaceRoot;
+          const identity =
+            input.includeSourceIdentity && root && !truncated
+              ? yield* Effect.map(readStat, (confirmed) =>
+                  confirmed.size === offset &&
+                  confirmed.mtimeMs === stat.mtimeMs &&
+                  confirmed.ctimeMs === stat.ctimeMs
+                    ? {
+                        checkoutDigest: NodeCrypto.createHash("sha256").update(root).digest("hex"),
+                        sha256: NodeCrypto.createHash("sha256").update(fileBytes).digest("hex"),
+                      }
+                    : undefined,
+                )
+              : undefined;
           return {
             relativePath: target.relativePath,
             contents,
             byteLength: truncated ? stat.size : offset,
             truncated,
+            ...(identity === undefined ? {} : { sourceIdentity: identity }),
             ...(target.outsideRoot ? { readOnly: true } : {}),
           };
         }),

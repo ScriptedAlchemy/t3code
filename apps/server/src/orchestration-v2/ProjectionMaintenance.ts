@@ -1,5 +1,5 @@
 import { OrchestrationV2ContextHandoffJson, OrchestrationV2TurnItemJson } from "@t3tools/contracts";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -11,12 +11,12 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import {
-  EVENT_LOG_PRUNE_MARK,
-  EVENT_LOG_PRUNED_THROUGH,
-} from "../persistence/OrchestrationEventStore.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { compactProviderHandoffSummary } from "./providerHandoffSummary.ts";
+
+const { EVENT_LOG_PRUNE_MARK, EVENT_LOG_PRUNED_THROUGH, LEGACY_THREAD_PROJECT_PRUNED_THROUGH } =
+  OrchestrationEventStore;
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -86,6 +86,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_projection_runtime_requests",
   "orchestration_v2_projection_plans",
   "mcp_app_model_context",
+  "plugin_context_deliveries",
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
 ] as const;
@@ -106,10 +107,11 @@ const decodeTurnItem = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2TurnItemJson),
 );
 
-export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlClient> = Layer.effect(
+export const layerFromEventStore = Layer.effect(
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
 
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
@@ -153,6 +155,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     const pruneEvents = Effect.fnUntraced(function* (
       throughSequence: number,
       head: number,
+      legacyProjectPrunedThrough: number,
       betweenPages: Effect.Effect<void>,
     ) {
       const referenced = yield* readPromptReferences(throughSequence, head, betweenPages);
@@ -181,6 +184,27 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               WHEN event.application_event_version = 1 THEN 0
               -- The legacy importer treats a thread without thread.created as not yet imported.
               WHEN event.event_type = 'thread.created' THEN 0
+              -- The first metadata update after the floor needs the owner at the floor.
+              WHEN event.aggregate_kind = 'thread' AND event.event_type = 'thread.metadata-updated'
+                AND event.sequence = (
+                  SELECT MAX(owner.sequence) FROM orchestration_events AS owner
+                    INDEXED BY idx_orchestration_events_thread_project_evidence
+                  WHERE owner.aggregate_kind = 'thread' AND owner.application_event_version = 2
+                    AND owner.event_type IN ('thread.created', 'thread.metadata-updated')
+                    AND COALESCE(json_extract(owner.payload_json, '$.id'), owner.stream_id) = owner.stream_id
+                    AND owner.stream_id = event.stream_id AND owner.sequence <= ${throughSequence}
+                )
+                AND json_extract(event.payload_json, '$.projectId') IS NOT (
+                  SELECT CASE WHEN first.event_type = 'thread.created'
+                    AND first.sequence > ${legacyProjectPrunedThrough}
+                    THEN json_extract(first.payload_json, '$.projectId') END
+                  FROM orchestration_events AS first INDEXED BY idx_orchestration_events_thread_project_evidence
+                  WHERE first.aggregate_kind = 'thread' AND first.application_event_version = 2
+                    AND first.event_type IN ('thread.created', 'thread.metadata-updated')
+                    AND COALESCE(json_extract(first.payload_json, '$.id'), first.stream_id) = first.stream_id
+                    AND first.stream_id = event.stream_id
+                  ORDER BY first.sequence LIMIT 1
+                ) THEN 0
               -- Codex usage history reads the selection a run attempt started with.
               WHEN event.event_type = 'run.updated'
                 AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
@@ -245,7 +269,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     });
 
     // Offline repair holds exclusive access, so set-based deletes in one transaction skip per-page commits and correlated head lookups.
-    const pruneEventsOffline = Effect.fnUntraced(function* (throughSequence: number, head: number) {
+    const pruneEventsOffline = Effect.fnUntraced(function* (
+      throughSequence: number,
+      head: number,
+      legacyProjectPrunedThrough: number,
+    ) {
       if (throughSequence <= 0) return 0;
       return yield* sql
         .withTransaction(
@@ -262,6 +290,27 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
               SELECT sequence FROM _prune_stream_heads
+            `;
+            yield* sql`
+              INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
+              SELECT owner.sequence
+              FROM (
+                SELECT MIN(sequence) AS first_sequence, MAX(sequence) AS owner_sequence
+                FROM orchestration_events
+                WHERE aggregate_kind = 'thread' AND application_event_version = 2
+                  AND event_type IN ('thread.created', 'thread.metadata-updated')
+                  AND COALESCE(json_extract(payload_json, '$.id'), stream_id) = stream_id
+                  AND sequence <= ${throughSequence}
+                GROUP BY stream_id
+              ) AS bounds
+              JOIN orchestration_events AS first ON first.sequence = bounds.first_sequence
+              JOIN orchestration_events AS owner ON owner.sequence = bounds.owner_sequence
+              WHERE owner.event_type = 'thread.metadata-updated'
+                AND json_extract(owner.payload_json, '$.projectId') IS NOT (
+                  CASE WHEN first.event_type = 'thread.created'
+                    AND first.sequence > ${legacyProjectPrunedThrough}
+                    THEN json_extract(first.payload_json, '$.projectId') END
+                )
             `;
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
@@ -552,9 +601,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     // A run fork shows its source's history without copying it, through any chain of forks, and a
     // pending merge-back still reads its source. Such a deleted thread keeps its content until
     // every live thread that shows it is deleted too.
-    const purgeableThreads = (deletedThreadId: ThreadId | undefined) =>
+    const purgeableThreads = (
+      deletedThreadId: ThreadId | undefined,
+      contentTables: ReadonlyArray<string> = DELETED_THREAD_CONTENT_TABLES,
+    ) =>
       sql<{
-        readonly thread_id: string;
+        readonly thread_id: ThreadId;
       }>`
       WITH RECURSIVE shown(thread_id) AS (
         SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
@@ -646,13 +698,50 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                       OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)
                     )
                 )`,
-                ...DELETED_THREAD_CONTENT_TABLES.map(
+                ...contentTables.map(
                   (table) =>
                     sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = thread.thread_id)`,
                 ),
               ])
         }
     `.pipe(NodeSqliteClient.readOnly);
+
+    // Purging a deleted thread also drops the move that told a former project to
+    // remove it. Keep only that project's highest lost sequence, never the payload.
+    const recordPurgedRemovals = (threadId: ThreadId, now: string) =>
+      sql<{ projectId: ProjectId; sequence: number }>`
+        WITH membership AS (
+          SELECT sequence, json_extract(payload_json, '$.projectId') AS project_id,
+            LAG(json_extract(payload_json, '$.projectId')) OVER (ORDER BY sequence) AS previous
+          FROM orchestration_events
+          WHERE aggregate_kind = 'thread' AND application_event_version = 2
+            AND stream_id = ${threadId} AND event_type IN ('thread.created', 'thread.metadata-updated')
+            AND COALESCE(json_extract(payload_json, '$.id'), stream_id) = stream_id
+        )
+        INSERT INTO orchestration_v2_projection_metadata
+          (projection_name, schema_version, last_sequence, updated_at)
+        SELECT ${OrchestrationEventStore.PROJECT_REMOVAL_FLOOR_PREFIX} || previous,
+          ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION}, MAX(sequence), ${now}
+        FROM membership
+        WHERE previous IS NOT NULL AND previous <> project_id
+          AND EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL AND project_id <> membership.previous)
+        GROUP BY previous
+        ON CONFLICT(projection_name) DO UPDATE SET
+          last_sequence = excluded.last_sequence, updated_at = excluded.updated_at
+        WHERE orchestration_v2_projection_metadata.last_sequence < excluded.last_sequence
+        RETURNING substr(projection_name, ${OrchestrationEventStore.PROJECT_REMOVAL_FLOOR_PREFIX.length + 1}) AS "projectId",
+          last_sequence AS sequence
+      `.pipe(
+        Effect.tap((rows) =>
+          Effect.forEach(
+            rows,
+            (row) => sql.afterCommit(events.publishPrune(row.sequence, row.projectId)),
+            { discard: true },
+          ),
+        ),
+        Effect.uninterruptible,
+      );
 
     const purgeThreads = Effect.fnUntraced(function* (
       deletedThreadId: ThreadId | undefined,
@@ -674,6 +763,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         }
       });
       for (const { thread_id: threadId } of threads) {
+        yield* recordPurgedRemovals(threadId, now);
         // A re-import restores a deleted thread in one transaction, and each statement here
         // commits on its own, so each checks again that the thread is still deleted.
         const stillDeleted = sql`EXISTS (
@@ -787,13 +877,22 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     });
 
     const purgeThreadsOffline = Effect.fnUntraced(function* () {
-      const threads = yield* purgeableThreads(undefined);
+      // Offline repair can open a database before the federation migrations run.
+      const deliveries = yield* sql`
+        SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'plugin_context_deliveries'
+      `;
+      const contentTables =
+        deliveries.length > 0
+          ? DELETED_THREAD_CONTENT_TABLES
+          : DELETED_THREAD_CONTENT_TABLES.filter((table) => table !== "plugin_context_deliveries");
+      const threads = yield* purgeableThreads(undefined, contentTables);
       if (threads.length === 0) return 0;
       const now = DateTime.formatIso(yield* DateTime.now);
       return yield* sql.withTransaction(
         Effect.gen(function* () {
           let purged = 0;
           for (const { thread_id: threadId } of threads) {
+            yield* recordPurgedRemovals(threadId, now);
             const tombstone = sql`(
               SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
               FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
@@ -823,7 +922,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                   event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
                 )
             `;
-            for (const table of DELETED_THREAD_CONTENT_TABLES) {
+            for (const table of contentTables) {
               yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${threadId}`;
               purged += yield* readChanges();
             }
@@ -900,7 +999,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
             'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
-            ${LEGACY_RECEIPTS_THROUGH}
+            ${LEGACY_RECEIPTS_THROUGH}, ${LEGACY_THREAD_PROJECT_PRUNED_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
@@ -922,13 +1021,48 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             Duration.toMillis(RETAINED_EVENT_HISTORY);
         if (mark !== undefined && markIsDue) {
           const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
+          // Freeze the legacy boundary before publishing any new prune watermark.
+          const legacyProjectPrunedThrough =
+            read(LEGACY_THREAD_PROJECT_PRUNED_THROUGH)?.last_sequence ??
+            (yield* sql<{ readonly last_sequence: number }>`
+              INSERT INTO orchestration_v2_projection_metadata
+                (projection_name, schema_version, last_sequence, updated_at)
+              VALUES (
+                ${LEGACY_THREAD_PROJECT_PRUNED_THROUGH},
+                ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+                ${prunedThrough}, ${DateTime.formatIso(now)}
+              )
+              ON CONFLICT(projection_name) DO UPDATE SET
+                last_sequence = orchestration_v2_projection_metadata.last_sequence
+              RETURNING last_sequence
+            `)[0]!.last_sequence;
           if (throughSequence > prunedThrough) {
-            // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
-            yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
+            // Advance the durable floor before deleting any history or waking replay readers.
+            yield* sql<{ readonly last_sequence: number }>`
+              INSERT INTO orchestration_v2_projection_metadata
+                (projection_name, schema_version, last_sequence, updated_at)
+              VALUES (
+                ${EVENT_LOG_PRUNED_THROUGH},
+                ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+                ${throughSequence}, ${DateTime.formatIso(now)}
+              )
+              ON CONFLICT(projection_name) DO UPDATE SET
+                last_sequence = excluded.last_sequence,
+                updated_at = excluded.updated_at
+              WHERE orchestration_v2_projection_metadata.last_sequence < excluded.last_sequence
+              RETURNING last_sequence
+            `.pipe(
+              Effect.tap((rows) =>
+                rows.length > 0
+                  ? sql.afterCommit(events.publishPrune(throughSequence))
+                  : Effect.void,
+              ),
+              Effect.uninterruptible,
+            );
           }
           deletedEventCount += offline
-            ? yield* pruneEventsOffline(throughSequence, head)
-            : yield* pruneEvents(throughSequence, head, betweenPages);
+            ? yield* pruneEventsOffline(throughSequence, head, legacyProjectPrunedThrough)
+            : yield* pruneEvents(throughSequence, head, legacyProjectPrunedThrough, betweenPages);
         }
         if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
 
@@ -970,3 +1104,5 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     return ProjectionMaintenanceV2.of({ pruneEventStore, purgeDeletedThread });
   }),
 );
+
+export const layer = layerFromEventStore.pipe(Layer.provide(OrchestrationEventStore.layer));

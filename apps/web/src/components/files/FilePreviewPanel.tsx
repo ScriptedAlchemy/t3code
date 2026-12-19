@@ -107,6 +107,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
+import { WorkspaceSourceActions } from "../plugins/WorkspaceSourceActions";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
@@ -2034,6 +2035,25 @@ function FilePreviewPanelContent({
         <div
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
         >
+          {showsRawText &&
+          !showsLargeText &&
+          !isHostFile &&
+          !draft &&
+          !selectedFilePending &&
+          !file.isPending &&
+          projectId !== undefined &&
+          file.savedData !== null &&
+          file.error === null &&
+          threadRef.environmentId === environmentId ? (
+            <WorkspaceSourceActions
+              threadRef={threadRef}
+              projectId={projectId}
+              cwd={cwd}
+              savedFile={file.savedData}
+              revealLine={revealLine}
+              workspaceRevision={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+            />
+          ) : null}
           {mayOpenEditor ? (
             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
             // 1px box workspace focus needs, and clips it so clicks in the file never reach it.

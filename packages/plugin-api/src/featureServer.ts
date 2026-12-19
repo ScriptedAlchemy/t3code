@@ -1,17 +1,49 @@
-import { PluginOperationDeclaration, type PluginOperationScope } from "@t3tools/contracts";
+import {
+  FeatureOperationDeclaration,
+  type PluginOperationJson,
+  type PluginOperationScope,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
-import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
-import { FeaturePluginRelease } from "./featureRelease.ts";
+import type { FeatureOperation, FeatureOperationScope, FeaturePluginIdentity } from "./feature.ts";
+import type { FeatureEvidence, FeatureEvidenceError } from "./featureEvidence.ts";
+import type { FeatureProviderSelection } from "./featureGeneration.ts";
+import {
+  validateFeatureContextImplementation,
+  type FeatureContextImplementation,
+} from "./featureContext.ts";
+import {
+  validateFeatureDomainImplementation,
+  type FeatureDomainImplementation,
+  type FeatureDomainSnapshot,
+} from "./featureDomain.ts";
+import {
+  validateFeatureProjectCollections,
+  type FeatureProjectCollectionImplementation,
+  type FeatureProjectStorage,
+} from "./featureProjectStorage.ts";
+import {
+  validateFeatureProjectWorkers,
+  type FeatureProjectWorkerError,
+  type FeatureProjectWorkerImplementation,
+} from "./featureProjectWorkers.ts";
+import type { FeaturePluginRelease } from "./featureRelease.ts";
+import {
+  validateFeatureServiceImplementations,
+  type FeatureServiceImplementation,
+  type FeatureServiceInvocation,
+  type FeatureServices,
+} from "./featureServices.ts";
 import {
   validateFeatureStateImplementation,
   type FeatureState,
   type FeatureStateImplementation,
 } from "./featureState.ts";
+import { ProviderPluginRelease } from "./release.ts";
 
 export interface FeatureThreadContext extends PluginOperationScope {
   readonly projectTitle: string;
@@ -23,13 +55,67 @@ export interface FeatureCheckout {
   readonly worktreePath: string | null;
 }
 
+export class FeatureDomainReadError extends Schema.TaggedError<
+  FeatureDomainReadError,
+  { readonly brand: unique symbol }
+>()("FeatureDomainReadError", {
+  reason: Schema.Literals(["unavailable", "incompatible", "internal"]),
+}) {}
+
 export class FeatureInvocation extends Context.Service<
   FeatureInvocation,
   {
     readonly scope: PluginOperationScope;
     readonly principal: { readonly sessionId: string };
     readonly readThreadContext: Effect.Effect<FeatureThreadContext>;
+    readonly readDomainSnapshot: (
+      domainId: string,
+    ) => Effect.Effect<FeatureDomainSnapshot, FeatureDomainReadError>;
     readonly checkout?: FeatureCheckout;
+    /** Active local delegation links without task prompts or results. */
+    readonly readDelegationLinks?: Effect.Effect<
+      {
+        readonly links: ReadonlyArray<{
+          readonly threadId: PluginOperationScope["threadId"];
+          readonly parentThreadId: PluginOperationScope["threadId"];
+          readonly depth: number;
+        }>;
+        readonly partial: boolean;
+      },
+      FeatureDomainReadError
+    >;
+    /** Available only during a local call with an authorized peer transport. */
+    readonly listPeers?: () => Effect.Effect<
+      ReadonlyArray<{ readonly environmentId: string; readonly label: string }>,
+      FeatureDomainReadError
+    >;
+    readonly readPeer?: (request: {
+      readonly environmentId: string;
+      readonly threadId: string;
+      readonly toolId: string;
+      readonly input: typeof PluginOperationJson.Type;
+    }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
+    /** Project-enabled choices for declared generation tasks. Listing does not dispatch a model. */
+    readonly generationModels?: Effect.Effect<
+      ReadonlyArray<FeatureProviderSelection>,
+      FeatureDomainReadError
+    >;
+    /** Provided only when the host authorizes a read in a descendant's own scope. */
+    readonly readDescendantTool?: (request: {
+      readonly threadId: PluginOperationScope["threadId"];
+      readonly toolId: string;
+      readonly input: typeof PluginOperationJson.Type;
+    }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
+    /**
+     * Queries a project worker in the thread's checkout, or in a repository the host registered
+     * for this thread. The host rechecks the checkout after the reply and refuses a changed one.
+     */
+    readonly queryProjectWorker?: (
+      workerId: string,
+      resourceId: string,
+      input: typeof PluginOperationJson.Type,
+      repositoryId?: string,
+    ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureProjectWorkerError>;
   }
 >()("@t3tools/plugin-api/featureServer/FeatureInvocation") {}
 
@@ -37,12 +123,33 @@ export interface FeatureOperationHandler {
   readonly definition: FeatureOperation<unknown, unknown, unknown>;
   readonly handle: (
     input: unknown,
-  ) => Effect.Effect<unknown, unknown, FeatureInvocation | Scope.Scope>;
+  ) => Effect.Effect<unknown, unknown, FeatureOperationServices<FeatureOperationScope>>;
 }
 
-export function implementFeatureOperation<Input, Output, Error>(
-  definition: FeatureOperation<Input, Output, Error>,
-  handle: (input: Input) => Effect.Effect<Output, Error, FeatureInvocation | Scope.Scope>,
+/**
+ * Both scopes can read declared project collections. Only a thread operation receives
+ * thread context and evidence. A project operation has no implicit thread or checkout.
+ */
+export type FeatureOperationServices<OperationScope extends FeatureOperationScope> =
+  | ([OperationScope] extends ["project"] ? never : FeatureInvocation | FeatureEvidence)
+  | FeatureServiceInvocation
+  | FeatureProjectStorage
+  | Scope.Scope;
+
+export function implementFeatureOperation<
+  Input,
+  Output,
+  Error,
+  OperationScope extends FeatureOperationScope = FeatureOperationScope,
+>(
+  definition: FeatureOperation<Input, Output, Error, OperationScope>,
+  handle: (
+    input: Input,
+  ) => Effect.Effect<
+    Output,
+    Error | FeatureDomainReadError | FeatureEvidenceError,
+    FeatureOperationServices<NoInfer<OperationScope>>
+  >,
 ): FeatureOperationHandler {
   return Object.freeze({
     definition,
@@ -54,20 +161,30 @@ export function implementFeatureOperation<Input, Output, Error>(
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
   readonly state?: FeatureStateImplementation;
+  readonly projectStorage?: ReadonlyArray<FeatureProjectCollectionImplementation>;
+  readonly projectWorkers?: ReadonlyArray<FeatureProjectWorkerImplementation>;
+  readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
+  readonly contexts?: ReadonlyArray<FeatureContextImplementation>;
+  readonly providedServices?: ReadonlyArray<FeatureServiceImplementation>;
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
-    Scope.Scope | FeatureState
+    Scope.Scope | FeatureState | FeatureServices | FeatureProjectStorage
   >;
 }
 
 const ServerFeatureModule = Schema.Struct({
   featurePlugin: Schema.Struct({
-    pluginId: FeaturePluginRelease.fields.pluginId,
-    releaseId: FeaturePluginRelease.fields.releaseId,
-    hostApiVersion: FeaturePluginRelease.fields.hostApiVersion,
+    pluginId: ProviderPluginRelease.fields.pluginId,
+    releaseId: ProviderPluginRelease.fields.releaseId,
+    hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
     state: Schema.optionalKey(Schema.Unknown),
+    projectStorage: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    projectWorkers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    contexts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    providedServices: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
       Effect.isEffect(value),
     ),
@@ -75,11 +192,35 @@ const ServerFeatureModule = Schema.Struct({
 });
 const decodeServerModule = Schema.decodeUnknownSync(ServerFeatureModule);
 
+function validateCatalog<Declaration, Implementation>(
+  name: string,
+  values: ReadonlyArray<unknown> | undefined,
+  declarations: ReadonlyArray<Declaration> | undefined,
+  validate: (value: unknown, declaration: Declaration) => Implementation,
+) {
+  if (values === undefined && declarations === undefined) return undefined;
+  if (!values || !declarations || values.length !== declarations.length)
+    throw new Error(`A feature exported a different ${name} catalog.`);
+  return Object.freeze(
+    declarations.map((declaration, index) => validate(values[index], declaration)),
+  );
+}
+
 export function validateServerFeaturePluginIdentity(
   module: unknown,
   release: FeaturePluginRelease,
 ): ServerFeaturePlugin {
-  const { featurePlugin } = decodeServerModule(module);
+  const {
+    featurePlugin: {
+      projectWorkers: workerValues,
+      projectStorage: collectionValues,
+      domains: domainValues,
+      contexts: contextValues,
+      providedServices: serviceValues,
+      state,
+      ...featurePlugin
+    },
+  } = decodeServerModule(module);
   if (
     featurePlugin.pluginId !== release.pluginId ||
     featurePlugin.releaseId !== release.releaseId ||
@@ -87,16 +228,39 @@ export function validateServerFeaturePluginIdentity(
   ) {
     throw new Error(`Feature plugin '${release.pluginId}' exported a different release.`);
   }
-  if (release.state === undefined) {
-    if (featurePlugin.state !== undefined) {
-      throw new Error("A stateless release exported an undeclared state implementation.");
-    }
-    const { state: _, ...stateless } = featurePlugin;
-    return stateless;
+  if (release.state === undefined && state !== undefined) {
+    throw new Error("A stateless release exported an undeclared state implementation.");
   }
+  const projectWorkers = validateFeatureProjectWorkers(workerValues, release.projectWorkers);
+  const projectStorage = validateFeatureProjectCollections(
+    collectionValues,
+    release.projectStorage,
+  );
+  const domains = validateCatalog(
+    "domain",
+    domainValues,
+    release.domains,
+    validateFeatureDomainImplementation,
+  );
+  const contexts = validateCatalog(
+    "context",
+    contextValues,
+    release.contexts,
+    validateFeatureContextImplementation,
+  );
+  const providedServices = validateFeatureServiceImplementations(
+    serviceValues,
+    release.providedServices,
+    "node",
+  );
   return {
     ...featurePlugin,
-    state: validateFeatureStateImplementation(featurePlugin.state, release.state),
+    ...(projectWorkers && { projectWorkers }),
+    ...(projectStorage.length > 0 && { projectStorage }),
+    ...(domains && { domains }),
+    ...(contexts && { contexts }),
+    ...(providedServices.length > 0 && { providedServices }),
+    ...(release.state && { state: validateFeatureStateImplementation(state, release.state) }),
   };
 }
 
@@ -105,7 +269,7 @@ const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
 );
 const Handler = Schema.Struct({
   definition: Schema.Struct({
-    ...PluginOperationDeclaration.fields,
+    ...FeatureOperationDeclaration.fields,
     requiresCheckout: Schema.optionalKey(Schema.Literal(true)),
     input: Codec,
     output: Codec,
@@ -133,7 +297,9 @@ export function validateFeatureOperationHandlers(
       !declaration ||
       declaration.version !== definition.version ||
       declaration.scope !== definition.scope ||
-      declaration.access !== definition.access
+      declaration.access !== definition.access ||
+      // A project operation has no thread checkout to bind.
+      (definition.scope === "project" && definition.requiresCheckout !== undefined)
     ) {
       throw new Error("A feature activation returned an undeclared or duplicate operation.");
     }

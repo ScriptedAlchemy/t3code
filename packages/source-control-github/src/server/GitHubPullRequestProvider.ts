@@ -925,6 +925,9 @@ export const make = Effect.gen(function* () {
 
     getDiff: (input) => cli.getPullRequestDiff(input).pipe(Effect.mapError(fail("getDiff"))),
 
+    getReviewedFile: (input) =>
+      cli.getReviewedFile(input).pipe(Effect.mapError(fail("getReviewedFile"))),
+
     getDiffFileContents: (input) =>
       cli.getPullRequestDiffFileContents(input).pipe(Effect.mapError(fail("getDiffFileContents"))),
 
