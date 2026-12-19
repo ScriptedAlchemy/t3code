@@ -14,6 +14,7 @@ import * as NodeZlib from "node:zlib";
 
 import type { FeatureCheckout } from "@t3tools/plugin-api/feature-server";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -38,8 +39,24 @@ const legacyAddon = {
   },
 };
 
-const unavailable = () => "unavailable" as const;
 const encodeFrame = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+type SearchFailureReason =
+  | "staging"
+  | "input-size"
+  | "busy"
+  | "launch"
+  | "killed"
+  | "exit"
+  | "worker-unavailable"
+  | "invalid-reply";
+
+function searchFailure(reason: SearchFailureReason) {
+  return Effect.andThen(
+    Effect.logDebug("TraceDecay search unavailable", { reason }),
+    Effect.fail("unavailable" as const),
+  );
+}
 
 async function readVerified(path: string, maximum: number, sha256: string, signal: AbortSignal) {
   const info = await NodeFSP.lstat(path);
@@ -178,15 +195,15 @@ export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
   const directory = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-symbol-search-")),
-      catch: unavailable,
-    }),
+      catch: (): SearchFailureReason => "staging",
+    }).pipe(Effect.catch(searchFailure)),
     (path) =>
       Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true, maxRetries: 3 })),
   );
   yield* Effect.callback<void, "unavailable">((resume, signal) => {
     const staged = stageResources(directory, signal).then(
       () => resume(Effect.void),
-      () => resume(Effect.fail(unavailable())),
+      () => resume(searchFailure("staging")),
     );
     return Effect.promise(() => staged);
   });
@@ -195,6 +212,14 @@ export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
 
 const commit = Schema.NullOr(
   Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)),
+);
+const reportedUnavailable = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Literal(1),
+      value: Schema.Struct({ state: Schema.Literal("unavailable") }),
+    }),
+  ),
 );
 const decode = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -247,11 +272,7 @@ function workerEnvironment() {
 
 export function createSearchWorker(directory: string) {
   let busy = false;
-  return Effect.fn("TraceDecay.search")(function* (
-    projectId: string,
-    checkout: FeatureCheckout,
-    text: string,
-  ) {
+  function* search(projectId: string, checkout: FeatureCheckout, text: string) {
     const { workspaceRoot, worktreePath } = checkout;
     const checkoutPath = NodePath.resolve(worktreePath ?? workspaceRoot);
     const input =
@@ -263,13 +284,13 @@ export function createSearchWorker(directory: string) {
         input: { projectCode: { operation: "search", text, limit } },
       }) +
       "\n";
-    if (Buffer.byteLength(input) > 65_536) return yield* Effect.fail(unavailable());
+    if (Buffer.byteLength(input) > 65_536) return yield* searchFailure("input-size");
 
     const stdout = yield* Effect.callback<string, "unavailable">((resume) => {
       // Effect can yield before entering the callback. Check and claim the slot in one turn.
-      if (busy) return resume(Effect.fail(unavailable()));
+      if (busy) return resume(searchFailure("busy"));
       const closed = Promise.withResolvers<void>();
-      let result: Effect.Effect<string, "unavailable"> = Effect.fail(unavailable());
+      let result: Effect.Effect<string, "unavailable"> | undefined;
       try {
         const child = NodeChildProcess.execFile(
           NodeProcess.execPath,
@@ -284,8 +305,11 @@ export function createSearchWorker(directory: string) {
             maxBuffer: 65_536,
           },
           (error, output) => {
-            if (!error && NodeBuffer.isUtf8(output))
-              result = Effect.succeed(output.toString("utf8"));
+            if (error && child.pid === undefined) result = searchFailure("launch");
+            else if (error)
+              result = searchFailure(error.killed || error.signal ? "killed" : "exit");
+            else if (!NodeBuffer.isUtf8(output)) result = searchFailure("invalid-reply");
+            else result = Effect.succeed(output.toString("utf8"));
           },
         );
         busy = true;
@@ -293,7 +317,7 @@ export function createSearchWorker(directory: string) {
         child.once("close", () => {
           busy = false;
           closed.resolve();
-          resume(result);
+          resume(result ?? searchFailure("exit"));
         });
         child.stdin?.on("error", () => child.kill("SIGKILL"));
         child.stdin?.end(input);
@@ -303,9 +327,14 @@ export function createSearchWorker(directory: string) {
           return closed.promise;
         });
       } catch {
-        resume(Effect.fail(unavailable()));
+        resume(searchFailure("launch"));
       }
     });
-    return yield* Effect.try({ try: () => decodeReply(stdout, checkoutPath), catch: unavailable });
-  });
+    return yield* Effect.try({
+      try: () => decodeReply(stdout, checkoutPath),
+      catch: (): SearchFailureReason =>
+        Option.isSome(reportedUnavailable(stdout)) ? "worker-unavailable" : "invalid-reply",
+    }).pipe(Effect.catch(searchFailure));
+  }
+  return Effect.fn("TraceDecay.search")(search, Effect.withLogSpan("elapsed"));
 }
