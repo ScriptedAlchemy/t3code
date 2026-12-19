@@ -423,7 +423,8 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
       const found = yield* projects
         .get(projectScope.projectId)
         .pipe(Effect.mapError(() => failure("internal")));
-      if (Option.isNone(found)) return yield* failure("invalid-scope");
+      if (Option.isNone(found) || found.value.archivedAt !== null)
+        return yield* failure("invalid-scope");
       const project = found.value;
       const serviceUnavailable = () => new FeatureServiceError({ reason: "unavailable" });
       const verifyProject = Effect.gen(function* () {
@@ -441,13 +442,16 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
           return yield* serviceUnavailable();
         return latest.value;
       });
+      const verifyDelivery = verifyProject.pipe(
+        Effect.asVoid,
+        Effect.mapError(() => failure("unavailable")),
+      );
       // The project row and its registered repositories are the authority. No thread is read.
       const queries =
         activation.queryWorker !== undefined &&
         Option.isSome(checkouts) &&
         Option.isSome(repositories) &&
-        principal.scopes.includes(AuthFilesystemReadScope) &&
-        project.archivedAt === null
+        principal.scopes.includes(AuthFilesystemReadScope)
           ? makeProjectWorkerQueries({
               query: activation.queryWorker,
               project,
@@ -470,7 +474,6 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
         consumerPluginId: request.pluginId,
         ...queries,
       });
-      const lifetime = yield* Effect.scope;
       // Activation admitted this handler as a project operation. A lookup of any other service,
       // including FeatureInvocation, finds the empty context below and fails as internal.
       const handle = operation.handle as (
@@ -480,16 +483,18 @@ export const makeFeatureInvoker = Effect.fn("FeatureRuntime.makeInvoker")(functi
       const value = yield* Effect.suspend(() => handle(decoded)).pipe(
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
         Effect.provideService(FeatureServiceInvocation, invocation),
-        Effect.provideService(Scope.Scope, lifetime),
+        // Finish plugin cleanup before checking the project for delivery.
+        Effect.scoped,
         // The erased registry also holds thread handlers. Drop ambient services so a project
         // handler cannot reach a FeatureInvocation or any other host capability.
         Effect.updateContext<never, never>(() => Context.empty()),
-        Effect.catchTags({ FeatureHandlerError: mapHandlerError(Effect.void) }),
+        Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyDelivery) }),
       );
       const encoded = yield* operation.encode(value).pipe(
         Effect.flatMap(decodeJson),
         Effect.mapError(() => failure("internal")),
       );
+      yield* verifyDelivery;
       return { requestId: request.requestId, value: encoded };
     });
 
