@@ -2,7 +2,6 @@ import * as PstackPack from "./pstack/PstackPack.ts";
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
 import * as ProjectKnowledge from "./project/knowledge/ProjectKnowledge.ts";
 import * as ConversationSummaries from "./project/conversationSummaries/ConversationSummaries.ts";
-import * as HostedConversationSummaries from "./project/conversationSummaries/HostedConversationSummaries.ts";
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
 import { conversationSummariesRpcHandlers } from "./conversationSummariesRpc.ts";
@@ -1269,37 +1268,18 @@ const ServerCoreWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.conversationSummariesList,
   WS_METHODS.conversationSummariesDescribe,
   WS_METHODS.conversationSummariesExpand,
-  WS_METHODS.conversationSummariesReadHosted,
-  WS_METHODS.conversationSummariesSearchHosted,
-  WS_METHODS.conversationSummariesExpandHosted,
   WS_METHODS.modelEvaluationsList,
   WS_METHODS.modelEvaluationsClear,
   WS_METHODS.externalHistoryQuery,
 );
-const layerConversationSummariesRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
-  WsConversationSummariesRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation).toLayer(
-    Effect.gen(function* () {
-      const summaries = yield* ConversationSummaries.ConversationSummaries;
-      const context = yield* Effect.context<
-        FeatureRuntime.FeatureRuntime | SecureRandom.SecureRandom
-      >();
-      const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
-      const caller = {
-        environmentId,
-        sessionId: currentSession.sessionId,
-        scopes: currentSession.scopes,
-      };
-      return {
-        ...conversationSummariesRpcHandlers(summaries),
-        [WS_METHODS.conversationSummariesReadHosted]: (input) =>
-          HostedConversationSummaries.read(input, caller).pipe(Effect.provide(context)),
-        [WS_METHODS.conversationSummariesSearchHosted]: (input) =>
-          HostedConversationSummaries.search(input, caller).pipe(Effect.provide(context)),
-        [WS_METHODS.conversationSummariesExpandHosted]: (input) =>
-          HostedConversationSummaries.expand(input, caller).pipe(Effect.provide(context)),
-      };
-    }),
-  );
+const layerConversationSummariesRpc = WsConversationSummariesRpcGroup.middleware(
+  RpcInstrumentation.RpcInstrumentation,
+).toLayer(
+  Effect.gen(function* () {
+    const summaries = yield* ConversationSummaries.ConversationSummaries;
+    return conversationSummariesRpcHandlers(summaries);
+  }),
+);
 const layerExternalHistoryRpc = WsExternalHistoryRpcGroup.middleware(
   RpcInstrumentation.RpcInstrumentation,
 ).toLayer(
@@ -2534,12 +2514,6 @@ export const layerServerConfigWsRpc = (options: {
               ...(ProjectCode.isAvailable(featureRuntime.tools, currentSession.scopes)
                 ? { projectCode: true }
                 : {}),
-              ...(HostedConversationSummaries.isAvailable(
-                featureRuntime.tools,
-                currentSession.scopes,
-              )
-                ? { hostedConversationSummaries: true }
-                : {}),
               ...(directFileAttachments && environment.capabilities.fileAttachments !== undefined
                 ? { fileAttachments: directFileAttachments }
                 : {}),
@@ -3538,7 +3512,7 @@ const layerWsRpc = (
 ) =>
   Layer.mergeAll(
     layerKnowledgeRpc,
-    layerConversationSummariesRpc(currentSession),
+    layerConversationSummariesRpc,
     layerModelEvaluationsRpc,
     layerExternalHistoryRpc,
     layerProjectCodeRpc(currentSession),

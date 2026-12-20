@@ -94,7 +94,6 @@ export * from "./clientRpcPermissions.ts";
 export * from "./projectKnowledge.ts";
 
 export * from "./conversationSummaries.ts";
-export * from "./hostedConversationSummaries.ts";
 
 export * from "./ssh.ts";
 export * from "./readAloud.ts";
