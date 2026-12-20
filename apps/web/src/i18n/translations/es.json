@@ -492,7 +492,18 @@
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
   "a5d0450a81e31cfa": "Pega el secreto",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
+  "00a4005ffdca4a10": "Usado por el agente",
+  "529c1788b5185f6f": "Caducado. Vuelve a pedirlo",
+  "a21e711d7c0fed69": "Revocado. Vuelve a pedirlo",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
+  "5fb4815acc6947ae": "Cuenta",
+  "8da03f673567b074": [
+    "La abreviatura de la cuenta, la dirección de inicio de sesión sin ",
+    ["scheme"],
+    " o el ID que muestra ",
+    ["command"],
+    "."
+  ],
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],
@@ -18925,23 +18936,28 @@
   "a8fad08ceff4e04f": "Las tareas desactivadas siguen guardadas, pero no se ejecutan.",
   "defe064067aaf23a": "Secreto guardado; introduce un valor nuevo para reemplazarlo",
   "baae238d32303934": "Sin definir",
-  "7b421fa00833aeca": "Introduce un nombre.",
-  "ee817488b5716bc0": "Introduce la cuenta de 1Password.",
+  "404143c662c1ff95": "Este proveedor de secretos no está disponible.",
+  "151ffb2effbfae74": "Introduce un nombre de hasta 64 caracteres.",
   "75302d75e5939d6a": "Ya existe un proveedor de secretos con este nombre.",
+  "8fc8d35b92066614": ["Introduce ", ["field"], "."],
+  "0f5a9c8bfcb0f1d9": ["Usa como máximo ", ["count"], " caracteres."],
+  "a51c46df95ade69e": "Revisa este valor.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
-  "a6163bffd6001d73": "Añadir un proveedor de 1Password",
+  "7a7f558757613071": "Añadir un proveedor de secretos",
+  "f08a2066601d507f": "Tipo de proveedor de secretos",
+  "30bc625b0f991ee2": [["label"], " (no disponible)"],
   "bb3d45845cb2f870": "Personal",
   "bfea440b9c1f4c9d": "Guardar cambios",
-  "8fce5b783b71ed3f": [
-    "Las variables de proveedor de ",
+  "3849de4ae23475eb": [
+    "El proveedor seleccionado lee los secretos en ",
     {
       "i": 1,
       "v": "v"
     },
-    " pueden leer valores de él por nombre. Los valores se leen con la CLI op en ese servidor cuando se inicia un proveedor."
+    ". La configuración guardada conserva una referencia al valor."
   ],
+  "9c3cadd160139f46": "No se guardó el proveedor. Revisa la configuración e inténtalo de nuevo.",
   "daf8daec701f0863": "Cuenta",
-  "c3d6c8494c7d4b8f": "La abreviatura de la cuenta, la dirección de inicio de sesión sin https:// o el ID que muestra op account list.",
   "455cb08bf8dff9c6": "Valor",
   "d80eb0fbe8db13df": ["Origen de ", ["label"]],
   "d9f3b43b0caae8f3": "No se pudo contactar con el servidor",
@@ -18953,11 +18969,15 @@
   "da2f9537da3bbaf5": [["label"], " resuelto"],
   "efb19324bb4104ae": ["Referencia de ", ["label"]],
   "7b4a7b001b62dc5e": ["Comprobar ", ["label"]],
+  "a4a2e0534e01bf2c": "Este proveedor de secretos no está disponible. Se conserva la referencia guardada.",
   "5207923ffaa3ba45": ["Voz · ", ["provider"]],
   "f4c41486b4a774b1": "No hay proveedores de secretos configurados.",
-  "64f4418aeb64d5dc": "Añade una cuenta de 1Password y elígela como origen de una variable de proveedor.",
+  "bb644a3fc607b175": "Añade un proveedor de secretos disponible y luego elígelo como origen de una variable del proveedor.",
   "89f807b5e63060fe": "Alternar visibilidad de la cuenta",
-  "c65abbd37077ac5b": ["Proveedor no compatible (", ["kind"], ")"],
+  "43c07ab78793ade7": [
+    ["label"],
+    " no está disponible. Se conservan la configuración y las referencias guardadas."
+  ],
   "4894cdf29cd39a41": [
     "Actualiza T3 Code en ",
     {

@@ -162,7 +162,7 @@ function preparedModelOptions(
   }
   if (isPreparationCatalogStale(entry.snapshot, instance)) return [];
   return applyInstanceModelPreferences(
-    entry.models.map(({ slug }) => ({ slug, name: slug, isCustom: false })),
+    entry.models.map(({ slug, name }) => ({ slug, name, isCustom: false })),
     readInstanceModelPreferences(settings, entry.instanceId),
     keptSlug,
   );
