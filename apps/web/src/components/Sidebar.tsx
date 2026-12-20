@@ -642,6 +642,12 @@ function useSidebarThreads(input: {
   );
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
+  // Rows a policy hides are still loaded, so they do not count as unloaded.
+  const unloadedSettledCount = olderSettledShelf.unloadedCount(
+    collection.hiddenKeys.size === 0
+      ? partition.visibleThreads
+      : filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent, hidden),
+  );
   const shelves = deriveThreadListShelves({
     workingThreads,
     snoozedThreads,
@@ -653,9 +659,7 @@ function useSidebarThreads(input: {
     parkedRouteThreadKey: shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
-    unloadedSettledCount: collection.filtersVisibility
-      ? 0
-      : olderSettledShelf.unloadedCount(partition.visibleThreads),
+    unloadedSettledCount,
   });
   const olderSettledFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,
@@ -734,6 +738,8 @@ function useSidebarThreads(input: {
           ],
     settledVisibleCount,
     settledCount,
+    // A visibility policy has not seen unloaded threads, so a total would count rows it may hide.
+    settledCountKnown: !collection.filtersVisibility || unloadedSettledCount === 0,
     olderSettledShelf,
     olderSettledFailed,
     hiddenSettledCount,
@@ -1511,6 +1517,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     searchableThreads,
     settledVisibleCount,
     settledCount,
+    settledCountKnown,
     olderSettledShelf,
     olderSettledFailed,
     hiddenSettledCount,
@@ -4385,7 +4392,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
                               )}
                               label={gt({ context: "sidebar section" })`Settled`}
-                              count={settledCount}
+                              count={settledCountKnown ? settledCount : null}
                               dragging={from !== null}
                               isDropTarget={dragTargetSection === "settled"}
                               toggle={{
@@ -4438,18 +4445,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           ? gt`Loading`
                           : olderSettledFailed
                             ? gt`Could not load older threads. Retry`
-                            : gt`${plural(
-                                {
-                                  count: Math.min(
-                                    hiddenSettledCount,
-                                    THREAD_LIST_SETTLED_PAGE_COUNT,
-                                  ),
-                                },
-                                {
-                                  one: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                  other: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                },
-                              )}`}
+                            : !settledCountKnown
+                              ? gt`Show more`
+                              : gt`${plural(
+                                  {
+                                    count: Math.min(
+                                      hiddenSettledCount,
+                                      THREAD_LIST_SETTLED_PAGE_COUNT,
+                                    ),
+                                  },
+                                  {
+                                    one: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                                    other: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                                  },
+                                )}`}
                       </button>
                     </li>
                   ) : null}
