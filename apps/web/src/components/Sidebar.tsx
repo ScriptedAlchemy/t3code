@@ -653,7 +653,6 @@ function useSidebarThreads(input: {
     parkedRouteThreadKey: shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
-    // A hiding policy only sees loaded rows, so an unloaded count would describe the wrong list.
     unloadedSettledCount: collection.filtersVisibility
       ? 0
       : olderSettledShelf.unloadedCount(partition.visibleThreads),

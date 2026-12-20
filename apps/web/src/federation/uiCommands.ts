@@ -25,7 +25,6 @@ export function registerComposerCommandTarget(controller: ComposerController) {
   };
 }
 
-/** The one composer showing this scope. Two windows on one draft leave composer commands off. */
 function composerFor(scope: PluginPageScope): ComposerController | undefined {
   if (!scope.environmentId) return undefined;
   let matching: ComposerController | undefined;
