@@ -3,10 +3,13 @@ import {
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ProviderSessionId,
   RuntimeRequestId,
   WS_METHODS,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
   type PluginOperationInput,
   type ProjectReadFileInput,
   type ThreadId,
@@ -14,7 +17,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
@@ -22,6 +25,7 @@ import type {
   PluginSearchRequest,
   SidebarCollectionInput,
   UiCommandInvocation,
+  WorkspacePanelProps,
 } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
@@ -41,6 +45,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isMacPlatform } from "~/lib/utils";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { environmentProjects } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
@@ -55,6 +60,7 @@ import {
   installFakeEnvironment,
   publishFeaturePlugins,
   threadWithHistory,
+  type FakeThread,
 } from "./fakeEnvironment";
 import { act, render } from "./render";
 import { FILE_LINK_REVEAL_ATTRIBUTE } from "~/components/files/fileSurfaceChrome";
@@ -79,6 +85,7 @@ const overview = {
   localId: "overview",
   order: 0,
 } as const;
+const squad = { kind: "workspace.panel", localId: "squad", title: "Squad", order: 0 } as const;
 const source = { kind: "search.source", localId: "search", order: 1 } as const;
 const release = {
   format: 1,
@@ -105,6 +112,168 @@ const plugin = {
   available: true,
   operations: [declaration],
 };
+
+function linkedAgent(parent: FakeThread, child: FakeThread): OrchestrationV2Subagent {
+  const run = parent.runs[0]!;
+  return {
+    id: NodeId.make(child.id),
+    threadId: parent.id,
+    runId: run.id,
+    parentNodeId: NodeId.make(parent.id),
+    origin: "provider_native",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerThreadId: null,
+    childThreadId: child.id,
+    nativeTaskRef: null,
+    prompt: "Review the draft",
+    title: child.title,
+    model: null,
+    status: "waiting",
+    result: null,
+    startedAt: run.requestedAt,
+    completedAt: null,
+    updatedAt: run.requestedAt,
+  };
+}
+
+it("opens the root approval from a grandchild in a project page and workspace panel", async () => {
+  await page.viewport(1360, 900);
+  const request = {
+    ...pending("root-approval"),
+    responseCapability: { type: "not_resumable", reason: "Process ended" } as const,
+  };
+  const root = { ...threadWithHistory("root-approval-owner", 1), runtimeRequests: [request] };
+  const child = { ...threadWithHistory("review-child", 1), providerSubagentOf: root.id };
+  const grandchild = {
+    ...threadWithHistory("review-grandchild", 1),
+    providerSubagentOf: child.id,
+    runtimeRequests: [request],
+  };
+  using _environment = installFakeEnvironment(
+    [
+      { ...root, subagents: [linkedAgent(root, child)] },
+      { ...child, subagents: [linkedAgent(child, grandchild)] },
+      grandchild,
+    ],
+    { featurePlugins: [plugin] },
+  );
+  using _membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
+    Effect.succeed({ [root.id]: { projectId: PROJECT_ID, title: root.title } }),
+  );
+  const destination = {
+    kind: "runtime-request",
+    environmentId: ENVIRONMENT_ID,
+    threadId: root.id,
+    requestId: request.id,
+  } as const;
+  const navigationRelease = { ...release, contributions: [overview, squad] } as const;
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release: navigationRelease }],
+  });
+  const panelResult = vi.fn();
+  const pageResult = vi.fn();
+  function Squad({ actions, activity }: WorkspacePanelProps) {
+    const actors = useSyncExternalStore(activity.subscribe, activity.getSnapshot).actors;
+    const nested = actors.find((actor) => actor.sourceThreadId === grandchild.id);
+    return (
+      <>
+        <button
+          type="button"
+          disabled={!nested || !actions.canOpenResource?.(destination)}
+          onClick={() => {
+            const result = actions.openResource(destination);
+            if (result.status === "pending") void result.result.then(panelResult);
+          }}
+        >
+          Review grandchild approval from workspace
+        </button>
+        <button
+          type="button"
+          onClick={() => panelResult(actions.openResource({ ...destination, threadId: "outside" }))}
+        >
+          Review out-of-scope request
+        </button>
+      </>
+    );
+  }
+  function Overview({ actions }: PluginPageProps) {
+    return (
+      <button
+        type="button"
+        disabled={!actions}
+        onClick={() => void actions?.openRuntimeRequest(destination).then(pageResult)}
+      >
+        Review grandchild approval from project
+      </button>
+    );
+  }
+  registry.register(navigationRelease, {
+    uiPlugin: {
+      ...navigationRelease,
+      target: "web",
+      contributions: [
+        { ...overview, Component: Overview },
+        { ...squad, Component: Squad },
+      ],
+    },
+  });
+  using _composition = { [Symbol.dispose]: installUiComposition(registry) };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const projectRoute = `/extensions/${pageId}?environmentId=${ENVIRONMENT_ID}&projectId=${PROJECT_ID}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [projectRoute] }));
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    container: Object.assign(document.createElement("div"), { id: "root" }),
+    // AppRoot owns the application router.
+    router: false,
+  });
+  const projectOpen = screen.getByRole("button", {
+    name: "Review grandchild approval from project",
+  });
+  await expect.element(projectOpen).toBeEnabled();
+  await act(() => projectOpen.element().focus());
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(pageResult).toHaveBeenCalledExactlyOnceWith({ status: "completed" }),
+  );
+  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${root.id}`);
+  const approval = screen.getByRole("group", { name: "Command approval" });
+  await expect.element(approval).toHaveFocus();
+  await expect.element(approval.getByText(/Provider process is gone/)).toBeVisible();
+
+  const rootRef = { environmentId: ENVIRONMENT_ID, threadId: root.id };
+  const panelId = release.pluginId + "/" + squad.localId;
+  await act(() => useRightPanelStore.getState().openPluginPanel(rootRef, panelId, squad.title));
+  await screen.getByRole("button", { name: "Review out-of-scope request" }).click();
+  expect(panelResult).toHaveBeenCalledExactlyOnceWith({
+    status: "refused",
+    reason: "scope-mismatch",
+  });
+  panelResult.mockClear();
+  const panelOpen = screen.getByRole("button", {
+    name: "Review grandchild approval from workspace",
+  });
+  await expect.element(panelOpen).toBeEnabled();
+  await act(() => panelOpen.element().focus());
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(panelResult).toHaveBeenCalledExactlyOnceWith({ status: "completed" }),
+  );
+  await expect.element(approval).toHaveFocus();
+  await act(() => router.history.back());
+  await expect.element(projectOpen).toBeEnabled();
+  expect(router.history.location.href).toBe(projectRoute);
+  expect(dispatchedCommands().some((command) => command.type === "runtime-request.respond")).toBe(
+    false,
+  );
+});
 
 async function openResult(scenario: string) {
   await using stack = new AsyncDisposableStack();

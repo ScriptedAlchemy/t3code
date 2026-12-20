@@ -24,6 +24,7 @@ import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import type { WorkspaceFocusTarget } from "~/lib/workspaceFocus";
+import { selectPendingUserInput } from "~/questionAttachments";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
@@ -98,10 +99,12 @@ export function focusRuntimeRequest(input: {
   const isCurrent = () => !signal?.aborted && (input.isCurrent?.() ?? true);
   return new Promise((resolve) => {
     let settled = false;
+    let restoreQuestion: (() => void) | undefined;
     const settle = (result: WorkspaceActionResult) => {
       if (settled) return;
       settled = true;
       signal?.removeEventListener("abort", onAbort);
+      if (result.status !== "completed") restoreQuestion?.();
       resolve(result);
       if (result.status === "refused" && result.reason === "unavailable") input.onUnavailable();
     };
@@ -131,6 +134,8 @@ export function focusRuntimeRequest(input: {
         onSettled("unavailable");
         return;
       }
+      if (request.kind === "user_input")
+        restoreQuestion = selectPendingUserInput(target, request.id);
       input.focus(
         {
           area: destination.inPanel
@@ -139,6 +144,7 @@ export function focusRuntimeRequest(input: {
               ? "composer"
               : "conversation",
           selector: `[data-chat-thread-key="${CSS.escape(scopedThreadKey(target))}"] [data-runtime-request-id="${CSS.escape(request.id)}"]`,
+          reveal: true,
         },
         destination.window.document,
         { isAvailable, onSettled, ...(signal && { signal }) },
@@ -209,7 +215,10 @@ export function revealProjectRuntimeRequest(
     readonly session: Pick<RuntimeRequestSession, "initialConfig">;
     readonly generation: string;
     readonly isCurrent: () => boolean;
-    readonly reveal: (request: LiveRequest, stillPending: () => boolean) => void;
+    readonly reveal: (
+      request: LiveRequest,
+      stillPending: () => boolean,
+    ) => Promise<WorkspaceActionResult>;
     readonly signal: AbortSignal;
   },
   io: ProjectRuntimeRequestIo = appProjectRequestIo,
@@ -249,7 +258,7 @@ export function revealProjectRuntimeRequest(
       !(yield* belongsToProject) ||
       !(yield* current)
     )
-      return false;
+      return null;
     yield* holdLiveDetail;
     const loaded = yield* io.ownerChanges(target).pipe(
       Stream.filter(
@@ -265,13 +274,17 @@ export function revealProjectRuntimeRequest(
       !(yield* belongsToProject) ||
       !(yield* current)
     )
-      return false;
-    const request = readRequest();
-    if (request === null) return false;
-    input.reveal(request, () => readRequest()?.id === request.id);
-    return true;
+      return null;
+    return readRequest();
   });
-  return Effect.runPromiseExit(Effect.scoped(resolve).pipe(Effect.timeout("5 seconds")), {
-    signal,
-  });
+  return Effect.runPromiseExit(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const request = yield* resolve.pipe(Effect.timeout("5 seconds"));
+        if (request === null || !(yield* current)) return null;
+        return yield* Effect.promise(() => input.reveal(request, () => readRequest() !== null));
+      }),
+    ),
+    { signal },
+  );
 }

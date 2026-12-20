@@ -1,5 +1,6 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
@@ -58,6 +59,7 @@ import {
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
   useQuestionAttachmentPreparation,
+  useSelectedPendingUserInput,
 } from "../../questionAttachments";
 import {
   derivePendingApprovals,
@@ -342,10 +344,26 @@ export function usePendingThreadRequests(input: {
     pendingRequests.approvals.length === 0
       ? NO_PENDING_APPROVALS
       : derivePendingApprovals(pendingRequests.approvals);
-  const pendingUserInputs =
+  const orderedUserInputs =
     pendingRequests.userInputs.length === 0
       ? NO_PENDING_USER_INPUTS
       : derivePendingUserInputs(pendingRequests.userInputs);
+  const threadKey = activeThreadId
+    ? scopedThreadKey(scopeThreadRef(environmentId, activeThreadId))
+    : null;
+  const selectedRequestId = useSelectedPendingUserInput((state) =>
+    threadKey ? state[threadKey]?.requestId : undefined,
+  );
+  const selectedIndex = selectedRequestId
+    ? orderedUserInputs.findIndex((request) => request.requestId === selectedRequestId)
+    : -1;
+  const pendingUserInputs =
+    selectedIndex > 0
+      ? [
+          orderedUserInputs[selectedIndex]!,
+          ...orderedUserInputs.filter((_, index) => index !== selectedIndex),
+        ]
+      : orderedUserInputs;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const activePendingRequestKey = userInputDraftKey(
     environmentId,

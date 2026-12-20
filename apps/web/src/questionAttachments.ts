@@ -44,6 +44,23 @@ export const usePendingUserInputAnswers = create<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >(() => ({}));
 export const usePendingUserInputQuestionIndex = create<Record<string, number>>(() => ({}));
+export const useSelectedPendingUserInput = create<Record<string, { requestId: RuntimeRequestId }>>(
+  () => ({}),
+);
+
+export function selectPendingUserInput(threadRef: ScopedThreadRef, requestId: RuntimeRequestId) {
+  const key = scopedThreadKey(threadRef);
+  const previous = useSelectedPendingUserInput.getState()[key];
+  const selection = { requestId };
+  useSelectedPendingUserInput.setState({ [key]: selection });
+  return () => {
+    useSelectedPendingUserInput.setState((current) => {
+      if (current[key] !== selection) return current;
+      const { [key]: _selection, ...rest } = current;
+      return previous ? { ...rest, [key]: previous } : rest;
+    }, true);
+  };
+}
 
 // Tracks pending question requests observed open so off-screen voice commits ignore requests
 // that resolved after the user switched threads.
@@ -454,6 +471,13 @@ function returnUnsentAnswersToThreadDraft(
 // ending, or a reload over drafts for requests resolved meanwhile. One listener,
 // so unsent answers and their chips are read before their drafts are pruned.
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
+  const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  useSelectedPendingUserInput.setState((current) => {
+    const selection = current[key];
+    if (!selection || pendingRequestIds.includes(selection.requestId)) return current;
+    const { [key]: _selection, ...rest } = current;
+    return rest;
+  }, true);
   pruneResolvedTrackedPendingRequests(environmentId, threadId, pendingRequestIds);
   returnUnsentAnswersToThreadDraft(environmentId, threadId, unansweredRequestIds);
   usePendingUserInputAnswers.setState(

@@ -95,7 +95,6 @@ export function createPageRequestAction(host: PluginPageActionHost): OpenRuntime
     const route = host.threadRoute(target);
     const isCurrent = () =>
       host.hostIsCurrent() && host.canRead() && host.readSession() === session;
-    let focused: Promise<WorkspaceActionResult> | undefined;
     const exit = await loadRequest({
       projectId,
       target,
@@ -114,7 +113,7 @@ export function createPageRequestAction(host: PluginPageActionHost): OpenRuntime
         const popout = host.popout(target);
         const destination = pageRequestDestination({ popout, view: host.view });
         const focus = host.startFocus();
-        focused = focusRuntimeRequest({
+        return focusRuntimeRequest({
           target,
           request,
           destination,
@@ -146,9 +145,11 @@ export function createPageRequestAction(host: PluginPageActionHost): OpenRuntime
       },
     });
     if (navigation.current === controller) navigation.current = null;
-    if (exit._tag === "Success" && exit.value && focused) return focused;
+    if (exit._tag === "Success" && exit.value) return exit.value;
     if (controller.signal.aborted || !host.pageIsCurrent() || !route.atOrigin())
       return { status: "refused", reason: "inactive" };
+    if (!host.canRead()) return { status: "refused", reason: "permission-denied" };
+    if (!isCurrent()) return { status: "refused", reason: "inactive" };
     return { status: "refused", reason: "unavailable" };
   };
 }

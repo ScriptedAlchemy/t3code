@@ -38,6 +38,8 @@ import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { startWorkspaceFocusIn, workspaceAreaProps } from "~/lib/workspaceFocus";
+import { createRuntimeRequestFocusPort } from "../plugins/workspaceFocusPort";
 import { observeResize } from "~/lib/observeResize";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
@@ -2466,6 +2468,75 @@ it("shows T3 Code's push hooks approval as its own question and another server's
   expect(other.element().querySelector('[data-approval-detail="push-hooks"]')).toBeNull();
   await other.getByRole("button", { name: "Decline", exact: true }).click();
   expect(onRespondToApproval).toHaveBeenLastCalledWith(otherRequest, "decline");
+});
+
+it("reveals and focuses an off-screen approval without responding", async () => {
+  setup();
+  const props = baseProps();
+  const requestId = RuntimeRequestId.make("older-command");
+  const detail = "Review the older command";
+  const approvals: PendingApproval[] = [
+    {
+      requestId,
+      requestKind: "command",
+      createdAt: CREATED_AT,
+      detail,
+      responseCapability: "live",
+    },
+  ];
+  const timelineEntries = [
+    ...deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("approval_request", {
+          requestId,
+          requestKind: "command",
+          prompt: detail,
+          status: "waiting",
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        }),
+      ],
+      optimisticMessages: [],
+    }),
+    ...Array.from({ length: 120 }, (_, index) =>
+      message(`Reply ${index}`, { role: "assistant" }, `reply-${index}`),
+    ),
+  ];
+  const onRespondToApproval = vi.fn(async () => {});
+  const selector = `[data-chat-thread-key="${props.routeThreadKey}"] [data-runtime-request-id="${requestId}"]`;
+  await using screen = await renderElement(
+    <section {...workspaceAreaProps("conversation", 1)} className="flex min-h-0 flex-1 flex-col">
+      <div data-chat-thread-key={props.routeThreadKey} className="flex min-h-0 flex-1 flex-col">
+        <MessagesTimeline
+          {...props}
+          timelineEntries={timelineEntries}
+          pendingApprovals={approvals}
+          canOperateThread
+          onRespondToApproval={onRespondToApproval}
+        />
+      </div>
+    </section>,
+  );
+  using focus = new DisposableStack();
+  focus.defer(startWorkspaceFocusIn(document));
+  await expect.element(screen.getByText("Reply 119", { exact: true })).toBeVisible();
+  const scroller = props.listRef.current!.getScrollableNode()!;
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(scroller.clientHeight));
+
+  const result = await new Promise((onSettled) =>
+    createRuntimeRequestFocusPort()({ area: "conversation", selector, reveal: true }, document, {
+      isAvailable: () => true,
+      onSettled,
+    }),
+  );
+
+  expect(result).toBe("focused");
+  const approval = screen.getByRole("group", { name: "Command approval" }).element();
+  expect(document.activeElement).toBe(approval);
+  expect(approval.getBoundingClientRect().top).toBeLessThan(
+    scroller.getBoundingClientRect().bottom,
+  );
+  expect(scroller.scrollTop).toBeLessThan(scroller.clientHeight);
+  expect(onRespondToApproval).not.toHaveBeenCalled();
 });
 
 it("keeps concurrent approvals actionable outside collapsed work and restores settled rows", async () => {

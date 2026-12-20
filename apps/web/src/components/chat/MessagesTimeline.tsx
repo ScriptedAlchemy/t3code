@@ -860,12 +860,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
           },
         };
   const matchedApprovalRequestIds = new Set<string>();
+  const pendingApprovalRowKeys = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
       row.kind === "work" ? row.groupedEntries : row.kind === "work-live" ? [row.entry] : [];
     for (const entry of entries) {
       const item = entry.projectedItem?.item;
-      if (item?.type === "approval_request") matchedApprovalRequestIds.add(item.requestId);
+      if (item?.type === "approval_request" && pendingApprovalRequestIds.has(item.requestId)) {
+        matchedApprovalRequestIds.add(item.requestId);
+        pendingApprovalRowKeys.add(row.id);
+      }
     }
   }
   const unmatchedPendingApprovals = pendingApprovals.filter(
@@ -1017,6 +1021,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? [lastMessageRow.id]
       : []),
     ...(citationAlwaysRender?.keys ?? []),
+    ...pendingApprovalRowKeys,
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),

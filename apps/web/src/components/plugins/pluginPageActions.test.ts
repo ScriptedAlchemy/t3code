@@ -96,6 +96,7 @@ function setup() {
   ]);
   const membershipReads: ThreadId[][] = [];
   const held: ScopedThreadRef[] = [];
+  const released: ScopedThreadRef[] = [];
   let ownerLoad: Promise<void> | undefined;
   const io: ProjectRuntimeRequestIo = {
     membership: (_environmentId, threadIds) =>
@@ -107,7 +108,7 @@ function setup() {
       }),
     holdOwner: (target) => {
       held.push(target);
-      return () => undefined;
+      return () => void released.push(target);
     },
     owner: (target) => states.get(target.threadId) ?? EMPTY_ENVIRONMENT_THREAD_STATE,
     ownerChanges: (target) =>
@@ -132,6 +133,7 @@ function setup() {
   const navigation = { current: null as AbortController | null };
   let focusController: AbortController | null = null;
   let readable = true;
+  let connected = true;
   const host: PluginPageActionHost = {
     environmentId,
     projectId,
@@ -149,7 +151,7 @@ function setup() {
     hostIsCurrent: () => true,
     canRead: () => readable,
     pageIsCurrent: () => page.current,
-    readSession: () => session,
+    readSession: () => (connected ? session : null),
     threadRoute: (target) => {
       const atOrigin = page.atOrigin;
       return {
@@ -197,12 +199,16 @@ function setup() {
     membership,
     membershipReads,
     held,
+    released,
     mainDocument,
     navigation,
     lifecycle: (call = 0) => focus.mock.calls[call]![2],
     focusCall: (call = 0) => focus.mock.calls[call]!,
     revoke: () => {
       readable = false;
+    },
+    disconnect: () => {
+      connected = false;
     },
     delayOwner: () => {
       const load = Promise.withResolvers<void>();
@@ -238,6 +244,7 @@ describe("project page request travel", () => {
     expect(focusTarget).toEqual({
       area: "conversation",
       selector: `[data-chat-thread-key="${scopedThreadKey(fixture.target)}"] [data-runtime-request-id="${wanted}"]`,
+      reveal: true,
     });
     // The page has unmounted; the routed entry it pushed keeps the request available.
     expect(fixture.lifecycle().isAvailable()).toBe(true);
@@ -308,16 +315,24 @@ describe("project page request travel", () => {
     expect(fixture.routes).toEqual([]);
   });
 
-  it("drops a late owner load after the user leaves the page", async () => {
+  it.each([
+    ["the page was left", "inactive"],
+    ["the environment disconnected", "inactive"],
+    ["read access was revoked", "permission-denied"],
+  ] as const)("refuses a late owner load when %s", async (change, reason) => {
     using fixture = setup();
     const load = fixture.delayOwner();
     const result = fixture.request();
     await vi.waitFor(() => expect(fixture.held).toHaveLength(1));
-    fixture.page.current = false;
-    fixture.page.atOrigin = false;
+    if (change === "the environment disconnected") fixture.disconnect();
+    else if (change === "read access was revoked") fixture.revoke();
+    else {
+      fixture.page.current = false;
+      fixture.page.atOrigin = false;
+    }
     load();
 
-    await expect(result).resolves.toEqual({ status: "refused", reason: "inactive" });
+    await expect(result).resolves.toEqual({ status: "refused", reason });
     expect(fixture.routes).toEqual([]);
     expect(fixture.backs).toEqual([]);
     expect(fixture.reportUnavailable).not.toHaveBeenCalled();
@@ -342,17 +357,37 @@ describe("project page request travel", () => {
     await expect(second).resolves.toEqual({ status: "completed" });
   });
 
-  it("returns to the page when the request resolves while its owner opens", async () => {
+  it.each(["resolves", "moves", "is deleted"] as const)(
+    "returns to the page when the request %s while its owner opens",
+    async (change) => {
+      using fixture = setup();
+      const result = fixture.request();
+      await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+      fixture.states.set(
+        owner,
+        change === "is deleted"
+          ? { ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "deleted" }
+          : change === "moves"
+            ? liveThread(owner, [pending(wanted)], otherProjectId)
+            : liveThread(owner, [pending(earlier)]),
+      );
+
+      expect(fixture.lifecycle().isAvailable()).toBe(false);
+      fixture.lifecycle().onSettled("unavailable");
+      await expect(result).resolves.toEqual({ status: "refused", reason: "unavailable" });
+      expect(fixture.backs).toEqual([fixture.target]);
+      expect(fixture.reportUnavailable).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("holds the newly loaded owner until the focus phase settles", async () => {
     using fixture = setup();
     const result = fixture.request();
     await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
-    fixture.states.set(owner, liveThread(owner, [pending(earlier)]));
-
-    expect(fixture.lifecycle().isAvailable()).toBe(false);
-    fixture.lifecycle().onSettled("unavailable");
-    await expect(result).resolves.toEqual({ status: "refused", reason: "unavailable" });
-    expect(fixture.backs).toEqual([fixture.target]);
-    expect(fixture.reportUnavailable).toHaveBeenCalledOnce();
+    expect(fixture.released).toEqual([]);
+    fixture.lifecycle().onSettled("focused");
+    await expect(result).resolves.toEqual({ status: "completed" });
+    expect(fixture.released).toEqual([fixture.target]);
   });
 
   it("leaves a later navigation by the user in place when focus fails", async () => {
