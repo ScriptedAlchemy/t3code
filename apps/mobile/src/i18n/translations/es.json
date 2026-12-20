@@ -10156,6 +10156,8 @@
   "2f203d694df1d443": "Actualizar el servidor y controlar los procesos del entorno.",
   "3784848cc2c6116c": "Controlar vistas previas",
   "51010804cdb18f40": "Abrir vistas previas en el navegador y automatizar el navegador del host.",
+  "a88ededddc0b66f2": "Controlar vistas previas nativas",
+  "e6a947490a83a852": "Hacer clic en ventanas de apps nativas que un agente acaba de observar.",
   "ea63f60d442e9f7b": "Ver diagnóstico y uso",
   "3643c52a8a8c82e8": "Leer el diagnóstico de procesos, el historial de recursos y los totales de uso.",
   "3be8820e21d6191e": "Ver terminales",

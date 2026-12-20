@@ -35,6 +35,7 @@ export const featureNodeShareKeys = [
   "@t3tools/plugin-api/feature-context",
   "@t3tools/plugin-api/feature-thread-policy",
   "@t3tools/plugin-api/feature-evidence",
+  "@t3tools/plugin-api/feature-preview",
   "@t3tools/plugin-api/feature-project-workers",
   "@t3tools/plugin-api/feature-resources",
   ...effectShareKeys,

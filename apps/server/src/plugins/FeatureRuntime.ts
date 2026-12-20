@@ -8,6 +8,7 @@ import {
   PluginOperationJson,
   PluginSubscriptionError,
   PluginSubscriptionInput,
+  PluginPreviewError,
   type AuthEnvironmentScope,
   type PluginSubscriptionDeclaration,
   type PluginSubscriptionFrame,
@@ -19,6 +20,7 @@ import {
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import { FeatureEvidence, FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
+import { FeaturePreviews as PublicFeaturePreviews } from "@t3tools/plugin-api/feature-preview";
 import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
 import {
   FEATURE_PLUGIN_API_VERSION,
@@ -89,6 +91,7 @@ import { DomainRegistry } from "./DomainRegistry.ts";
 import { DomainStore } from "./DomainStore.ts";
 import { subscribeFeatureDomain } from "./FeatureSubscriptions.ts";
 import { FeatureEvidenceHost, unavailableEvidence } from "./FeatureEvidenceHost.ts";
+import * as FeaturePreviews from "./FeaturePreviews.ts";
 import {
   acquireFeatureServices,
   bindFeatureServices,
@@ -178,6 +181,18 @@ const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
 const isEvidenceError = Schema.is(FeatureEvidenceError);
 const decodeSubscription = Schema.decodeUnknownEffect(PluginSubscriptionInput);
 const isSubscriptionError = Schema.is(PluginSubscriptionError);
+const isPluginPreviewError = Schema.is(PluginPreviewError);
+const previewsUnavailable = PublicFeaturePreviews.of({
+  open: Effect.fn("PublicFeaturePreviews.open")(() =>
+    Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+  ),
+  observe: Effect.fn("PublicFeaturePreviews.observe")(() =>
+    Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+  ),
+  end: Effect.fn("PublicFeaturePreviews.end")(() =>
+    Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+  ),
+});
 
 function compileOperation(handler: FeatureOperationHandler) {
   return {
@@ -235,6 +250,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const finalizations = yield* Effect.serviceOption(FinalizationContributions);
   const evidence = yield* Effect.serviceOption(FeatureEvidenceHost);
   const storage = yield* Effect.serviceOption(FeatureProjectStorageStore);
+  const previews = Option.getOrUndefined(
+    yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+  );
   const projectWorkers = yield* Effect.serviceOption(ProjectWorkers.FeatureProjectWorkers);
   const contextDelivery = yield* Effect.serviceOption(ContextDeliveryStore);
   const domainCommit = yield* Effect.serviceOption(DomainCommit);
@@ -245,6 +263,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const unavailableCapability = (release: FeaturePluginRelease) => {
     if (!isHostedFeatureRelease(release)) return "Unsupported feature manifest or contribution.";
     if (release.projectStorage && Option.isNone(storage)) return "Project storage is unavailable.";
+    if (release.previews && previews === undefined) return "Feature previews are unavailable.";
     if (release.contexts && (Option.isNone(contexts) || Option.isNone(contextDelivery)))
       return "Context delivery is unavailable.";
     if (
@@ -507,6 +526,20 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       const generation = yield* random.uuidV4();
+      for (const implementation of plugin.previews ?? []) {
+        yield* previews!
+          .register({
+            pluginId: release.pluginId,
+            releaseId: release.releaseId,
+            generation,
+            implementation,
+            isCurrent,
+          })
+          .pipe(
+            Scope.provide(scope),
+            Effect.mapError((cause) => new FeatureActivationError({ cause })),
+          );
+      }
       const bindingsForTools = yield* Effect.try({
         try: () =>
           compileFeatureTools(release, generation, operations, plugin.domains, isCurrent, tools),
@@ -621,6 +654,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const dispatch = yield* makeFeatureDispatch(activations, () => closed, tools, {
     issues: Option.getOrUndefined(yield* Effect.serviceOption(IssueService)),
     providers: Option.getOrUndefined(yield* Effect.serviceOption(FeatureProviders)),
+    previews,
   });
   if (Option.isSome(contexts)) yield* contexts.value.finish;
   if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
@@ -767,13 +801,14 @@ interface DescendantCall {
 interface HostReads {
   readonly issues?: Pick<IssueService["Service"], "list"> | undefined;
   readonly providers?: Pick<FeatureProviders["Service"], "models"> | undefined;
+  readonly previews?: FeaturePreviews.FeaturePreviews["Service"] | undefined;
 }
 
 export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   activations: ReadonlyMap<string, Activation>,
   isClosed: () => boolean,
   bindings: ReadonlyArray<FeatureToolBinding>,
-  { issues, providers }: HostReads = {},
+  { issues, providers, previews }: HostReads = {},
 ) {
   const tools = Object.freeze([...bindings]);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -794,6 +829,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     input: PluginOperationInput,
     principal: FeaturePrincipal,
     tool?: FeatureToolInput,
+    delivery?: FeaturePreviews.FeaturePreviewDelivery,
     descendant?: DescendantCall,
   ): Effect.fn.Return<PluginOperationResult, PluginOperationError> {
     const sessionId = principal.sessionId;
@@ -836,21 +872,34 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
             ? Effect.fail(
                 failure(error.cause.reason === "invalid-scope" ? "invalid-scope" : "unavailable"),
               )
-            : operation.encodeError(error.cause).pipe(
-                Effect.flatMap(decodeJson),
-                Effect.mapError(() => failure("internal")),
-                Effect.tap(() => verify),
-                Effect.flatMap((pluginError) =>
-                  Effect.fail(
-                    new PluginOperationError({
-                      requestId: request.requestId,
-                      code: "plugin-error",
-                      retryable: false,
-                      pluginError,
-                    }),
+            : isPluginPreviewError(error.cause)
+              ? Effect.fail(
+                  failure(
+                    error.cause.code === "ended"
+                      ? "cancelled"
+                      : error.cause.code === "capture" ||
+                          error.cause.code === "limit" ||
+                          error.cause.code === "input-uncertain"
+                        ? "unavailable"
+                        : error.cause.code,
+                    error.cause.code === "capture",
                   ),
-                ),
-              );
+                )
+              : operation.encodeError(error.cause).pipe(
+                  Effect.flatMap(decodeJson),
+                  Effect.mapError(() => failure("internal")),
+                  Effect.tap(() => verify),
+                  Effect.flatMap((pluginError) =>
+                    Effect.fail(
+                      new PluginOperationError({
+                        requestId: request.requestId,
+                        code: "plugin-error",
+                        retryable: false,
+                        pluginError,
+                      }),
+                    ),
+                  ),
+                );
     // A plugin may use a worker even if its operation can also answer without one.
     // Carry that dependency through result and error encoding, including delegated reads.
     let needsFiles = false;
@@ -1123,6 +1172,16 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
           }),
         );
         const principalIdentity = Object.freeze({ sessionId });
+        const boundPreviews =
+          previews === undefined || incoming || descendant
+            ? previewsUnavailable
+            : yield* previews.bind({
+                pluginId: request.pluginId,
+                generation: activation.generation,
+                scope,
+                operationId: request.requestId,
+                delivery,
+              });
         const unavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
         const withinInvocation = Effect.fn("FeatureInvocation.withinInvocation")(function* <A>(
           read: () => Effect.Effect<A, FeatureDomainReadError>,
@@ -1183,6 +1242,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                   input,
                 },
                 principal,
+                undefined,
                 undefined,
                 {
                   invoking: thread,
@@ -1295,6 +1355,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
           Effect.mapError((cause) => new FeatureHandlerError({ cause })),
           Effect.provideService(FeatureEvidence, evidence),
+          Effect.provideService(PublicFeaturePreviews, boundPreviews),
           Effect.provideService(FeatureProjectStorage, storageReader),
           Effect.provideService(FeatureServiceInvocation, {
             scope: Object.freeze({ type: "thread" as const, ...scope }),
@@ -1388,7 +1449,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
   return {
     invoke: (request: PluginOperationInput, principal: FeaturePrincipal) =>
       invoke(request, principal),
-    ...makeToolDispatch(tools, environmentId, projects, threads, invoke),
+    ...makeToolDispatch(tools, environmentId, projects, threads, invoke, previews),
   };
 });
 

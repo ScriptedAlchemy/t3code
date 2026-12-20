@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { isUnmeteredCodexGateway } from "./delegateGateway.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
@@ -912,6 +913,10 @@ const make = Effect.gen(function* () {
         loginChanged(source.provider.auth, auth)
       )
         return yield* signal;
+      if (!modelCooldown && isUnmeteredCodexGateway(source.provider)) {
+        if (!restoring) limit(account, now, Math.max(until, now + BACKOFF_MS));
+        return yield* signal;
+      }
       if (!checkQuota && !modelCooldown) {
         limit(account, now, until);
         return yield* signal;

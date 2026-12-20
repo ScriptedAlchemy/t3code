@@ -323,6 +323,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import { DomainCommit } from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
@@ -3626,6 +3627,7 @@ const layerWsRpc = (
         const currentSessionId = currentSession.sessionId;
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
+        const featurePreviews = yield* FeaturePreviews.FeaturePreviews;
         const domainCommit = yield* DomainCommit;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -3903,6 +3905,10 @@ const layerWsRpc = (
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
           [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
+          [WS_METHODS.pluginsPreviewWatch]: (input) =>
+            featurePreviews.watch(input.environmentId, currentSession),
+          [WS_METHODS.pluginsPreviewClick]: (input) => featurePreviews.click(input, currentSession),
+          [WS_METHODS.pluginsPreviewStop]: (input) => featurePreviews.stop(input, currentSession),
           [WS_METHODS.issuesList]: (input) => issues.list(input),
           [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
           [WS_METHODS.issuesDetail]: (input) => issues.detail(input),

@@ -15,6 +15,7 @@ import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
+import * as FeaturePreviews from "./FeaturePreviews.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
 import * as FeatureProjectWorkers from "./FeatureProjectWorkers.ts";
@@ -38,6 +39,7 @@ export const layerEvents = Layer.effect(
   Effect.gen(function* () {
     const contributions = yield* FinalizationContributions.FinalizationContributions;
     const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+    const previews = yield* FeaturePreviews.FeaturePreviews;
     return EventSink.FeatureCommitHooks.of({
       prepareFinalization: Effect.fn("FeatureHostLayers.prepareFinalization")((events) =>
         contributions
@@ -51,6 +53,7 @@ export const layerEvents = Layer.effect(
       admitFinalization: contributions.admit,
       recordHostEvents: deliveries.recordHostEvents,
       eraseProjectSource: deliveries.eraseProjectSource,
+      stopThread: previews.stopThread,
       approvals: yield* ThreadPolicyApprovalStore.ThreadPolicyApprovalStore,
       continuations: yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
     });
@@ -66,6 +69,7 @@ export const layerEvents = Layer.effect(
       ThreadPolicyApprovalStore.layer,
       ThreadPolicyContinuationStore.layer,
       DomainStore.layer,
+      FeaturePreviews.layer,
     ),
   ),
   Layer.provideMerge(domainRegistries),

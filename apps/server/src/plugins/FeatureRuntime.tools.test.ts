@@ -469,6 +469,7 @@ describe("feature tool dispatch", () => {
           "local",
           "child",
           "paired",
+          "preview",
           "save",
           "queue",
         ]);
@@ -488,6 +489,7 @@ describe("feature tool dispatch", () => {
           [request("save"), "forbidden"],
           [{ ...call, name: "missing" }, "unavailable"],
           [{ ...call, peer: { mode: "incoming" } }, "forbidden"],
+          [request("preview"), "unavailable"],
         ] as const)
           expect(yield* Effect.flip(runtime.invokeTool(args, files))).toMatchObject({ code });
         expect(yield* Effect.flip(runtime.invokeTool(call, operator))).toMatchObject({

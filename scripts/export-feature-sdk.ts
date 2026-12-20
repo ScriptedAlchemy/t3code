@@ -57,7 +57,14 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
   const modules = path.join(stage, "node_modules");
   const installed = path.join(root, "examples/plugin-thread-context/node_modules");
   const store = yield* fs.realPath(path.join(root, "node_modules/.pnpm"));
-  const workspace = ["plugin-api", "contracts", "pr-review-plugin-api", "shared", "provider-core"];
+  const workspace = [
+    "plugin-api",
+    "contracts",
+    "pr-review-plugin-api",
+    "shared",
+    "provider-core",
+    "secret-provider-core",
+  ];
   const workspacePaths = new Set(workspace.map((name) => path.join(root, "packages", name)));
   const queue: Array<{ source: string; link: string }> = [];
   const copied = new Map<string, string>();

@@ -56,6 +56,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainCommit from "../plugins/DomainCommit.ts";
+import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
 import * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
@@ -1574,13 +1575,17 @@ const provideRegistrationServices = <Services>() =>
 export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
   toolkit: Toolkit.Toolkit<Tools>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
+  options?: Parameters<typeof McpServer.registerToolkit<Tools>>[1],
 ) =>
   Layer.effectDiscard(
     withToolAnalytics(
       withToolResultCapture(
         withToolSpans(
           withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+            withAdvertisedSchemas(
+              toolkit,
+              McpServer.registerToolkit(decodeAsAdvertised(toolkit), options),
+            ),
           ),
         ),
       ),
@@ -1645,10 +1650,11 @@ export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, Threa
 const registerFeatures = (
   runtime: FeatureRuntime.FeatureRuntime["Service"] | undefined,
   commits: DomainCommit.DomainCommit["Service"] | undefined,
+  previews: FeaturePreviews.FeaturePreviews["Service"] | undefined,
 ) => {
-  if (!runtime || !FeatureToolkit.servedBindings(runtime).length) return Layer.empty;
-  const { toolkit, handlers } = FeatureToolkit.make(runtime, commits);
-  return toolkitRegistration(toolkit, handlers);
+  if (!runtime || !FeatureToolkit.servedBindings(runtime, previews).length) return Layer.empty;
+  const { toolkit, handlers, content } = FeatureToolkit.make(runtime, commits, previews);
+  return toolkitRegistration(toolkit, handlers, { content });
 };
 
 // Standalone toolkit consumers can omit the feature host. The HTTP server requires its live
@@ -1658,12 +1664,17 @@ export const layerFeatureToolkit = Layer.unwrap(
     return registerFeatures(
       Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime)),
       Option.getOrUndefined(yield* Effect.serviceOption(DomainCommit.DomainCommit)),
+      Option.getOrUndefined(yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews)),
     );
   }),
 );
 export const layerInstalledFeatures = Layer.unwrap(
   Effect.gen(function* () {
-    return registerFeatures(yield* FeatureRuntime.FeatureRuntime, yield* DomainCommit.DomainCommit);
+    return registerFeatures(
+      yield* FeatureRuntime.FeatureRuntime,
+      yield* DomainCommit.DomainCommit,
+      yield* FeaturePreviews.FeaturePreviews,
+    );
   }),
 );
 

@@ -161,6 +161,10 @@
     "./feature-evidence": {
       "types": "./src/featureEvidence.ts",
       "import": "./src/featureEvidence.ts"
+    },
+    "./feature-preview": {
+      "types": "./src/featurePreview.ts",
+      "import": "./src/featurePreview.ts"
     }
   },
   "scripts": {
