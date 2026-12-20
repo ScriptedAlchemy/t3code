@@ -41,7 +41,7 @@ import type {
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
-import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
+import { deriveThreadStopTarget } from "@t3tools/client-runtime/state/thread-execution";
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
@@ -1348,7 +1348,7 @@ export function deriveCanInterruptRunningThread(
 ): boolean {
   return (
     hasActiveThread &&
-    (derivePhase(runtime) === "running" || threadRuntimeHasInterruptibleRun(runtime))
+    (derivePhase(runtime) === "running" || deriveThreadStopTarget(runtime) !== null)
   );
 }
 

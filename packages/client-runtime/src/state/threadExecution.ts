@@ -506,6 +506,28 @@ export function canResumeThread(
   return !projection.runtimeRequests.some((request) => request.status === "pending");
 }
 
+function stoppableHeldWorkId(projection: ThreadStructure): string | undefined {
+  const approval = projection.turnItems.findLast(
+    (item) => item.type === "system_notice" && item.policyApproval?.status === "pending",
+  );
+  if (approval !== undefined) return `approval:${approval.id}`;
+
+  // Stop leaves ordinary messages queued and cancels buffered provider notifications.
+  const queuedMessageIds = new Set(
+    projection.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
+  );
+  if (queuedMessageIds.size === 0) return undefined;
+  const buffered = projection.messages.findLast(
+    (message) =>
+      message.createdBy === "agent" &&
+      message.creationSource === "provider" &&
+      message.notification !== undefined &&
+      message.delegatedCompletion === undefined &&
+      queuedMessageIds.has(message.id),
+  );
+  return buffered === undefined ? undefined : `buffered:${buffered.id}`;
+}
+
 export function deriveThreadRuntime(
   projection: ThreadStructure & Pick<OrchestrationV2ThreadProjection, "updatedAt">,
 ): ThreadRuntimeSummary | null {
@@ -542,10 +564,12 @@ export function deriveThreadStructureRuntime(
       pullRequests: projection.thread.pullRequests,
     }),
   );
-  // A pull request watch can hold a thread that never ran.
-  if (latestRunProjection === null && !backgroundWorkHoldsRun) return null;
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
+  const heldWorkId = activeRunId === null ? stoppableHeldWorkId(projection) : undefined;
+  if (latestRunProjection === null && !backgroundWorkHoldsRun && heldWorkId === undefined) {
+    return null;
+  }
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
   const activityStatus = (liveActivityRun ?? latestRunProjection)?.status ?? "idle";
   return {
@@ -555,6 +579,7 @@ export function deriveThreadStructureRuntime(
         ? "idle"
         : activityStatus,
     activeRunId,
+    ...(heldWorkId === undefined ? {} : { stoppableHeldWorkId: heldWorkId }),
     activityStartedAt:
       liveActivityRun === null
         ? null
@@ -709,14 +734,16 @@ export function threadLimitRecoveryOwnsSnooze(thread: EnvironmentThreadShell): b
   );
 }
 
-export function threadRuntimeHasInterruptibleRun(
-  runtime: ThreadStructureRuntime | null | undefined,
-): boolean {
-  return (
-    threadRuntimeIsActive(runtime) &&
-    runtime?.activeRunId !== null &&
-    runtime?.activeRunId !== undefined
-  );
+export function deriveThreadStopTarget(runtime: ThreadStructureRuntime | null | undefined): {
+  readonly key: string;
+  readonly runId: RunId | null;
+} | null {
+  if (threadRuntimeIsActive(runtime) && runtime?.activeRunId != null) {
+    return { key: `run:${runtime.activeRunId}`, runId: runtime.activeRunId };
+  }
+  return runtime?.stoppableHeldWorkId === undefined
+    ? null
+    : { key: runtime.stoppableHeldWorkId, runId: null };
 }
 
 type BackgroundWorkKind = OrchestrationV2PendingBackgroundTask["kind"];

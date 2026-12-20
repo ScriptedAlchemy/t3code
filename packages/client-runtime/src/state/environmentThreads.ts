@@ -137,7 +137,7 @@ function threadSyncError(cause: Cause.Cause<unknown>): ThreadSyncError {
 function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot): ThreadHistoryMeta {
   const historyCursor = snapshot.historyCursor ?? null;
   const hasMoreHistory = snapshot.hasMoreHistory ?? false;
-  const visible = snapshot.projection.visibleTurnItems;
+  const visible = snapshot.projection.visibleTurnItems.filter((row) => !row.outsideHistoryWindow);
   const topSeam = historyCursor === null ? undefined : oldestHistorySeam(visible);
   // The window leads with its newest turn's prompt; the rows after it start the gap's seam.
   const prompt = visible[0];

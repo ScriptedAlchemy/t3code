@@ -6,7 +6,10 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
+import {
+  includeRetainedHistoryRows,
+  isOrchestrationV2TurnItemVisible,
+} from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
@@ -44,7 +47,9 @@ export type ThreadHistoryMeta = {
 export function oldestHistorySeam(
   items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
 ): ThreadHistoryGapSeam | undefined {
-  const first = items.find((row) => row.item.type !== "run_interrupt_request");
+  const first = items.find(
+    (row) => !row.outsideHistoryWindow && row.item.type !== "run_interrupt_request",
+  );
   return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
 }
 
@@ -213,7 +218,10 @@ export function mergeOlderHistoryIntoProjection(
       continue;
     const key = projectedItemKey(pageRow);
     if (pageKeys.has(key)) continue;
-    let row = currentByKey.get(key) ?? pageRow;
+    const current = currentByKey.get(key);
+    let row = current?.outsideHistoryWindow
+      ? { ...pageRow, item: current.item }
+      : (current ?? pageRow);
     if (
       !currentByKey.has(key) &&
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id)
@@ -240,7 +248,7 @@ export function mergeOlderHistoryIntoProjection(
       if (row.item.runId !== null && rolledBackRuns.has(row.item.runId)) continue;
     }
     pageKeys.add(key);
-    if (currentByKey.has(key)) overlapsCurrent = true;
+    if (current !== undefined && !current.outsideHistoryWindow) overlapsCurrent = true;
     page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
@@ -282,12 +290,18 @@ export function mergeOlderHistoryIntoProjection(
     ];
     if (anchor.visibility === "local") turnItemById.set(String(updated.item.id), updated.item);
   } else {
-    visible = detached
-      ? placeByOrdinal(projection.visibleTurnItems, page)
+    const retained = projection.visibleTurnItems.filter((row) => row.outsideHistoryWindow);
+    const current =
+      retained.length === 0
+        ? projection.visibleTurnItems
+        : projection.visibleTurnItems.filter((row) => !row.outsideHistoryWindow);
+    const merged = detached
+      ? placeByOrdinal(current, page)
       : overlapsCurrent
-        ? interleavePage(projection.visibleTurnItems, page, pageKeys)
+        ? interleavePage(current, page, pageKeys)
         : // With no shared row to place it by, interleavePage puts the whole page first.
-          [...page, ...projection.visibleTurnItems];
+          [...page, ...current];
+    visible = retained.length === 0 ? merged : [...includeRetainedHistoryRows(retained, merged)];
   }
   if (
     visible.length === projection.visibleTurnItems.length &&

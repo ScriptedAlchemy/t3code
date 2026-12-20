@@ -255,7 +255,7 @@ function upsertVisibleTurnItem(
   ) {
     if (previous.item === item) return rows;
     if (previous.item.ordinal === item.ordinal) {
-      return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
+      return replaceProjectionArrayItem(rows, index, { ...previous, item });
     }
   }
   if (
@@ -348,6 +348,8 @@ export function applyOrchestrationV2ProjectionEvent(
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
   const base = event.cleanup === true ? projection : { ...projection, updatedAt: event.occurredAt };
   switch (event.type) {
+    case "thread.policy-summary-bound":
+      return { ...base, thread: { ...projection.thread, policy: event.payload.policy } };
     case "thread.pull-request-link-updated":
       return {
         ...projection,
@@ -415,6 +417,15 @@ export function applyOrchestrationV2ProjectionEvent(
               }
             : run,
         ),
+      };
+    case "run.policy-released":
+      return {
+        ...base,
+        runs: base.runs.map((run) => {
+          if (run.id !== event.payload.runId) return run;
+          const { policyWork: _policyWork, ...released } = run;
+          return released;
+        }),
       };
     case "run.output-submitted":
       return {

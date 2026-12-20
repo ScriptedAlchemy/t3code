@@ -361,16 +361,50 @@ function metadataForV2Event(event: OrchestrationV2DomainEvent): Record<string, u
 
 // Replay decodes rows one by one; a span per row would trace every replayed event.
 const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow) {
-  const payload = yield* parseJson(row.payload_json);
+  let payload = yield* parseJson(row.payload_json);
+  let type = row.event_type;
+  let legacyPolicyConfig: unknown;
+  if (typeof payload === "object" && payload !== null && "policyBinding" in payload) {
+    const { policyBinding, ...rest } = payload;
+    if (typeof policyBinding === "object" && policyBinding !== null) {
+      const binding = policyBinding as Record<string, unknown>;
+      if (type === "thread.created") legacyPolicyConfig = binding.config;
+      payload = {
+        ...rest,
+        policy: {
+          kind: binding.kind,
+          configVersion: binding.configVersion,
+          revision: binding.revision,
+        },
+      };
+    }
+  }
+  if (type === "thread.policy-bound" && typeof payload === "object" && payload !== null) {
+    const legacy = payload as {
+      readonly previousBinding?: { readonly revision?: unknown };
+      readonly binding?: {
+        readonly kind?: unknown;
+        readonly configVersion?: unknown;
+        readonly revision?: unknown;
+        readonly config?: unknown;
+      };
+    };
+    if (legacy.binding !== undefined && legacy.previousBinding !== undefined) {
+      const { config, ...policy } = legacy.binding;
+      payload = { previousRevision: legacy.previousBinding.revision, policy, config };
+    }
+    type = "thread.policy-summary-bound";
+  }
   const metadata = yield* parseJson(row.metadata_json);
   const values =
     typeof metadata === "object" && metadata !== null ? (metadata as Record<string, unknown>) : {};
   const event = yield* decodeV2EventJson({
     id: row.event_id,
     threadId: row.stream_id,
-    type: row.event_type,
+    type,
     occurredAt: row.occurred_at,
     payload,
+    ...(legacyPolicyConfig === undefined ? {} : { legacyPolicyConfig }),
     ...(values.runId === undefined ? {} : { runId: values.runId }),
     ...(values.nodeId === undefined ? {} : { nodeId: values.nodeId }),
     ...(values.driver === undefined ? {} : { driver: values.driver }),

@@ -240,6 +240,7 @@ import {
   ThreadComposer,
   type ThreadComposerProps,
 } from "./ThreadComposer";
+import { ThreadPolicyRecoveryNotice } from "./ThreadPolicyRecoveryNotice";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
@@ -2152,7 +2153,7 @@ function ThreadDetailBody(
                             maxHeight={pendingUserInputMaxHeight}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}
-                            onStopThread={props.onStopThread}
+                            {...(props.canStopThread ? { onStopThread: props.onStopThread } : {})}
                             cardProgress={userInputCardProgress}
                             cardCoverage={userInputCardCoverage}
                             onLayout={
@@ -2218,6 +2219,13 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
+                      {!props.draftMode && props.selectedThreadDetailRef ? (
+                        <ThreadPolicyRecoveryForThread
+                          environmentId={props.environmentId}
+                          projectId={props.selectedThread.projectId}
+                          threadRef={props.selectedThreadDetailRef}
+                        />
+                      ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
@@ -2334,5 +2342,24 @@ function ThreadDetailBody(
         />
       ) : null}
     </View>
+  );
+}
+
+function ThreadPolicyRecoveryForThread(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: EnvironmentThreadShell["projectId"];
+  readonly threadRef: NonNullable<ThreadDetailScreenProps["selectedThreadDetailRef"]>;
+}) {
+  const policy = useAtomValue(
+    environmentThreadDetails.quietThreadAtom(props.threadRef),
+    (thread) => thread?.projection.thread.policy,
+  );
+  return (
+    <ThreadPolicyRecoveryNotice
+      environmentId={props.environmentId}
+      projectId={props.projectId}
+      threadId={props.threadRef.threadId}
+      policy={policy}
+    />
   );
 }

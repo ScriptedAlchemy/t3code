@@ -387,7 +387,8 @@ it.effect.each([
     const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-live-secret-stop-" });
     const vaultRead = yield* Deferred.make<void>();
     const releaseStop = yield* Deferred.make<void>();
-    const provider = makeControlledProvider(instanceId, {
+    const provider = yield* makeControlledProvider(instanceId, {
+      supportsExact: false,
       beforeGeneric: Deferred.await(releaseStop),
     });
     const runtime = ProviderReplayHarness.layerWithRegistry(
