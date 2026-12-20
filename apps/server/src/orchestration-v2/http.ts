@@ -298,6 +298,7 @@ export const layer = HttpApiBuilder.group(
             snapshotSequence: snapshot.snapshotSequence,
             pruneOffWindowMessages,
             detachedPrompt: snapshot.detachedPrompt,
+            pendingPolicyApprovalItems: snapshot.pendingPolicyApprovalItems,
           });
           const payload = {
             snapshotSequence: snapshot.snapshotSequence,

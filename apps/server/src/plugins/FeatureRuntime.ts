@@ -79,6 +79,9 @@ import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
+import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyRouting from "./ThreadPolicyRouting.ts";
+import { ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
 import { registerFeatureContributions, type ReadDomain } from "./FeatureContributions.ts";
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
@@ -261,6 +264,16 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     plugins: selected.plugins.filter(({ release }) => isHostedFeatureRelease(release)),
   };
   if (Option.isSome(contexts)) yield* contexts.value.configure(admitted);
+  const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry);
+  const routing = yield* Effect.serviceOption(ThreadPolicyRouting.ThreadPolicyRouting);
+  const continuations = yield* Effect.serviceOption(
+    ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+  );
+  if (Option.isSome(threadPolicies)) {
+    yield* threadPolicies.value
+      .configure(admitted)
+      .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
+  }
   if (Option.isSome(finalizations)) {
     yield* finalizations.value
       .reconcile(admitted)
@@ -495,6 +508,24 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         bindings,
         projectStorage,
       });
+      if (
+        release.threadKinds?.some((kind) => kind.routing.type === "plugin") &&
+        Option.isNone(routing)
+      ) {
+        return yield* new FeatureActivationError({
+          cause: "Feature thread routing is unavailable.",
+        });
+      }
+      if (release.threadKinds?.some((kind) => kind.continuation.type === "plugin")) {
+        if (Option.isNone(continuations)) {
+          return yield* new FeatureActivationError({
+            cause: "Feature thread continuation is unavailable.",
+          });
+        }
+        yield* continuations.value
+          .install(release, () => !closed && scope.state._tag !== "Closed")
+          .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
+      }
       const contributions = yield* registerFeatureContributions({
         release,
         plugin,
@@ -582,6 +613,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     previews,
   });
   if (Option.isSome(contexts)) yield* contexts.value.finish;
+  if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
+  if (Option.isSome(continuations)) yield* continuations.value.notifyAvailable;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const openSubscription = Effect.fn("FeatureRuntime.subscribe")(function* (
@@ -1386,7 +1419,18 @@ export const layerFromSelection = (
   selection: unknown,
   remoteLoader: FeatureRemoteLoader = loadRemote,
   providerPlugins: ReadonlyArray<FeaturePluginIdentity> = [],
-) => Layer.effect(FeatureRuntime, make(selection, remoteLoader, providerPlugins));
+) =>
+  Layer.effect(
+    FeatureRuntime,
+    make(selection, remoteLoader, providerPlugins).pipe(
+      // A failed start must not leave plugin thread policies waiting for activation.
+      Effect.onError(() =>
+        Effect.serviceOption(ThreadPolicyRegistry).pipe(
+          Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (r) => r.finish })),
+        ),
+      ),
+    ),
+  );
 
 export const layerEmpty = Layer.succeed(FeatureRuntime, {
   catalog: [],

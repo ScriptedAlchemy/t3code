@@ -1811,8 +1811,12 @@ describe("EnvironmentThreads", () => {
           );
         }),
       });
-      const shownItems = yield* Effect.forEach([prompt, recent], (item) =>
-        decodeProjectedTurnItem(projected(item)),
+      const retained = command("item:retained", 2);
+      const shownItems = yield* Effect.forEach([retained, prompt, recent], (item) =>
+        decodeProjectedTurnItem({
+          ...projected(item),
+          ...(item === retained ? { outsideHistoryWindow: true } : {}),
+        }),
       ).pipe(Effect.orDie);
       yield* Queue.offer(harness.inputs, {
         ...snapshot(
@@ -1848,7 +1852,7 @@ describe("EnvironmentThreads", () => {
       const filled = yield* SubscriptionRef.get(harness.threadState);
       expect(
         Option.getOrThrow(filled.data).visibleTurnItems.map((row) => row.sourceItemId),
-      ).toEqual([older.id, prompt.id, middle.id, recent.id]);
+      ).toEqual([retained.id, older.id, prompt.id, middle.id, recent.id]);
       expect(filled.history.gaps).toBeUndefined();
       expect(filled.history).toMatchObject({ historyCursor: "before-older", hasMoreHistory: true });
       expect(cursors).toEqual(["before-recent"]);

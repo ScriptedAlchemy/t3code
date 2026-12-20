@@ -92,7 +92,7 @@ describe("installed federation manifests", () => {
         "feature",
       );
     flat("@t3tools/plugin-api/feature-server");
-    expect(() => flat("@t3tools/plugin-api/feature-thread-policy")).toThrow("does not provide");
+    expect(() => flat("@t3tools/plugin-api/feature-unshared")).toThrow("does not provide");
     check("feature-server", "feature");
     check("release", "provider");
     expect(() => check("feature-server", "provider")).toThrow("does not provide");

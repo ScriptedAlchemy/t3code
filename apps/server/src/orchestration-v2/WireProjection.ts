@@ -678,6 +678,14 @@ export function projectThreadProjectionForWire(
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
+  if (event.type === "thread.created" && event.legacyPolicyConfig !== undefined) {
+    const { legacyPolicyConfig: _config, ...wire } = event;
+    return wire;
+  }
+  if (event.type === "thread.policy-summary-bound") {
+    const { config: _config, ...payload } = event.payload;
+    return { ...event, payload };
+  }
   return event.type === "turn-item.updated"
     ? { ...event, payload: projectTurnItemForWire(event.payload) }
     : event.type === "context-handoff.updated"

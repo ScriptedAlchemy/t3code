@@ -1,6 +1,7 @@
 import * as Contracts from "@t3tools/contracts";
 import * as Feature from "@t3tools/plugin-api/feature";
 import * as FeatureContext from "@t3tools/plugin-api/feature-context";
+import * as FeatureThreadPolicy from "@t3tools/plugin-api/feature-thread-policy";
 import * as FeatureEvidence from "@t3tools/plugin-api/feature-evidence";
 import * as FeaturePreview from "@t3tools/plugin-api/feature-preview";
 import * as FeatureProjectWorkers from "@t3tools/plugin-api/feature-project-workers";
@@ -25,6 +26,7 @@ const featureNodeModules = {
   "@t3tools/plugin-api/feature-server": FeatureServer,
   "@t3tools/plugin-api/feature-state": FeatureState,
   "@t3tools/plugin-api/feature-context": FeatureContext,
+  "@t3tools/plugin-api/feature-thread-policy": FeatureThreadPolicy,
   "@t3tools/plugin-api/feature-evidence": FeatureEvidence,
   "@t3tools/plugin-api/feature-preview": FeaturePreview,
   "@t3tools/plugin-api/feature-project-workers": FeatureProjectWorkers,

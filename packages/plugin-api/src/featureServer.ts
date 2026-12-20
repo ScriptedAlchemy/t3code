@@ -23,6 +23,10 @@ import {
   type FeatureContextImplementation,
 } from "./featureContext.ts";
 import {
+  validateFeatureThreadKindImplementation,
+  type FeatureThreadKindImplementation,
+} from "./featureThreadPolicy.ts";
+import {
   validateFeatureDomainImplementation,
   type FeatureDomainImplementation,
   type FeatureDomainSnapshot,
@@ -173,6 +177,7 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly projectWorkers?: ReadonlyArray<FeatureProjectWorkerImplementation>;
   readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
   readonly contexts?: ReadonlyArray<FeatureContextImplementation>;
+  readonly threadKinds?: ReadonlyArray<FeatureThreadKindImplementation>;
   readonly providedServices?: ReadonlyArray<FeatureServiceImplementation>;
   readonly previews?: ReadonlyArray<FeaturePreviewImplementation>;
   readonly activate: Effect.Effect<
@@ -193,6 +198,7 @@ const ServerFeatureModule = Schema.Struct({
     projectWorkers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     contexts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    threadKinds: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     providedServices: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     previews: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
@@ -226,6 +232,7 @@ export function validateServerFeaturePluginIdentity(
       projectStorage: collectionValues,
       domains: domainValues,
       contexts: contextValues,
+      threadKinds: threadKindValues,
       providedServices: serviceValues,
       previews: previewValues,
       state,
@@ -259,6 +266,12 @@ export function validateServerFeaturePluginIdentity(
     release.contexts,
     validateFeatureContextImplementation,
   );
+  const threadKinds = validateCatalog(
+    "thread kind",
+    threadKindValues,
+    release.threadKinds,
+    validateFeatureThreadKindImplementation,
+  );
   const previews = validateCatalog(
     "preview",
     previewValues,
@@ -276,6 +289,7 @@ export function validateServerFeaturePluginIdentity(
     ...(projectStorage.length > 0 && { projectStorage }),
     ...(domains && { domains }),
     ...(contexts && { contexts }),
+    ...(threadKinds && { threadKinds }),
     ...(previews && { previews }),
     ...(providedServices.length > 0 && { providedServices }),
     ...(release.state && { state: validateFeatureStateImplementation(state, release.state) }),

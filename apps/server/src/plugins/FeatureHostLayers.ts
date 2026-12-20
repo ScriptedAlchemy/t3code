@@ -23,7 +23,13 @@ import * as FeatureWorkerResources from "./FeatureWorkerResources.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as GenerationPort from "./GenerationPort.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
+import * as ThreadPolicyApprovalStore from "./ThreadPolicyApprovalStore.ts";
+import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyContinuation from "./ThreadPolicyContinuation.ts";
+import * as ThreadPolicyRouting from "./ThreadPolicyRouting.ts";
+import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 
+const domainRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
 const stores = Layer.mergeAll(ProjectStore.layer, ProjectionStore.layer, EffectOutbox.layer);
 
 // The event sink is also built by project and Git services. Its dependencies must
@@ -48,18 +54,25 @@ export const layerEvents = Layer.effect(
       recordHostEvents: deliveries.recordHostEvents,
       eraseProjectSource: deliveries.eraseProjectSource,
       stopThread: previews.stopThread,
+      approvals: yield* ThreadPolicyApprovalStore.ThreadPolicyApprovalStore,
+      continuations: yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
     });
   }),
 ).pipe(
+  Layer.provideMerge(Layer.merge(ThreadPolicyRouting.layer, ThreadPolicyContinuation.layer)),
   Layer.provideMerge(
     Layer.mergeAll(
       FinalizationContributions.layer,
       ContextDeliveryStore.layer,
       ContextRegistry.layer,
+      ThreadPolicyRegistry.layer,
+      ThreadPolicyApprovalStore.layer,
+      ThreadPolicyContinuationStore.layer,
       DomainStore.layer,
       FeaturePreviews.layer,
     ),
   ),
+  Layer.provideMerge(domainRegistries),
   Layer.provide(stores),
 );
 
@@ -75,7 +88,7 @@ export const layerTasks = Layer.unwrap(
   }),
 ).pipe(
   Layer.provideMerge(Layer.merge(DomainCommit.layer, GenerationPort.layer)),
-  Layer.provideMerge(Layer.merge(DomainRegistry.layer, TaskRegistry.layer)),
+  Layer.provideMerge(domainRegistries),
   Layer.provide(stores),
 );
 
