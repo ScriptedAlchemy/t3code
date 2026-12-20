@@ -102,6 +102,7 @@ export interface SourceOptions {
   readonly thread?: () => SourceThread | null;
   readonly messages?: () => ReadonlyArray<HistoryItem>;
   readonly git?: VcsProcess.VcsProcess["Service"]["run"];
+  readonly beforeProjectRead?: Effect.Effect<void>;
 }
 
 const layerSource = (
@@ -109,6 +110,7 @@ const layerSource = (
     thread = () => sourceThread,
     messages = () => [],
     git = () => Effect.die("Unexpected Git command"),
+    beforeProjectRead = Effect.void,
   }: SourceOptions,
   projection?: ProjectionStore.ProjectionStoreV2["Service"],
 ) =>
@@ -136,10 +138,12 @@ const layerSource = (
         }),
     Layer.mock(ProjectStore.ProjectStoreV2)({
       get: (projectId) =>
-        Effect.succeed(
-          projectId === claim.scope.projectId
-            ? Option.some({ workspaceRoot: PROJECT_ROOT } as ProjectStore.ProjectRow)
-            : Option.none(),
+        beforeProjectRead.pipe(
+          Effect.as(
+            projectId === claim.scope.projectId
+              ? Option.some({ workspaceRoot: PROJECT_ROOT } as ProjectStore.ProjectRow)
+              : Option.none(),
+          ),
         ),
     }),
     Layer.succeed(VcsProcess.VcsProcess, { run: git }),
@@ -230,6 +234,8 @@ export const layerTransport = ({
   featureInstructions,
   onHttpBody = () => {},
   projection,
+  source = {},
+  sql,
 }: {
   readonly native?: (input: FeatureGenerationInput) => Effect.Effect<unknown, TextGenerationError>;
   readonly http?: Effect.Effect<Response>;
@@ -238,6 +244,8 @@ export const layerTransport = ({
   readonly featureInstructions?: string;
   readonly onHttpBody?: (body: string) => void;
   readonly projection?: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly source?: SourceOptions;
+  readonly sql?: SqlClient.SqlClient;
 }) => {
   const driver = ProviderDriverKind.make("fixture");
   const snapshot = account.pipe(
@@ -285,8 +293,8 @@ export const layerTransport = ({
     ),
     Layer.provide(
       Layer.mergeAll(
-        sqliteLayer,
-        layerSource({}, projection),
+        sql ? Layer.succeed(SqlClient.SqlClient, sql) : sqliteLayer,
+        layerSource(source, projection),
         Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           getOrCreateRandom: (_, size) => Effect.succeed(new Uint8Array(size)),

@@ -4,6 +4,7 @@ import {
   TextGenerationError,
 } from "@t3tools/contracts";
 import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   type FeatureGeneration,
   FeatureGenerationError,
@@ -21,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -190,6 +192,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const vcs = yield* VcsProcess.VcsProcess;
+  const sql = yield* SqlClient.SqlClient;
 
   return GenerationPort.of({
     forTask: Effect.fn("GenerationPort.forTask")(function* ({
@@ -248,27 +251,47 @@ const make = Effect.gen(function* () {
       });
 
       const { projectId, threadId } = claim.scope;
-      const readSource = Effect.fn("GenerationPort.readSource")(function* () {
-        const thread = yield* projections.getThreadShell(threadId).pipe(Effect.mapError(internal));
-        if (thread === null || thread.projectId !== projectId || thread.deletedAt !== null) {
-          return yield* stale();
-        }
-        const project = yield* projects.get(projectId).pipe(Effect.mapError(internal));
-        if (Option.isNone(project)) return yield* stale();
-        return {
-          updatedAt: thread.updatedAt,
-          cwd: thread.worktreePath ?? project.value.workspaceRoot,
-        };
-      });
+      // One read snapshot keeps the workspace and the history revision from disagreeing.
+      const readSource = (withHistoryRevision: boolean) =>
+        sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const project = yield* projects.get(projectId).pipe(Effect.mapError(internal));
+              const thread = yield* projections
+                .getThreadShell(threadId)
+                .pipe(Effect.mapError(internal));
+              if (
+                Option.isNone(project) ||
+                thread === null ||
+                thread.projectId !== projectId ||
+                thread.deletedAt !== null
+              ) {
+                return yield* stale();
+              }
+              return {
+                updatedAt: thread.updatedAt,
+                cwd: thread.worktreePath ?? project.value.workspaceRoot,
+                historyRevision: withHistoryRevision
+                  ? yield* projections.getTimelineRevision(threadId).pipe(Effect.mapError(internal))
+                  : undefined,
+              };
+            }),
+          )
+          .pipe(
+            NodeSqliteClient.readOnly,
+            Effect.catchTags({ SqlError: () => Effect.fail(internal()) }),
+          );
       type Source = Effect.Success<ReturnType<typeof readSource>>;
       const sourceUnchanged = Effect.fn("GenerationPort.sourceUnchanged")(function* (
         before: Source,
         history: FeatureGenerationPolicy["history"],
+        historyRevision: number | undefined,
       ) {
-        const after = yield* readSource();
+        const after = yield* readSource(historyRevision !== undefined);
         if (
           after.cwd !== before.cwd ||
-          (history === "thread" && !Equal.equals(after.updatedAt, before.updatedAt))
+          (history === "thread" && !Equal.equals(after.updatedAt, before.updatedAt)) ||
+          after.historyRevision !== historyRevision
         ) {
           return yield* stale();
         }
@@ -398,24 +421,16 @@ const make = Effect.gen(function* () {
           const operation = Effect.gen(function* () {
             let source: Source | undefined;
             let historyRevision: number | undefined;
-            const sourceCurrent = Effect.suspend(() =>
-              source === undefined ? Effect.void : sourceUnchanged(source, policy.history),
-            );
-            const historyCurrent = Effect.gen(function* () {
-              if (
-                historyRevision !== undefined &&
-                (yield* readHistoryRevision) !== historyRevision
-              ) {
-                return yield* stale();
-              }
-            }).pipe(Effect.mapError(generationAdmissionError));
             const runner = yield* generators.featureRunner(modelSelection.instanceId, {
               admit: assertCurrent().pipe(
                 Effect.andThen(beforeDispatch),
-                Effect.andThen(sourceCurrent),
                 Effect.mapError(generationAdmissionError),
               ),
-              ...(policy.history === "thread" && { beforeSend: historyCurrent }),
+              beforeSend: Effect.suspend(() =>
+                source === undefined
+                  ? Effect.void
+                  : sourceUnchanged(source, policy.history, historyRevision),
+              ).pipe(Effect.mapError(generationAdmissionError)),
             });
             if (runner === undefined) return yield* unsupported();
             const send = <S extends Schema.Top>(
@@ -449,7 +464,7 @@ const make = Effect.gen(function* () {
             let prompt = yield* formatPrompt(taskPrompt, request.output);
             let answerTokens = outputTokens;
             if (policy.history === "thread" || workspaceFiles !== undefined) {
-              source = yield* readSource();
+              source = yield* readSource(false);
             }
             if (source !== undefined && workspaceFiles !== undefined) {
               let files = workspaceFiles;

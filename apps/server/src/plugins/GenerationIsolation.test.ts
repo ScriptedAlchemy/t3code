@@ -1,9 +1,12 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   FeatureGenerationError,
   type FeatureGenerationPolicy,
 } from "@t3tools/plugin-api/feature-generation";
 import {
+  EventId,
   MessageId,
   ProjectId,
   RunId,
@@ -16,10 +19,14 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -27,11 +34,14 @@ import {
   makeRun,
   makeThread,
   runEvent,
+  TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import type * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -574,6 +584,82 @@ it.effect.each(["local", "inherited", "side-chat parent", "unrelated"] as const)
         }
       }).pipe(Effect.scoped, Effect.provide(transport));
     }).pipe(Effect.provide(makePersistenceLayers().layerAll)),
+);
+
+// A file database gives the read snapshot its own reader while the move commits on the writer.
+const fileStores = (filename: string) =>
+  EventSink.layer.pipe(
+    Layer.provideMerge(
+      Layer.merge(
+        EventStore.layer,
+        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+      ),
+    ),
+    Layer.provideMerge(
+      SqlitePersistence.layerFromPath(filename).pipe(Layer.provide(NodeServices.layer)),
+    ),
+    Layer.provide(NodeCrypto.layerSecureRandom),
+  );
+
+it.effect("refuses workspace files once the idle thread moves during dispatch admission", () =>
+  Effect.gen(function* () {
+    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const filename = (yield* Path.Path).join(root, "generation.sqlite");
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const { threadId, projectId } = claim.scope;
+      const thread = makeThread(threadId, DateTime.makeUnsafe(1_000), {
+        projectId,
+        worktreePath: "/checkout-a",
+      });
+      yield* sink.write({ events: [threadCreatedEvent("generation-thread-created", thread)] });
+      const lookup = yield* Deferred.make<void>();
+      const moved = yield* Deferred.make<void>();
+      let projectReads = 0;
+      const bodies: string[] = [];
+      const transport = layerTransport({
+        projection: yield* ProjectionStore.ProjectionStoreV2,
+        sql: yield* SqlClient.SqlClient,
+        source: {
+          git: readsWorkspace([]).git,
+          beforeProjectRead: Effect.suspend(() =>
+            ++projectReads === 2
+              ? Deferred.succeed(lookup, undefined).pipe(Effect.andThen(Deferred.await(moved)))
+              : Effect.void,
+          ),
+        },
+        http: Effect.sync(() =>
+          Response.json({ choices: [{ message: { content: '{"answer":"ok"}' } }] }),
+        ),
+        onHttpBody: (body) => bodies.push(body),
+      });
+      yield* Effect.gen(function* () {
+        const { generation } = yield* bindTransport();
+        const pending = yield* Effect.forkChild(
+          generation.generate({ ...request, policy: workspace, workspaceFiles: ["a.md"] }),
+        );
+        yield* Deferred.await(lookup);
+        const movedAt = DateTime.makeUnsafe(2_000);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("generation-thread-moved"),
+              type: "thread.metadata-updated",
+              threadId,
+              providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+              occurredAt: movedAt,
+              payload: { ...thread, worktreePath: "/checkout-b", updatedAt: movedAt },
+            },
+          ],
+        });
+        yield* Deferred.succeed(moved, undefined);
+        const outcome = yield* Fiber.join(pending).pipe(Effect.result);
+        assert.isEmpty(bodies);
+        assert(outcome._tag === "Failure");
+        assert.strictEqual(outcome.failure.code, "stale");
+      }).pipe(Effect.scoped, Effect.provide(transport));
+    }).pipe(Effect.provide(fileStores(filename)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect.each(["native", "configured"] as const)(
