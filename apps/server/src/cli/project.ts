@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { normalizeFileMetadataPath } from "@t3tools/shared/path";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -690,7 +691,56 @@ const projectRenameCommand = Command.make("rename", {
   ),
 );
 
+const encodeReceipt = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const projectExportMemoryCommand = Command.make("export-memory", {
+  ...projectLocationFlags,
+  project: Argument.String("project").pipe(Argument.withDescription("Project id to export.")),
+  output: Flag.String("output").pipe(
+    Flag.withDescription(
+      "New owner-only file that receives the export. An existing file is never replaced.",
+    ),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Export a project's facts, history, receipts and summary references as t3-project-adoption-v1 for TraceDecay adoption. Reads the database without changing it and prints the capture receipt.",
+  ),
+  Command.withHandler(
+    Effect.fn("projectExportMemory")(function* (flags) {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig(flags, logLevel, {
+        quietLogs: true,
+        prepareDirectories: false,
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const environmentId = (yield* fs.readFileString(config.environmentIdPath)).trim();
+      const [{ writeAdoptionCapture }, NodeCrypto] = yield* Effect.promise(() =>
+        Promise.all([
+          import("../project/adoption/export.ts"),
+          import("@effect/platform-node/NodeCrypto"),
+        ]),
+      );
+      const receipt = yield* writeAdoptionCapture({
+        environmentId,
+        projectId: flags.project,
+        output: flags.output,
+      }).pipe(
+        Effect.provide([
+          NodeSqliteClient.layer({ filename: config.dbPath, readonly: true }),
+          NodeCrypto.layerDigest,
+        ]),
+      );
+      yield* Console.log(yield* encodeReceipt(receipt));
+    }),
+  ),
+);
+
 export const projectCommand = Command.make("project").pipe(
   Command.withDescription("Manage projects."),
-  Command.withSubcommands([projectAddCommand, projectRemoveCommand, projectRenameCommand]),
+  Command.withSubcommands([
+    projectAddCommand,
+    projectRemoveCommand,
+    projectRenameCommand,
+    projectExportMemoryCommand,
+  ]),
 );
