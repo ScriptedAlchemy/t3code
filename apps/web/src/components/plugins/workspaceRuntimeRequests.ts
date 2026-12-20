@@ -88,7 +88,7 @@ export function focusRuntimeRequest(input: {
   readonly target: ScopedThreadRef;
   readonly request: LiveRequest;
   readonly destination: ReturnType<typeof requestDestination>;
-  readonly open: () => void | boolean;
+  readonly open: () => void | boolean | Promise<void>;
   readonly focus: RuntimeRequestFocusController;
   readonly isCurrent?: () => boolean;
   readonly isAvailable: () => boolean;
@@ -124,13 +124,8 @@ export function focusRuntimeRequest(input: {
         );
       }
     };
-    try {
-      if (!isCurrent()) {
-        onAbort();
-        return;
-      }
-      signal?.addEventListener("abort", onAbort, { once: true });
-      if (!isAvailable() || input.open() === false || !isAvailable()) {
+    const focus = (opened: void | boolean) => {
+      if (opened === false || !isAvailable()) {
         onSettled("unavailable");
         return;
       }
@@ -149,6 +144,23 @@ export function focusRuntimeRequest(input: {
         destination.window.document,
         { isAvailable, onSettled, ...(signal && { signal }) },
       );
+    };
+    try {
+      if (!isCurrent()) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (!isAvailable()) {
+        onSettled("unavailable");
+        return;
+      }
+      const opened = input.open();
+      if (opened instanceof Promise) {
+        void opened.then(focus).catch(() => settle({ status: "failed" }));
+      } else {
+        focus(opened);
+      }
     } catch {
       settle({ status: "failed" });
     }

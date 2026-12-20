@@ -25,7 +25,7 @@ type OpenRuntimeRequest = NonNullable<PluginPageProps["actions"]>["openRuntimeRe
 
 /** The owning thread's route, opened from the page location that made the request. */
 export interface PageThreadRoute {
-  readonly reveal: () => unknown;
+  readonly reveal: () => void | Promise<void>;
   /** The page location that made the request is still the current one. */
   readonly atOrigin: () => boolean;
   /** The current location is the exact entry this request pushed. */
@@ -124,7 +124,7 @@ export function createPageRequestAction(host: PluginPageActionHost): OpenRuntime
             if (popout) host.revealPopout(target);
             else {
               host.prepareThread(target);
-              void route.reveal();
+              return route.reveal();
             }
           },
           isAvailable: () =>

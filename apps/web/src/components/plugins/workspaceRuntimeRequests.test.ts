@@ -103,6 +103,22 @@ describe("project page request destination", () => {
 });
 
 describe("runtime request focus", () => {
+  it("waits for an asynchronous route and refuses if the request resolves during the transition", async () => {
+    using fixture = setupFocus();
+    const route = Promise.withResolvers<void>();
+    let pending = true;
+    const result = focusRuntimeRequest({
+      ...fixture.input,
+      open: () => route.promise,
+      isAvailable: () => pending,
+    });
+    expect(fixture.input.focus).not.toHaveBeenCalled();
+    pending = false;
+    route.resolve();
+    await expect(result).resolves.toEqual({ status: "refused", reason: "unavailable" });
+    expect(fixture.input.focus).not.toHaveBeenCalled();
+  });
+
   it("completes cross-window focus without returning focus to the origin", async () => {
     using fixture = setupFocus();
     const destination = requestDestination({
