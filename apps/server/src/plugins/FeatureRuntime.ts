@@ -6,7 +6,11 @@ import {
   PluginOperationError,
   PluginOperationInput,
   PluginOperationJson,
+  PluginSubscriptionError,
+  PluginSubscriptionInput,
   type AuthEnvironmentScope,
+  type PluginSubscriptionDeclaration,
+  type PluginSubscriptionFrame,
   type PluginOperationResult,
   type PluginOperationScope,
   type PluginProjectScope,
@@ -55,6 +59,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import * as ServerConfig from "../config.ts";
@@ -76,6 +81,8 @@ import { ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
 import { registerFeatureContributions, type ReadDomain } from "./FeatureContributions.ts";
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
+import { DomainStore } from "./DomainStore.ts";
+import { subscribeFeatureDomain } from "./FeatureSubscriptions.ts";
 import { FeatureEvidenceHost, unavailableEvidence } from "./FeatureEvidenceHost.ts";
 import {
   acquireFeatureServices,
@@ -140,6 +147,10 @@ export class FeatureRuntime extends Context.Service<
       input: PluginOperationInput,
       principal: FeaturePrincipal,
     ) => Effect.Effect<PluginOperationResult, PluginOperationError>;
+    readonly subscribe: (
+      input: PluginSubscriptionInput,
+      principal: FeaturePrincipal,
+    ) => Stream.Stream<PluginSubscriptionFrame, PluginSubscriptionError>;
   }
 >()("t3/plugins/FeatureRuntime") {}
 
@@ -160,6 +171,8 @@ const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Sch
 const isPluginOperationError = Schema.is(PluginOperationError);
 const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
 const isEvidenceError = Schema.is(FeatureEvidenceError);
+const decodeSubscription = Schema.decodeUnknownEffect(PluginSubscriptionInput);
+const isSubscriptionError = Schema.is(PluginSubscriptionError);
 
 function compileOperation(handler: FeatureOperationHandler) {
   return {
@@ -185,6 +198,7 @@ interface Activation {
   readonly readDomain?: ReadDomain;
   readonly openIssues?: boolean;
   readonly hasGenerationTasks?: boolean;
+  readonly subscriptions?: ReadonlyMap<string, PluginSubscriptionDeclaration>;
   readonly bindEvidence?: (
     scope: PluginOperationScope,
     isCurrent: Effect.Effect<boolean>,
@@ -212,6 +226,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
   const contexts = yield* Effect.serviceOption(ContextRegistry);
   const domains = yield* Effect.serviceOption(DomainRegistry);
+  const domainStore = yield* Effect.serviceOption(DomainStore);
   const finalizations = yield* Effect.serviceOption(FinalizationContributions);
   const evidence = yield* Effect.serviceOption(FeatureEvidenceHost);
   const storage = yield* Effect.serviceOption(FeatureProjectStorageStore);
@@ -394,6 +409,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         return yield* new FeatureActivationError({
           cause: "Declared feature evidence is unavailable.",
         });
+      if (release.subscriptions && (Option.isNone(domains) || Option.isNone(domainStore)))
+        return yield* new FeatureActivationError({
+          cause: "Feature subscriptions are unavailable.",
+        });
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       const state =
         plugin.state === undefined
@@ -495,6 +514,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           ) ?? false,
         queryWorker,
         projectStorage,
+        subscriptions: new Map(release.subscriptions?.map((entry) => [entry.localId, entry])),
         ...provider,
         ...contributions,
         ...(bindEvidence && { bindEvidence }),
@@ -517,6 +537,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           available: true,
           generation: result.value.generation,
           ...(result.value.domains && { domains: result.value.domains }),
+          ...(release.subscriptions && {
+            subscriptions: Object.freeze(
+              release.subscriptions.map((subscription) => Object.freeze({ ...subscription })),
+            ),
+          }),
         }),
       );
     } else {
@@ -553,7 +578,75 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   if (Option.isSome(contexts)) yield* contexts.value.finish;
   if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
   if (Option.isSome(continuations)) yield* continuations.value.notifyAvailable;
-  return FeatureRuntime.of({ catalog: Object.freeze(catalog), ...dispatch });
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
+  const openSubscription = Effect.fn("FeatureRuntime.subscribe")(function* (
+    input: PluginSubscriptionInput,
+    principal: FeaturePrincipal,
+  ) {
+    const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
+    const failure = (code: PluginSubscriptionError["code"]) =>
+      new PluginSubscriptionError({ requestId, code, retryable: false });
+    if (!principal.scopes.includes(AuthOrchestrationReadScope)) return yield* failure("forbidden");
+    const request = yield* decodeSubscription(input).pipe(
+      Effect.mapError(() => failure("invalid-input")),
+    );
+    const activation = activations.get(request.pluginId);
+    if (closed || activation === undefined || Option.isNone(domains) || Option.isNone(domainStore))
+      return yield* failure("unavailable");
+    const declaration = activation.subscriptions?.get(request.subscriptionId);
+    if (
+      activation.releaseId !== request.releaseId ||
+      activation.generation !== request.generation ||
+      declaration === undefined ||
+      declaration.version !== request.subscriptionVersion
+    )
+      return yield* failure("incompatible");
+    const registration = domains.value.get(request.pluginId, declaration.domainId);
+    if (registration === undefined || registration.generation !== activation.generation)
+      return yield* failure("unavailable");
+    // Admission and every delivery recheck scope: the journal can outlive its thread.
+    const authorize = Effect.fnUntraced(function* () {
+      if (closed || !registration.isCurrent()) return yield* failure("unavailable");
+      if (request.scope.environmentId !== environmentId) return yield* failure("invalid-scope");
+      const project = yield* projects
+        .get(request.scope.projectId)
+        .pipe(Effect.mapError(() => failure("internal")));
+      const thread = yield* threads
+        .findThread(request.scope.threadId)
+        .pipe(Effect.mapError(() => failure("internal")));
+      if (
+        Option.isNone(project) ||
+        thread === null ||
+        thread.deletedAt !== null ||
+        thread.projectId !== project.value.projectId
+      )
+        return yield* failure("invalid-scope");
+    });
+    yield* authorize();
+    return subscribeFeatureDomain(domainStore.value, request, declaration, registration).pipe(
+      Stream.mapEffect((frame) => authorize().pipe(Effect.as(frame))),
+      // The activation scope closing ends every open feed, even one idling between commits.
+      Stream.interruptWhen(Deferred.await(activation.closed)),
+    );
+  });
+  const subscribe: FeatureRuntime["Service"]["subscribe"] = (input, principal) =>
+    Stream.unwrap(openSubscription(input, principal)).pipe(
+      Stream.catchCause((cause) => {
+        if (Cause.hasInterrupts(cause)) return Stream.failCause(cause);
+        const error = Cause.findErrorOption(cause);
+        return Stream.fail(
+          Option.isSome(error) && isSubscriptionError(error.value)
+            ? error.value
+            : new PluginSubscriptionError({
+                requestId: isRequestId(input.requestId) ? input.requestId : "invalid-request",
+                code: "internal",
+                retryable: false,
+              }),
+        );
+      }),
+    );
+  return FeatureRuntime.of({ catalog: Object.freeze(catalog), ...dispatch, subscribe });
 });
 
 function makeEvidenceBinding(
@@ -1263,6 +1356,8 @@ export const layerEmpty = Layer.succeed(FeatureRuntime, {
   invoke: Effect.fn("FeatureRuntime.invoke")(({ requestId }: PluginOperationInput) =>
     Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false })),
   ),
+  subscribe: ({ requestId }: PluginSubscriptionInput) =>
+    Stream.fail(new PluginSubscriptionError({ requestId, code: "unavailable", retryable: false })),
 });
 
 export class InstalledFeatures extends Context.Reference<FeatureInstallation | undefined>(

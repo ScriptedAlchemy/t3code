@@ -1,6 +1,7 @@
 import type {
   PluginCommandError,
   PluginOperationError,
+  PluginSubscriptionError,
   ThreadPolicyOperationError,
   ThreadPolicyRebindResult,
   ThreadPolicyRecoveryResult,
@@ -12,6 +13,7 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
 import type { FeatureDomainCommandDefinition } from "./featureDomain.ts";
+import type { FeatureSubscription, FeatureSubscriptionOptions } from "./featureSubscription.ts";
 
 export interface FeatureScope {
   readonly environmentId: string;
@@ -37,6 +39,15 @@ export type FeatureResult<Output, Error> =
       readonly code: FeatureFailureCode;
       readonly retryable: boolean;
       readonly pluginError?: Error;
+    };
+
+/** Settles only when the watch ends: cancelled, failed, or refused. */
+export type FeatureSubscriptionResult =
+  | { readonly ok: true; readonly value: void }
+  | {
+      readonly ok: false;
+      readonly code: FeatureFailureCode | PluginSubscriptionError["code"];
+      readonly retryable: boolean;
     };
 
 export type FeatureAvailability =
@@ -120,6 +131,17 @@ export type FeatureCommandResult<Output, Error> =
     };
 
 export interface FeatureClient {
+  readonly subscriptionAvailability: (
+    identity: FeaturePluginIdentity,
+    subscription: Pick<FeatureSubscription<unknown>, "localId" | "version" | "domainId">,
+    scope: FeatureScope,
+  ) => FeatureAvailability;
+  /** Follows one domain across reconnects, resuming from the last applied cursor. */
+  readonly watch: <State>(
+    identity: FeaturePluginIdentity,
+    subscription: FeatureSubscription<State>,
+    options: FeatureSubscriptionOptions<State>,
+  ) => Promise<FeatureSubscriptionResult>;
   readonly threadPolicy: FeatureThreadPolicyClient;
   readonly commandAvailability: (
     identity: FeaturePluginIdentity,

@@ -48,6 +48,8 @@ it("keeps a pending context read when only composer submission status changes", 
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   const response = Promise.withResolvers<unknown>();
   const client: FeatureClient = {
+    subscriptionAvailability: () => ({ available: false, code: "forbidden" }),
+    watch: async () => ({ ok: false, code: "forbidden", retryable: false }),
     threadPolicy: {
       availability: () => ({ available: false, code: "unavailable" }),
       read: async () => ({ ok: false, code: "unavailable", retryable: false, uncertain: false }),

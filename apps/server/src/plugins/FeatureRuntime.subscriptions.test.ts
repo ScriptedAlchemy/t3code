@@ -1,0 +1,280 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  CommandId,
+  EnvironmentId,
+  EventId,
+  ProjectId,
+  ThreadId,
+  type PluginSubscriptionInput,
+} from "@t3tools/contracts";
+import {
+  defineFeatureDomainCommand,
+  validateFeatureDomainImplementation,
+} from "@t3tools/plugin-api/feature-domain";
+import { FEATURE_PLUGIN_API_VERSION } from "@t3tools/plugin-api/feature-release";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import effectPackageJson from "effect/package.json" with { type: "json" };
+
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as DomainCommit from "./DomainCommit.ts";
+import * as DomainRegistry from "./DomainRegistry.ts";
+import * as DomainStore from "./DomainStore.ts";
+import * as FeatureStateStore from "./FeatureStateStore.ts";
+import { FeatureRuntime, layerFromSelection } from "./FeatureRuntime.ts";
+import * as TaskRegistry from "./TaskRegistry.ts";
+
+const environmentId = EnvironmentId.make("environment:subscriptions");
+const projectId = ProjectId.make("project:subscriptions");
+const threadId = ThreadId.make("thread:subscriptions");
+const now = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
+const reader = { sessionId: "session:read", scopes: [AuthOrchestrationReadScope] };
+const operator = { sessionId: "session:operate", scopes: [AuthOrchestrationOperateScope] };
+const declaration = {
+  localId: "counter",
+  stateVersion: 1,
+  commands: [{ localId: "add", version: "1" }],
+  tasks: [],
+  events: [{ localId: "added", version: 1 }],
+};
+const domain = validateFeatureDomainImplementation(
+  {
+    declaration,
+    initialState: 0,
+    state: Schema.Int,
+    events: [{ localId: "added", version: 1, payload: Schema.Int }],
+    tasks: [],
+    commands: [
+      defineFeatureDomainCommand({
+        localId: "add",
+        version: "1",
+        input: Schema.Struct({}),
+        output: Schema.Int,
+        error: Schema.Never,
+        decide: ({ snapshot }) => {
+          const count = (snapshot.state as number) + 1;
+          return Result.succeed({
+            state: count,
+            events: [{ localId: "added", version: 1, payload: count }],
+            intents: [],
+            jobs: [],
+            result: count,
+          });
+        },
+      }),
+    ],
+  },
+  declaration,
+);
+const subscription = { localId: "progress", version: "1", domainId: declaration.localId };
+const release = {
+  format: 29,
+  pluginId: "example/progress",
+  releaseId: "progress-v1",
+  hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+  effectVersion: effectPackageJson.version,
+  reactVersion: "19.2.4",
+  artifacts: {
+    node: { entry: "https://plugins.example.test/progress/mf-manifest.json", expose: "./feature" },
+  },
+  operations: [],
+  contributions: [],
+  domains: [declaration],
+  subscriptions: [subscription],
+} as const;
+const module = {
+  featurePlugin: {
+    pluginId: release.pluginId,
+    releaseId: release.releaseId,
+    hostApiVersion: release.hostApiVersion,
+    target: "node",
+    domains: [domain],
+    activate: Effect.succeed([]),
+  },
+};
+
+const stores = Layer.mergeAll(
+  DomainStore.layer,
+  FeatureStateStore.layer,
+  OrchestrationEventStore.layer,
+  EffectOutbox.layer,
+  CommandReceiptStore.layer,
+  EventStore.layer,
+  ProjectStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+  ThreadViewers.layer,
+  TurnItemPositionStore.layer,
+).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const host = DomainCommit.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      EventSink.layerFromStoresWithDomains.pipe(Layer.provideMerge(stores)),
+      DomainRegistry.layer,
+      TaskRegistry.layer,
+      SecureRandom.layerWebCrypto,
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    ),
+  ),
+);
+
+const seed = Effect.gen(function* () {
+  const sink = yield* EventSink.EventSinkV2;
+  const commandId = CommandId.make("create:subscriptions");
+  const at = DateTime.formatIso(now);
+  yield* sink.commitProjectCommand({
+    commandId,
+    projectId,
+    commandType: "project.create",
+    acceptedAt: now,
+    event: {
+      eventId: EventId.make("created:project"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      commandId,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      occurredAt: at,
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Subscriptions",
+        workspaceRoot: "/project",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: at,
+        updatedAt: at,
+      },
+    },
+  });
+  yield* sink.write({
+    events: [threadCreatedEvent("created:thread", makeThread(threadId, now, { projectId }))],
+  });
+});
+
+const activate = Effect.fn("test.activate")(function* (scope: Scope.Scope) {
+  const context = yield* Layer.buildWithScope(
+    layerFromSelection({ format: 1, plugins: [{ enabled: true, release }] }, () =>
+      Promise.resolve(module),
+    ),
+    scope,
+  );
+  return Context.get(context, FeatureRuntime);
+});
+
+const request = (
+  runtime: FeatureRuntime["Service"],
+  patch: Partial<PluginSubscriptionInput> = {},
+): PluginSubscriptionInput => ({
+  pluginId: release.pluginId,
+  releaseId: release.releaseId,
+  generation: runtime.catalog[0]?.generation ?? "unavailable",
+  subscriptionId: subscription.localId,
+  subscriptionVersion: subscription.version,
+  requestId: "request:progress",
+  scope: { environmentId, projectId, threadId },
+  ...patch,
+});
+
+describe("FeatureRuntime subscriptions", () => {
+  it.effect("streams committed domain changes and rejects mismatched requests", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const runtime = yield* activate(yield* Effect.scope);
+      expect(runtime.catalog[0]).toMatchObject({ available: true, subscriptions: [subscription] });
+      const commits = yield* DomainCommit.DomainCommit;
+      const pull = yield* Stream.toPull(runtime.subscribe(request(runtime), reader));
+      expect((yield* pull)[0]).toMatchObject({
+        type: "snapshot",
+        snapshot: { revision: 0, state: 0 },
+        events: [],
+      });
+      yield* commits.execute(
+        {
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          generation: runtime.catalog[0]!.generation!,
+          domainId: declaration.localId,
+          commandName: "add",
+          commandVersion: "1",
+          requestId: "request:add",
+          commandId: CommandId.make("command:add"),
+          scope: { environmentId, projectId, threadId },
+          input: {},
+        },
+        operator,
+      );
+      expect((yield* pull)[0]).toMatchObject({
+        type: "update",
+        snapshot: { revision: 1, state: 1 },
+        events: [{ event: { localId: "added", payload: 1 } }],
+      });
+
+      const failure = (input: PluginSubscriptionInput, principal = reader) =>
+        runtime.subscribe(input, principal).pipe(Stream.runDrain, Effect.flip);
+      for (const patch of [
+        { releaseId: "progress-v2" },
+        { generation: "obsolete" },
+        { subscriptionVersion: "2" },
+        { subscriptionId: "undeclared" },
+      ])
+        expect(yield* failure(request(runtime, patch))).toMatchObject({ code: "incompatible" });
+      expect(yield* failure(request(runtime), { ...reader, scopes: [] })).toMatchObject({
+        code: "forbidden",
+      });
+      expect(
+        yield* failure(
+          request(runtime, {
+            scope: { environmentId, projectId, threadId: ThreadId.make("thread:missing") },
+          }),
+        ),
+      ).toMatchObject({ code: "invalid-scope" });
+    }).pipe(Effect.provide(host), Effect.scoped),
+  );
+
+  it.effect("ends an idle feed when its activation closes", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const activation = yield* Scope.make();
+      const runtime = yield* activate(activation);
+      const observed = yield* Deferred.make<void>();
+      const observer = yield* runtime.subscribe(request(runtime), reader).pipe(
+        Stream.tap(() => Deferred.succeed(observed, undefined)),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(observed);
+      yield* Scope.close(activation, Exit.void);
+      yield* Fiber.join(observer);
+      expect(
+        yield* runtime.subscribe(request(runtime), reader).pipe(Stream.runDrain, Effect.flip),
+      ).toMatchObject({ code: "unavailable" });
+    }).pipe(Effect.provide(host), Effect.scoped),
+  );
+});
