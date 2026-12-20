@@ -152,7 +152,6 @@ export function createBrowserController(initialSnapshot: BrowserSnapshot, action
       active = false;
       snapshot = inactiveSnapshot(published);
       notify();
-      listeners.clear();
     },
   });
 }

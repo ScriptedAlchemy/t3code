@@ -62,33 +62,36 @@ const module = {
 };
 
 describe("browser controller ownership", () => {
-  it("publishes immutable observations and stops retained actions on unmount", async () => {
+  it("publishes immutable observations across disposal and resumption", async () => {
     const reload = vi.fn(async () => ({ status: "dispatched" }) as const);
     const owner = createBrowserController(snapshot, { reload, navigate: reload });
-    const observer = vi.fn();
-    const unwatch = owner.controller.subscribe(observer);
+    const observed: BrowserSnapshot[] = [];
+    const unwatch = owner.controller.subscribe(() => observed.push(owner.controller.getSnapshot()));
     const initial = owner.controller.getSnapshot();
     expect(Object.isFrozen(initial)).toBe(true);
     expect(Object.isFrozen(initial.target)).toBe(true);
     owner.publish({ ...snapshot });
     expect(owner.controller.getSnapshot()).toBe(initial);
     owner.publish({ ...snapshot, title: "Updated", loading: true });
-    expect(observer).toHaveBeenCalledTimes(1);
+    expect(observed).toHaveLength(1);
     expect(await owner.controller.actions.reload()).toEqual({ status: "dispatched" });
     expect(() =>
       owner.publish({ ...snapshot, target: { ...snapshot.target, generation: "surface-b" } }),
     ).toThrow("target lifetime");
     owner.dispose();
-    expect(owner.controller.getSnapshot().canReload).toBe(false);
+    expect(observed).toHaveLength(2);
+    expect(observed[1]).toMatchObject({ canReload: false, disabledReason: "inactive" });
     expect(await owner.controller.actions.reload()).toEqual({
       status: "refused",
       reason: "inactive",
     });
     expect(reload).toHaveBeenCalledTimes(1);
     owner.resume();
-    expect(owner.controller.getSnapshot().canReload).toBe(true);
+    expect(observed).toHaveLength(3);
+    expect(observed[2]).toEqual(observed[0]);
     unwatch();
     owner.dispose();
+    expect(observed).toHaveLength(3);
   });
 
   it("keeps browser ordering separate and revokes unloaded, re-registered and failed instances", async () => {
@@ -157,12 +160,20 @@ describe("browser controller ownership", () => {
       ],
     ]);
     owner.publish(snapshot);
+    owner.dispose();
+    owner.resume();
+    owner.publish({ ...snapshot, loading: true });
+    await Promise.resolve();
+    expect(listener).toHaveBeenCalledTimes(1);
+    const stopAfterResume = observeBrowserTarget(target, listener);
+    owner.publish(snapshot);
     unregister();
     owner.publish({ ...snapshot, title: "Later document" });
     await Promise.resolve();
     expect(listener).toHaveBeenCalledTimes(1);
     expect(target.getSnapshot().title).not.toBe("Later document");
     stop();
+    stopAfterResume();
     registry.dispose();
     owner.dispose();
   });
