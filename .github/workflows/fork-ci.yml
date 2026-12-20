@@ -138,7 +138,6 @@ jobs:
       clerk_cli_oauth_client_id: ""
       relay_url: ""
       label: macOS arm64 check
-      runner: macos-latest
       platform: mac
       target: dmg
       arch: arm64
