@@ -1,0 +1,23 @@
+# Server features and automatic feedback
+
+Use the [TLA-ts package](../../../../packages/plugin-tla-ts/) for a Node-only feature. Substitute the new plugin’s operation and data. A cheap read can run directly in a handler. Add a worker when processing needs isolation, cancellation or reuse.
+
+## Choose the trigger
+
+- For an explicit read, define the input, output, typed errors, scope and access with `defineFeatureOperation`. Register the handler through `implementFeatureOperation` in `featurePlugin.activate`. Use `requiresCheckout` for checkout reads. If an agent needs the result, bind a read tool to the same operation ID. See [operation.ts](../../../../packages/plugin-tla-ts/src/operation.ts) and [server.ts](../../../../packages/plugin-tla-ts/src/server.ts).
+- For automatic feedback, declare a contributor for the required phases in [release.ts](../../../../packages/plugin-tla-ts/src/release.ts) and supply `collect` and `revalidate`. T3 calls these during turn delivery. Federation load hooks run at module load time. Choose optional delivery for advisory results and bound the time, bytes and tokens.
+- For persistent changes, follow [feature domains](../../../../packages/plugin-api/src/featureDomain.ts). Keep read operations free of mutations. For live updates, check the [subscription contract](../../../../packages/plugin-api/src/featureSubscription.ts) before introducing polling.
+
+## Keep the result current
+
+Use [host evidence](../../../../packages/plugin-api/src/featureEvidence.ts) for the thread’s workspace. A Git worktree can differ from the project root. A workspace revision alone misses uncommitted file edits. Derive source revisions from the inputs that affect each result, then revalidate the selected items immediately before dispatch.
+
+Give items unique local IDs and stable source IDs. To suppress repeats, consult [delivery receipts](../../../../packages/plugin-api/src/featureContext.ts) for that source, native session and continuity epoch. Suppress only if coverage is complete and the newest row is an accepted, unerased delivery of the same revision. A cache hit does not establish delivery. Test a failure, its correction and the same failure again.
+
+## Isolate expensive work
+
+Follow the [worker contract](../../../../packages/plugin-api/src/featureProjectWorkers.ts) and [build recipe](../../../../packages/plugin-tla-ts/scripts/build.ts). Declare evidence and a `query-v1` worker for context queries. Send bounded JSON through the host-provided `queryProjectWorker`. The host supplies the checkout. Avoid caller-supplied paths or starting a process per turn. Keep the worker registration alive until cancellation. Check the cheap opt-in signal before starting expensive work.
+
+For a server-only companion, follow the format 29 release in TLA-ts and check the host’s supported subset. Omit `artifacts.web`, `targets.web` and the web files. Keep the Node manifest and declared resources in the verified inventory. Use [preparePluginArtifacts](../../../../scripts/lib/plugin-artifact-staging.ts) for staging and hashes. T3 verifies the inventory and serves the Node entry. Use [`disableRemote`](https://module-federation.io/configure/experiments.html) only when the producer never loads or registers another remote. Its own exposes still work. Keep SDK sharing enabled.
+
+Test an empty checkout, two worktrees, an edit while a result is pending, a tight context budget, timeout and cancellation. Verify the actual text delivered or the tool response. Report an inconclusive check separately from a successful one.
