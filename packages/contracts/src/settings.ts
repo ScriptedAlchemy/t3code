@@ -1056,9 +1056,15 @@ const TextGeneratorBaseUrl = TrimmedNonEmptyString.check(
   }),
 );
 
+export const TEXT_GENERATOR_FEATURE_INSTRUCTIONS_MAX_LENGTH = 4_096;
+
 /** A model API that only generates text. Its key shares the id namespace with provider instances. */
 export const TextGeneratorConfig = Schema.Struct({
   kind: TextGeneratorKind,
+  /** Sent only with feature generation requests that opt in with `userInstructions: "inherit"`. */
+  featureInstructions: Schema.optionalKey(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(TEXT_GENERATOR_FEATURE_INSTRUCTIONS_MAX_LENGTH)),
+  ),
   label: Schema.optional(TrimmedNonEmptyString),
   baseUrl: TextGeneratorBaseUrl,
   apiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed("")), secretSetting),
