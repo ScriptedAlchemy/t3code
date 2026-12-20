@@ -7,6 +7,10 @@ packages:
   - oxlint-plugin-t3code
   - packages/*
   - scripts
+  - scripts/fixtures/native-federation
+
+# The pinned Core Metro preview links its sibling packages through pkg.pr.new URLs.
+blockExoticSubdeps: false
 
 # Successor to onlyBuiltDependencies/ignoredBuiltDependencies (pnpm 11+).
 # true = allowed to run build scripts; false mirrors the pnpm 10 behavior

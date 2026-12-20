@@ -10605,6 +10605,9 @@
     ["feature"],
     " ne sont disponibles que dans l’app de bureau."
   ],
+  "7d5e182467672d61": "Extensions",
+  "a4dc6bddfaac15ca": "Extension indisponible",
+  "bc5adc79bb8fc653": "Cette extension ne peut pas s'exécuter sur cet appareil. Votre vue enregistrée est conservée.",
   "8d312dd412580772": "Reconnectez-vous à cet environnement et réessayez.",
   "5cc512fd5cc02f57": "Le fichier local n’est pas disponible.",
   "42c2b330d1501e1d": "La pièce jointe est indisponible.",
