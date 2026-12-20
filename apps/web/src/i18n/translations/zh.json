@@ -22417,7 +22417,7 @@
   "6cca38dfa4635eda": "The code index could not read this workspace.",
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "此工作区的代码分析失败。",
-  "496fc9e4772e4714": "Code search is not available on this server.",
+  "496fc9e4772e4714": "此服务器不支持代码搜索。",
   "73f1387f3b44fd6c": "此连接无法读取项目文件。",
   "0d63e08e57084f71": "此项目的代码索引尚未就绪。",
   "05553073ce882da5": ["Explore ", ["name"]],

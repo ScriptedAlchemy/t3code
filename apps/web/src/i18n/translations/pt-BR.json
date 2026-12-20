@@ -24031,7 +24031,7 @@
   "6cca38dfa4635eda": "The code index could not read this workspace.",
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "A análise de código deste workspace falhou.",
-  "496fc9e4772e4714": "Code search is not available on this server.",
+  "496fc9e4772e4714": "A busca de código não está disponível neste servidor.",
   "73f1387f3b44fd6c": "Esta conexão não pode ler os arquivos do projeto.",
   "0d63e08e57084f71": "O índice de código deste projeto ainda não está pronto.",
   "05553073ce882da5": ["Explore ", ["name"]],

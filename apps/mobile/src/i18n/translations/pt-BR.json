@@ -7438,6 +7438,7 @@
   "19dd7c79d1e9f4bd": "Assistindo",
   "92e9afbfdc86045e": "O host deste servidor bloqueia o sandbox em que o navegador roda. Execute isto uma vez no host e tente novamente:",
   "edb75d060a9d1e01": "Faltam no host deste servidor bibliotecas de que o navegador precisa. Execute isto uma vez no host e tente novamente:",
+  "496fc9e4772e4714": "A busca de código não está disponível neste servidor.",
   "ced6b5dc74e91b82": "O relay retornou o status de outro ambiente.",
   "283d4534fc9560c4": "O relay retornou o status de outro endpoint de ambiente.",
   "5363258747067212": "O relay retornou um descritor de outro ambiente.",

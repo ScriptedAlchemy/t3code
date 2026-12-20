@@ -7485,6 +7485,7 @@
   "19dd7c79d1e9f4bd": "Visionnage",
   "92e9afbfdc86045e": "L’hôte de ce serveur bloque le bac à sable dans lequel tourne son navigateur. Exécutez ceci une fois sur l’hôte, puis réessayez :",
   "edb75d060a9d1e01": "Il manque à l’hôte de ce serveur des bibliothèques nécessaires à son navigateur. Exécutez ceci une fois sur l’hôte, puis réessayez :",
+  "496fc9e4772e4714": "La recherche de code n’est pas disponible sur ce serveur.",
   "ced6b5dc74e91b82": "Le relais a renvoyé le statut d’un autre environnement.",
   "283d4534fc9560c4": "Le relais a renvoyé le statut d’un autre point de terminaison d’environnement.",
   "5363258747067212": "Le relais a renvoyé un descripteur pour un autre environnement.",

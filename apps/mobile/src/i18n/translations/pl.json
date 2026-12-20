@@ -8181,6 +8181,7 @@
   "19dd7c79d1e9f4bd": "Obserwowanie",
   "92e9afbfdc86045e": "Host tego serwera blokuje sandbox, w którym działa jego przeglądarka. Uruchom to raz na hoście, a potem spróbuj ponownie:",
   "edb75d060a9d1e01": "Hostowi tego serwera brakuje bibliotek, których potrzebuje jego przeglądarka. Uruchom to raz na hoście, a potem spróbuj ponownie:",
+  "496fc9e4772e4714": "Wyszukiwanie kodu jest niedostępne na tym serwerze.",
   "ced6b5dc74e91b82": "Relay zwrócił status innego środowiska.",
   "283d4534fc9560c4": "Relay zwrócił status innego punktu końcowego środowiska.",
   "5363258747067212": "Relay zwrócił deskryptor innego środowiska.",
