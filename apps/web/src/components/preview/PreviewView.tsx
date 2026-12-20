@@ -300,30 +300,35 @@ export function PreviewView({
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
 
-  const streamedVisit = useRef<{ tab: string; url: string; thread: ScopedThreadRef } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the browser host can confirm a streamed visit for project history
+  const pendingVisit = useRef<{
+    tab: string;
+    url: string;
+    historyUrl: string;
+    thread: ScopedThreadRef;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the browser host can confirm a streamed or newly opened visit for project history
   useEffect(() => {
-    const pending = streamedVisit.current;
+    const pending = pendingVisit.current;
     if (!pending) return;
-    const sameTab = serverOwnsRendering && pending.tab === runtimeTabId;
+    const sameTab = pending.tab === runtimeTabId;
     if (sameTab && navStatus._tag === "Loading") return;
-    streamedVisit.current = null;
+    pendingVisit.current = null;
     if (
       sameTab &&
       activeProfileId !== INCOGNITO_BROWSER_PROFILE_ID &&
       navStatus._tag === "Success" &&
       pending.url === url
     ) {
-      recordVisitForThread(pending.thread, url);
+      recordVisitForThread(pending.thread, pending.historyUrl);
     }
-  }, [activeProfileId, serverOwnsRendering, navStatus._tag, runtimeTabId, url]);
+  }, [activeProfileId, navStatus._tag, runtimeTabId, url]);
 
   const onNavigate = (resolvedUrl: string, historyUrl = resolvedUrl) => {
     if (isServerTab && runtimeTabId) {
-      streamedVisit.current =
+      pendingVisit.current =
         activeProfileId === INCOGNITO_BROWSER_PROFILE_ID
           ? null
-          : { tab: runtimeTabId, url: resolvedUrl, thread: threadRef };
+          : { tab: runtimeTabId, url: resolvedUrl, historyUrl, thread: threadRef };
       return;
     }
     rememberPreviewUrl(threadRef, resolvedUrl);
@@ -349,18 +354,20 @@ export function PreviewView({
       const opened = result.value;
       useRightPanelStore.getState().openBrowser(threadRef, opened.tabId);
       if (opened.profileId === INCOGNITO_BROWSER_PROFILE_ID) return;
-      if (opened.runtime === "server") {
-        const live = readThreadPreviewState(threadRef);
-        const status = live.sessions[opened.tabId]?.navStatus;
-        if (status?._tag === "Loading") {
-          streamedVisit.current = {
-            tab: previewRuntimeTabId(threadRef, live.serverEpoch, opened.tabId),
-            url: resolvedUrl,
-            thread: threadRef,
-          };
-        }
-        if (status?._tag !== "Success" || status.url !== resolvedUrl) return;
+      const live = readThreadPreviewState(threadRef);
+      const status = previewNavStatus(
+        live.sessions[opened.tabId] ?? null,
+        live.desktopByTabId[opened.tabId] ?? null,
+      );
+      if (status._tag === "Loading") {
+        pendingVisit.current = {
+          tab: previewRuntimeTabId(threadRef, live.serverEpoch, opened.tabId),
+          url: resolvedUrl,
+          historyUrl,
+          thread: threadRef,
+        };
       }
+      if (status._tag !== "Success" || status.url !== resolvedUrl) return;
       recordVisitForThread(threadRef, historyUrl);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
