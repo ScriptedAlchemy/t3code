@@ -150,7 +150,10 @@ function layer(
             ...real,
             get: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
           })),
-        ).pipe(Layer.provide(ProjectStore.layer), Layer.provide(SqlitePersistence.layerMemory)),
+        ).pipe(
+          Layer.provide(ProjectStore.layer),
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        ),
         Layer.effect(
           ProjectionStore.ProjectionStoreV2,
           Effect.map(ProjectionStore.ProjectionStoreV2, (real) => ({
