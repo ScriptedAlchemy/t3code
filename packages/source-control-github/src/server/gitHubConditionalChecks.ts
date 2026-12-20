@@ -60,7 +60,9 @@ export const makeChecksRevalidator = Effect.gen(function* () {
         gate: Semaphore.makeUnsafe(1),
         validators: new Map<string, Validator>(),
         head: null as typeof HeadSchema.Type | null,
-        value: null as PullRequestChecks | null,
+        value: null as
+          | (PullRequestChecks & Pick<GitHubPullRequestDetail, "checksRevisions">)
+          | null,
         readAt: 0,
         supported: true,
       })),
@@ -69,7 +71,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
   return (
     input: ProviderRepositoryRef & { readonly number: number },
     read: Effect.Effect<
-      Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> & {
+      Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha" | "checksRevisions"> & {
         workflowApprovalsRequired?: number;
       },
       GitHubPullRequestApiError
@@ -201,6 +203,9 @@ export const makeChecksRevalidator = Effect.gen(function* () {
             ...(fresh.workflowApprovalsRequired === undefined
               ? {}
               : { workflowApprovalsRequired: fresh.workflowApprovalsRequired }),
+            ...(fresh.checksRevisions === undefined
+              ? {}
+              : { checksRevisions: fresh.checksRevisions }),
           };
           entry.value =
             fresh.workflowApprovalsRequired !== undefined && fresh.headSha === head.head.sha

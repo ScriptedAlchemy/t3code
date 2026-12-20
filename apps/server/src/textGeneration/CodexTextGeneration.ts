@@ -122,6 +122,18 @@ const mergeRoutingConfig = (base: TomlTable, override: TomlTable): TomlTable => 
   return result;
 };
 
+// A retry resends a paid feature request whose caller owns any replay. Codex rejects overrides
+// for its reserved openai provider.
+const withoutProviderRetries = (providers: TomlTable): TomlTable =>
+  Object.fromEntries(
+    Object.entries(providers).map(([id, provider]) => [
+      id,
+      id === "openai" || !isTomlTable(provider)
+        ? provider
+        : { ...provider, request_max_retries: 0, stream_max_retries: 0 },
+    ]),
+  );
+
 const decodeCodexTurn = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -427,6 +439,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           : [routingConfig(yield* readConfig(`${profile}.config.toml`))]),
         ...overrides,
       ].reduce(mergeRoutingConfig, {});
+      if (operation === "generateFeature" && isTomlTable(routing.model_providers))
+        routing.model_providers = withoutProviderRetries(routing.model_providers);
       // Codex keys a keyring login by its home path, so a separate home cannot reach it.
       if (
         routing.cli_auth_credentials_store !== undefined &&
@@ -666,6 +680,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
           // After launch args, so a launch arg's enabled=true cannot turn a server back on.
           ...codexMcpServerOffFlags(enabledMcpServers),
+          ...(feature ? ["--config", "features.unbounded_connection_retries=false"] : []),
           "--ephemeral",
           ...codexThreadSourceArgs(snapshot, operation),
           "--skip-git-repo-check",

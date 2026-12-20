@@ -16,9 +16,9 @@ import {
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
 import {
-  federationEntries,
   federationTable,
   migrationSchemaSql,
+  pendingFederationEntries,
   migrationSchemaError,
   type MigrationRow,
 } from "./FederationMigrations.ts";
@@ -829,8 +829,8 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
     latest: result.latest,
     preview: result.preview,
     reconcile: result.reconcile,
-    pendingFederation:
-      throughId === undefined ? federationEntries.slice(federation?.length ?? 0) : [],
+    pendingFederation: throughId === undefined ? pendingFederationEntries(federation) : [],
+    federationHead: Math.max(0, ...(federation ?? []).map(({ id }) => id)),
   };
 });
 
@@ -859,6 +859,34 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
 
 const run = Migrator.make({});
 
+// The migrator only runs ids above the ledger's latest, so an entry added below it is recorded here.
+const fillFederationGap = Effect.fn("fillFederationGap")(function* <E>(
+  id: number,
+  name: string,
+  load: () => Promise<{ readonly default: Effect.Effect<void, E, SqlClient.SqlClient> }>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const migration = (yield* Effect.promise(load)).default;
+  yield* sql
+    .withTransaction(
+      Effect.andThen(
+        sql`INSERT INTO ${sql(federationTable)} (migration_id, name) VALUES (${id}, ${name})`,
+        migration,
+      ),
+    )
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new Migrator.MigrationError({
+            kind: "Failed",
+            message: `Migration "${id}_${name}" failed`,
+            cause,
+          }),
+      ),
+    );
+  return [[id, name] as const];
+});
+
 export interface RunMigrationsOptions {
   /** An explicit target builds a core-only snapshot. Federation runs after the full upgrade. */
   readonly toMigrationInclusive?: number | undefined;
@@ -868,7 +896,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest, preview, reconcile, pendingFederation } =
+  const { latest, preview, reconcile, pendingFederation, federationHead } =
     yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
   const hasPending =
@@ -953,7 +981,10 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
         );
       }
       const loader: Migrator.Loader<never> = Effect.succeed([[id, name, Effect.promise(load)]]);
-      const applied = yield* run({ table, loader });
+      const applied =
+        table === federationTable && id < federationHead
+          ? yield* fillFederationGap(id, name, load)
+          : yield* run({ table, loader });
       if (applied.length === 0) {
         return yield* new Migrator.MigrationError({
           kind: "Locked",
