@@ -628,7 +628,9 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
-  const resourceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-worker-resources-" });
+  const resourceRoot = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "t3-worker-resources-" }),
+  );
   const releaseDirectory = path.join(
     resourceRoot,
     featureResourceDirectory(identity.pluginId, identity.releaseId),
