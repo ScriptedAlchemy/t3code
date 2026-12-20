@@ -1,0 +1,4 @@
+interface:
+  display_name: "T3 Plugin Authoring"
+  short_description: "Build and verify federated T3 Code plugins"
+  default_prompt: "Use $author-t3-plugin to build and verify a T3 Code plugin through the real Module Federation host."
