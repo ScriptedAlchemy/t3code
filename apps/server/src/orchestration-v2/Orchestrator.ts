@@ -17078,6 +17078,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .pipe(
                 Effect.catchTags({
                   ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                  // Its task stays active, and the delegated-task walk reports the child.
+                  ProjectionStoreReadError: (cause) =>
+                    Effect.logWarning("Stop could not read a delegated child", {
+                      threadId: childThreadId,
+                      cause,
+                    }).pipe(Effect.as(null)),
                 }),
                 Effect.mapError(
                   (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
