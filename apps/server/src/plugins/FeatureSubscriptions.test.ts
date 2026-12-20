@@ -315,7 +315,6 @@ describe("FeatureSubscriptions", () => {
         .subscribe(input(), definition, registration)
         .pipe(Stream.runCollect, Effect.flip);
       expect(oversized).toMatchObject({ code: "oversized", retryable: true });
-      // Commands need no subscription, so the plugin can shrink its domain and resubscribe.
       yield* sql`DELETE FROM plugin_domain_relations WHERE local_id LIKE 'link-%' AND local_id <> 'link-1'`;
       const frames = yield* subscriptions
         .subscribe(input(), definition, registration)

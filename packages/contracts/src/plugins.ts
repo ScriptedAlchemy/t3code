@@ -223,7 +223,7 @@ export const PluginSubscriptionObservation = Schema.Struct({
 });
 export type PluginSubscriptionObservation = typeof PluginSubscriptionObservation.Type;
 
-/** The first frame is `snapshot` (no cursor) or `resume`; `resync` ends the stream. */
+/** A `resync` ends the stream and can be its only frame if the cursor is invalid or expired. */
 export const PluginSubscriptionFrame = Schema.Union([
   Schema.Struct({
     type: Schema.Literals(["snapshot", "resume", "update"]),

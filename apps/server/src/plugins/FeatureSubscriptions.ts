@@ -89,7 +89,6 @@ const open = Effect.fn("FeatureSubscriptions.open")(function* (
     ]),
   );
   let first = true;
-  // Opening the subscription supplies the diagnostic span; each batch stays untraced.
   const next = Effect.fnUntraced(function* () {
     const initial = first;
     first = false;

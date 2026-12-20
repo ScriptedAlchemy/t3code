@@ -239,7 +239,6 @@ export function createHostFeatureClient(
       ),
       provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
     );
-    // A replaced client ends the watch; the plugin resumes on the next client with its cursor.
     const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
     lifetimeRequest.release();
     if (lifetimeRequest.signal.aborted || !lifetime.isActive()) return stopped("cancelled");
