@@ -531,8 +531,7 @@ it.layer(
             node: { entry: "node/mf-manifest.json", expose: "./feature" },
           },
         } as const;
-        const request = yield* makeStaticRequest(staticDir).pipe(
-          Effect.provide(layerEmptyFeatures),
+        const serve = makeStaticRequest(staticDir).pipe(
           Effect.provideService(InstalledFeatures, {
             resourceRoots: new Map(),
             selection: {
@@ -572,6 +571,12 @@ it.layer(
             },
           }),
         );
+        const withoutRuntime = yield* serve;
+        expect(yield* (yield* withoutRuntime(featurePath)).json).toMatchObject({
+          plugins: [{ release: { pluginId: feature.pluginId } }],
+        });
+        expect((yield* withoutRuntime(unreadyWeb)).status).toBe(404);
+        const request = yield* serve.pipe(Effect.provide(layerEmptyFeatures));
         const features = yield* request(featurePath);
         expect(features.headers["cache-control"]).toBe("no-store");
         expect(yield* features.json).toMatchObject({

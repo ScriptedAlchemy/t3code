@@ -1194,7 +1194,7 @@ export const layerStaticAndDevRoute = Layer.unwrap(
       ? new TextEncoder().encode(yield* encodeProviderSelection(projectBrowserSelection(selection)))
       : undefined;
     const features = yield* InstalledFeatures;
-    const runtime = yield* Effect.serviceOption(FeatureRuntime);
+    const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime));
     const blockedArtifacts = new Set<string>();
     const browserFeatures =
       features &&
@@ -1204,8 +1204,7 @@ export const layerStaticAndDevRoute = Layer.unwrap(
           if (
             !enabled ||
             release.format !== 29 ||
-            Option.isNone(runtime) ||
-            runtime.value.catalog.some(
+            runtime?.catalog.some(
               (plugin) =>
                 plugin.available &&
                 plugin.pluginId === release.pluginId &&
