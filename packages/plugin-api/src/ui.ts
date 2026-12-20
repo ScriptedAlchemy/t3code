@@ -307,6 +307,7 @@ interface ComposerFrame {
   readonly steps: ReadonlyArray<RegisteredUiComponent>;
   readonly index: number;
   readonly controls: ReactNode;
+  readonly renderToolbar: ((entry: RegisteredUiComponent) => ReactNode | undefined) | undefined;
   readonly editor: boolean;
   readonly ActionButton: ComponentType<ComposerActionButtonProps>;
   readonly onError: ((error: unknown, contributionId: string) => void) | undefined;
@@ -347,7 +348,8 @@ function ComposerToolbar() {
           frame,
           fallback: null,
         },
-        createElement(entry.Component, { Original: EmptyOriginal, parts: ComposerParts }),
+        frame.renderToolbar?.(entry) ??
+          createElement(entry.Component, { Original: EmptyOriginal, parts: ComposerParts }),
       ),
     ),
   );
@@ -419,6 +421,7 @@ export function ComposerExtensionSurface(props: {
   readonly registry: ComposerUiRegistry;
   readonly controller: ComposerController;
   readonly children?: ReactNode;
+  readonly renderToolbar?: (entry: RegisteredUiComponent) => ReactNode | undefined;
   readonly ActionButton: ComponentType<ComposerActionButtonProps>;
   readonly onError?: (error: unknown, contributionId: string) => void;
 }) {
@@ -444,6 +447,7 @@ export function ComposerExtensionSurface(props: {
     steps,
     index: 0,
     controls: props.children,
+    renderToolbar: props.renderToolbar,
     editor,
     ActionButton: props.ActionButton,
     onError: props.onError,

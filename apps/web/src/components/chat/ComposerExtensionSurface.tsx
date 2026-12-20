@@ -12,6 +12,7 @@ import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { ComposerControl } from "./ComposerControl";
+import { DraftSymbolSearch } from "./DraftSymbolSearch";
 
 export type ComposerExtensionOrigin = Pick<ComposerSnapshot, "environmentId" | "draftKey">;
 
@@ -150,6 +151,17 @@ export function ComposerExtensionSurface({
       registry={registry}
       controller={owner.controller}
       ActionButton={ComposerExtensionActionButton}
+      renderToolbar={(entry) =>
+        entry.id === "example/tracedecay-search/symbols" &&
+        snapshot.threadId === null &&
+        snapshot.projectId !== null ? (
+          <DraftSymbolSearch
+            key={JSON.stringify([snapshot.environmentId, snapshot.projectId, snapshot.draftKey])}
+            environmentId={snapshot.environmentId}
+            projectId={snapshot.projectId}
+          />
+        ) : undefined
+      }
       onError={reportComposerExtensionError}
     >
       {children}
