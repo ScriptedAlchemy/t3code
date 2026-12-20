@@ -921,10 +921,12 @@ it.effect(
         "provider-session.apply-thread-title",
         "provider-turn.start",
         "provider-turn.interrupt",
+        "provider-turn.interrupt-exact",
         "provider-turn.steer",
         "provider-turn.restart",
         "runtime-request.respond",
       ]);
+      assert.isTrue(committedInput?.cancelUnsettledEffects?.preservePolicyAdmission);
       const events = committedInput?.events ?? [];
       assert.deepEqual(
         events.map((event) => [

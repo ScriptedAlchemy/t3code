@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import {
+  EnvironmentRegistry,
+  type EnvironmentSupervisor,
+} from "@t3tools/client-runtime/connection";
 import {
   createFeatureCommandTransport,
   executeFeatureCommand,
@@ -14,6 +17,12 @@ import {
   watchFeatureSubscription,
 } from "@t3tools/client-runtime/rpc/feature-subscriptions";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import {
+  createThreadPolicyTransports,
+  readFeatureThreadPolicy,
+  rebindFeatureThreadPolicy,
+  recoverFeatureThreadPolicy,
+} from "@t3tools/client-runtime/rpc/thread-policies";
 import {
   environmentConnectionAtom,
   provideAtomRuntime,
@@ -30,6 +39,7 @@ import {
   FeatureClientProvider,
   type FeatureClient,
   type FeatureReadScope,
+  type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -44,6 +54,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { createFeatureClientLifetime, type FeatureClientLifetime } from "./featureClientLifetime";
+import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
 
 /** A project owner has no thread; it admits only `{ type: "project" }` scopes for its project. */
 export interface HostFeatureScope {
@@ -55,6 +66,7 @@ export interface HostFeatureScope {
 const pluginsInvokeScope = CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsInvoke];
 const pluginsCommandScope = CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.pluginsCommand];
 const featureCommandTransport = createFeatureCommandTransport(connectionAtomRuntime);
+const threadPolicyTransports = createThreadPolicyTransports(connectionAtomRuntime);
 
 const readConnection = (environmentId: EnvironmentId) =>
   appAtomRegistry.get(environmentConnectionAtom(connectionAtomRuntime, environmentId));
@@ -85,6 +97,77 @@ export function createHostFeatureClient(
     "threadId" in scope &&
     scope.threadId === threadId &&
     (!("type" in scope) || scope.type === undefined || scope.type === "thread");
+  const environmentId = EnvironmentId.make(owner.environmentId);
+  const runPolicyRequest = async <Value,>(
+    operation: Effect.Effect<
+      FeatureThreadPolicyResult<Value>,
+      never,
+      EnvironmentSupervisor.EnvironmentSupervisor
+    >,
+    signal: AbortSignal,
+  ): Promise<FeatureThreadPolicyResult<Value>> => {
+    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
+      Effect.flatMap((registry) => registry.run(environmentId, operation)),
+      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    );
+    const result = await Effect.runPromiseExit(request, { signal });
+    if (Exit.isSuccess(result)) return result.value;
+    throw Cause.squash(result.cause);
+  };
+  const policyRequestOptions = (deadlineMs: number | undefined) => ({
+    ...(session === null ? {} : { expectedSession: session }),
+    ...(deadlineMs === undefined ? {} : { deadlineMs }),
+  });
+  const threadPolicy = createHostThreadPolicyClient({
+    owner,
+    connectedEnvironmentId: session === null ? null : (config?.environment.environmentId ?? null),
+    canRead,
+    canOperate,
+    lifetime,
+    read: (input, options) =>
+      runPolicyRequest(
+        readFeatureThreadPolicy(
+          {
+            scope: input.scope,
+            ...(input.beforeRevision === undefined ? {} : { beforeRevision: input.beforeRevision }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+          },
+          {
+            ...policyRequestOptions(options.deadlineMs),
+            send: (expectedSession, payload) =>
+              threadPolicyTransports.read.run(appAtomRegistry, {
+                environmentId,
+                input: { ...payload, expectedSession },
+              }),
+          },
+        ),
+        options.signal,
+      ),
+    rebind: (input, options) =>
+      runPolicyRequest(
+        rebindFeatureThreadPolicy(input, {
+          ...policyRequestOptions(options.deadlineMs),
+          send: (expectedSession, payload) =>
+            threadPolicyTransports.rebind.run(appAtomRegistry, {
+              environmentId,
+              input: { ...payload, expectedSession },
+            }),
+        }),
+        options.signal,
+      ),
+    recover: (input, options) =>
+      runPolicyRequest(
+        recoverFeatureThreadPolicy(input, {
+          ...policyRequestOptions(options.deadlineMs),
+          send: (expectedSession, payload) =>
+            threadPolicyTransports.recover.run(appAtomRegistry, {
+              environmentId,
+              input: { ...payload, expectedSession },
+            }),
+        }),
+        options.signal,
+      ),
+  });
   const availability = (
     ...[identity, operation, scope]: Parameters<FeatureClient["availability"]>
   ): ReturnType<typeof resolveFeatureOperation> => {
@@ -174,7 +257,6 @@ export function createHostFeatureClient(
       return failure(selected.code);
     const lifetimeRequest = lifetime.begin(options.signal);
     if (lifetimeRequest === null) return failure("cancelled");
-    const environmentId = EnvironmentId.make(owner.environmentId);
     const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
       Effect.flatMap((registry) =>
         registry.run(
@@ -245,7 +327,15 @@ export function createHostFeatureClient(
     if (Exit.isSuccess(result)) return result.value;
     return stopped(Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable");
   };
-  return { availability, invoke, commandAvailability, command, subscriptionAvailability, watch };
+  return {
+    threadPolicy,
+    availability,
+    invoke,
+    commandAvailability,
+    command,
+    subscriptionAvailability,
+    watch,
+  };
 }
 
 export function HostFeatureClientProvider(props: {

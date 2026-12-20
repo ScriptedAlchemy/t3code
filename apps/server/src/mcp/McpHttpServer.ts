@@ -29,6 +29,7 @@ import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
   DeviceToolError,
@@ -76,6 +77,7 @@ import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
+  activityTargetsFromToolItem,
   compactT3McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -451,6 +453,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     const client = limited.client;
+    const hasFileAccess = limited.capabilities.has("project-code");
     const isSessionCurrent = Effect.suspend(() => {
       if (client === undefined)
         return registry
@@ -462,7 +465,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                 current.thread.providerSessionId === limited.thread?.providerSessionId &&
                 current.environmentId === limited.environmentId &&
                 current.thread.threadId === limited.thread?.threadId &&
-                current.capabilities.has("orchestration"),
+                current.capabilities.has("orchestration") &&
+                (!hasFileAccess || current.capabilities.has("project-code")),
             ),
           );
       if (Option.isNone(sessions)) return Effect.succeed(false);
@@ -471,7 +475,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           (session) =>
             session.sessionId === client.sessionId &&
             (session.peerLink === true) === (client.linked === true) &&
-            session.scopes.includes(AuthOrchestrationReadScope),
+            session.scopes.includes(AuthOrchestrationReadScope) &&
+            (!hasFileAccess || session.scopes.includes(AuthFilesystemReadScope)),
         ),
         Effect.orElseSucceed(() => false),
       );
@@ -872,9 +877,14 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   : undefined;
               // Providers replay images on later requests, and some reject them; include images only when requested.
               if (screenshotPath !== undefined && !includeImage) {
+                const activityTargets = activityTargetsFromToolItem({
+                  toolName: tool.name,
+                  output: page,
+                });
                 const saved = {
                   url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
                   screenshotPath,
+                  ...(activityTargets.length > 0 ? { activityTargets } : {}),
                 };
                 return new McpSchema.CallToolResult({
                   isError: false,
@@ -1433,7 +1443,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                     : undefined;
                 const output =
                   exit._tag === "Success"
-                    ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value))
+                    ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value, payload))
                     : { isError: true };
                 if (output === undefined) return;
                 yield* mcpSessions.value.recordToolResult(

@@ -7,6 +7,7 @@ import {
   type ActivitySnapshot,
   type WorkspaceResource,
 } from "@t3tools/plugin-api/activity";
+import { activityTargetsFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
@@ -201,6 +202,13 @@ function itemTargets(scope: ActivityScope, item: ActivityItem): ReadonlyArray<Wo
       targets.push({ ...resourceScope, kind: "command", itemId: item.id });
       break;
     case "dynamic_tool": {
+      for (const target of activityTargetsFromToolItem(item, resourceScope)) {
+        targets.push(
+          target.kind === "pull-request"
+            ? { ...resourceScope, ...target, projectId: scope.projectId }
+            : { ...resourceScope, ...target },
+        );
+      }
       const path = location(item.viewedImagePath);
       if (path !== undefined)
         targets.push({ ...resourceScope, kind: "file", path, sourceItemId: item.id });

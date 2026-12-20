@@ -29,6 +29,7 @@ import { environmentFileAttachmentBytes } from "./chat/composerAttachmentFiles";
 import { useComposerSelection } from "./chat/useComposerSelection";
 import { useComposerFocus } from "./chat/useComposerFocus";
 import { useProjectCloneBanner } from "./chat/useProjectCloneBanner";
+import { useThreadPolicyRecoveryBanner } from "./chat/useThreadPolicyRecoveryBanner";
 import { useAttachmentPreviewHandoff } from "./chat/useAttachmentPreviewHandoff";
 import {
   applyOptimisticUserMessagesAction,
@@ -1704,6 +1705,12 @@ export default function ChatView(props: ChatViewProps) {
     automaticEnvironment,
     autoUpdateEnvironments,
   });
+  const threadPolicyRecoveryBanner = useThreadPolicyRecoveryBanner({
+    environmentId,
+    projectId: activeThread?.projectId ?? null,
+    threadId: isServerThread ? (activeThread?.id ?? null) : null,
+    policy: serverProjection?.thread.policy,
+  });
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
   const candidateInstanceIds = [
     selectedProviderByThreadId,
@@ -3281,6 +3288,8 @@ export default function ChatView(props: ChatViewProps) {
           ),
         ]
       : [];
+    const threadPolicyRecoveryItems =
+      threadPolicyRecoveryBanner === null ? [] : [threadPolicyRecoveryBanner];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
         ...feedbackBannerItems,
@@ -3291,6 +3300,7 @@ export default function ChatView(props: ChatViewProps) {
         ...projectCloneItems,
         ...freshSessionItems,
         ...heldSendItems,
+        ...threadPolicyRecoveryItems,
         ...systemComposerBannerItems,
         ...handoffItems,
       ];
@@ -3304,6 +3314,7 @@ export default function ChatView(props: ChatViewProps) {
       ...projectCloneItems,
       ...freshSessionItems,
       ...heldSendItems,
+      ...threadPolicyRecoveryItems,
       ...systemComposerBannerItems,
       ...handoffItems,
       branchMismatchBannerItem(

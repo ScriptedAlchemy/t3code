@@ -43,6 +43,7 @@ const workspaceFiles = [
   "packages/plugin-api/package.json",
   "packages/plugin-composer-layout/package.json",
   "packages/plugin-draft-action/package.json",
+  "packages/plugin-follow/package.json",
   "packages/plugin-pr-lens/package.json",
   "packages/plugin-tracedecay-search/package.json",
   "packages/plugin-tla-ts/package.json",

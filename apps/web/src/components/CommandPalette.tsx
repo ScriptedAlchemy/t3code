@@ -3,6 +3,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
 import { pluginPaletteScope } from "./plugins/pluginPageNavigation";
 import { usePluginPaletteItems } from "./plugins/usePluginPaletteItems";
+import { PluginCommandShortcuts, usePluginCommandItems } from "./plugins/PluginCommands";
 import { useWorkspacePanelActions } from "./plugins/useFollowWorkspacePanel";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
@@ -373,6 +374,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   return (
     <ComposerHandleContext value={composerHandleRef}>
       <ThreadContextDragGhost />
+      <PluginCommandShortcuts />
       <CommandDialog
         open={state.open}
         onOpenChange={(open, eventDetails) => {
@@ -939,6 +941,7 @@ function OpenCommandPaletteDialog(props: {
       : "",
     paletteOpen ? pluginScope : undefined,
   );
+  const pluginCommandItems = usePluginCommandItems(paletteOpen ? pluginScope : undefined);
   const browseDirectoryPath = browsePath.directoryPath;
   const paletteMode = getCommandPaletteMode({ currentView, isBrowsing });
   const getAddProjectInitialQueryForEnvironment = (environmentId: EnvironmentId | null): string => {
@@ -2254,7 +2257,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(...pluginItems.pageItems);
+  actionItems.push(...pluginCommandItems, ...pluginItems.pageItems);
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;

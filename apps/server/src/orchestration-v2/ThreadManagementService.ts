@@ -45,6 +45,7 @@ import {
   type RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
+  ThreadPolicyRefusal,
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
@@ -70,6 +71,8 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as PolicyApproval from "./PolicyApproval.ts";
+import type { DelegatedStopScope } from "./PolicyWorkStop.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -477,6 +480,12 @@ export interface ThreadManagementServiceShape {
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
   readonly hasUnreadSteer: Orchestrator.OrchestratorV2["Service"]["hasUnreadSteer"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
+  readonly getScopedThreadPolicy: Orchestrator.OrchestratorV2["Service"]["getScopedThreadPolicy"];
+  readonly rebindThreadPolicy: Orchestrator.OrchestratorV2["Service"]["rebindThreadPolicy"];
+  readonly recoverThreadPolicy: Orchestrator.OrchestratorV2["Service"]["recoverThreadPolicy"];
+  readonly listThreadPolicyApprovals: Orchestrator.OrchestratorV2["Service"]["listThreadPolicyApprovals"];
+  readonly respondThreadPolicyApproval: Orchestrator.OrchestratorV2["Service"]["respondThreadPolicyApproval"];
+  readonly recoverThreadPolicyApproval: Orchestrator.OrchestratorV2["Service"]["recoverThreadPolicyApproval"];
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -610,6 +619,10 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
+    readonly scope?: DelegatedStopScope | undefined;
+    readonly onlyCaptured?: true;
+    /** The accepted root Stop when traversing its already captured descendant scope. */
+    readonly stopThreadId?: ThreadId;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -685,6 +698,7 @@ const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -1066,7 +1080,7 @@ const make = Effect.gen(function* () {
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
-    });
+    }).pipe(Effect.provideService(PolicyApproval.ProposalsAllowed, false));
     const projection = yield* getProjectThreadRecords(input, ["runs", "messages", "turnItems"], {
       messageIds: [input.messageId],
       runForMessageId: input.messageId,
@@ -2178,10 +2192,58 @@ const make = Effect.gen(function* () {
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
-    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    if (input.onlyCaptured === true) {
+      const scope = yield* orchestrator.getAcceptedDelegatedStopScope({
+        stopThreadId: input.threadId,
+        commandId: input.commandId,
+      });
+      if (scope === undefined) return;
+      const { onlyCaptured: _onlyCaptured, ...request } = input;
+      return yield* stopDelegatedTasks({ ...request, scope });
+    }
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];
+    if (input.scope !== undefined && input.stopThreadId === undefined) {
+      for (const target of input.scope.policyWork)
+        yield* orchestrator
+          .stopPolicyOwnedWork({
+            stopThreadId: input.threadId,
+            commandId: input.commandId,
+            target,
+          })
+          .pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+      // The transaction captured the entire authorized subtree. A retry never
+      // walks newly discovered tasks beneath one of these historical children.
+      for (const captured of input.scope.threads)
+        yield* stopDelegatedTasks({
+          ...input,
+          stopThreadId: input.threadId,
+          threadId: captured.threadId,
+        }).pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+      // A busy target must still be retried even when another target failed for a
+      // different reason; the worker only defers a Stop that reports busy.
+      const busy = failures.find(
+        (error) => isThreadPolicyRefusal(error) && error.reason === "busy",
+      );
+      if (busy !== undefined) return yield* busy;
+      if (failures[0] !== undefined) return yield* failures[0];
+      return;
+    }
+    const records = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    const policyChildThreadIds = new Set(
+      records.subagents.flatMap((task) =>
+        task.policyOwnership !== undefined && task.childThreadId !== null
+          ? [task.childThreadId]
+          : [],
+      ),
+    );
+    const subagents = records.subagents.filter(
+      (task) =>
+        task.policyOwnership === undefined &&
+        (task.childThreadId === null || !policyChildThreadIds.has(task.childThreadId)) &&
+        (input.scope === undefined || input.scope.taskIds.includes(task.id)),
+    );
     const activeChildThreadIds = new Set(
       subagents.flatMap((task) =>
         task.origin === "app_owned" &&
@@ -2251,15 +2313,24 @@ const make = Effect.gen(function* () {
           );
         }
         if (shouldStop) {
-          yield* dispatch({
-            type: "thread.stop",
-            commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
-            threadId,
-            stopDelegatedTasks: false,
-            ...(input.reason === undefined ? {} : { reason: input.reason }),
-          });
+          if (input.scope !== undefined) {
+            yield* orchestrator.stopCapturedDelegatedThread({
+              stopThreadId: input.stopThreadId ?? input.threadId,
+              commandId: input.commandId,
+              threadId,
+              ...(input.reason === undefined ? {} : { reason: input.reason }),
+            });
+          } else {
+            yield* dispatch({
+              type: "thread.stop",
+              commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
+              threadId,
+              stopDelegatedTasks: false,
+              ...(input.reason === undefined ? {} : { reason: input.reason }),
+            });
+          }
         }
-        if (hasAppOwnedChildren) {
+        if (hasAppOwnedChildren && input.scope === undefined) {
           yield* stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason });
         }
       }).pipe(
@@ -2362,6 +2433,12 @@ const make = Effect.gen(function* () {
     hasUnreadSteer: orchestrator.hasUnreadSteer,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
     getThreadProjection,
+    getScopedThreadPolicy: orchestrator.getScopedThreadPolicy,
+    rebindThreadPolicy: orchestrator.rebindThreadPolicy,
+    recoverThreadPolicy: orchestrator.recoverThreadPolicy,
+    listThreadPolicyApprovals: orchestrator.listThreadPolicyApprovals,
+    respondThreadPolicyApproval: orchestrator.respondThreadPolicyApproval,
+    recoverThreadPolicyApproval: orchestrator.recoverThreadPolicyApproval,
     getCheckpointContext,
     getThreadSnapshot,
     getThreadTranscript,

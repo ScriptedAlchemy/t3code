@@ -47,6 +47,7 @@ import {
   type FeatureInstallation,
 } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -59,6 +60,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
@@ -75,6 +77,9 @@ import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
+import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyRouting from "./ThreadPolicyRouting.ts";
+import { ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
 import { registerFeatureContributions, type ReadDomain } from "./FeatureContributions.ts";
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
@@ -241,6 +246,16 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     plugins: selected.plugins.filter(({ release }) => isHostedFeatureRelease(release)),
   };
   if (Option.isSome(contexts)) yield* contexts.value.configure(admitted);
+  const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry);
+  const routing = yield* Effect.serviceOption(ThreadPolicyRouting.ThreadPolicyRouting);
+  const continuations = yield* Effect.serviceOption(
+    ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+  );
+  if (Option.isSome(threadPolicies)) {
+    yield* threadPolicies.value
+      .configure(admitted)
+      .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
+  }
   if (Option.isSome(finalizations)) {
     yield* finalizations.value
       .reconcile(admitted)
@@ -459,6 +474,24 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         bindings,
         projectStorage,
       });
+      if (
+        release.threadKinds?.some((kind) => kind.routing.type === "plugin") &&
+        Option.isNone(routing)
+      ) {
+        return yield* new FeatureActivationError({
+          cause: "Feature thread routing is unavailable.",
+        });
+      }
+      if (release.threadKinds?.some((kind) => kind.continuation.type === "plugin")) {
+        if (Option.isNone(continuations)) {
+          return yield* new FeatureActivationError({
+            cause: "Feature thread continuation is unavailable.",
+          });
+        }
+        yield* continuations.value
+          .install(release, () => !closed && scope.state._tag !== "Closed")
+          .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
+      }
       const contributions = yield* registerFeatureContributions({
         release,
         plugin,
@@ -545,6 +578,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     providers: Option.getOrUndefined(yield* Effect.serviceOption(FeatureProviders)),
   });
   if (Option.isSome(contexts)) yield* contexts.value.finish;
+  if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
+  if (Option.isSome(continuations)) yield* continuations.value.notifyAvailable;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const openSubscription = Effect.fn("FeatureRuntime.subscribe")(function* (
@@ -699,6 +734,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
   const checkouts = yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity);
   const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
   const environmentId = yield* identity.getEnvironmentId;
@@ -720,6 +756,13 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
     const failure = (code: PluginOperationError["code"], retryable = false) =>
       new PluginOperationError({ requestId, code, retryable });
+    // Scope checks read the project and its threads in one snapshot. Separate reads could pair a
+    // project row from before a commit with a thread row from after it.
+    const snapshot = <A, R>(reads: Effect.Effect<A, PluginOperationError, R>) =>
+      sql.withTransaction(reads).pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError((error) => (isPluginOperationError(error) ? error : failure("internal"))),
+      );
     if (!principal.scopes.includes(AuthOrchestrationReadScope)) return yield* failure("forbidden");
     const request = yield* decodeRequest(input).pipe(
       Effect.mapError(() => failure("invalid-input")),
@@ -902,7 +945,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     });
 
     const threadExecution = (threadScope: PluginOperationScope) => {
-      const resolveScope = Effect.gen(function* () {
+      const readScope = Effect.gen(function* () {
         if (threadScope.environmentId !== environmentId) return yield* failure("invalid-scope");
         const project = yield* projects
           .get(threadScope.projectId)
@@ -930,7 +973,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         const incoming = peer?.mode === "incoming";
         const filesAllowed = () => !incoming && principal.scopes.includes(AuthFilesystemReadScope);
         if (operation.requiresCheckout && !filesAllowed()) return yield* failure("forbidden");
-        const { project, thread } = yield* resolveScope;
+        const { project, thread } = yield* snapshot(readScope);
         const lifetime = yield* Effect.scope;
         const active = () => lifetime.state._tag !== "Closed" && isCurrent();
         const authority = !filesAllowed()
@@ -977,12 +1020,16 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         });
         const verifyWorker = Effect.gen(function* () {
           if (!authority || !filesAllowed()) return yield* failure("forbidden");
-          yield* verifyLink;
-          yield* authority.verify.pipe(Effect.mapError(() => failure("unavailable")));
+          yield* snapshot(
+            Effect.andThen(
+              verifyLink,
+              authority.verify.pipe(Effect.mapError(() => failure("unavailable"))),
+            ),
+          );
           if (!filesAllowed()) return yield* failure("forbidden");
         });
         const sameCheckout = Effect.gen(function* () {
-          const latest = yield* resolveScope;
+          const latest = yield* readScope;
           if (
             latest.project.archivedAt !== project.archivedAt ||
             !Equal.equals(latest.thread.archivedAt, thread.archivedAt) ||
@@ -991,16 +1038,15 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
             !sameAdmittedThread(latest.thread, thread)
           )
             return yield* failure("invalid-scope");
+          yield* verifyLink;
         });
         const verifyCheckout = Effect.gen(function* () {
           if (descendant && authority) yield* verifyWorker;
-          else {
-            yield* sameCheckout;
-            yield* verifyLink;
-          }
+          else yield* snapshot(sameCheckout);
           if (!active()) return yield* failure("unavailable");
           if (operation.requiresCheckout && !filesAllowed()) return yield* failure("forbidden");
         });
+        const verifyFileRead = verifyWorker.pipe(Effect.tap(() => Effect.sync(requireFileAccess)));
         const queryProjectWorker =
           activation.queryWorker !== undefined &&
           Option.isSome(checkouts) &&
@@ -1011,7 +1057,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                 scope: threadScope,
                 workspaceRoot: project.workspaceRoot,
                 worktreePath: thread.worktreePath,
-                verifyScope: verifyWorker.pipe(Effect.tap(() => Effect.sync(requireFileAccess))),
+                verifyScope: verifyFileRead,
                 checkouts: checkouts.value,
                 repositories: repositories.value,
               })
@@ -1168,6 +1214,25 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
             scope,
             verifyCheckout.pipe(Effect.match({ onFailure: () => false, onSuccess: active })),
           ) ?? unavailableEvidence("undeclared");
+        const readWorkspaceWithRepositories =
+          authority?.admission.admitted && Option.isSome(repositories) && activation.bindEvidence
+            ? Effect.gen(function* () {
+                yield* verifyFileRead;
+                const workspace = yield* boundEvidence.readWorkspace;
+                const listed = yield* repositories.value.threadRepositories({
+                  scope,
+                  threadCheckoutOnly: false,
+                });
+                yield* verifyFileRead;
+                return freezeDecodedInput({ ...workspace, repositories: listed });
+              }).pipe(
+                Effect.mapError((error) =>
+                  isEvidenceError(error)
+                    ? error
+                    : new FeatureEvidenceError({ reason: "unavailable" }),
+                ),
+              )
+            : undefined;
         const evidence = incoming
           ? peerEvidence(boundEvidence)
           : descendant && !authority
@@ -1178,7 +1243,9 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                 readRecord: boundEvidence.readRecord,
                 readChanges: boundEvidence.readChanges,
               }
-            : boundEvidence;
+            : readWorkspaceWithRepositories === undefined
+              ? boundEvidence
+              : { ...boundEvidence, readWorkspaceWithRepositories };
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote's error is validated with its declared codec below.
         const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
           Effect.mapError((cause) => new FeatureHandlerError({ cause })),
@@ -1290,7 +1357,18 @@ export const layerFromSelection = (
   selection: unknown,
   remoteLoader: FeatureRemoteLoader = loadRemote,
   providerPlugins: ReadonlyArray<FeaturePluginIdentity> = [],
-) => Layer.effect(FeatureRuntime, make(selection, remoteLoader, providerPlugins));
+) =>
+  Layer.effect(
+    FeatureRuntime,
+    make(selection, remoteLoader, providerPlugins).pipe(
+      // A failed start must not leave plugin thread policies waiting for activation.
+      Effect.onError(() =>
+        Effect.serviceOption(ThreadPolicyRegistry).pipe(
+          Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (r) => r.finish })),
+        ),
+      ),
+    ),
+  );
 
 export const layerEmpty = Layer.succeed(FeatureRuntime, {
   catalog: [],

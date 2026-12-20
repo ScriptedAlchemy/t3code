@@ -28,7 +28,7 @@ import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
-  threadRuntimeHasInterruptibleRun,
+  deriveThreadStopTarget,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useEffect, useRef, useState } from "react";
 
@@ -513,9 +513,7 @@ export function useThreadComposerState(input: {
   const fullHistoryThreadKeys = useAtomValue(fullHistoryThreadKeysAtom);
   const keepFullHistory =
     selectedThreadKey !== null && fullHistoryThreadKeys[selectedThreadKey] === true;
-  const interruptibleRunId = threadRuntimeHasInterruptibleRun(selectedThreadRuntime)
-    ? (selectedThreadRuntime?.activeRunId ?? null)
-    : null;
+  const stopTarget = deriveThreadStopTarget(selectedThreadRuntime);
 
   const cancelQueuedRunEdit = () => {
     if (selectedThreadKey === null || savingQueuedEditRef.current) return;
@@ -1150,7 +1148,7 @@ export function useThreadComposerState(input: {
     runtimeMode,
     interactionMode,
     activeThreadBusy,
-    interruptibleRunId,
+    stopTarget,
     onChangeDraftMessage,
     onPickDraftMedia,
     onPickDraftFiles,

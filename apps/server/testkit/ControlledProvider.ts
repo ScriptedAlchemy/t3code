@@ -9,19 +9,32 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 
-export const makeControlledProvider = (
+export const makeControlledProvider = Effect.fn("ControlledProvider.make")(function* (
   providerInstanceId: ProviderInstanceId,
   options: {
-    /** Runs before a Stop interrupts the active turn. */
+    readonly beforeStart?: (input: ProviderAdapter.ProviderAdapterTurnInput) => Effect.Effect<void>;
+    readonly onSteer?: (input: ProviderAdapter.ProviderAdapterSteerInput) => Effect.Effect<void>;
+    readonly beforeExact?: Effect.Effect<void>;
     readonly beforeGeneric?: Effect.Effect<void>;
+    readonly failExact?: boolean;
+    readonly failExactFor?: number;
+    readonly supportsExact?: boolean;
   } = {},
-) => {
+) {
   const driver = ProviderDriverKind.make("codex");
+  const exactFailuresLeft = yield* Ref.make(options.failExactFor ?? 0);
+  const exactCalls = yield* Ref.make<
+    ReadonlyArray<ProviderAdapter.ProviderAdapterExactInterruptInput>
+  >([]);
+  const genericCalls = yield* Ref.make<
+    ReadonlyArray<ProviderAdapter.ProviderAdapterInterruptInput>
+  >([]);
   const executions = new Map<
     RunId,
     {
@@ -30,6 +43,20 @@ export const makeControlledProvider = (
       turn: OrchestrationV2ProviderTurn;
     }
   >();
+  const matchesExecution = (
+    input: Omit<ProviderAdapter.ProviderAdapterExactInterruptInput, "isCurrent">,
+  ) => {
+    const execution = executions.get(input.runId);
+    return (
+      execution?.turn.status === "running" &&
+      execution.input.threadId === input.threadId &&
+      execution.input.attemptId === input.attemptId &&
+      execution.turn.id === input.providerTurnId &&
+      execution.turn.providerThreadId === input.providerThread.id &&
+      execution.turn.nativeTurnRef?.nativeId === input.nativeTurnId &&
+      execution.input.providerThread.nativeThreadRef?.nativeId === input.nativeThreadId
+    );
+  };
   const finish = Effect.fn("ControlledProvider.finish")(function* (
     runId: RunId,
     status: "completed" | "interrupted" | "failed",
@@ -129,6 +156,7 @@ export const makeControlledProvider = (
                 completedAt: null,
               };
               executions.set(input.runId, { input, turn, events });
+              yield* options.beforeStart?.(input) ?? Effect.void;
               yield* Queue.offer(events, {
                 type: "provider_turn.updated",
                 driver,
@@ -136,9 +164,11 @@ export const makeControlledProvider = (
                 providerTurn: turn,
               });
             }),
-          steerTurn: () => Effect.die("The fixture must not steer another execution."),
+          steerTurn:
+            options.onSteer ?? (() => Effect.die("The fixture must not steer another execution.")),
           interruptTurn: (input) =>
             Effect.gen(function* () {
+              yield* Ref.update(genericCalls, (calls) => [...calls, input]);
               yield* options.beforeGeneric ?? Effect.void;
               const execution = [...executions.values()].find(
                 (entry) =>
@@ -150,6 +180,36 @@ export const makeControlledProvider = (
                 return yield* Effect.die("Generic Stop requires an active fixture turn.");
               yield* finish(execution.input.runId, "interrupted");
             }),
+          ...(options.supportsExact === false
+            ? {}
+            : {
+                exactInterrupt: {
+                  canInterrupt: (
+                    input: Omit<ProviderAdapter.ProviderAdapterExactInterruptInput, "isCurrent">,
+                  ) => Effect.sync(() => matchesExecution(input)),
+                  interrupt: (input: ProviderAdapter.ProviderAdapterExactInterruptInput) =>
+                    Effect.gen(function* () {
+                      yield* options.beforeExact ?? Effect.void;
+                      if (!(yield* input.isCurrent)) return "stale" as const;
+                      if (!matchesExecution(input)) return "stale" as const;
+                      yield* Ref.update(exactCalls, (calls) => [...calls, input]);
+                      const exhaustible =
+                        (yield* Ref.getAndUpdate(exactFailuresLeft, (left) =>
+                          Math.max(0, left - 1),
+                        )) > 0;
+                      if (options.failExact === true || exhaustible) {
+                        return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                          driver,
+                          providerThreadId: input.providerThread.id,
+                          providerTurnId: input.providerTurnId,
+                          timeoutMs: 1,
+                        });
+                      }
+                      yield* finish(input.runId, "interrupted");
+                      return "interrupted" as const;
+                    }),
+                },
+              }),
           unloadThread: () => Effect.void,
           respondToRuntimeRequest: () => Effect.die("No approval is pending in this fixture."),
           readThreadSnapshot: ({ providerThread }) =>
@@ -161,5 +221,8 @@ export const makeControlledProvider = (
   });
   return {
     layer: ProviderAdapterRegistry.layerSingle(adapter),
+    finish,
+    exactCalls,
+    genericCalls,
   };
-};
+});

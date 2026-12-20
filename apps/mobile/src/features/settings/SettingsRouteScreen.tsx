@@ -31,6 +31,8 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useNativePluginPages } from "../../federation/nativePlugins";
+import { openNativePage } from "../../federation/navigation";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
@@ -225,6 +227,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
+  const nativePages = useNativePluginPages().filter((entry) =>
+    entry.declaration.locations.includes("settings"),
+  );
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -288,6 +293,33 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsWorktrees", "square.on.square", gt`Worktrees`),
       ],
     },
+    ...(nativePages.length === 0
+      ? []
+      : [
+          {
+            title: gt`Extensions`,
+            rows: nativePages.map((entry): SettingsListRow => ({
+              id: `${entry.release.pluginId}/${entry.declaration.localId}`,
+              icon: "square.grid.2x2",
+              label: entry.declaration.title,
+              disabled: entry.status !== "available",
+              ...(entry.status !== "available" ? { value: gt`Unavailable` } : {}),
+              onPress: () => {
+                openNativePage(
+                  entry,
+                  selectedTargets.length === 1
+                    ? {
+                        environmentId: selectedTargets[0]!.environmentId,
+                        ...(scopedProjectMembers.length === 1
+                          ? { projectId: scopedProjectMembers[0]!.id }
+                          : {}),
+                      }
+                    : {},
+                );
+              },
+            })),
+          },
+        ]),
     {
       rows: [
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt`Maintenance`),

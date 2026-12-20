@@ -28,6 +28,7 @@ import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -714,6 +715,64 @@ it.effect.each(["provider-turn.start", "thread-title.generate"] as const)(
         yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
       }).pipe(Effect.provide(layer));
     }),
+);
+
+it.effect("parks a start for an unavailable thread policy without spending its last attempt", () =>
+  Effect.gen(function* () {
+    const available = yield* Ref.make(false);
+    const starts = yield* Ref.make(0);
+    const executor = Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+      execute: (effect) =>
+        Ref.update(starts, (count) => count + 1).pipe(
+          Effect.andThen(Ref.get(available)),
+          Effect.flatMap((ready) =>
+            ready
+              ? Effect.void
+              : Effect.fail(
+                  new EffectWorker.OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause: new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+                      reason: "unavailable",
+                    }),
+                  }),
+                ),
+          ),
+        ),
+    });
+    const layer = EffectWorker.layerWithOptions({ workerId: "worker:policy", maxAttempts: 1 }).pipe(
+      Layer.provideMerge(
+        Layer.merge(
+          EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          executor,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* outbox.enqueue([
+        {
+          id: "effect:policy",
+          commandId: CommandId.make("command:policy"),
+          threadId,
+          request: { type: "provider-turn.start", runId },
+        },
+      ]);
+      yield* worker.drain();
+      const parked = Option.getOrThrow(yield* outbox.get("effect:policy"));
+      assert.strictEqual(parked.status, "pending");
+      assert.strictEqual(parked.attemptCount, 0);
+
+      yield* Ref.set(available, true);
+      yield* TestClock.adjust("30 seconds");
+      yield* worker.drain();
+      const started = Option.getOrThrow(yield* outbox.get("effect:policy"));
+      assert.strictEqual(started.status, "succeeded");
+      assert.strictEqual(started.attemptCount, 1);
+      assert.strictEqual(yield* Ref.get(starts), 2);
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 function layerExecutorFor(input: {

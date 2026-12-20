@@ -809,7 +809,9 @@ export function FileCodeRelationships(props: {
   const available: Record<Tab, boolean> = {
     symbols: capabilities?.projectCode === true && canQueryCode,
     decisions: capabilities?.projectKnowledge === true && canReadThreads,
-    history: capabilities?.projectCode === true && canReadThreads,
+    history:
+      canReadThreads &&
+      (capabilities?.projectCodeFileHistory ?? capabilities?.projectCode) === true,
   };
   const tabs = (Object.keys(TAB_LABEL) as Tab[]).filter((tab) => available[tab]);
   if (thread === null || tabs.length === 0) return null;

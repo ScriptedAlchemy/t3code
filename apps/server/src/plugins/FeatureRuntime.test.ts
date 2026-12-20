@@ -54,6 +54,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import migrateFeatureState from "../persistence/FederationMigrations/134_FeaturePluginState.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry, layer as layerContextRegistry } from "./ContextRegistry.ts";
+import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
@@ -251,6 +252,62 @@ describe("feature activation and operations", () => {
       expect((yield* domains.claimSelection.pipe(Effect.flip)).reason).toBe("duplicate");
       yield* Scope.close(scope, Exit.void);
       yield* domains.claimSelection;
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("registers a release's thread kinds for its activation's lifetime", () =>
+    Effect.gen(function* () {
+      const builtin = { type: "builtin", localId: "chat", contractVersion: "1" } as const;
+      const kinds = {
+        ...release,
+        format: 29,
+        pluginId: "example/kinds",
+        operations: [],
+        contributions: [],
+        artifacts: { node: release.artifacts.node },
+        threadKinds: [
+          {
+            localId: "review",
+            contractVersion: "1",
+            configVersion: 1,
+            routing: builtin,
+            continuation: builtin,
+          },
+        ],
+      } satisfies FeaturePluginRelease;
+      const layer = fixture({
+        selected: { format: 1, plugins: [{ enabled: true, release: kinds }] },
+        load: () =>
+          Promise.resolve({
+            featurePlugin: {
+              pluginId: kinds.pluginId,
+              releaseId: kinds.releaseId,
+              hostApiVersion: kinds.hostApiVersion,
+              target: "node",
+              threadKinds: kinds.threadKinds.map((declaration) => ({
+                declaration,
+                config: Schema.Struct({ label: Schema.String }),
+              })),
+              activate: Effect.succeed([]),
+            },
+          }),
+      }).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer));
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const context = yield* Layer.buildWithScope(layer, scope);
+      const runtime = Context.get(context, FeatureRuntime);
+      const registry = Context.get(context, ThreadPolicyRegistry.ThreadPolicyRegistry);
+      const binding = {
+        kind: { pluginId: kinds.pluginId, localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { label: "x" },
+        revision: 1,
+      };
+      expect(runtime.catalog[0]?.available).toBe(true);
+      const pin = yield* registry.resolve(binding);
+      expect(pin.generation).toBe(runtime.catalog[0]?.generation);
+      yield* Scope.close(scope, Exit.void);
+      expect(pin.isCurrent()).toBe(false);
+      expect((yield* registry.resolve(binding).pipe(Effect.flip)).reason).toBe("unavailable");
     }).pipe(Effect.scoped),
   );
 

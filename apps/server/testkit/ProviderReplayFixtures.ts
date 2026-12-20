@@ -135,7 +135,7 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
     fixtureInput,
     driver: input.driver.driver,
     modelSelection: input.driver.modelSelection,
-  }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+  }).pipe(Effect.provide(IdAllocator.layer));
   const scenario = {
     name: `${input.fixtureName}/${input.driver.driver}`,
     transcript,
@@ -153,7 +153,7 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
     ...(input.providerInstances === undefined
       ? {}
       : { providerInstances: input.providerInstances }),
-  }).pipe(provideDeterministicTestRuntime);
+  });
   input.driver.assertOutput(result, transcript);
   assertProviderNativeSubagentRootTurns(result);
   const expectedAbsentWorkspacePaths = input.driver.expectedAbsentWorkspacePaths;
@@ -205,7 +205,11 @@ export function runReplayFixture<
   Error,
   WorkspaceError = never,
 >(input: ReplayFixtureRun<Transcript, Error, WorkspaceError>) {
-  return runFixtureProvider(input).pipe(Effect.mapError(normalizeTestError), Effect.scoped);
+  return runFixtureProvider(input).pipe(
+    provideDeterministicTestRuntime,
+    Effect.mapError(normalizeTestError),
+    Effect.scoped,
+  );
 }
 
 export function findReplayFixture(name: string) {

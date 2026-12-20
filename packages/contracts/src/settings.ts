@@ -28,7 +28,7 @@ import {
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
-import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
+import { SecretProviderId, SecretProviderSlug, SecretReference } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import {
   EnvironmentMachineKind,
@@ -44,6 +44,7 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ThreadPolicyDefaultSelection } from "./threadPolicy.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -1056,9 +1057,15 @@ const TextGeneratorBaseUrl = TrimmedNonEmptyString.check(
   }),
 );
 
+export const TEXT_GENERATOR_FEATURE_INSTRUCTIONS_MAX_LENGTH = 4_096;
+
 /** A model API that only generates text. Its key shares the id namespace with provider instances. */
 export const TextGeneratorConfig = Schema.Struct({
   kind: TextGeneratorKind,
+  /** Sent only with feature generation requests that opt in with `userInstructions: "inherit"`. */
+  featureInstructions: Schema.optionalKey(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(TEXT_GENERATOR_FEATURE_INSTRUCTIONS_MAX_LENGTH)),
+  ),
   label: Schema.optional(TrimmedNonEmptyString),
   baseUrl: TextGeneratorBaseUrl,
   apiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed("")), secretSetting),
@@ -1273,6 +1280,7 @@ export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
   "defaultModelSelection",
+  "defaultThreadPolicySelection",
   "defaultRuntimeMode",
   "defaultThreadEnvMode",
   "newWorktreesStartFromOrigin",
@@ -1315,6 +1323,8 @@ export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOver
 /** Absent keys inherit; null is a value for nullable settings.
  * providerInstances overrides fields per instance; other keys replace the whole setting. */
 export const ProjectSettingsOverrides = Schema.Struct({
+  /** Absent inherits the environment default; null selects built-in chat. */
+  defaultThreadPolicySelection: Schema.optionalKey(ThreadPolicyDefaultSelection),
   worktreeCleanup: Schema.optionalKey(WorktreeCleanup),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
@@ -1375,6 +1385,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   }[ProjectScopedServerSettingKey]
 >([
   "defaultModelSelection",
+  "defaultThreadPolicySelection",
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
@@ -1495,7 +1506,28 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+/** A value a plugin settings page saved. Keys are owned by the web host, not by plugins. */
+export const ExtensionSettingValue = Schema.Union([
+  Schema.Boolean,
+  Schema.Number.check(Schema.isFinite()),
+  Schema.String.check(Schema.isMaxLength(4096)),
+  SecretReference,
+]);
+export type ExtensionSettingValue = typeof ExtensionSettingValue.Type;
+const ExtensionSettingKey = TrimmedNonEmptyString.check(Schema.isMaxLength(1536));
+const ExtensionSettings = Schema.Record(ExtensionSettingKey, ExtensionSettingValue);
+
 export const ServerSettings = Schema.Struct({
+  extensionSettings: Schema.optionalKey(ExtensionSettings).pipe(
+    Schema.decodeTo(
+      ExtensionSettings,
+      SchemaTransformation.transformOptional({
+        decode: (value) => Option.some(Option.getOrElse(value, () => ({}))),
+        // Keep the sparse wire defaults digest compatible with hosts predating extensions.
+        encode: (value) => Option.filter(value, (settings) => Object.keys(settings).length > 0),
+      }),
+    ),
+  ),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -1566,6 +1598,9 @@ export const ServerSettings = Schema.Struct({
   ),
   projectAutoPullOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+  defaultThreadPolicySelection: ThreadPolicyDefaultSelection.pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   defaultModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2260,6 +2295,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "write-file",
   "prepare-directory",
   "write-managed-setting",
+  "write-thread-policy-default",
   "use-disallowed-provider",
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
@@ -2284,6 +2320,9 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
   },
 ) {
   override get message(): string {
+    if (this.operation === "write-thread-policy-default") {
+      return "Changing thread policy defaults requires orchestration:operate permission.";
+    }
     if (this.operation === "write-managed-setting") {
       return `${this.managedSetting ?? "This setting"} is managed by ${this.managedBy ?? "your organization"} and cannot be changed.`;
     }
@@ -2316,6 +2355,9 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  extensionSettings: Schema.optionalKey(
+    Schema.Record(ExtensionSettingKey, Schema.NullOr(ExtensionSettingValue)),
+  ),
   rememberCodexMcpToolApproval: Schema.optionalKey(CodexMcpToolApproval),
   revokeCodexMcpToolApprovals: Schema.optionalKey(Schema.Array(CodexMcpToolApproval)),
   setModelFavorites: Schema.optionalKey(
@@ -2403,6 +2445,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
   ),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  defaultThreadPolicySelection: Schema.optionalKey(ThreadPolicyDefaultSelection),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
@@ -2620,8 +2663,11 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
-    // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    // Saving a script or a thread policy default chooses what the host runs. A project override
+    // replacement is compared with its stored policy under the server's settings write lock.
+    ...(carriesProjectScripts(patch) || patch.defaultThreadPolicySelection !== undefined
+      ? [AuthOrchestrationOperateScope]
+      : []),
   ];
 }
 

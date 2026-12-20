@@ -6,6 +6,7 @@ import { defineFeatureOperation } from "./feature.ts";
 import {
   decodeFeaturePluginSelection,
   decodeInstalledFeatureSelection,
+  isHostedFeatureRelease,
   projectServerFeatures,
   type FeaturePluginRelease,
   toFeatureUiRelease,
@@ -698,5 +699,73 @@ describe("paired feature release admission", () => {
     ]) {
       expect(() => validateFeatureOperationHandlers(handlers, release)).toThrow();
     }
+  });
+});
+
+describe("thread kinds and distribution policy defaults", () => {
+  const builtin = { type: "builtin", localId: "chat", contractVersion: "1" } as const;
+  const kind = {
+    localId: "review",
+    contractVersion: "1",
+    configVersion: 2,
+    routing: builtin,
+    continuation: builtin,
+  } as const;
+  const kinds = {
+    ...release,
+    format: 29,
+    pluginId: "example/kinds",
+    operations: [],
+    contributions: [],
+    artifacts: { node: release.artifacts.node },
+    threadKinds: [kind],
+  } satisfies FeaturePluginRelease;
+  const selection = {
+    kind: { pluginId: "example/kinds", localId: "review", contractVersion: "1" },
+  };
+  const decode = (defaultThreadPolicySelection: unknown, format = 2, enabled = true) =>
+    decodeFeaturePluginSelection({
+      format,
+      plugins: [{ enabled, release: kinds }],
+      defaultThreadPolicySelection,
+    });
+
+  it("hosts supported thread kind manifests with plugin routing", () => {
+    expect(isHostedFeatureRelease(kinds)).toBe(true);
+    const routed = {
+      ...kinds,
+      threadKinds: [
+        {
+          ...kind,
+          routing: { type: "plugin", localId: "route", contractVersion: "1", domainId: "d" },
+        },
+      ],
+    } satisfies FeaturePluginRelease;
+    expect(isHostedFeatureRelease(routed)).toBe(true);
+  });
+
+  it("admits a format 2 default only for an enabled compatible kind or built-in chat", () => {
+    const valid = { ...selection, configVersion: 2, config: { strict: true } };
+    expect(decode(valid).defaultThreadPolicySelection).toEqual(valid);
+    expect(
+      decode({
+        kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+        configVersion: 1,
+        config: {},
+      }).defaultThreadPolicySelection?.kind.pluginId,
+    ).toBe("t3.chat");
+    expect(() => decode(valid, 1)).toThrow("selection format 2");
+    expect(() => decode(valid, 2, false)).toThrow("enabled compatible thread kind");
+    expect(() => decode({ ...valid, configVersion: 1 })).toThrow("enabled compatible thread kind");
+    expect(() => decode({ ...valid, kind: { ...selection.kind, contractVersion: "2" } })).toThrow(
+      "enabled compatible thread kind",
+    );
+    expect(() =>
+      decode({
+        kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+        configVersion: 1,
+        config: { label: "x" },
+      }),
+    ).toThrow("built-in thread policy is incompatible");
   });
 });

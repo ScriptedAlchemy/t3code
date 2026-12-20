@@ -1,3 +1,4 @@
+import { ThreadPolicyApprovalCard } from "./ThreadPolicyApprovalCard";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -1315,7 +1316,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     notice.type === "notification" && notice.summary === displayText
       ? commandNotificationLabel(notice)
       : undefined;
-  const isSystemNotice = row.projectedItem.item.type === "system_notice";
+  if (notice.type === "system_notice" && notice.policyApproval !== undefined) {
+    return (
+      <ThreadPolicyApprovalCard
+        environmentId={props.environmentId}
+        threadId={notice.threadId}
+        local={props.detailRef?.threadId === notice.threadId}
+        approval={notice.policyApproval}
+      />
+    );
+  }
+  const isSystemNotice = notice.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
     row.projectedItem.item.failure.class === "usage_limit" &&

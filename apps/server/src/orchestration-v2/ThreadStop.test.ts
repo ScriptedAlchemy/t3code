@@ -580,28 +580,81 @@ it.effect.each([
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("Stop still stops the thread when a delegated child cannot be read", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const sql = yield* SqlClient.SqlClient;
-    const parentThreadId = ThreadId.make("thread:unreadable-child-parent");
-    yield* createWatchingThread(parentThreadId, 1);
-    yield* send(parentThreadId, "parent", "start_immediately");
-    const childThreadId = yield* delegate(parentThreadId, "unreadable child");
-    yield* sql`
-      UPDATE orchestration_v2_projection_runs
-      SET payload_json = '{"obsolete":true}'
-      WHERE thread_id = ${childThreadId}
-    `;
-    yield* orchestrator.dispatch({
-      type: "run.interrupt",
-      commandId: CommandId.make("stop:unreadable-child"),
-      threadId: parentThreadId,
-      runId: (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!.id,
-      holdQueue: true,
-    });
-    assert.deepEqual(yield* threadState(parentThreadId), { runs: ["interrupted"], watched: [] });
-  }).pipe(Effect.provide(layerTest)),
+it.effect.each(["run.interrupt", "thread.stop"] as const)(
+  "%s still stops the thread and its readable delegated work when a delegated child cannot be read",
+  (type) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sql = yield* SqlClient.SqlClient;
+      const parentThreadId = ThreadId.make("thread:unreadable-child-parent");
+      yield* createWatchingThread(parentThreadId, 1);
+      yield* send(parentThreadId, "parent", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "unreadable child");
+      const liveSiblingThreadId = yield* delegate(parentThreadId, "live sibling");
+      const idleSiblingThreadId = yield* delegate(parentThreadId, "idle sibling");
+
+      // A follow-up whose finished child no run is bound to is an idle orphan Stop cancels.
+      const now = yield* DateTime.now;
+      const idleRun = (yield* orchestrator.getThreadProjection(idleSiblingThreadId)).runs[0]!;
+      yield* projections.apply({
+        id: EventId.make("event:unreadable-child:idle-sibling-completed"),
+        type: "run.updated",
+        threadId: idleSiblingThreadId,
+        runId: idleRun.id,
+        occurredAt: now,
+        payload: { ...idleRun, status: "completed", completedAt: now },
+      });
+      const parentBefore = yield* orchestrator.getThreadProjection(parentThreadId);
+      const idleTask = parentBefore.subagents.find(
+        (task) => task.childThreadId === idleSiblingThreadId,
+      )!;
+      const orphanId = NodeId.make("node:unreadable-child:idle-orphan");
+      yield* projections.apply({
+        id: EventId.make("event:unreadable-child:idle-orphan"),
+        type: "subagent.updated",
+        threadId: parentThreadId,
+        occurredAt: now,
+        payload: { ...idleTask, id: orphanId, status: "running", completedAt: null },
+      });
+      const unreadableTask = parentBefore.subagents.find(
+        (task) => task.childThreadId === childThreadId,
+      )!;
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs
+        SET payload_json = '{"obsolete":true}'
+        WHERE thread_id = ${childThreadId}
+      `;
+      const commandId = CommandId.make("stop:unreadable-child");
+      yield* orchestrator.dispatch(
+        type === "thread.stop"
+          ? { type, commandId, threadId: parentThreadId }
+          : {
+              type,
+              commandId,
+              threadId: parentThreadId,
+              runId: parentBefore.runs.at(-1)!.id,
+              holdQueue: true,
+            },
+      );
+      assert.deepEqual(yield* threadState(parentThreadId), { runs: ["interrupted"], watched: [] });
+      const parentAfter = yield* orchestrator.getThreadProjection(parentThreadId);
+      assert.equal(parentAfter.subagents.find((task) => task.id === orphanId)?.status, "cancelled");
+      // Stop never reached the unreadable child, so its task is not reported as ended.
+      assert.equal(
+        parentAfter.subagents.find((task) => task.id === unreadableTask.id)?.status,
+        unreadableTask.status,
+      );
+
+      // The walk still stops the readable child and reports the one it could not read.
+      const walk = yield* Effect.flip(
+        threads.stopDelegatedTasks({ threadId: parentThreadId, commandId }),
+      );
+      assert.deepInclude(walk, { _tag: "OrchestratorProjectionError", threadId: childThreadId });
+      assert.deepEqual((yield* threadState(liveSiblingThreadId)).runs, ["interrupted"]);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(["run.interrupt", "thread.stop"] as const)(
@@ -660,6 +713,9 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
         "delegated-tasks.stop",
       );
 
+      const beforeWalk = yield* Effect.flip(delegate(grandchildThreadId, "late grandchild task"));
+      assert.deepInclude(beforeWalk, { _tag: "ThreadPolicyRefusal", reason: "stale-decision" });
+      assert.isEmpty((yield* orchestrator.getThreadProjection(grandchildThreadId)).subagents);
       yield* threads.stopDelegatedTasks({ threadId: parentThreadId, commandId: stopCommandId });
       assert.deepEqual(yield* threadState(childThreadId), {
         runs: ["interrupted", "queued:held"],

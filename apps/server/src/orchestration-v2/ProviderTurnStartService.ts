@@ -9,6 +9,8 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { deliveredKnowledgeForHistory } from "../project/knowledge/composer.ts";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
+import { sameThreadPolicy, threadPolicyOf } from "@t3tools/contracts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import { prepareKnowledgeDelivery } from "../project/knowledge/delivery.ts";
 import { ConversationSummaryRuntime } from "../project/conversationSummaries/conversationSummarySchedule.ts";
@@ -542,6 +544,43 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const threadPolicies = yield* ThreadPolicyRegistry.optionalThreadPolicyRegistry;
+
+    // A policy-owned run starts only while the parent's policy still owns it.
+    const checkPolicyWork = Effect.fn("ProviderTurnStartService.checkPolicyWork")(
+      function* (input: { readonly threadId: ThreadId; readonly run: OrchestrationV2Run }) {
+        const work = input.run.policyWork;
+        if (work === undefined) return;
+        const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+        const owner = yield* projectionStore.getThread(work.parentThreadId).pipe(
+          Effect.flatMap((parent) => projectionStore.getThreadPolicyBinding(parent)),
+          Effect.flatMap((binding) =>
+            ThreadPolicyRegistry.resolveThreadPolicy(binding, threadPolicies),
+          ),
+          Effect.tapError((error) =>
+            Effect.logDebug("Policy owner lookup failed", { errorTag: error._tag }),
+          ),
+          Effect.mapError(
+            () => new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "unavailable" }),
+          ),
+        );
+        const parent = yield* projectionStore.assertThreadPolicyWork(input.run, thread).pipe(
+          Effect.mapError(
+            (refusal) =>
+              new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+                reason: refusal.reason === "unavailable" ? "unavailable" : "stale",
+              }),
+          ),
+        );
+        if (
+          parent === undefined ||
+          !owner.isCurrent() ||
+          !sameThreadPolicy(threadPolicyOf(parent), owner.binding) ||
+          !ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(owner, work.owner)
+        )
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" });
+      },
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1020,10 +1059,15 @@ export const layer: Layer.Layer<
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
-      if (projection.thread.deletedAt != null || run.status !== "starting") {
+      if (
+        projection.thread.deletedAt != null ||
+        run.status !== "starting" ||
+        run.routingCoordinator !== undefined
+      ) {
         return;
       }
       captureStartingRun(run);
+      yield* checkPolicyWork({ threadId, run });
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -1155,8 +1199,20 @@ export const layer: Layer.Layer<
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
-          (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
-          isPendingForRun(handoff),
+          (handoff.transferId != null && subagentResultTransfers.has(handoff.transferId)
+            ? handoff.strategy === "manual_context" &&
+              handoff.status === "ready" &&
+              (handoff.delivery === undefined || handoff.delivery.status === "pending") &&
+              run.freshContext !== true &&
+              projection.runs.some(
+                (source) =>
+                  source.id === handoff.targetRunId &&
+                  source.routingCoordinator !== undefined &&
+                  source.ordinal < run.ordinal &&
+                  source.ordinal >= contextBoundary &&
+                  source.status !== "rolled_back",
+              )
+            : isPendingForRun(handoff)),
       );
       // Carried forward until a provider turn accepts them, and re-sent when a fresh native
       // session rebuilds full history (provider switch, resume recovery, or rewind). A fresh
