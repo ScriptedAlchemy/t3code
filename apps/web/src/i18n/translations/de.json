@@ -17318,6 +17318,34 @@
     ]
   ],
   "fef2638aa5e797f4": "Vollständigen Fehler anzeigen",
+  "81f4297940e2e3fa": "Die Funktionserweiterungen konnten nicht gelesen werden.",
+  "ffc76c9049e315ab": "Die Funktionserweiterungen konnten nicht geändert werden.",
+  "73c2ae7a56f0cb77": "Funktionserweiterungen",
+  "f035cb826ddb9cae": "Versionen auf dem Host",
+  "ea1f9aef834ede55": "Aktivieren oder deaktivieren Sie verifizierte Erweiterungen auf dieser Umgebung oder stellen Sie die vorherige Auswahl wieder her.",
+  "de0d06f057459f58": "Erweiterungen verwalten",
+  "ea92a5fc43bd4333": "Funktionserweiterungen",
+  "701aa1b1d2d4a0d4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " überprüft und installiert die vom Betreiber freigegebenen Versionen."
+  ],
+  "77495bfe493865bf": "Auf diesem Host sind keine freigegebenen Erweiterungsversionen aufgeführt.",
+  "df0b13d74a5eae90": "Aktivieren",
+  "298ff7a5cf4e2568": "Nicht verfügbar",
+  "1c1ddbbd4567f2ab": "Deaktiviert",
+  "ee01c9f48207db74": "Der Host überschreibt die gespeicherte Funktionsauswahl.",
+  "a4ada5b9652d6b6c": [
+    "Gespeichert. Starten Sie T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " neu und laden Sie den Browser neu, um die Änderungen anzuwenden."
+  ],
+  "c07c52ddef919371": "Vorherige Funktionsauswahl wiederherstellen",
   "66900542779613c5": ["„", ["font"], "“ ist keine Monospace-Schrift"],
   "dda62607690bac8e": "Code und Terminal brauchen eine Schrift mit fester Breite, daher wurde die aktuelle Schrift beibehalten.",
   "6a328224de0502b9": "Standard",

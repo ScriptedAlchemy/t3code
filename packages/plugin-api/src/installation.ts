@@ -27,7 +27,11 @@ import {
   validateArtifactPaths,
   validateManifest,
 } from "./artifactInstallation.ts";
-import { readPinnedCompanionVariant, verifyCompanionArtifact } from "./featureInstallation.ts";
+import {
+  readPinnedCompanionVariant,
+  validateCompanionHostCompatibility,
+  verifyCompanionArtifact,
+} from "./featureInstallation.ts";
 import {
   decodeInstalledFeatureSelection,
   isBundledFeatureRelease,
@@ -736,19 +740,7 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
     let companionBytes = 0;
     if (pointer.enabled) {
       const installed = path.join(canonicalRoot, "installed");
-      const artifact = yield* Effect.try({
-        try: () => {
-          validateFeatureReleaseCompatibility(release, featureHostCompatibility);
-          if (release.reactVersion !== featureHostCompatibility.reactVersion) {
-            throw new Error("Feature companion requires a different React version.");
-          }
-        },
-        catch: (cause) =>
-          new ProviderInstallationError({
-            problem: cause instanceof Error ? cause.message : "Unsupported feature companion.",
-            cause,
-          }),
-      }).pipe(
+      const artifact = yield* validateCompanionHostCompatibility(variant).pipe(
         Effect.andThen(requireDirectory(installed)),
         Effect.andThen(verifyCompanionArtifact(path.join(installed, inventorySha256), variant)),
         Effect.result,

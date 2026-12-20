@@ -17323,6 +17323,34 @@
     ]
   ],
   "fef2638aa5e797f4": "Afficher l’erreur complète",
+  "81f4297940e2e3fa": "Impossible de consulter les modules complémentaires.",
+  "ffc76c9049e315ab": "Impossible de modifier les modules complémentaires.",
+  "73c2ae7a56f0cb77": "Modules complémentaires",
+  "f035cb826ddb9cae": "Versions sur l’hôte",
+  "ea1f9aef834ede55": "Activez ou désactivez les modules vérifiés sur cet environnement, ou rétablissez la sélection précédente.",
+  "de0d06f057459f58": "Gérer les modules",
+  "ea92a5fc43bd4333": "Modules complémentaires",
+  "701aa1b1d2d4a0d4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vérifie et installe les versions approuvées par son opérateur."
+  ],
+  "77495bfe493865bf": "Aucune version approuvée de module complémentaire n’est répertoriée sur cet hôte.",
+  "df0b13d74a5eae90": "Activer",
+  "298ff7a5cf4e2568": "Indisponible",
+  "1c1ddbbd4567f2ab": "Désactivé",
+  "ee01c9f48207db74": "L’hôte remplace la sélection de fonctionnalités enregistrée.",
+  "a4ada5b9652d6b6c": [
+    "Enregistré. Redémarrez T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " et rechargez le navigateur pour appliquer les changements."
+  ],
+  "c07c52ddef919371": "Rétablir la sélection de fonctionnalités",
   "66900542779613c5": ["« ", ["font"], " » n’est pas à chasse fixe"],
   "dda62607690bac8e": "Le code et le terminal nécessitent une police à chasse fixe, la police actuelle a donc été conservée.",
   "6a328224de0502b9": "par défaut",

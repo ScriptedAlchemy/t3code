@@ -466,6 +466,9 @@ import {
   ServerRemoveKeybindingInput,
   ServerRemoveKeybindingResult,
   ServerProviderUpdatedPayload,
+  FeatureCompanionManagementError,
+  FeatureCompanionManagementInput,
+  FeatureCompanionManagementResult,
   ProviderPluginManagementError,
   ProviderPluginManagementInput,
   ProviderPluginManagementResult,
@@ -761,6 +764,7 @@ export const WS_METHODS = {
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverManageProviderPlugins: "server.manageProviderPlugins",
+  serverManageFeatureCompanions: "server.manageFeatureCompanions",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1283,6 +1287,12 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   }),
   success: ServerSettingsUpdateResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerManageFeatureCompanionsRpc = Rpc.make(WS_METHODS.serverManageFeatureCompanions, {
+  payload: FeatureCompanionManagementInput,
+  success: FeatureCompanionManagementResult,
+  error: Schema.Union([FeatureCompanionManagementError, EnvironmentAuthorizationError]),
 });
 
 const WsServerManageProviderPluginsRpc = Rpc.make(WS_METHODS.serverManageProviderPlugins, {
@@ -3118,6 +3128,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsServerManageProviderPluginsRpc,
+  WsServerManageFeatureCompanionsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,

@@ -3,11 +3,14 @@ import {
   FeatureSha256,
   acquireCompanionArtifact,
   readPinnedCompanionVariant,
+  validateCompanionHostCompatibility,
   NodeApiVersion,
   verifyCompanionArtifact,
 } from "@t3tools/plugin-api/feature-installation";
 import {
   FeatureInstallPointer,
+  type FeatureCompanionManagementInput,
+  type FeatureCompanionManagementResult,
   canonicalizeJson,
   type LocalFeatureInstallPointer,
 } from "@t3tools/contracts";
@@ -42,6 +45,30 @@ const isFeatureSha256 = Schema.is(FeatureSha256);
 
 const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(InstalledFeatureSelection));
 const isFeatureInstallPointer = Schema.is(FeatureInstallPointer);
+const CompanionCatalog = Schema.Array(
+  Schema.Struct({
+    title: Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(120)),
+    manifestSha256: FeatureSha256,
+    source: Schema.String.check(
+      Schema.isTrimmed(),
+      Schema.isMaxLength(2048),
+      Schema.makeFilter((source) => {
+        const url = URL.parse(source);
+        return (
+          url?.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash
+        );
+      }),
+    ),
+  }),
+).check(
+  Schema.isMaxLength(128),
+  Schema.makeFilter(
+    (rows) => new Set(rows.map(({ manifestSha256 }) => manifestSha256)).size === rows.length,
+  ),
+);
+const decodeCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(CompanionCatalog), {
+  onExcessProperty: "error",
+});
 
 type Verified = Effect.Success<ReturnType<typeof verifyFeatureInstallation>>;
 type Activation = Effect.Success<ReturnType<typeof readFeatureActivation>>;
@@ -57,6 +84,7 @@ const describe = (verified: Verified, canRollback: boolean) => ({
     (plugin, entry) => ({
       ...plugin,
       lockSha256: entry.lockSha256,
+      companion: entry.format === 2,
     }),
   ),
   unavailable: verified.installation.unavailable,
@@ -112,6 +140,9 @@ export class FeaturePluginInstaller extends Context.Service<
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly add: (source: string, pin: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
+    readonly manageCompanions: (
+      input: FeatureCompanionManagementInput,
+    ) => Effect.Effect<FeatureCompanionManagementResult, ProviderInstallationError>;
     readonly selectEditor: (
       id: string | undefined,
     ) => Effect.Effect<Status, ProviderInstallationError>;
@@ -136,6 +167,21 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const root = yield* featureInstallationRoot(stateDir);
+  const environment = yield* HostProcess.Environment;
+  const overridden = environment.T3CODE_FEATURE_PLUGINS !== undefined;
+  const catalog = environment.T3CODE_FEATURE_COMPANION_CATALOG;
+  const readCatalog =
+    catalog === undefined
+      ? Effect.succeed([])
+      : decodeCatalog(catalog).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderInstallationError({
+                problem: "Cannot read the host's feature companion catalog.",
+                cause,
+              }),
+          ),
+        );
   const context = Context.make(FileSystem.FileSystem, fs).pipe(
     Context.add(Path.Path, path),
     Context.add(Digest.Digest, digest),
@@ -154,7 +200,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   const acquireCompanion = Effect.fn("FeaturePluginInstaller.acquireCompanion")(function* (
     source: string,
     pin: string,
+    activating = false,
   ) {
+    const readVariant = Effect.fnUntraced(function* (bytes: Uint8Array) {
+      const variant = yield* readPinnedCompanionVariant(bytes, pin);
+      if (activating) yield* validateCompanionHostCompatibility(variant);
+      return variant;
+    });
     if (!isFeatureSha256(pin)) {
       return yield* new ProviderInstallationError({ problem: "Expected a trusted SHA-256 pin." });
     }
@@ -184,7 +236,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     const cached = yield* Effect.gen(function* () {
       yield* requireDirectory(locks);
       const lockBytes = yield* readPluginFile(path.join(locks, pin + ".json"), MAX_METADATA_BYTES);
-      const variant = yield* readPinnedCompanionVariant(lockBytes, pin);
+      const variant = yield* readVariant(lockBytes);
       yield* requireDirectory(installed);
       yield* verifyCompanionArtifact(path.join(installed, variant.inventorySha256), variant);
       return variant;
@@ -196,7 +248,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     const lockBytes = yield* remote === undefined
       ? readPluginFile(path.join(local, FEATURE_COMPANION_MANIFEST), MAX_METADATA_BYTES)
       : readRemoteCompanionFile(new URL(FEATURE_COMPANION_MANIFEST, remote), MAX_METADATA_BYTES);
-    const variant = yield* readPinnedCompanionVariant(lockBytes, pin);
+    const variant = yield* readVariant(lockBytes);
     const digest = variant.inventorySha256;
     const artifact = yield* remote === undefined
       ? Effect.gen(function* () {
@@ -266,7 +318,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       "enable",
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root);
-        const { release } = yield* acquireCompanion(source, pin);
+        const { release } = yield* acquireCompanion(source, pin, true);
         const entry = { format: 2 as const, lockSha256: pin, enabled: true };
         const current = activation && (yield* inspect(activation.active));
         const pointer = current ? withFeature(current, release.pluginId, entry) : entry;
@@ -325,7 +377,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
-  const disable = Effect.fn("FeaturePluginInstaller.disable")(function* (pluginId?: string) {
+  const disable = Effect.fn("FeaturePluginInstaller.disable")(function* (target: {
+    readonly pluginId?: string;
+    readonly companionOnly?: true;
+  }) {
+    const { pluginId, companionOnly } = target;
     return yield* exclusive(
       "disable",
       Effect.gen(function* () {
@@ -339,7 +395,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         const plugins = current.requestedSelection.plugins;
         if (
           pluginId !== undefined &&
-          !plugins.some(({ release }) => release.pluginId === pluginId)
+          !plugins.some(
+            ({ release }, index) =>
+              release.pluginId === pluginId &&
+              (!companionOnly || current.entries[index]?.format === 2),
+          )
         ) {
           return yield* new ProviderInstallationError({
             problem: `Feature plugin '${pluginId}' is not installed.`,
@@ -420,15 +480,73 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
+  const manageCompanions = Effect.fn("FeaturePluginInstaller.manageCompanions")(function* (
+    input: FeatureCompanionManagementInput,
+  ) {
+    if (overridden && input.action !== "status") {
+      return yield* new ProviderInstallationError({
+        problem: "The host overrides the installed feature selection.",
+      });
+    }
+    const catalog = yield* readCatalog;
+    let saved: Status | undefined;
+    switch (input.action) {
+      case "enable": {
+        const release = catalog.find(
+          ({ manifestSha256 }) => manifestSha256 === input.manifestSha256,
+        );
+        if (!release) {
+          return yield* new ProviderInstallationError({
+            problem: "This feature companion release is not approved on the host.",
+          });
+        }
+        saved = yield* enable(release.source, release.manifestSha256);
+        break;
+      }
+      case "disable":
+        saved = yield* disable({ pluginId: input.pluginId, companionOnly: true });
+        break;
+      case "rollback":
+        saved = yield* rollback();
+        break;
+      case "status":
+        saved = yield* status();
+        break;
+    }
+    return {
+      releases: catalog.map(({ title, manifestSha256 }) => ({ title, manifestSha256 })),
+      companions: (saved?.plugins ?? []).flatMap(({ enabled, release, lockSha256, companion }) =>
+        companion
+          ? [
+              {
+                pluginId: release.pluginId,
+                releaseId: release.releaseId,
+                manifestSha256: lockSha256,
+                enabled,
+                ...(saved?.unavailable.some(({ pluginId }) => pluginId === release.pluginId) && {
+                  unavailable: true as const,
+                }),
+              },
+            ]
+          : [],
+      ),
+      canRollback: saved?.canRollback ?? false,
+      overridden,
+    };
+  });
+
   return FeaturePluginInstaller.of({
     stage,
     install,
     add,
     enable,
     status,
-    disable,
+    disable: Effect.fn("FeaturePluginInstaller.disableSelection")((pluginId) =>
+      disable(pluginId === undefined ? {} : { pluginId }),
+    ),
     selectEditor,
     rollback,
+    manageCompanions,
   });
 });
 

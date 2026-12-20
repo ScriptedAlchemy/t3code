@@ -150,6 +150,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
   skillsLibrary: Schema.optionalKey(Schema.Boolean),
   providerPluginManagement: Schema.optionalKey(Schema.Boolean),
+  featureCompanionManagement: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `{ update }` text generator entries; older servers reject them. */
   textGeneratorUpdates: Schema.optionalKey(Schema.Boolean),
   agentMcpServerUpdates: Schema.optionalKey(Schema.Boolean),

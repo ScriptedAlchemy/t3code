@@ -1,7 +1,6 @@
-import * as NodeZlib from "node:zlib";
-
 import { PluginOperationJson } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
+import { expandFeatureWorkerResource } from "@t3tools/plugin-api/feature-installation";
 import {
   validateFeatureProjectWorkerDeclaration,
   type FeatureProjectWorker,
@@ -182,19 +181,11 @@ const make = Effect.gen(function* () {
       const bytes = yield* verifiedBytes(filename, entry);
       const expansion = entry.gzip;
       const contents = expansion
-        ? yield* Effect.callback<Uint8Array, FeatureResourceError>((resume) => {
-            NodeZlib.gunzip(bytes, { maxOutputLength: expansion.size }, (error, expanded) => {
-              resume(error ? Effect.fail(integrity()) : Effect.succeed(expanded));
-            });
-          })
+        ? yield* expandFeatureWorkerResource(bytes, expansion).pipe(
+            Effect.provideService(Digest.Digest, digest),
+            Effect.mapError(integrity),
+          )
         : bytes;
-      if (
-        expansion &&
-        (contents.length !== expansion.size ||
-          (yield* digest.digestHex(Digest.sha256, contents)) !== expansion.sha256)
-      ) {
-        return yield* integrity();
-      }
       const target = path.join(
         stage,
         "resources",

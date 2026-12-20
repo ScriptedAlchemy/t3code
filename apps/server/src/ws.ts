@@ -14,6 +14,7 @@ import {
   ProjectCodeError,
   type ProjectFileHistoryError,
   ProjectId as ProjectIdSchema,
+  FeatureCompanionManagementError,
   ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
   ThreadPolicyOperationError,
@@ -258,6 +259,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
+import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -3734,6 +3736,7 @@ const layerWsRpc = (
         const skillsLibrary = yield* SkillsLibrary.SkillsLibrary;
         const secretCheck = yield* SecretCheck.SecretCheck;
         const providerPlugins = yield* ProviderPluginInstaller.ProviderPluginInstaller;
+        const featureInstaller = yield* FeaturePluginInstaller.FeaturePluginInstaller;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
         const textGenerators = yield* TextGenerators.TextGenerators;
         const sourceControlRepositories =
@@ -4716,6 +4719,14 @@ const layerWsRpc = (
             ),
           [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
+          [WS_METHODS.serverManageFeatureCompanions]: (input) =>
+            featureInstaller
+              .manageCompanions(input)
+              .pipe(
+                Effect.mapError(
+                  ({ problem }) => new FeatureCompanionManagementError({ message: problem }),
+                ),
+              ),
           [WS_METHODS.serverManageProviderPlugins]: (input) =>
             providerPlugins
               .manage(input)

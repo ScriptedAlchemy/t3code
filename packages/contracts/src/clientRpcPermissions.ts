@@ -42,6 +42,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   [WS_METHODS.serverManageProviderPlugins]: AuthTerminalOperateScope,
+  [WS_METHODS.serverManageFeatureCompanions]: AuthSettingsWriteScope,
   // Refreshing moves skill folders in the host's harness homes, as the switch does.
   [WS_METHODS.serverRefreshSkillsLibrary]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.

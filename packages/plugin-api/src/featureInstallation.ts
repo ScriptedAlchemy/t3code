@@ -5,8 +5,15 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
-import { FeaturePluginRelease, decodeFeaturePluginSelection } from "./featureRelease.ts";
+import {
+  FeaturePluginRelease,
+  decodeFeaturePluginSelection,
+  validateFeatureReleaseCompatibility,
+} from "./featureRelease.ts";
+import type { FeatureProjectWorkerResource } from "./featureProjectWorkers.ts";
+import { featureHostCompatibility } from "./featureSharing.ts";
 import { featureResourceDirectory } from "./featureResources.ts";
 import {
   ArtifactPath,
@@ -234,29 +241,99 @@ export const readPinnedCompanionVariant = Effect.fn("FeatureInstallation.readPin
   },
 );
 
-const verifyCompanionManifests = Effect.fn("FeatureInstallation.verifyCompanionManifests")(
-  function* (
-    inventory: FeatureInventory,
-    variant: FeatureCompanionVariant,
-    files: ReadonlyMap<string, Uint8Array>,
-  ) {
-    yield* Effect.try({
-      try: () => {
-        const { node, web } = variant.release.artifacts;
-        for (const [entry, artifact] of [
-          [inventory.targets.node, node],
-          [inventory.targets.web, web],
-        ] as const) {
-          if (artifact === undefined) continue;
-          const bytes = files.get(entry);
-          if (!bytes) throw new Error("Artifact is missing its federation manifest.");
-          validateManifest(bytes, entry, artifact.expose, files, "feature");
-        }
-      },
-      catch: invalidFederationManifest,
+export const validateCompanionHostCompatibility = Effect.fn(
+  "FeatureInstallation.validateHostCompatibility",
+)((variant: FeatureCompanionVariant) =>
+  Effect.try({
+    try: () => {
+      const { release, platform } = variant;
+      validateFeatureReleaseCompatibility(release, featureHostCompatibility);
+      if (release.reactVersion !== featureHostCompatibility.reactVersion) {
+        throw new Error("Feature companion requires a different React version.");
+      }
+      if (release.artifacts.web === undefined) {
+        throw new Error("This feature host requires a companion with a browser artifact.");
+      }
+      if (
+        platform === "win32" &&
+        release.projectWorkers?.some((worker) =>
+          worker.resources?.some(({ kind }) => kind === "native-worker"),
+        )
+      ) {
+        throw new Error("Native feature workers are unsupported on Windows.");
+      }
+    },
+    catch: (cause) =>
+      new ProviderInstallationError({
+        problem: cause instanceof Error ? cause.message : "Unsupported feature companion.",
+        cause,
+      }),
+  }),
+);
+
+export const expandFeatureWorkerResource = Effect.fn("FeatureInstallation.expandWorkerResource")(
+  function* (bytes: Uint8Array, expansion: NonNullable<FeatureProjectWorkerResource["gzip"]>) {
+    const digest = yield* Digest.Digest;
+    const corrupt = new ProviderInstallationError({
+      problem: "Expanded worker resource size or SHA-256 differs from its declaration.",
     });
+    const gzip = yield* Effect.try({
+      try: () =>
+        new Blob([Uint8Array.from(bytes)]).stream().pipeThrough(new DecompressionStream("gzip")),
+      catch: () => corrupt,
+    });
+    const expanded = new Uint8Array(expansion.size);
+    let offset = 0;
+    yield* Stream.fromReadableStream({ evaluate: () => gzip, onError: () => corrupt }).pipe(
+      Stream.runForEach((chunk) => {
+        if (offset + chunk.byteLength > expanded.byteLength) return Effect.fail(corrupt);
+        expanded.set(chunk, offset);
+        offset += chunk.byteLength;
+        return Effect.void;
+      }),
+    );
+    if (
+      offset !== expansion.size ||
+      (yield* digest.digestHex(Digest.sha256, expanded)) !== expansion.sha256
+    ) {
+      return yield* corrupt;
+    }
+    return expanded;
   },
 );
+
+const verifyCompanionContents = Effect.fn("FeatureInstallation.verifyCompanionContents")(function* (
+  inventory: FeatureInventory,
+  variant: FeatureCompanionVariant,
+  files: ReadonlyMap<string, Uint8Array>,
+) {
+  yield* Effect.try({
+    try: () => {
+      const { node, web } = variant.release.artifacts;
+      for (const [entry, artifact] of [
+        [inventory.targets.node, node],
+        [inventory.targets.web, web],
+      ] as const) {
+        if (artifact === undefined) continue;
+        const bytes = files.get(entry);
+        if (!bytes) throw new Error("Artifact is missing its federation manifest.");
+        validateManifest(bytes, entry, artifact.expose, files, "feature");
+      }
+    },
+    catch: invalidFederationManifest,
+  });
+  const verifiedExpansions = new Set<string>();
+  for (const worker of variant.release.projectWorkers ?? []) {
+    for (const resource of worker.resources ?? []) {
+      if (!resource.gzip) continue;
+      const file = inventory.targets.resources + "/" + resource.path;
+      const key = file + ":" + resource.gzip.sha256 + ":" + resource.gzip.size;
+      if (verifiedExpansions.has(key)) continue;
+      yield* expandFeatureWorkerResource(files.get(file)!, resource.gzip);
+      verifiedExpansions.add(key);
+    }
+  }
+});
 
 const companionArtifact = (
   inventoryBytes: Uint8Array,
@@ -284,7 +361,7 @@ export const verifyCompanionArtifact = Effect.fn("FeatureInstallation.verifyComp
       variant,
     );
     const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
-    yield* verifyCompanionManifests(inventory, variant, files);
+    yield* verifyCompanionContents(inventory, variant, files);
     const resourceRoot = hasReleaseResources ? path.join(fileRoot, "resources") : undefined;
     return { ...companionArtifact(inventoryBytes, inventory, files), resourceRoot };
   },
@@ -311,7 +388,7 @@ export const acquireCompanionArtifact = Effect.fn("FeatureInstallation.acquireCo
       }
       files.set(file.path, bytes);
     }
-    yield* verifyCompanionManifests(inventory, variant, files);
+    yield* verifyCompanionContents(inventory, variant, files);
     return companionArtifact(inventoryBytes, inventory, files);
   },
 );

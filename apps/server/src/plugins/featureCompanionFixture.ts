@@ -27,6 +27,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly releaseId?: string;
     readonly hosted?: boolean;
     readonly incompatible?: boolean;
+    readonly invalidExpansion?: boolean;
     readonly resourceTarget?: string;
   } = {},
 ) {
@@ -48,6 +49,15 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     ["web/remoteEntry.js", encoder.encode("self.ui = {};")],
     [`${resources}/engine.mjs`, encoder.encode("export {};")],
   ]);
+  if (options.invalidExpansion) {
+    const gzip = new Blob([encoder.encode("compiled addon")])
+      .stream()
+      .pipeThrough(new CompressionStream("gzip"));
+    contents.set(
+      resources + "/data.gz",
+      new Uint8Array(yield* Effect.promise(() => new Response(gzip).arrayBuffer())),
+    );
+  }
   const files = [];
   for (const [file, bytes] of contents) {
     files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode: 0o444 });
@@ -65,6 +75,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   );
   const inventorySha256 = yield* sha(inventoryBytes);
   const engine = files.find((file) => file.path.endsWith("engine.mjs"))!;
+  const data = files.find((file) => file.path.endsWith("/data.gz"));
   const release = {
     format: options.hosted ? 1 : 29,
     pluginId,
@@ -105,6 +116,22 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
               maxInputBytes: 1024,
               maxFrameBytes: 1024,
             },
+            ...(data
+              ? [
+                  {
+                    localId: "data",
+                    kind: "data",
+                    path: "data.gz",
+                    sha256: data.sha256,
+                    size: data.size,
+                    gzip: { size: "compiled addon".length, sha256: "f".repeat(64) },
+                    platforms: ["darwin"],
+                    architectures: ["arm64"],
+                    maxInputBytes: 1024,
+                    maxFrameBytes: 1024,
+                  },
+                ]
+              : []),
           ],
         },
       ],
