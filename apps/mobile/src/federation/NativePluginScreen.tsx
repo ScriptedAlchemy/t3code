@@ -15,13 +15,12 @@ import {
 } from "@t3tools/plugin-api/native-release";
 import { useGT } from "gt-react-native";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 
 import { RenderErrorBoundary } from "../components/RenderErrorBoundary";
 import { AppBar } from "../components/ui/AppBar";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { EmptyState } from "../components/ui/EmptyState";
-import { SheetCloseButton } from "../components/ui/SheetHeader";
 import { useBarOverlap } from "../components/ui/useBarInset";
 import { createNativeComposerTokenInserter } from "./composerTokens";
 import { currentNativePluginRegistry, useNativePluginPages } from "./nativePlugins";
@@ -65,8 +64,7 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
     <View className="flex-1 bg-screen">
       <AppBar
         title={entry?.declaration.title ?? gt`Extensions`}
-        {...(!isSheet && Platform.OS === "android" ? { onBack: back } : {})}
-        leading={isSheet ? <SheetCloseButton onClose={back} /> : undefined}
+        {...(isSheet ? { onClose: back } : { onBack: back })}
       />
       <View className="flex-1" style={{ marginTop: overlap }}>
         {target && entry?.status === "available" && entry.page ? (
