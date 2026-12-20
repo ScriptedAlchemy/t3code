@@ -16,6 +16,7 @@ import {
   ProjectId as ProjectIdSchema,
   ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
+  ThreadPolicyOperationError,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -32,6 +33,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as PolicyApproval from "./orchestration-v2/PolicyApproval.ts";
 import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -1439,7 +1441,6 @@ export const AuthAccessWsRpcGroup = pickServerWsRpcGroup(AUTH_ACCESS_WS_RPC_TAGS
 const ORCHESTRATION_READ_WS_RPC_TAGS = [
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
-  ORCHESTRATION_V2_WS_METHODS.getThreadPolicy,
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,
   ORCHESTRATION_V2_WS_METHODS.subscribeThread,
   ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
@@ -3246,17 +3247,6 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
             ...(input.compactIds === true ? { idTable: true as const } : {}),
           })),
         ),
-      [ORCHESTRATION_V2_WS_METHODS.getThreadPolicy]: (input) =>
-        threadManagement.getThreadPolicy(input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
-                threadId: input.threadId,
-                message: "Failed to read the thread policy.",
-                cause,
-              }),
-          ),
-        ),
       [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
         const pruneOffWindowMessages = input.acceptPrunedOffWindowMessages === true;
         const omitCheckpointFiles = input.omitCheckpointFiles === true;
@@ -3393,6 +3383,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
   OrchestrationDispatchWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession, clientAnalyticsProps: originProps } = options;
+      const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -3458,6 +3449,14 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                         },
                       )
                   ).pipe(
+                    Effect.provideService(
+                      PolicyApproval.RequestPrincipal,
+                      currentSession.sessionId,
+                    ),
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
+                    ),
                     Effect.provide(intakeContext),
                     Effect.provideService(
                       CanRememberProjectApproval,
@@ -3597,6 +3596,7 @@ const layerWsRpc = (
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
         const domainCommit = yield* DomainCommit;
         const sql = yield* SqlClient.SqlClient;
@@ -3890,6 +3890,78 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
+          [ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy]: (input) =>
+            threadManagement
+              .getScopedThreadPolicy(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy]: (input) =>
+            startup
+              .enqueueCommand(
+                threadManagement
+                  .rebindThreadPolicy(input, currentSession.scopes)
+                  .pipe(
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
+                    ),
+                  ),
+              )
+              .pipe(
+                Effect.catchTags({
+                  ServerRuntimeStartupError: () =>
+                    new ThreadPolicyOperationError({ code: "unavailable" }),
+                }),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: (input) =>
+            threadManagement
+              .recoverThreadPolicy(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: (input) =>
+            threadManagement
+              .listThreadPolicyApprovals(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval]: (input) =>
+            startup
+              .enqueueCommand(
+                threadManagement
+                  .respondThreadPolicyApproval(input, currentSession.scopes, currentSessionId)
+                  .pipe(
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
+                    ),
+                  ),
+              )
+              .pipe(
+                Effect.catchTags({
+                  ServerRuntimeStartupError: () =>
+                    new ThreadPolicyOperationError({ code: "unavailable" }),
+                }),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval]: (input) =>
+            threadManagement
+              .recoverThreadPolicyApproval(input, currentSession.scopes, currentSessionId)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
             threadManagement.forceStopThread(input),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
@@ -4068,7 +4140,18 @@ const layerWsRpc = (
                         createdBy: "user",
                         creationSource: input.creationSource ?? "web",
                       });
-                    }).pipe(Effect.provide(intakeContext)),
+                    }).pipe(
+                      Effect.provideService(PolicyApproval.RequestPrincipal, currentSessionId),
+                      Effect.provideService(
+                        ServerEnvironment.ServerEnvironmentIdentity,
+                        serverEnvironment,
+                      ),
+                      Effect.provide(intakeContext),
+                      Effect.provideService(
+                        CanRememberProjectApproval,
+                        currentSession.scopes.includes(AuthSettingsWriteScope),
+                      ),
+                    ),
                   )
                   .pipe(
                     // A resumed launch is a retry of one already counted.

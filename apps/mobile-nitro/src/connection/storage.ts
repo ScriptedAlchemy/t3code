@@ -11,6 +11,9 @@ import {
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   lastConnectedRoutesFromCatalog,
   Persistence,
+  makeThreadPolicyRecoveryStore,
+  ThreadPolicyRecoveryStorageError,
+  ThreadPolicyRecoveryStore,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeCatalogValue,
@@ -34,6 +37,18 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
+
+const policyRecoveryKey = "t3code.thread-policy-recovery.v1";
+const threadPolicyRecovery = makeThreadPolicyRecoveryStore((next) =>
+  Effect.try({
+    try: () => {
+      const platform = t3Platform();
+      const value = next(platform.getSecureItem(policyRecoveryKey) ?? null);
+      if (value !== null) platform.setSecureItem(policyRecoveryKey, value);
+    },
+    catch: (cause) => new ThreadPolicyRecoveryStorageError({ cause }),
+  }),
+);
 
 const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
 
@@ -158,7 +173,10 @@ export const layer = Layer.effectContext(
         (environmentId, options) =>
           catalog
             .update((document) => removeConnectionFromCatalog(document, environmentId, options))
-            .pipe(Effect.mapError(targetError("remove-connection"))),
+            .pipe(
+              Effect.mapError(targetError("remove-connection")),
+              Effect.tap(() => Effect.ignore(threadPolicyRecovery.clearEnvironment(environmentId))),
+            ),
       ),
       setEnabled: Effect.fn("Persistence.ConnectionRegistrationStore.setEnabled")(
         (environmentId, enabled) =>
@@ -258,6 +276,7 @@ export const layer = Layer.effectContext(
     return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(
       Context.add(Persistence.ConnectionRegistrationStore, registrationStore),
       Context.add(PullRequestRoutingPermissions, routingPermissions),
+      Context.add(ThreadPolicyRecoveryStore, threadPolicyRecovery),
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),
       Context.add(TokenStore.RemoteDpopAccessTokenStore, tokenStore),

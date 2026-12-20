@@ -214,10 +214,6 @@ export function isHostedFeatureRelease(release: FeaturePluginRelease): boolean {
     release.format === 29 &&
     !release.previews &&
     !release.subscriptions &&
-    // Plugin routing and continuation hooks have no host execution path yet.
-    !release.threadKinds?.some(
-      ({ routing, continuation }) => routing.type !== "builtin" || continuation.type !== "builtin",
-    ) &&
     !release.resources &&
     release.contributions.every(({ kind }) => BROWSER_UI_CONTRIBUTION_KINDS.has(kind)) &&
     !release.tools?.some((tool) => tool.access === "read" && tool.resultMedia !== undefined) &&

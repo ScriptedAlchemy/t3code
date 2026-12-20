@@ -730,7 +730,7 @@ describe("thread kinds and distribution policy defaults", () => {
       defaultThreadPolicySelection,
     });
 
-  it("hosts built-in routing and refuses plugin hooks this host cannot run", () => {
+  it("hosts supported thread kind manifests with plugin routing", () => {
     expect(isHostedFeatureRelease(kinds)).toBe(true);
     const routed = {
       ...kinds,
@@ -741,7 +741,7 @@ describe("thread kinds and distribution policy defaults", () => {
         },
       ],
     } satisfies FeaturePluginRelease;
-    expect(isHostedFeatureRelease(routed)).toBe(false);
+    expect(isHostedFeatureRelease(routed)).toBe(true);
   });
 
   it("admits a format 2 default only for an enabled compatible kind or built-in chat", () => {

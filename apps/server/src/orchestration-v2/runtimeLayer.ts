@@ -3,6 +3,7 @@ import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
+import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -248,6 +249,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       layerProviderSessionManagerProvided,
       ProviderSwitchService.layer,
       layerRunExecutionServiceProvided,
+      layerProviderTurnControlServiceProvided,
       ThreadForkService.layer,
     ),
   ),
@@ -355,6 +357,9 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
 );
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
+);
+const layerThreadPolicyContinuationWorkerProvided = ThreadPolicyContinuationWorker.layer.pipe(
+  Layer.provide(layerOrchestratorProvided),
 );
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
@@ -474,6 +479,7 @@ export const layerProduction = Layer.mergeAll(
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),
+  layerThreadPolicyContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

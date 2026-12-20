@@ -1,3 +1,4 @@
+import { ThreadPolicyApprovalCard } from "./ThreadPolicyApprovalCard.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -1514,6 +1515,9 @@ const WorkRow = memo(function WorkRow(props: {
   );
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
+  if (item.type === "system_notice" && item.policyApproval !== undefined) {
+    return <ThreadPolicyApprovalCard threadRef={threadRef} approval={item.policyApproval} />;
+  }
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const workEntry =
     liveReasoningText !== null && liveReasoningText !== row.workEntry.detail

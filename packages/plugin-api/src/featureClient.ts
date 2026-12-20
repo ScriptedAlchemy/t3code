@@ -1,4 +1,13 @@
-import type { PluginCommandError, PluginOperationError } from "@t3tools/contracts";
+import type {
+  PluginCommandError,
+  PluginOperationError,
+  ThreadPolicyOperationError,
+  ThreadPolicyRebindResult,
+  ThreadPolicyRecoveryResult,
+  ThreadPolicyRefusal,
+  ThreadPolicySelection,
+  ThreadPolicyState,
+} from "@t3tools/contracts";
 import { createContext, createElement, useContext, type ReactNode } from "react";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
@@ -49,6 +58,50 @@ export interface FeatureCommandOptions extends FeatureInvocationOptions<FeatureS
   readonly expectedRevision?: number;
 }
 
+export interface FeatureThreadPolicyRebindRequest {
+  readonly scope: FeatureScope;
+  readonly commandId: string;
+  readonly expectedBindingRevision: number;
+  readonly selection: ThreadPolicySelection;
+}
+
+export type FeatureThreadPolicyRequestOptions = Pick<
+  FeatureInvocationOptions,
+  "signal" | "deadlineMs"
+>;
+
+export type FeatureThreadPolicyResult<Value> =
+  | { readonly ok: true; readonly value: Value }
+  | {
+      readonly ok: false;
+      readonly code: ThreadPolicyOperationError["code"] | "cancelled" | "deadline";
+      readonly retryable: boolean;
+      readonly uncertain: boolean;
+      readonly refusal?: ThreadPolicyRefusal;
+    };
+
+export interface FeatureThreadPolicyClient {
+  readonly availability: (
+    scope: FeatureScope,
+    action: "read" | "rebind" | "recover",
+  ) => FeatureAvailability;
+  readonly read: (
+    options: FeatureInvocationOptions & {
+      readonly beforeRevision?: number;
+      readonly limit?: number;
+    },
+  ) => Promise<FeatureThreadPolicyResult<ThreadPolicyState>>;
+  readonly rebind: (
+    request: FeatureThreadPolicyRebindRequest,
+    options?: FeatureThreadPolicyRequestOptions,
+  ) => Promise<FeatureThreadPolicyResult<ThreadPolicyRebindResult>>;
+  /** Recovery only reads a receipt; retrying a missing command requires a separate rebind call. */
+  readonly recover: (
+    request: FeatureThreadPolicyRebindRequest,
+    options?: FeatureThreadPolicyRequestOptions,
+  ) => Promise<FeatureThreadPolicyResult<ThreadPolicyRecoveryResult>>;
+}
+
 export type FeatureCommandResult<Output, Error> =
   | {
       readonly ok: true;
@@ -67,6 +120,7 @@ export type FeatureCommandResult<Output, Error> =
     };
 
 export interface FeatureClient {
+  readonly threadPolicy: FeatureThreadPolicyClient;
   readonly commandAvailability: (
     identity: FeaturePluginIdentity,
     domainId: string,

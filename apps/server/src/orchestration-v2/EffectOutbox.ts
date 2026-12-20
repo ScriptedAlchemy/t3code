@@ -18,6 +18,8 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  ThreadPolicyRunWork,
+  TurnItemId,
 } from "@t3tools/contracts";
 import {
   FeatureDomainDeclaration,
@@ -40,6 +42,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
+import { DelegatedStopScope } from "./PolicyWorkStop.ts";
+import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 
 export const PluginTaskRequest = Schema.Struct({
   type: Schema.Literal("plugin.task"),
@@ -98,6 +102,22 @@ export interface EffectClaimFence {
   readonly attemptCount: number;
 }
 
+export const PolicyOwnedInterruptTarget = Schema.Struct({
+  requestId: TurnItemId,
+  sourceCommandId: CommandId,
+  runId: RunId,
+  messageId: MessageId,
+  policyWork: ThreadPolicyRunWork,
+  attemptId: RunAttemptId,
+  providerThreadId: ProviderThreadId,
+  providerTurnId: ProviderTurnId,
+  providerSessionId: ProviderSessionId,
+  nativeThreadId: Schema.String,
+  nativeTurnId: Schema.String,
+  runtimeGeneration: Schema.String,
+});
+export type PolicyOwnedInterruptTarget = typeof PolicyOwnedInterruptTarget.Type;
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   PluginTaskRequest,
   Schema.Struct({
@@ -128,6 +148,13 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
+    admissionWait: Schema.optionalKey(
+      Schema.Struct({
+        reason: Schema.Literal("thread-policy"),
+        attemptId: RunAttemptId,
+        policyWork: ThreadPolicyRunWork,
+      }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt"),
@@ -135,6 +162,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     subagent: Schema.optional(Schema.Struct({ id: NodeId, nativeTaskId: Schema.String })),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("provider-turn.interrupt-exact"),
+    target: PolicyOwnedInterruptTarget,
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.steer"),
@@ -209,6 +240,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
+    scope: Schema.optionalKey(DelegatedStopScope),
   }),
   Schema.Struct({
     type: Schema.Literal("project-knowledge.scrub-deliveries"),
@@ -271,6 +303,7 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-session.apply-thread-title",
   "provider-turn.start",
   "provider-turn.interrupt",
+  "provider-turn.interrupt-exact",
   "provider-turn.steer",
   "provider-turn.restart",
   "runtime-request.respond",
@@ -282,6 +315,7 @@ export type EffectLane = (typeof EFFECT_LANES)[number];
 // Each lane has its own worker pool, so a wedged provider turn cannot starve a Stop or a cleanup.
 const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLane> = {
   "provider-turn.interrupt": "control",
+  "provider-turn.interrupt-exact": "control",
   "runtime-request.respond": "control",
   "provider-session.detach": "control",
   "provider-session.apply-model-selection": "control",
@@ -430,12 +464,21 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     messageId: MessageId,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
-  readonly cancelUnsettled: (input: {
-    readonly threadId: ThreadId;
-    readonly threadIds?: ReadonlyArray<ThreadId>;
-    readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
-    readonly reason: string;
-  }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+  readonly cancelUnsettled: (
+    input: { readonly threadId: ThreadId; readonly reason: string } & (
+      | {
+          readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+          readonly preservePolicyAdmission?: true;
+          readonly threadIds?: ReadonlyArray<ThreadId>;
+          /** Cancel pending backoffs until due and policy waits until reclaimed. */
+          readonly deferredOnly?: true;
+        }
+      | { readonly providerStartRunId: RunId }
+    ),
+  ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+  readonly policyAdmissionWaits: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
   readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
@@ -466,7 +509,7 @@ export interface EffectOutboxV2Shape {
   readonly cancelFenced: (fence: EffectClaimFence) => Effect.Effect<boolean, EffectOutboxError>;
   readonly notifySettled: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly deferFenced: (
-    fence: EffectClaimFence & { readonly delayMs?: number },
+    fence: EffectClaimFence & { readonly delayMs?: number; readonly policyAdmission?: true },
   ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
@@ -556,6 +599,46 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         },
         { discard: true },
       );
+    const effectPayload = sql`CASE
+      WHEN json_valid(orchestration_v2_effect_outbox.payload_json)
+      THEN orchestration_v2_effect_outbox.payload_json ELSE '{}' END`;
+    // A claim is still safe while admission has not entered the durable running boundary.
+    // Never use recovery's rewound run here: it may conceal an uncertain provider send.
+    const policyAdmissionState = (requireWait: boolean) => sql`
+      SELECT json_object(
+        'reason', 'thread-policy',
+        'attemptId', attempt.attempt_id,
+        'policyWork', json_extract(run.payload_json, '$.policyWork')
+      )
+      FROM orchestration_v2_projection_runs AS run
+      JOIN orchestration_v2_projection_run_attempts AS attempt
+        ON attempt.thread_id = run.thread_id AND attempt.run_id = run.run_id
+        AND attempt.attempt_id = json_extract(run.payload_json, '$.activeAttemptId')
+      WHERE orchestration_v2_effect_outbox.effect_type = 'provider-turn.start'
+        AND run.thread_id = orchestration_v2_effect_outbox.thread_id
+        AND run.run_id = json_extract(${effectPayload}, '$.runId')
+        AND run.status = 'starting'
+        AND json_type(run.payload_json, '$.policyWork') = 'object'
+        AND ${isBeforeProviderStart(sql, { runningAttemptsAreEvidence: false })}
+        AND ${
+          requireWait
+            ? sql`((json_extract(${effectPayload}, '$.admissionWait.reason') = 'thread-policy'
+                AND json_extract(${effectPayload}, '$.admissionWait.attemptId') = attempt.attempt_id
+                AND json_extract(${effectPayload}, '$.admissionWait.policyWork') = json_extract(run.payload_json, '$.policyWork'))
+                OR (orchestration_v2_effect_outbox.status = 'pending'
+                  AND orchestration_v2_effect_outbox.attempt_count = 0
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS parent
+                    WHERE json_type(parent.payload_json, '$.routingCoordinator') = 'object'
+                      AND json_extract(parent.payload_json, '$.routingCoordinator.childRunId') = run.run_id
+                      AND json_extract(parent.payload_json, '$.routingCoordinator.childThreadId') = run.thread_id
+                      AND parent.run_id = json_extract(run.payload_json, '$.policyWork.parentRunId')
+                      AND parent.status = 'running'
+                  )))`
+            : sql`1 = 1`
+        }
+      LIMIT 1
+    `;
     const taskJson = (alias: "candidate" | "active") => {
       const payload =
         alias === "candidate" ? sql`candidate.payload_json` : sql`active.payload_json`;
@@ -976,10 +1059,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
-        function* ({ threadId, threadIds, effectTypes, reason }) {
-          const targetThreadIds = Array.from(new Set(threadIds ?? [threadId]));
-          if (effectTypes.length === 0 || targetThreadIds.length === 0) return [];
+        function* (input) {
+          if ("effectTypes" in input && input.effectTypes.length === 0) return [];
+          const targetThreadIds =
+            "providerStartRunId" in input
+              ? [input.threadId]
+              : Array.from(new Set(input.threadIds ?? [input.threadId]));
+          if (targetThreadIds.length === 0) return [];
+          const selection =
+            "providerStartRunId" in input
+              ? sql`effect_type = 'provider-turn.start'
+                  AND json_extract(${effectPayload}, '$.runId') = ${input.providerStartRunId}`
+              : sql`effect_type IN ${sql.in(input.effectTypes)}
+                  AND ${input.preservePolicyAdmission ? sql`(${policyAdmissionState(true)}) IS NULL` : sql`1 = 1`}`;
           const now = DateTime.formatIso(yield* DateTime.now);
+          const deferredOnly = "deferredOnly" in input && input.deferredOnly === true;
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET
@@ -987,15 +1081,35 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = NULL,
               completed_at = ${now},
               updated_at = ${now},
-              last_error = ${reason}
+              last_error = ${input.reason}
             WHERE thread_id IN ${sql.in(targetThreadIds)}
-              AND status IN ('pending', 'running')
-              AND effect_type IN ${sql.in(effectTypes)}
+              AND ${
+                deferredOnly
+                  ? // A parked steer remains deferred after its delay expires until a worker claims it.
+                    sql`status = 'pending' AND (available_at > ${now} OR (available_at > updated_at AND last_error IS NULL))`
+                  : sql`status IN ('pending', 'running')`
+              }
+              AND ${selection}
             RETURNING effect_id
           `;
           return rows.map(({ effect_id }) => effect_id);
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "cancel-unsettled", cause })),
+      ),
+      policyAdmissionWaits: Effect.fn("EffectOutbox.policyAdmissionWaits")(
+        function* (threadId) {
+          const rows = yield* sql<EffectRow>`
+            SELECT * FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId} AND status IN ('pending', 'running')
+              AND (${policyAdmissionState(true)}) IS NOT NULL
+          `;
+          return yield* decodeRows("read-policy-admission", rows);
+        },
+        Effect.mapError((cause) =>
+          isEffectOutboxError(cause)
+            ? cause
+            : new EffectOutboxError({ operation: "read-policy-admission", cause }),
+        ),
       ),
       signalCancellations: Effect.fn("EffectOutbox.signalCancellations")(function* (effectIds) {
         yield* Effect.forEach(
@@ -1046,6 +1160,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             updated_at = ${now},
             last_error = 'Cancelled because the server process ended before the effect completed.'
           WHERE status IN ('pending', 'running')
+            AND (${policyAdmissionState(true)}) IS NULL
             AND (
               effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
               OR (
@@ -1075,10 +1190,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             lease_owner = NULL,
             available_at = ${now},
             updated_at = ${now},
+            attempt_count = CASE WHEN (${policyAdmissionState(true)}) IS NOT NULL
+              THEN MAX(0, attempt_count - 1) ELSE attempt_count END,
             last_error = 'Requeued after the previous server process ended.'
           WHERE status = 'running'
             AND (
               effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
+              OR (${policyAdmissionState(true)}) IS NOT NULL
               OR (
                 effect_type = 'plugin.task' AND json_valid(payload_json)
                 AND json_extract(payload_json, '$.policy.recovery') = 'replay-safe'
@@ -1309,7 +1427,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         if (effectIds.length > 0) yield* notifyAvailable(EFFECT_LANES, effectIds.length);
       }),
       deferFenced: Effect.fn("EffectOutbox.deferFenced")(
-        function* ({ effectId, workerId, attemptCount, delayMs = 0 }) {
+        function* ({ effectId, workerId, attemptCount, delayMs = 0, policyAdmission }) {
           const currentTime = yield* DateTime.now;
           const now = DateTime.formatIso(currentTime);
           const availableAt = DateTime.formatIso(
@@ -1318,9 +1436,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const rows = yield* sql`
             UPDATE orchestration_v2_effect_outbox
             SET status = 'pending', lease_owner = NULL, attempt_count = attempt_count - 1,
+              payload_json = ${
+                policyAdmission
+                  ? sql`json_patch(payload_json, json_object('admissionWait', json((${policyAdmissionState(false)}))))`
+                  : sql`payload_json`
+              },
               available_at = ${availableAt}, updated_at = ${now}, last_error = NULL
             WHERE effect_id = ${effectId}
-              AND effect_type IN ('plugin.task', 'provider-turn.start')
+              AND (
+                effect_type IN ('plugin.task', 'provider-turn.start', 'provider-turn.steer',
+                  'provider-turn.restart', 'provider-session.detach', 'provider-runtime.continue')
+                OR (effect_type = 'delegated-tasks.stop'
+                  AND json_type(${effectPayload}, '$.scope') = 'object')
+              )
               AND status = 'running'
               AND lease_owner = ${workerId} AND attempt_count = ${attemptCount}
             RETURNING effect_id

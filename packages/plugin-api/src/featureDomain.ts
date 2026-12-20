@@ -4,12 +4,10 @@ import {
   PluginOperationScope,
   ProviderInteractionMode,
   RuntimeMode,
-  NodeId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunAttemptId,
   RunId,
   ThreadId,
+  ThreadPolicyActiveExecution,
+  ThreadPolicyWorkTarget,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -84,13 +82,6 @@ export const FeatureDomainEvent = Schema.Struct({
 });
 export type FeatureDomainEvent = typeof FeatureDomainEvent.Type;
 
-const relatedWorkTarget = Schema.Struct({
-  parentRunId: RunId,
-  taskId: NodeId,
-  childThreadId: ThreadId,
-  key: FeatureDomainIdentifier,
-});
-
 export const FeatureHostIntent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("notice.publish"),
@@ -152,24 +143,22 @@ export const FeatureHostIntent = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("related-work.enqueue"),
-    target: relatedWorkTarget,
+    target: ThreadPolicyWorkTarget,
     key: FeatureDomainIdentifier,
     text: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(65_536)),
   }),
   Schema.Struct({
     type: Schema.Literal("related-work.cancel"),
-    target: relatedWorkTarget,
+    target: ThreadPolicyWorkTarget,
     key: FeatureDomainIdentifier,
     runId: RunId,
   }),
   Schema.Struct({
     type: Schema.Literal("related-work.interrupt"),
-    target: relatedWorkTarget,
+    target: ThreadPolicyWorkTarget,
     key: FeatureDomainIdentifier,
     runId: RunId,
-    attemptId: RunAttemptId,
-    providerThreadId: ProviderThreadId,
-    providerTurnId: ProviderTurnId,
+    ...ThreadPolicyActiveExecution.fields,
   }),
 ]);
 export type FeatureHostIntent = typeof FeatureHostIntent.Type;

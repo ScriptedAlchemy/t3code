@@ -1,10 +1,35 @@
 import type {
+  OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts";
+
+// Local ordinals do not order inherited rows. Insert retained cards without reordering
+// the selected window or changing the cursors that describe its history and prompt gap.
+export function includeRetainedHistoryRows(
+  retainedRows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): ReadonlyArray<OrchestrationV2ProjectedTurnItem> {
+  if (retainedRows.length === 0) return visible;
+  const retained = new Set(
+    visible.filter((row) => row.visibility === "local").map((row) => row.sourceItemId),
+  );
+  const missing = retainedRows.filter((row) => !retained.has(row.sourceItemId));
+  const rows: OrchestrationV2ProjectedTurnItem[] = [];
+  let next = 0;
+  for (const row of visible) {
+    if (row.visibility === "local") {
+      while (next < missing.length && missing[next]!.item.ordinal < row.item.ordinal) {
+        rows.push(missing[next++]!);
+      }
+    }
+    rows.push(row);
+  }
+  return rows.concat(missing.slice(next));
+}
 
 export function withPreviousProviderTurnUsage(
   turns: ReadonlyArray<OrchestrationV2ProviderTurn>,

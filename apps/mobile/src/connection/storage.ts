@@ -12,6 +12,7 @@ import {
   replaceCatalogValue,
   Persistence,
   ThreadTriageOutboxStore,
+  ThreadPolicyRecoveryStore,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import {
@@ -26,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { mobileThreadPolicyRecoveryStore } from "../state/thread-policy-recovery-storage";
 import { mobileThreadTriageOutboxStore } from "../state/thread-triage-outbox-storage";
 import * as CatalogStore from "./catalog-store";
 
@@ -204,6 +206,7 @@ export const layer = Layer.effectContext(
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),
       Context.add(TokenStore.RemoteDpopAccessTokenStore, remoteTokenStore),
       Context.add(ThreadTriageOutboxStore, mobileThreadTriageOutboxStore),
+      Context.add(ThreadPolicyRecoveryStore, mobileThreadPolicyRecoveryStore),
     );
   }),
 );

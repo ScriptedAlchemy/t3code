@@ -59,3 +59,42 @@ it.effect("fills 138 on an install whose federation ledger already recorded late
     assert.deepEqual(yield* runMigrations(), []);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect("converts revisioned bindings from a database that already ran migration 138", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations();
+    yield* sql`DELETE FROM federation_sql_migrations WHERE migration_id = 139`;
+    yield* sql`DROP TABLE orchestration_v2_thread_policy_commands`;
+    const binding = {
+      kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      revision: 2,
+      config: { label: "Private policy configuration" },
+    };
+    const threadId = "legacy-policy-thread";
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (${threadId}, 'project-1', 'Legacy policy', 'codex', 'full-access', 'default',
+        ${at}, ${at}, ${JSON.stringify({ policyBinding: binding })})`;
+    yield* sql`INSERT INTO orchestration_v2_thread_policy_history
+      VALUES (${threadId}, 2, ${JSON.stringify(binding)}, ${at})`;
+    const { pendingFederation } = yield* checkMigrations();
+    assert.deepEqual(
+      pendingFederation.map(([id, name]) => [id, name]),
+      [[139, "ThreadPolicyCommands"]],
+    );
+    assert.deepEqual(yield* runMigrations(), [[139, "ThreadPolicyCommands"]]);
+    const [thread] = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
+    const { config: _config, ...policy } = binding;
+    assert.deepEqual(JSON.parse(thread!.payload_json), { policy });
+    assert.deepEqual(
+      yield* sql`SELECT binding_json FROM orchestration_v2_thread_policy_history
+      WHERE thread_id = ${threadId}`,
+      [{ binding_json: JSON.stringify(binding) }],
+    );
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);

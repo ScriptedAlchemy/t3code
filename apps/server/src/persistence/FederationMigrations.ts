@@ -40,6 +40,34 @@ export const federationEntries = [
     ["orchestration_v2_thread_policy_history"],
   ],
   [
+    139,
+    "ThreadPolicyCommands",
+    () => import("./FederationMigrations/139_ThreadPolicyCommands.ts"),
+    ["orchestration_v2_thread_policy_commands"],
+  ],
+  [
+    140,
+    "ThreadPolicyContinuations",
+    () => import("./FederationMigrations/140_ThreadPolicyContinuations.ts"),
+    [
+      "plugin_thread_policy_continuation_definitions",
+      "plugin_thread_policy_observations",
+      "plugin_thread_policy_stop_fences",
+    ],
+  ],
+  [
+    141,
+    "ThreadPolicyWorkKeys",
+    () => import("./FederationMigrations/141_ThreadPolicyWorkKeys.ts"),
+    ["plugin_thread_policy_work_keys"],
+  ],
+  [
+    142,
+    "ThreadPolicyApprovals",
+    () => import("./FederationMigrations/142_ThreadPolicyApprovals.ts"),
+    ["plugin_thread_policy_approvals", "plugin_thread_policy_approval_receipts"],
+  ],
+  [
     143,
     "FeatureContextHistory",
     () => import("./FederationMigrations/143_FeatureContextHistory.ts"),
@@ -64,6 +92,12 @@ export const federationEntries = [
     "FeatureDomainMigrations",
     () => import("./FederationMigrations/145_FeatureDomainMigrations.ts"),
     ["plugin_domain_migrations"],
+  ],
+  [
+    146,
+    "ThreadRoutingCoordinators",
+    () => import("./FederationMigrations/146_ThreadRoutingCoordinators.ts"),
+    ["orchestration_v2_routing_coordinator_child"],
   ],
   [
     147,
@@ -165,7 +199,7 @@ export function migrationSchemaError(
   const recorded = new Set(federation?.map(({ id }) => id));
   for (const [id, , , required] of federationEntries) {
     const applied = recorded.has(id);
-    const expectedType = id === 144 ? "index" : "table";
+    const expectedType = id === 144 || id === 146 ? "index" : "table";
     for (const table of required) {
       if (applied ? schema.get(table) !== expectedType : schema.has(table)) {
         return badState(`The federation migration history disagrees with the schema for ${table}.`);

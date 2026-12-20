@@ -347,7 +347,7 @@ describe("orchestration V2 wire projection", () => {
     };
     const projected = projectDomainEventForWire({
       id: EventId.make("policy-event"),
-      type: "thread.policy-bound",
+      type: "thread.policy-summary-bound",
       threadId: base.threadId,
       occurredAt: base.updatedAt,
       payload: { previousRevision: 1, policy, config: { prompt: "PRIVATE_CONFIG" } },

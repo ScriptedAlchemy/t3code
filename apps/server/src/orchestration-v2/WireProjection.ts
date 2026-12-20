@@ -678,7 +678,7 @@ export function projectThreadProjectionForWire(
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
-  if (event.type === "thread.policy-bound") {
+  if (event.type === "thread.policy-summary-bound") {
     // Clients only need the summary; a policy's configuration is read on demand.
     const { config: _config, ...payload } = event.payload;
     return { ...event, payload };

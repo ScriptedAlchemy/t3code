@@ -1,7 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import {
+  AuthOrchestrationReadScope,
   BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
+  EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -12,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import type { FeatureThreadKindDeclaration } from "@t3tools/plugin-api/feature-thread-policy";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -19,7 +23,12 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -50,6 +59,7 @@ const selection: ThreadPolicySelection = {
   configVersion: 1,
   config: { label: "Review" },
 };
+const environmentId = EnvironmentId.make("thread-policy-test-environment");
 const projectId = ProjectId.make("thread-policy-project");
 const modelSelection = {
   instanceId: ProviderInstanceId.make("policy-test-provider"),
@@ -69,8 +79,62 @@ const layerRuntime = (
   ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { runEffectWorker: false, ...(settings && { settings }) },
-  ).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer));
+    {
+      databaseLayer: SqlitePersistence.layerMemory,
+      runEffectWorker: false,
+      ...(settings && { settings }),
+    },
+  ).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ThreadPolicyRegistry.layer,
+        SqlitePersistence.layerMemory,
+        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(environmentId),
+        }),
+      ),
+    ),
+  );
+
+const createProject = Effect.fn("ThreadPolicy.integration.createProject")(function* (
+  projectId: ProjectId,
+) {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const occurredAt = DateTime.formatIso(now);
+  const commandId = CommandId.make(projectId + ":create");
+  yield* sink.commitProjectCommand({
+    commandId,
+    commandType: "project.create",
+    projectId,
+    acceptedAt: now,
+    event: {
+      eventId: EventId.make(projectId + ":created"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      commandId,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      occurredAt,
+      type: "project.created",
+      payload: {
+        projectId,
+        title: projectId,
+        workspaceRoot: "/fixture/" + projectId,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: occurredAt,
+        updatedAt: occurredAt,
+      },
+    },
+  });
+});
+
+const policyRead = (threadId: ThreadId, inProject = projectId) => ({
+  scope: { environmentId, projectId: inProject, threadId },
+});
+const readScopes = [AuthOrchestrationReadScope];
 
 /** Configures the selection and registers the kind as a feature activation would. */
 const activate = Effect.fn("ThreadPolicy.integration.activate")(function* (
@@ -147,6 +211,7 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const scope = yield* activate();
+    yield* createProject(projectId);
     const ordinary = create("policy-ordinary");
     const custom = create("policy-custom", selection);
     yield* orchestrator.dispatch(ordinary);
@@ -157,12 +222,16 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
       configVersion: selection.configVersion,
       revision: 1,
     });
-    assert.deepEqual((yield* orchestrator.getThreadPolicy({ threadId: custom.threadId })).binding, {
-      ...selection,
-      revision: 1,
-    });
     assert.deepEqual(
-      (yield* orchestrator.getThreadPolicy({ threadId: ordinary.threadId })).binding,
+      (yield* orchestrator.getScopedThreadPolicy(policyRead(custom.threadId), readScopes)).binding,
+      {
+        ...selection,
+        revision: 1,
+      },
+    );
+    assert.deepEqual(
+      (yield* orchestrator.getScopedThreadPolicy(policyRead(ordinary.threadId), readScopes))
+        .binding,
       BUILTIN_CHAT_POLICY_BINDING,
     );
     assert.equal(
@@ -172,6 +241,15 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
       "invalid-config",
     );
 
+    const missingGrant = yield* orchestrator
+      .getScopedThreadPolicy(policyRead(custom.threadId), [])
+      .pipe(Effect.flip);
+    assert.equal(missingGrant.code, "forbidden");
+    const wrongProject = yield* orchestrator
+      .getScopedThreadPolicy(policyRead(custom.threadId, chatProject), readScopes)
+      .pipe(Effect.flip);
+    assert.equal(wrongProject.code, "invalid-scope");
+
     const rebind = {
       type: "thread.policy.rebind",
       commandId: CommandId.make("policy-ordinary:rebind"),
@@ -180,7 +258,10 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
       selection,
     } satisfies OrchestrationV2Command;
     yield* orchestrator.dispatch(rebind);
-    const bound = yield* orchestrator.getThreadPolicy({ threadId: ordinary.threadId });
+    const bound = yield* orchestrator.getScopedThreadPolicy(
+      policyRead(ordinary.threadId),
+      readScopes,
+    );
     assert.deepEqual(bound.binding, { ...selection, revision: 2 });
     assert.deepEqual(
       bound.history.entries.map((entry) => entry.binding.revision),
@@ -198,7 +279,28 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
     );
 
     yield* Scope.close(scope, Exit.void);
-    const unavailable = yield* orchestrator.getThreadPolicy({ threadId: ordinary.threadId });
+    const sql = yield* SqlClient.SqlClient;
+    const [retained] = yield* sql<{ sequence: number }>`
+      UPDATE orchestration_events SET event_type = 'thread.policy-bound',
+        payload_json = ${JSON.stringify({
+          previousBinding: BUILTIN_CHAT_POLICY_BINDING,
+          binding: { ...selection, revision: 2 },
+        })}
+      WHERE stream_id = ${ordinary.threadId} AND event_type = 'thread.policy-summary-bound'
+      RETURNING sequence`;
+    assert.isDefined(retained);
+    const records = yield* orchestrator
+      .streamDomainEventsFrom(retained!.sequence - 1)
+      .pipe(Stream.take(1), Stream.runCollect);
+    const [record] = records;
+    assert.equal(record?.type, "thread.policy-summary-bound");
+    if (record?.type !== "thread.policy-summary-bound")
+      return yield* Effect.die("Missing retained event");
+    assert.deepEqual(record.payload.config, selection.config);
+    const unavailable = yield* orchestrator.getScopedThreadPolicy(
+      policyRead(ordinary.threadId),
+      readScopes,
+    );
     assert.deepEqual(unavailable.availability, { available: false, reason: "unavailable" });
     assert.deepEqual(unavailable.history, bound.history);
     assert.isTrue((yield* orchestrator.dispatch(rebind)).replayed);
@@ -219,7 +321,10 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
       expectedBindingRevision: 2,
       selection: BUILTIN_CHAT_POLICY_BINDING,
     });
-    const restored = yield* orchestrator.getThreadPolicy({ threadId: ordinary.threadId });
+    const restored = yield* orchestrator.getScopedThreadPolicy(
+      policyRead(ordinary.threadId),
+      readScopes,
+    );
     assert.deepEqual(restored.binding, { ...BUILTIN_CHAT_POLICY_BINDING, revision: 3 });
     assert.deepEqual(restored.availability, { available: true });
   }).pipe(Effect.provide(layerRuntime("thread-policy-selection")), Effect.scoped),
@@ -254,9 +359,12 @@ it.effect("captures project, environment and distribution defaults at creation",
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* activate({ ...selection, config: { label: "Distribution" } });
-    const bindingOf = (id: string) =>
+    yield* createProject(projectId);
+    yield* createProject(chatProject);
+    yield* createProject(distributionProject);
+    const bindingOf = (id: string, inProject = projectId) =>
       orchestrator
-        .getThreadPolicy({ threadId: ThreadId.make(id) })
+        .getScopedThreadPolicy(policyRead(ThreadId.make(id), inProject), readScopes)
         .pipe(Effect.map(({ binding }) => binding));
 
     yield* orchestrator.dispatch(create("policy-environment"));
@@ -266,8 +374,8 @@ it.effect("captures project, environment and distribution defaults at creation",
     yield* orchestrator.dispatch(create("policy-explicit", BUILTIN_CHAT_POLICY_BINDING));
 
     assert.deepEqual(yield* bindingOf("policy-environment"), { ...selection, revision: 1 });
-    assert.deepEqual(yield* bindingOf("policy-project"), BUILTIN_CHAT_POLICY_BINDING);
-    assert.deepEqual(yield* bindingOf("policy-distribution"), {
+    assert.deepEqual(yield* bindingOf("policy-project", chatProject), BUILTIN_CHAT_POLICY_BINDING);
+    assert.deepEqual(yield* bindingOf("policy-distribution", distributionProject), {
       ...selection,
       config: { label: "Distribution" },
       revision: 1,

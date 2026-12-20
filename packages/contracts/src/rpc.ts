@@ -54,6 +54,7 @@ import {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
+import { ThreadPolicyOperationError } from "./threadPolicy.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
@@ -2553,11 +2554,59 @@ const WsOrchestrationV2GetThreadProjectionRpc = Rpc.make(
   },
 );
 
-const WsOrchestrationV2GetThreadPolicyRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getThreadPolicy, {
-  payload: OrchestrationV2RpcSchemas.getThreadPolicy.input,
-  success: OrchestrationV2RpcSchemas.getThreadPolicy.output,
-  error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
-});
+const WsOrchestrationV2GetScopedThreadPolicyRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy,
+  {
+    payload: OrchestrationV2RpcSchemas.getScopedThreadPolicy.input,
+    success: OrchestrationV2RpcSchemas.getScopedThreadPolicy.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2RebindThreadPolicyRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
+  {
+    payload: OrchestrationV2RpcSchemas.rebindThreadPolicy.input,
+    success: OrchestrationV2RpcSchemas.rebindThreadPolicy.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2RecoverThreadPolicyRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy,
+  {
+    payload: OrchestrationV2RpcSchemas.recoverThreadPolicy.input,
+    success: OrchestrationV2RpcSchemas.recoverThreadPolicy.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2ListThreadPolicyApprovalsRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals,
+  {
+    payload: OrchestrationV2RpcSchemas.listThreadPolicyApprovals.input,
+    success: OrchestrationV2RpcSchemas.listThreadPolicyApprovals.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2RespondThreadPolicyApprovalRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval,
+  {
+    payload: OrchestrationV2RpcSchemas.respondThreadPolicyApproval.input,
+    success: OrchestrationV2RpcSchemas.respondThreadPolicyApproval.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2RecoverThreadPolicyApprovalRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval,
+  {
+    payload: OrchestrationV2RpcSchemas.recoverThreadPolicyApproval.input,
+    success: OrchestrationV2RpcSchemas.recoverThreadPolicyApproval.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
 
 const WsOrchestrationV2StopWorkflowRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.stopWorkflow, {
   payload: OrchestrationV2RpcSchemas.stopWorkflow.input,
@@ -3287,7 +3336,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetWorktreeThreadIdsRpc,
   WsOrchestrationV2GetOlderSettledThreadsRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
-  WsOrchestrationV2GetThreadPolicyRpc,
+  WsOrchestrationV2GetScopedThreadPolicyRpc,
+  WsOrchestrationV2RebindThreadPolicyRpc,
+  WsOrchestrationV2RecoverThreadPolicyRpc,
+  WsOrchestrationV2ListThreadPolicyApprovalsRpc,
+  WsOrchestrationV2RespondThreadPolicyApprovalRpc,
+  WsOrchestrationV2RecoverThreadPolicyApprovalRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,

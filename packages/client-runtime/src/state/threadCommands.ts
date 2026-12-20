@@ -3,19 +3,24 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
+  type ProjectId,
 } from "@t3tools/contracts";
 
+import { requestGuarded } from "../rpc/client.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
+import { createThreadPolicyRecovery } from "./threadPolicyRecovery.ts";
 
 import {
   type AtomCommand,
   createAtomCommandScheduler,
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
+  createEnvironmentGuardedRpcQueryAtomFamily,
   environmentConnectionAtom,
   provideAtomRuntime,
 } from "./runtime.ts";
@@ -344,6 +349,14 @@ export function createThreadEnvironmentAtoms<R, E>(
           bumpMcpGatewayRevision(registry, environmentId);
         }),
     }),
+    recoverPolicy: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:recover-policy",
+      tag: ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
+    }),
+    recoverPolicyReceipt: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:recover-policy-receipt",
+      tag: ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy,
+    }),
   };
   const commands = {
     ...sent,
@@ -357,6 +370,47 @@ export function createThreadEnvironmentAtoms<R, E>(
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
   };
+  const policyStateQuery = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:queries:thread:policy-state",
+    tag: ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy,
+    execute: (input) => requestGuarded(ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy, input),
+    staleTimeMs: 30_000,
+  });
+  /**
+   * The binding's availability and only its own history entry, keyed by the revision the thread
+   * shows, so a rebind from any client reads again instead of waiting out the cache.
+   */
+  const policyStateAtom = (target: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly threadId: ThreadId;
+    readonly revision: number;
+  }) =>
+    policyStateQuery({
+      environmentId: target.environmentId,
+      input: {
+        scope: {
+          environmentId: target.environmentId,
+          projectId: target.projectId,
+          threadId: target.threadId,
+        },
+        beforeRevision: target.revision + 1,
+        limit: 1,
+      },
+    });
+  const policyRecovery = createThreadPolicyRecovery({
+    runtime,
+    send: (registry, request) =>
+      commands.recoverPolicy.run(registry, {
+        environmentId: request.scope.environmentId,
+        input: request,
+      }),
+    lookup: (registry, request) =>
+      commands.recoverPolicyReceipt.run(registry, {
+        environmentId: request.scope.environmentId,
+        input: request,
+      }),
+  });
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -403,6 +457,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     pendingSyncAtom: optimistic.pendingSyncAtom,
+    policyRecovery,
+    policyStateAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
       optimistic.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),
