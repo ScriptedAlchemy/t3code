@@ -487,7 +487,18 @@
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
+  "00a4005ffdca4a10": "Använt av agenten",
+  "529c1788b5185f6f": "Utgått. Be om en ny",
+  "a21e711d7c0fed69": "Återkallad. Be om en ny",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
+  "5fb4815acc6947ae": "Konto",
+  "8da03f673567b074": [
+    "Kontots kortnamn, inloggningsadressen utan ",
+    ["scheme"],
+    " eller id:t som ",
+    ["command"],
+    " visar."
+  ],
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
   "a033a865a7861bfe": ["Autentiserad som ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autentiserad som ", ["account"]],
@@ -18797,23 +18808,28 @@
   "a8fad08ceff4e04f": "Inaktiverade uppgifter sparas men körs inte.",
   "defe064067aaf23a": "Sparad hemlighet, ange ett nytt värde för att ersätta den",
   "baae238d32303934": "Inte angiven",
-  "7b421fa00833aeca": "Ange ett namn.",
-  "ee817488b5716bc0": "Ange 1Password-kontot.",
+  "404143c662c1ff95": "Den här hemlighetsleverantören är inte tillgänglig.",
+  "151ffb2effbfae74": "Ange ett namn på högst 64 tecken.",
   "75302d75e5939d6a": "Det finns redan en hemlighetsleverantör med det här namnet.",
+  "8fc8d35b92066614": ["Ange ", ["field"], "."],
+  "0f5a9c8bfcb0f1d9": ["Använd högst ", ["count"], " tecken."],
+  "a51c46df95ade69e": "Kontrollera det här värdet.",
   "96f46fc6fb6f61f4": ["Redigera ", ["label"]],
-  "a6163bffd6001d73": "Lägg till en 1Password-leverantör",
+  "7a7f558757613071": "Lägg till en hemlighetsleverantör",
+  "f08a2066601d507f": "Typ av hemlighetsleverantör",
+  "30bc625b0f991ee2": [["label"], " (inte tillgänglig)"],
   "bb3d45845cb2f870": "Personlig",
   "bfea440b9c1f4c9d": "Spara ändringar",
-  "8fce5b783b71ed3f": [
-    "Leverantörsvariabler på ",
+  "3849de4ae23475eb": [
+    "Hemligheter läses av den valda leverantören på ",
     {
       "i": 1,
       "v": "v"
     },
-    " kan läsa värden från den via namn. Värden läses med op-CLI:t på den servern när en leverantör startar."
+    ". Sparade inställningar behåller en referens till värdet."
   ],
+  "9c3cadd160139f46": "Leverantören sparades inte. Kontrollera inställningarna och försök igen.",
   "daf8daec701f0863": "Konto",
-  "c3d6c8494c7d4b8f": "Kontots kortnamn, inloggningsadressen utan https:// eller id:t som op account list visar.",
   "455cb08bf8dff9c6": "Värde",
   "d80eb0fbe8db13df": ["Källa för ", ["label"]],
   "d9f3b43b0caae8f3": "Kunde inte nå servern",
@@ -18825,11 +18841,15 @@
   "da2f9537da3bbaf5": [["label"], " löstes"],
   "efb19324bb4104ae": ["Referens för ", ["label"]],
   "7b4a7b001b62dc5e": ["Kontrollera ", ["label"]],
+  "a4a2e0534e01bf2c": "Den här hemlighetsleverantören är inte tillgänglig. Den sparade referensen behålls.",
   "5207923ffaa3ba45": ["Röst · ", ["provider"]],
   "f4c41486b4a774b1": "Inga hemlighetsleverantörer konfigurerade.",
-  "64f4418aeb64d5dc": "Lägg till ett 1Password-konto och välj det sedan som källa för en leverantörsvariabel.",
+  "bb644a3fc607b175": "Lägg till en tillgänglig hemlighetsleverantör och välj den sedan som källa för en leverantörsvariabel.",
   "89f807b5e63060fe": "Växla kontots synlighet",
-  "c65abbd37077ac5b": ["Leverantör som inte stöds (", ["kind"], ")"],
+  "43c07ab78793ade7": [
+    ["label"],
+    " är inte tillgänglig. Sparad konfiguration och referenser behålls."
+  ],
   "4894cdf29cd39a41": [
     "Uppdatera T3 Code på ",
     {
@@ -24752,5 +24772,6 @@
   "b57c43eff93face6": "Det här löser in en kredit på ditt konto och nollställer de aktuella fönstren för hastighetsbegränsning. Det går inte att ångra.",
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "En inloggning, en kvot: de här instanserna delar på gränsen.",
-  "a2c460d09df7da77": "Granskningslayout"
+  "a2c460d09df7da77": "Granskningslayout",
+  "558a5467eef0a94e": "Instruktioner för tillägg som begär dem (valfritt)"
 }

@@ -2,11 +2,13 @@ import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import * as FeatureOperations from "@t3tools/client-runtime/rpc/feature-operations";
 import * as FeatureCommands from "@t3tools/client-runtime/rpc/feature-commands";
+import * as FeatureSubscriptions from "@t3tools/client-runtime/rpc/feature-subscriptions";
 import * as Runtime from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { defineFeatureCommand } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureReadScope } from "@t3tools/plugin-api/feature-client";
+import { defineFeatureSubscription } from "@t3tools/plugin-api/feature-subscription";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
@@ -66,6 +68,12 @@ const projectOperation = defineFeatureOperation({
   localId: "project-query",
   scope: "project",
 });
+const progress = defineFeatureSubscription({
+  localId: "progress",
+  version: "1",
+  domainId: "notes",
+  state: Schema.Int,
+});
 const success = { ok: true, value: "reply" } as const;
 const stubRpc = () =>
   vi.spyOn(FeatureOperations, "invokeFeatureOperation").mockReturnValue(Effect.succeed(success));
@@ -95,6 +103,7 @@ function config(generation = "generation-a"): Pick<ServerConfig, "environment" |
             commands: [{ localId: record.localId, version: record.version }],
           },
         ],
+        subscriptions: [{ localId: "progress", version: "1", domainId: "notes" }],
         operations: [operation, projectOperation].map(({ localId, version, scope, access }) => ({
           localId,
           version,
@@ -232,6 +241,45 @@ describe("host feature client", () => {
     expect(binding.client.availability(identity, operation, threadScope)).toEqual(unavailable);
     await expect(result).resolves.toEqual(cancelled);
     expect(rpcSignal.aborted).toBe(true);
+  });
+
+  it("forwards a watch's resume cursor and ends it with the client lifetime", async () => {
+    using _connection = useFakeConnection();
+    const started = Promise.withResolvers<void>();
+    using watchRpc = vi.spyOn(FeatureSubscriptions, "watchFeatureSubscription").mockReturnValue(
+      Effect.callback(() => {
+        started.resolve();
+      }),
+    );
+    const session = fakeSession("first");
+    let currentSession: RpcSession | null = session;
+    const binding = createBinding(session, () => currentSession === session);
+    expect(binding.client.subscriptionAvailability(identity, progress, threadScope)).toEqual({
+      available: true,
+      generation: "generation-a",
+      stateVersion: 1,
+    });
+    expect(
+      binding.client.subscriptionAvailability(identity, progress, projectScope as never),
+    ).toEqual(invalidScope);
+    const onUpdate = vi.fn();
+    const result = binding.client.watch(identity, progress, {
+      scope: threadScope,
+      cursor: "cursor:last-applied",
+      onUpdate,
+    });
+    await started.promise;
+    expect(watchRpc.mock.calls[0]?.[2]).toMatchObject({
+      scope: threadScope,
+      cursor: "cursor:last-applied",
+      onUpdate,
+    });
+    currentSession = null;
+    binding.revokeIfStale();
+    await expect(result).resolves.toEqual(cancelled);
+    expect(binding.client.subscriptionAvailability(identity, progress, threadScope)).toEqual(
+      unavailable,
+    );
   });
 
   it("does not advertise operations when there is no connected session", () => {

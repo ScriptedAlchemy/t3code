@@ -52,10 +52,16 @@ const DispatchRow = Schema.Struct({
 });
 const decodeDispatches = Schema.decodeUnknownEffect(Schema.Array(DispatchRow));
 
-/** One provider invocation per task command, whatever the attempt, worker, route or restart.
- * JSON string encoding keeps the pair unambiguous. */
-const dispatchKey = (taskId: string, commandId: string) =>
-  JSON.stringify(["feature-provider-dispatch/v1", taskId, commandId]);
+/** One provider invocation per task command and step, whatever the attempt, worker, route or
+ * restart. A step precedes the answer, such as choosing workspace files. JSON string encoding
+ * keeps the key unambiguous. */
+export type DispatchStep = "workspace-file-selection";
+const dispatchKey = (taskId: string, commandId: string, step: DispatchStep | undefined) =>
+  JSON.stringify(
+    step === undefined
+      ? ["feature-provider-dispatch/v1", taskId, commandId]
+      : ["feature-provider-dispatch/v1", taskId, commandId, step],
+  );
 
 const internal = () => new FeatureGenerationError({ code: "internal", retryable: false });
 const alreadyClaimed = () =>
@@ -137,8 +143,9 @@ export const make = Effect.gen(function* () {
     route: DispatchRoute,
     preflight: Effect.Effect<void, FeatureGenerationError>,
     generate: Effect.Effect<A, E, R>,
+    step?: DispatchStep,
   ): Effect.Effect<A, E | FeatureGenerationError, R> => {
-    const id = dispatchKey(claim.taskId, claim.commandId);
+    const id = dispatchKey(claim.taskId, claim.commandId, step);
     return preflight.pipe(
       Effect.andThen(
         Effect.uninterruptibleMask((restore) =>

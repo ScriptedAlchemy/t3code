@@ -15,6 +15,7 @@ import type {
   PullRequestCheck,
   PullRequestCheckFailure,
   PullRequestChecks,
+  PullRequestChecksRevisions,
   PullRequestFileViewed,
   PullRequestInvolvement,
   PullRequestLabel,
@@ -291,6 +292,8 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly checks: ReadonlyArray<ProviderCheck>;
+  /** Only what the reply listing `checks` names; never `headSha` from elsewhere. */
+  readonly checksRevisions?: PullRequestChecksRevisions;
   readonly mergeCapabilities: PullRequestMergeCapabilities;
   readonly viewerPermissions: PullRequestViewerPermissions;
   readonly baseComparison?: PullRequestBaseComparison;

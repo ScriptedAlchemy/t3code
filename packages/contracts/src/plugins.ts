@@ -64,6 +64,7 @@ export const PluginSubscriptionDeclaration = Schema.Struct({
   version: Identifier,
   domainId: Identifier,
 });
+export type PluginSubscriptionDeclaration = typeof PluginSubscriptionDeclaration.Type;
 
 export const PluginOperationInput = Schema.Struct({
   pluginId: Identifier,
@@ -172,6 +173,96 @@ export type ServerFeatureDomain = typeof ServerFeatureDomain.Type;
 
 export const PLUGIN_SUBSCRIPTION_MAX_EVENTS = 64;
 export const PLUGIN_SUBSCRIPTION_MAX_BYTES = 1_048_576;
+const PLUGIN_SUBSCRIPTION_MAX_STATE_BYTES = 262_144;
+
+const SubscriptionCursor = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048));
+const utf8Bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+
+export const PluginSubscriptionInput = Schema.Struct({
+  pluginId: Identifier,
+  releaseId: Identifier,
+  generation: Identifier,
+  subscriptionId: PluginSubscriptionDeclaration.fields.localId,
+  subscriptionVersion: Identifier,
+  requestId: Identifier,
+  scope: PluginOperationScope,
+  cursor: Schema.optionalKey(SubscriptionCursor),
+});
+export type PluginSubscriptionInput = typeof PluginSubscriptionInput.Type;
+
+export const PluginSubscriptionSnapshot = Schema.Struct({
+  pluginId: Identifier,
+  domainId: Identifier,
+  scope: PluginOperationScope,
+  stateVersion: Schema.Int.check(Schema.isGreaterThan(0)),
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  state: Schema.Json.check(
+    Schema.makeFilter((value) => utf8Bytes(value) <= PLUGIN_SUBSCRIPTION_MAX_STATE_BYTES, {
+      message: "Feature state exceeds the size limit.",
+    }),
+  ),
+  relations: Schema.Array(Schema.Struct({ localId: Identifier, targetThreadId: ThreadId })),
+});
+export type PluginSubscriptionSnapshot = typeof PluginSubscriptionSnapshot.Type;
+
+export const PluginSubscriptionObservation = Schema.Struct({
+  pluginId: Identifier,
+  domainId: Identifier,
+  scope: PluginOperationScope,
+  cursor: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  eventId: Schema.String,
+  commandId: CommandId,
+  revision: Schema.Int.check(Schema.isGreaterThan(0)),
+  coreSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  occurredAt: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+  event: Schema.Struct({
+    localId: Identifier,
+    version: Schema.Int.check(Schema.isGreaterThan(0)),
+    payload: PluginOperationJson,
+  }),
+});
+export type PluginSubscriptionObservation = typeof PluginSubscriptionObservation.Type;
+
+/** A `resync` ends the stream and can be its only frame if the cursor is invalid or expired. */
+export const PluginSubscriptionFrame = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literals(["snapshot", "resume", "update"]),
+    requestId: Identifier,
+    cursor: SubscriptionCursor,
+    snapshot: PluginSubscriptionSnapshot,
+    events: Schema.Array(PluginSubscriptionObservation).check(
+      Schema.isMaxLength(PLUGIN_SUBSCRIPTION_MAX_EVENTS),
+    ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("resync"),
+    requestId: Identifier,
+    reason: Schema.Literals(["expired", "overflow", "invalid-cursor"]),
+  }),
+]).check(
+  Schema.makeFilter((frame) => utf8Bytes(frame) <= PLUGIN_SUBSCRIPTION_MAX_BYTES, {
+    message: "Feature subscription frame exceeds the size limit.",
+  }),
+);
+export type PluginSubscriptionFrame = typeof PluginSubscriptionFrame.Type;
+
+export class PluginSubscriptionError extends Schema.TaggedError<
+  PluginSubscriptionError,
+  { readonly brand: unique symbol }
+>()("PluginSubscriptionError", {
+  requestId: Identifier,
+  code: Schema.Literals([
+    "unavailable",
+    "incompatible",
+    "invalid-input",
+    "invalid-scope",
+    "forbidden",
+    /** The snapshot alone exceeds one frame; shrink the domain and resubscribe. */
+    "oversized",
+    "internal",
+  ]),
+  retryable: Schema.Boolean,
+}) {}
 
 export const ServerFeaturePlugin = Schema.Struct({
   pluginId: Identifier,
@@ -181,5 +272,6 @@ export const ServerFeaturePlugin = Schema.Struct({
   generation: Schema.optionalKey(Identifier),
   operations: Schema.Array(FeatureOperationDeclaration),
   domains: Schema.optionalKey(Schema.Array(ServerFeatureDomain)),
+  subscriptions: Schema.optionalKey(Schema.Array(PluginSubscriptionDeclaration)),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;

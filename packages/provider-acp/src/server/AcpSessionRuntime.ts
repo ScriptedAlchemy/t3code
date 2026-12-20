@@ -3089,7 +3089,11 @@ const handleSessionUpdate =
             skippedSinceEmit: tracked?.skippedSinceEmit ?? 0,
           });
           const next = new Map(current);
-          if (nextToolCall.status === "completed" || nextToolCall.status === "failed") {
+          if (
+            nextToolCall.status === "completed" ||
+            nextToolCall.status === "failed" ||
+            nextToolCall.status === "cancelled"
+          ) {
             next.delete(nextToolCall.toolCallId);
           } else {
             next.set(nextToolCall.toolCallId, {

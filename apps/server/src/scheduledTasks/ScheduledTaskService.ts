@@ -57,6 +57,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -67,6 +68,7 @@ import {
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -563,6 +565,7 @@ export const layer = Layer.effect(
     const outcomeWatches = yield* FiberMap.make<ScheduledTaskId>();
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
+    const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
@@ -2197,91 +2200,130 @@ export const layer = Layer.effect(
           : input.schedule.type === "once"
             ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
             : input.schedule;
-      let webhook;
-      if (input.schedule.type === "webhook") {
-        const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
-        const token = existing?.token ?? (yield* newWebhookToken);
-        const signature = input.schedule.type === "webhook" ? input.schedule.signature : null;
-        // A secretRef is a value the user entered for an agent; this
-        // save consumes it, so it cannot be used again. A replay of a
-        // save that already used it keeps the secret that save stored.
-        const replay = input.commandId !== undefined && existing?.secret != null;
-        const fromRef =
-          signature?.secretRef === undefined
-            ? undefined
-            : yield* secretRequests
-                .consume({ ref: signature.secretRef, projectId: input.projectId })
-                .pipe(
-                  Effect.catch((error) =>
-                    replay ? Effect.void : Effect.fail(taskError(error.message, { taskId: id })),
-                  ),
-                );
-        // A ref, when given, is the only source: a plain secret sent
-        // alongside it must not replace what a replayed save stored.
-        const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
-        const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
-        const secretChanged = signature == null || provided !== undefined || existing === null;
+      const signature = input.schedule.type === "webhook" ? input.schedule.signature : null;
+      const secretRef = signature?.secretRef;
+      const existingWebhook =
+        input.schedule.type === "webhook" && existingTask !== null
+          ? yield* findWebhookCredentials(id)
+          : null;
+      const token =
+        input.schedule.type === "webhook"
+          ? (existingWebhook?.token ?? (yield* newWebhookToken))
+          : null;
+      const caller = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+      )?.thread;
+      const save = Effect.fn("ScheduledTaskService.saveUpsert")(function* <E>(
+        fromRef: string | undefined,
+        validate: Effect.Effect<void, E>,
+      ) {
+        // A ref is the only source when supplied; a replay cannot substitute a plain secret.
+        const provided = secretRef === undefined ? signature?.secret : fromRef;
+        const secret = signature == null ? null : (provided ?? existingWebhook?.secret ?? null);
+        const webhook = {
+          token,
+          secret,
+          secretChanged: signature == null || provided !== undefined || existingWebhook === null,
+        };
         if (signature != null && secret === null) {
           return yield* taskError("A webhook signature check needs a signing secret.", {
             taskId: id,
           });
         }
-        webhook = { token, secret, secretChanged };
-      } else {
-        webhook = { token: null, secret: null, secretChanged: true };
-      }
-      const workspaceStrategy = yield* resolveWorkspaceStrategy(
-        input.projectId,
-        input.workspaceStrategy,
-      );
-      const scheduleUnchanged =
-        existingTask !== null &&
-        existingTask.enabled === input.enabled &&
-        isSameSchedule(existingTask.schedule, schedule);
-      if (!scheduleUnchanged)
-        yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
-      const gateScript =
-        input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
-      const task: ScheduledTask = {
-        id,
-        title: input.title,
-        prompt: input.prompt,
-        enabled: input.enabled,
-        schedule,
+        const workspaceStrategy = yield* resolveWorkspaceStrategy(
+          input.projectId,
+          input.workspaceStrategy,
+        );
+        const scheduleUnchanged =
+          existingTask !== null &&
+          existingTask.enabled === input.enabled &&
+          isSameSchedule(existingTask.schedule, schedule);
+        if (!scheduleUnchanged)
+          yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
+        const gateScript =
+          input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+        const task: ScheduledTask = {
+          id,
+          title: input.title,
+          prompt: input.prompt,
+          enabled: input.enabled,
+          schedule,
+          projectId: input.projectId,
+          threadId,
+          threadMode,
+          sendMode: input.sendMode ?? existingTask?.sendMode ?? "queue",
+          workspaceStrategy,
+          modelSelection: input.modelSelection,
+          runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode,
+          createdBy: existingTask?.createdBy ?? input.createdBy ?? "user",
+          creationSource: input.creationSource ?? "web",
+          createdAt: existingTask?.createdAt ?? iso(now),
+          updatedAt: iso(now),
+          nextRunAt: scheduleUnchanged
+            ? existingTask.nextRunAt
+            : nextRunAt({ enabled: input.enabled, schedule }, now),
+          lastRunAt: existingTask?.lastRunAt ?? null,
+          lastRunStatus: existingTask?.lastRunStatus ?? "never",
+          lastRunError: existingTask?.lastRunError ?? null,
+          ...(existingTask?.lastRunQueued === true ? { lastRunQueued: true } : {}),
+          ...(existingTask?.lastRunInProgress === true ? { lastRunInProgress: true } : {}),
+          runCount: existingTask?.runCount ?? 0,
+          ...(gateScript == null ? {} : { gateScript }),
+        };
+        const write = Effect.gen(function* () {
+          yield* validate;
+          yield* saveTask(
+            task,
+            input.requireExisting === true,
+            input.sendMode,
+            scheduleUnchanged ? existingTask.schedule : null,
+            threadId === null && input.unbindThread === true
+              ? (existingTask?.threadId ?? null)
+              : null,
+            webhook,
+          );
+        });
+        // Stop owns this same lock. Vault reads and workspace lookups must finish before taking it.
+        yield* secretRef !== undefined && caller !== undefined
+          ? executor.withLock(caller.threadId, write)
+          : write;
+        yield* notifyChanged;
+        return { task: (yield* findTask(id)) ?? task };
+      });
+      if (secretRef === undefined) return yield* save(undefined, Effect.void);
+
+      const destination = {
+        kind: "scheduled-task",
         projectId: input.projectId,
-        threadId,
-        threadMode,
-        // Omitted keeps the stored mode, so clients and tools that predate it keep it on re-save.
-        sendMode: input.sendMode ?? existingTask?.sendMode ?? "queue",
-        workspaceStrategy,
-        modelSelection: input.modelSelection,
-        runtimeMode: input.runtimeMode,
-        interactionMode: input.interactionMode,
-        createdBy: existingTask?.createdBy ?? input.createdBy ?? "user",
-        creationSource: input.creationSource ?? "web",
-        createdAt: existingTask?.createdAt ?? iso(now),
-        updatedAt: iso(now),
-        nextRunAt: scheduleUnchanged
-          ? existingTask.nextRunAt
-          : nextRunAt({ enabled: input.enabled, schedule }, now),
-        lastRunAt: existingTask?.lastRunAt ?? null,
-        lastRunStatus: existingTask?.lastRunStatus ?? "never",
-        lastRunError: existingTask?.lastRunError ?? null,
-        ...(existingTask?.lastRunQueued === true ? { lastRunQueued: true } : {}),
-        ...(existingTask?.lastRunInProgress === true ? { lastRunInProgress: true } : {}),
-        runCount: existingTask?.runCount ?? 0,
-        ...(gateScript == null ? {} : { gateScript }),
-      };
-      yield* saveTask(
-        task,
-        input.requireExisting === true,
-        input.sendMode,
-        scheduleUnchanged ? existingTask.schedule : null,
-        threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
-        webhook,
-      );
-      yield* notifyChanged;
-      return { task: (yield* findTask(id)) ?? task };
+        taskId: id,
+      } as const;
+      return yield* secretRequests
+        .withConsumed(
+          [
+            {
+              ref: secretRef,
+              projectId: input.projectId,
+              destination,
+              ...(caller === undefined ? {} : { caller }),
+            },
+          ],
+          (values, validate, destinations) => {
+            const value = values[0];
+            const bound = destinations[0];
+            return value === undefined ||
+              bound?.kind !== "scheduled-task" ||
+              bound.taskId !== id ||
+              bound.projectId !== input.projectId
+              ? taskError("Could not use the webhook signing secret.", { taskId: id })
+              : save(value, validate);
+          },
+        )
+        .pipe(
+          Effect.catchTags({
+            SecretRequestError: (error) => taskError(error.message, { taskId: id }),
+          }),
+        );
     });
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(

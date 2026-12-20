@@ -679,7 +679,7 @@ const make = Effect.gen(function* () {
                   part: "detail" as const,
                   observedAt: yield* observedAt(value.observedAt),
                   head: reportedRevision(value.headSha),
-                  base: unknownRevision,
+                  base: reportedRevision(value.checksRevisions?.baseSha),
                   value,
                 };
               }
@@ -708,15 +708,24 @@ const make = Effect.gen(function* () {
                     value: null,
                   };
                 // The base service seeds checks with the PR detail's head: that is the current
-                // head, not proof of the commit the checks ran on.
-                const { headSha, ...value } = checks;
+                // head, not proof of the commit the checks ran on. Only the checks reply's own
+                // revisions name that commit.
+                const { headSha, ...rest } = checks;
+                const head = reportedRevision(checks.revisions?.targetSha);
+                const currentHead = reportedRevision(headSha);
+                const value = head._tag === "reported" ? { ...rest, headSha: head.sha } : rest;
                 return {
                   part: "checks" as const,
                   observedAt: yield* observedAt(checks.observedAt),
-                  head: unknownRevision,
-                  currentHead: reportedRevision(headSha),
-                  headCurrency: "unknown" as const,
-                  base: unknownRevision,
+                  head,
+                  currentHead,
+                  headCurrency:
+                    head._tag === "unknown" || currentHead._tag === "unknown"
+                      ? ("unknown" as const)
+                      : head.sha === currentHead.sha
+                        ? ("current" as const)
+                        : ("superseded" as const),
+                  base: reportedRevision(checks.revisions?.baseSha),
                   value,
                 };
               }

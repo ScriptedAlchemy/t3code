@@ -1,7 +1,15 @@
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
+import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  McpServerName,
+  SecretRequestError,
+  type ServerSettingsPatch,
   EventId,
   MessageId,
   ProjectId,
@@ -10,6 +18,7 @@ import {
   SecretRef,
   ThreadId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadShell,
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -105,6 +114,9 @@ const layerEnvironment = (
   overrides: {
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
+    readonly withConsumed?: SecretRequests.SecretRequests["Service"]["withConsumed"];
+    readonly getThreadShell?: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"];
+    readonly updateSettings?: Settings.ServerSettingsService["Service"]["updateSettings"];
   } = {},
 ) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -119,19 +131,53 @@ const layerEnvironment = (
     },
     ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
   });
-  const layerSupport = seedState.pipe(Layer.provideMerge(layerBase));
-  const layerSecrets =
-    overrides.consumeSecret === undefined
+  const layerSeed = seedState.pipe(Layer.provideMerge(layerBase));
+  const layerSupport =
+    overrides.updateSettings === undefined
+      ? layerSeed
+      : Layer.effect(
+          Settings.ServerSettingsService,
+          Effect.map(Settings.ServerSettingsService, (real) => ({
+            ...real,
+            updateSettings: overrides.updateSettings!,
+          })),
+        ).pipe(Layer.provideMerge(layerSeed));
+  const layerThreads =
+    overrides.getThreadShell === undefined
       ? layerSupport
+      : Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.map(ThreadManagement.ThreadManagementService, (real) => ({
+            ...real,
+            getThreadShell: overrides.getThreadShell!,
+          })),
+        ).pipe(Layer.provideMerge(layerSupport));
+  const layerSecrets =
+    overrides.consumeSecret === undefined && overrides.withConsumed === undefined
+      ? layerThreads
       : Layer.effect(
           SecretRequests.SecretRequests,
           Effect.map(SecretRequests.SecretRequests, (real) =>
             SecretRequests.SecretRequests.of({
               ...real,
-              consume: overrides.consumeSecret!,
+              consume: overrides.consumeSecret ?? real.consume,
+              withConsumed:
+                overrides.withConsumed ??
+                (overrides.consumeSecret === undefined
+                  ? real.withConsumed
+                  : (inputs, sink) =>
+                      Effect.forEach(inputs, overrides.consumeSecret!).pipe(
+                        Effect.flatMap((values) =>
+                          sink(
+                            values,
+                            Effect.void,
+                            inputs.map((input) => input.destination),
+                          ),
+                        ),
+                      )),
             }),
           ),
-        ).pipe(Layer.provideMerge(layerSupport));
+        ).pipe(Layer.provideMerge(layerThreads));
   const layerSignIn = Layer.merge(
     layerSecrets,
     Layer.fresh(McpSignIn.layer).pipe(
@@ -328,3 +374,264 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     truncated: true,
   });
 });
+
+it.effect("a pending vault read leaves the real thread lock available to Stop", () =>
+  Effect.gen(function* () {
+    const caller = yield* Ref.make<OrchestrationV2ThreadShell>(liveThreadShell(threadId));
+    const readStarted = yield* Deferred.make<void>();
+    const releaseRead = yield* Deferred.make<void>();
+    const updates = yield* Ref.make(0);
+    const dependencies = layerEnvironment({
+      getThreadShell: () => Ref.get(caller),
+      withConsumed: (inputs, sink) =>
+        Effect.gen(function* () {
+          expect(inputs).toHaveLength(1);
+          yield* Deferred.succeed(readStarted, undefined);
+          yield* Deferred.await(releaseRead);
+          return yield* sink(
+            ["synthetic-delayed-secret"],
+            Effect.void,
+            inputs.map((input) => input.destination),
+          );
+        }),
+      updateSettings: () =>
+        Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
+    });
+    yield* Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const update = yield* toolkit
+        .handle("t3_mcp_server_update", {
+          name: "vault-test",
+          server: {
+            command: "synthetic-mcp",
+            env: { TOKEN: { secretRef: SecretRef.make("secret-ref:delayed") } },
+          },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
+      yield* Deferred.await(readStarted);
+      // The production Stop command needs this same lock before publishing its invalidation.
+      yield* executor.withLock(
+        threadId,
+        Ref.update(caller, (shell) => ({ ...shell, activeRunId: null })),
+      );
+      yield* Deferred.succeed(releaseRead, undefined);
+      const result = yield* Fiber.join(update);
+      expect(result.at(-1)?.result).toMatchObject({ code: "parent_not_active" });
+      expect(yield* Ref.get(updates)).toBe(0);
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(dependencies),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("rechecks approval after acquiring the final write lock", () =>
+  Effect.gen(function* () {
+    const approved = yield* Ref.make(true);
+    const readFinished = yield* Deferred.make<void>();
+    const updates = yield* Ref.make(0);
+    const checks = yield* Ref.make(0);
+    const validate = Ref.update(checks, (count) => count + 1).pipe(
+      Effect.andThen(Ref.get(approved)),
+      Effect.flatMap((live) =>
+        live ? Effect.void : Effect.fail(new SecretRequestError({ reason: "ref_unavailable" })),
+      ),
+    );
+    const dependencies = layerEnvironment({
+      getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+      withConsumed: (inputs, sink) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(readFinished, undefined);
+          return yield* sink(
+            ["synthetic-approved-secret"],
+            validate,
+            inputs.map((input) => input.destination),
+          );
+        }),
+      updateSettings: () =>
+        Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
+    });
+    yield* Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const holder = yield* executor
+        .withLock(
+          threadId,
+          Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(held);
+      const update = yield* toolkit
+        .handle("t3_mcp_server_update", {
+          name: "vault-test",
+          server: {
+            url: "https://synthetic.example.test/mcp",
+            headers: { Authorization: { secretRef: SecretRef.make("secret-ref:revoked") } },
+          },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
+      yield* Deferred.await(readFinished);
+      yield* Ref.set(approved, false);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(holder);
+      const result = yield* Fiber.join(update);
+      expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      expect(yield* Ref.get(checks)).toBe(1);
+      expect(yield* Ref.get(updates)).toBe(0);
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(dependencies),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("a secretRef cannot be redirected to another server name or endpoint", () =>
+  Effect.gen(function* () {
+    const updates = yield* Ref.make(0);
+    const dependencies = layerEnvironment({
+      getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+      withConsumed: (inputs, sink) =>
+        sink(
+          ["synthetic-approved-secret"],
+          Effect.void,
+          inputs.map(() => ({
+            kind: "mcp-server" as const,
+            projectId: null,
+            name: McpServerName.make("vault-test"),
+            target: "https://another.example.test/mcp",
+          })),
+        ),
+      updateSettings: () =>
+        Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
+    });
+    yield* Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      for (const [name, url] of [
+        ["vault-test", "https://synthetic.example.test/mcp"],
+        ["another-server", "https://another.example.test/mcp"],
+      ] as const) {
+        const result = yield* toolkit
+          .handle("t3_mcp_server_update", {
+            name,
+            server: {
+              url,
+              headers: { Authorization: { secretRef: SecretRef.make("secret-ref:redirect") } },
+            },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      }
+      expect(yield* Ref.get(updates)).toBe(0);
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(dependencies),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("keeps every referenced approval open through the single settings write", () =>
+  Effect.gen(function* () {
+    const first = SecretRef.make("secret-ref:first");
+    const second = SecretRef.make("secret-ref:second");
+    const open = yield* Ref.make(false);
+    const checks = yield* Ref.make(0);
+    const patches = yield* Ref.make<ReadonlyArray<ServerSettingsPatch>>([]);
+    const validate = Ref.update(checks, (count) => count + 1);
+    const dependencies = layerEnvironment({
+      getThreadShell: () => Effect.succeed({ ...liveThreadShell(threadId), projectId }),
+      withConsumed: (inputs, sink) =>
+        Effect.acquireUseRelease(
+          Ref.set(open, true),
+          () =>
+            Effect.gen(function* () {
+              expect(inputs.map((input) => input.ref)).toEqual([first, second, first]);
+              for (const input of inputs) {
+                expect(input.projectId).toBe(projectId);
+                expect(input.caller).toEqual({
+                  threadId,
+                  providerSessionId: "provider:preferences",
+                  providerInstanceId: ProviderInstanceId.make("codex"),
+                });
+              }
+              return yield* sink(
+                ["synthetic-one", "synthetic-two", "synthetic-one"],
+                validate,
+                inputs.map((input) => input.destination),
+              );
+            }),
+          () => Ref.set(open, false),
+        ),
+      updateSettings: (patch) =>
+        Effect.gen(function* () {
+          expect(yield* Ref.get(open)).toBe(true);
+          expect(yield* Ref.get(checks)).toBe(1);
+          yield* Ref.update(patches, (existing) => [...existing, patch]);
+          return {
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: { "vault-test": patch.mcpServers!["vault-test"]! },
+          };
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const result = yield* toolkit
+        .handle("t3_mcp_server_update", {
+          name: "vault-test",
+          server: {
+            command: "synthetic-mcp",
+            env: {
+              FIRST: { secretRef: first },
+              SECOND: { secretRef: second },
+              REPEATED: { secretRef: first, prefix: "prefix:" },
+            },
+          },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(yield* Ref.get(open)).toBe(false);
+      const saved = yield* Ref.get(patches);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]?.mcpServers?.["vault-test"]?.transport).toEqual({
+        type: "stdio",
+        command: "synthetic-mcp",
+        args: [],
+        env: [
+          { name: "FIRST", value: "synthetic-one", sensitive: true },
+          { name: "SECOND", value: "synthetic-two", sensitive: true },
+          { name: "REPEATED", value: "prefix:synthetic-one", sensitive: true },
+        ],
+      });
+      expect(result.at(-1)?.result).toEqual({
+        servers: {
+          "vault-test": {
+            enabled: true,
+            command: "synthetic-mcp",
+            args: [],
+            env: {
+              FIRST: { stored: true },
+              SECOND: { stored: true },
+              REPEATED: { stored: true },
+            },
+          },
+        },
+      });
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(dependencies),
+        ),
+      ),
+    );
+  }),
+);

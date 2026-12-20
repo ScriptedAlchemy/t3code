@@ -1,9 +1,12 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
   SecretReference,
+  SecretReferencePath,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
   type SecretProviderId,
+  type SecretProviderKind,
+  type SecretProviderDescriptor,
   type SecretRequestAnswerInput,
   type ServerConfig,
   type ServerSettings,
@@ -177,6 +180,8 @@ export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "
 export type SecretRequestDisplay =
   | { readonly kind: "pending" }
   | { readonly kind: "pending-elsewhere"; readonly label: string }
+  /** A saved request the agent can no longer use; `end` says why a fresh one is needed. */
+  | { readonly kind: "ended"; readonly end: "used" | "expired" | "revoked"; readonly label: string }
   | {
       readonly kind: "answered";
       readonly outcome: "saved" | "declined" | "ended";
@@ -190,7 +195,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus">,
+  item: Pick<SecretRequestItem, "secretStatus" | "secretEnd">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
 ): SecretRequestDisplay {
@@ -211,33 +216,83 @@ export function secretRequestDisplay(
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };
     case "cancelled":
-      return { kind: "answered", outcome: "ended", label: resolve(msg("Request ended")) };
+      switch (item.secretEnd) {
+        case "used":
+          return { kind: "ended", end: "used", label: resolve(msg("Used by the agent")) };
+        case "expired":
+          return {
+            kind: "ended",
+            end: "expired",
+            label: resolve(msg("Expired. Ask again for a fresh one")),
+          };
+        case "revoked":
+          return {
+            kind: "ended",
+            end: "revoked",
+            label: resolve(msg("Revoked. Ask again for a fresh one")),
+          };
+        default:
+          return { kind: "answered", outcome: "ended", label: resolve(msg("Request ended")) };
+      }
   }
 }
 
 /** A configured secret provider a pending card can read its answer from. */
 export interface SecretRequestSource {
   readonly id: SecretProviderId;
+  readonly kind: SecretProviderKind;
   readonly label: string;
+  readonly available: boolean;
   readonly isReference: (reference: string) => boolean;
   readonly referencePlaceholder: string;
   readonly invalidReferenceMessage: string;
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const legacySecretProviderCatalog: ReadonlyArray<SecretProviderDescriptor> =
+  builtInSecretProviderDefinitions.definitions.map((definition) => ({
+    kind: definition.kind,
+    label: definition.label,
+    available: true,
+    referencePlaceholder: definition.referencePlaceholder,
+    invalidReferenceMessage: definition.invalidReferenceMessage,
+    configFields: definition.configFields ?? [],
+  }));
 
-// Secret provider packages author this text in English; the same English, translatable here.
-const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
+/** An explicit catalog, including an empty one, is authoritative for that environment. */
+export function secretProviderCatalog(
+  config: Pick<ServerConfig, "secretProviderCatalog"> | null | undefined,
+): ReadonlyArray<SecretProviderDescriptor> {
+  return config?.secretProviderCatalog ?? legacySecretProviderCatalog;
+}
+
+const isReferencePath = Schema.is(SecretReferencePath);
+
+export function secretProviderReferenceIsValid(kind: string, reference: string): boolean {
+  return (
+    isReferencePath(reference) &&
+    (builtInSecretProviderDefinitions.find(kind)?.isReference(reference) ?? true)
+  );
+}
+
+// Secret provider packages author descriptor text in English. Keying on that English keeps the
+// wire small and never shows a stale translation after a plugin rewords its copy.
+const SECRET_PROVIDER_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
   [
     "Use a 1Password reference like op://vault/item/field.",
     msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
   ],
+  ["Account", msg({ context: "1Password account setting" })`Account`],
+  [
+    "The account shorthand, sign-in address without https://, or ID that op account list shows.",
+    msg`The account shorthand, sign-in address without ${{ scheme: "https://" }}, or ID that ${{ command: "op account list" }} shows.`,
+  ],
 ]);
 
-/** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
-export function invalidSecretReferenceText(message: string, resolve: M = mSource): string {
-  const translated = INVALID_REFERENCE_MESSAGES.get(message);
-  return translated === undefined ? message : resolve(translated);
+/** Secret provider descriptor text in the UI language when it is known; otherwise as authored. */
+export function secretProviderText(text: string, resolve: M = mSource): string {
+  const translated = SECRET_PROVIDER_MESSAGES.get(text);
+  return translated === undefined ? text : resolve(translated);
 }
 const decodeConfigByKind = new Map(
   builtInSecretProviderDefinitions.definitions.map((definition) => [
@@ -246,39 +301,48 @@ const decodeConfigByKind = new Map(
   ]),
 );
 
-/** Empty unless the server accepts reference answers; providers this build cannot read are left out. */
+/** Empty unless the server accepts references; unavailable catalog entries retain their selection. */
 export function secretRequestSources(
-  config: Pick<ServerConfig, "secretRequestReferences"> | null | undefined,
+  config:
+    | Pick<ServerConfig, "secretRequestReferences" | "secretProviderCatalog">
+    | null
+    | undefined,
   providers: ServerSettings["secretProviders"],
   resolve: M = mSource,
 ): ReadonlyArray<SecretRequestSource> {
   if (config?.secretRequestReferences !== true) return NO_SOURCES;
-  return configuredSecretSources(providers, resolve);
+  return configuredSecretSources(providers, resolve, config, {
+    includeUnavailable: config.secretProviderCatalog !== undefined,
+  });
 }
 
 export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
   resolve: M = mSource,
+  config?: Pick<ServerConfig, "secretProviderCatalog"> | null,
+  options?: { readonly includeUnavailable?: boolean },
 ): ReadonlyArray<SecretRequestSource> {
+  const catalog = secretProviderCatalog(config);
   return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
     const provider = providers[id];
-    const definition =
-      provider === undefined ? undefined : builtInSecretProviderDefinitions.find(provider.kind);
-    if (
-      provider === undefined ||
-      definition === undefined ||
-      decodeConfigByKind.get(definition.kind)?.(provider.config)._tag !== "Some"
-    ) {
-      return [];
-    }
+    if (provider === undefined) return [];
+    const definition = catalog.find((candidate) => candidate.kind === provider.kind);
+    const legacyConfigValid =
+      config?.secretProviderCatalog !== undefined ||
+      decodeConfigByKind.get(provider.kind)?.(provider.config)._tag === "Some";
+    const available = definition?.available === true && legacyConfigValid;
+    if (!available && options?.includeUnavailable !== true) return [];
     return [
       {
         id,
+        kind: provider.kind,
         label: provider.label,
-        isReference: definition.isReference,
-        referencePlaceholder: definition.referencePlaceholder,
-        invalidReferenceMessage: invalidSecretReferenceText(
-          definition.invalidReferenceMessage,
+        available,
+        isReference: (reference: string) =>
+          secretProviderReferenceIsValid(provider.kind, reference),
+        referencePlaceholder: definition?.referencePlaceholder ?? "",
+        invalidReferenceMessage: secretProviderText(
+          definition?.invalidReferenceMessage ?? resolve(msg("Enter a valid secret reference.")),
           resolve,
         ),
       },
@@ -294,7 +358,7 @@ export function secretRequestReference(
   text: string,
 ): SecretReference | undefined {
   const decoded = decodeSecretReference({ provider: source.id, reference: text.trim() });
-  return Option.isSome(decoded) && source.isReference(decoded.value.reference)
+  return source.available && Option.isSome(decoded) && source.isReference(decoded.value.reference)
     ? decoded.value
     : undefined;
 }

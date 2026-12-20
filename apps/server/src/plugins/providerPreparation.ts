@@ -20,6 +20,7 @@ import type {
 import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -247,6 +248,10 @@ export function withProviderPreparations<R, UsageR>(
           ...patch.environment,
         ];
         const encodedConfig = yield* encodeDriverConfig(config);
+        const catalogIdentity = patch.catalog && {
+          endpoint: patch.catalog.endpoint,
+          models: patch.catalog.models,
+        };
         const identity = stableStringify({
           pluginId: binding.pluginId,
           releaseId: binding.releaseId,
@@ -255,7 +260,7 @@ export function withProviderPreparations<R, UsageR>(
           continuationKey: patch.continuationKey,
           config: encodedConfig,
           environment: effectiveEnvironment,
-          catalog: patch.catalog,
+          catalog: catalogIdentity,
         });
         const fingerprint = yield* Effect.promise(async () =>
           Hex.encode(
@@ -299,6 +304,7 @@ export function withProviderPreparations<R, UsageR>(
       yield* inputs.publish({ ...prepared, source });
       const continuationKey = `${instance.continuationIdentity.continuationKey}:preparation:${prepared.fingerprint}`;
       const { catalog } = prepared;
+      const displayNames = new Map(catalog?.displayNames);
       const exactModels = prepared.input.preparedModelIds;
       const projectModels = (
         snapshot: ServerProvider,
@@ -310,9 +316,10 @@ export function withProviderPreparations<R, UsageR>(
         );
         return exactModels.map((slug) => {
           const model = byId.get(slug);
+          const name = displayNames.get(slug) ?? model?.name;
           return {
             slug,
-            name: slug,
+            name: name && name !== slug ? name : formatModelSlugName(slug),
             isCustom: false,
             capabilities: model?.capabilities ?? null,
             ...(model?.supportsTextGeneration === undefined

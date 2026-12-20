@@ -747,6 +747,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
+  /** An indexed revision from the thread streams whose timeline the thread can show. */
+  readonly getTimelineRevision: (
+    threadId: ThreadId,
+  ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Bytes of tool output a transcript export is sure to hold, or 0 when it can fit in `limit`. */
   readonly getTranscriptByteFloor: (
@@ -9715,17 +9719,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
-    // Every committed projection write appends a thread event, so the newest event across the
-    // index's threads identifies its snapshot; apply also drops entries for replayed writes. Call
-    // inside the read transaction. Without the index hint SQLite walks every newer V2 event.
-    const latestThreadEventSequence = (threadId: ThreadId, threadIds: ReadonlyArray<ThreadId>) =>
-      sql<{ sequence: number }>`SELECT COALESCE(MAX(sequence), 0) AS sequence
-        FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
-        WHERE application_event_version = 2
-        AND aggregate_kind = 'thread' AND stream_id IN ${sql.in(threadIds)}`.pipe(
+    // Seek each stream head and include writes made to that thread by other streams.
+    const readTimelineRevision = (threadId: ThreadId, sources: Statement.Fragment) =>
+      sql<{ sequence: number }>`
+        WITH sources(thread_id) AS (${sources})
+        SELECT COALESCE(MAX(MAX(
+          COALESCE((SELECT MAX(event.sequence)
+            FROM orchestration_events AS event INDEXED BY idx_orchestration_events_agent_stream_sequence
+            WHERE event.application_event_version = 2 AND event.aggregate_kind = 'thread'
+              AND event.stream_id = sources.thread_id), 0),
+          COALESCE(changed.metadata_sequence, 0)
+        )), 0) AS sequence
+        FROM sources
+        LEFT JOIN orchestration_v2_execution_evidence_changes AS changed USING (thread_id)
+      `.pipe(
         Effect.map((rows) => rows[0]?.sequence ?? 0),
         Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
       );
+
+    // Call from the same read transaction as the cached index. apply also evicts replayed writes.
+    const latestThreadEventSequence = (threadId: ThreadId, threadIds: ReadonlyArray<ThreadId>) =>
+      readTimelineRevision(threadId, sql`SELECT value FROM json_each(${encodeIdList(threadIds)})`);
+
+    const getTimelineRevision: ProjectionStoreV2Shape["getTimelineRevision"] = Effect.fn(
+      "ProjectionStore.getTimelineRevision",
+    )((threadId) =>
+      readTimelineRevision(
+        threadId,
+        sql`
+        WITH RECURSIVE ancestry(thread_id) AS (
+          SELECT ${threadId}
+          UNION
+          SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+          FROM ancestry
+          JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
+          WHERE ${inheritsShellHistory}
+        )
+        SELECT thread_id FROM ancestry
+      `,
+      ),
+    );
     const readSnapshotTimelineIndex = Effect.fn("ProjectionStore.readSnapshotTimelineIndex")(
       function* (threadId: ThreadId, includeAttempts: boolean) {
         const key = timelineIndexCacheKey(threadId, includeAttempts);
@@ -13619,6 +13652,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadSnapshot: readOnReader(getThreadSnapshot),
       getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),
       getTimelinePage: readOnReader(getTimelinePage),
+      getTimelineRevision: readOnReader(getTimelineRevision),
       getThreadHistoryPage: readOnReader(getThreadHistoryPage),
       searchThread: readOnReader(searchThread),
       searchThreadStream,
