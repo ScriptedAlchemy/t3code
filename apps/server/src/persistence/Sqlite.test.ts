@@ -36,6 +36,8 @@ it.effect("adds federation state to a current fork without rewriting its data or
       yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD });
       yield* sql`INSERT INTO project_knowledge_commands (command_id, project_id, request_digest)
         VALUES ('command', 'project', 'digest')`;
+      yield* sql`INSERT INTO project_code_checkpoint_marks (checkpoint_id, captured_at, status)
+        VALUES ('checkpoint', '2026-12-01', 'complete')`;
       yield* sql`INSERT INTO conversation_summaries
         (summary_id, project_id, thread_id, position, created_at, payload_json)
         VALUES ('summary', 'project', 'thread', 'first', '2026-12-01', '{}')`;
@@ -65,6 +67,9 @@ it.effect("adds federation state to a current fork without rewriting its data or
       );
       assert.deepEqual(yield* sql`SELECT request_digest FROM project_knowledge_commands`, [
         { request_digest: "digest" },
+      ]);
+      assert.deepEqual(yield* sql`SELECT checkpoint_id FROM project_code_checkpoint_marks`, [
+        { checkpoint_id: "checkpoint" },
       ]);
       assert.deepEqual(yield* sql`SELECT summary_id FROM conversation_summaries`, [
         { summary_id: "summary" },

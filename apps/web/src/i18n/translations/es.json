@@ -23850,21 +23850,30 @@
   "7c82dba452a1d6f1": "Instruction following",
   "bc4190bde6b39405": "Verification",
   "0cd2327b7cf6998a": "Not established",
-  "c13dad6885476eb9": "Indexing",
-  "406d82a67b42005b": "This server does not report index freshness.",
-  "89c76f4859fe07a7": ["Index generation ", ["generation"], " matches the checkout."],
-  "badcd39a1362e33d": [
-    "Index generation ",
+  "521c92ef83482a52": "A newer index is being built.",
+  "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
+  "c13dad6885476eb9": "Indexando",
+  "9f1fab830b8eb777": "Building the first index for this checkout.",
+  "3d5cb9b068122034": "Index failed",
+  "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
+  "406d82a67b42005b": "Este servidor no informa de la vigencia del índice.",
+  "89c76f4859fe07a7": [
+    "La generación de índice ",
     ["generation"],
-    " matches the checkout at ",
+    " coincide con la copia de trabajo."
+  ],
+  "badcd39a1362e33d": [
+    "La generación de índice ",
+    ["generation"],
+    " coincide con la copia de trabajo en ",
     ["commit"],
     "."
   ],
-  "19f5400af7eb10ec": "Partial",
-  "e0a0874f6d657a14": "Some files are not indexed or references are unresolved. Results may be missing.",
-  "71ff7d1b68d17886": ["Stale @", ["commit"]],
-  "7a3ecdbd47bd6023": "Stale",
-  "79f1199ffae2e222": [
+  "19f5400af7eb10ec": "Parcial",
+  "e0a0874f6d657a14": "Algunos archivos no están indexados o hay referencias sin resolver. Pueden faltar resultados.",
+  "71ff7d1b68d17886": ["Obsoleto @", ["commit"]],
+  "7a3ecdbd47bd6023": "Obsoleto",
+  "7f9c748b8a66b0a0": [
     [
       "count",
       "plural",
@@ -23873,11 +23882,11 @@
         "other": [["count"], " files have changed since indexing."]
       }
     ],
-    " Code queries refresh the index."
+    " Code queries refresh the index, and so do agent turns while automatic indexing is on."
   ],
-  "85af5a165188d20b": "Another code query is indexing this checkout.",
-  "602895fa8be50fe2": "Not indexed",
-  "d23f60ac53510265": "This checkout has not been indexed yet. The first code query indexes it.",
+  "85af5a165188d20b": "Otra consulta de código está indexando esta copia de trabajo.",
+  "602895fa8be50fe2": "Sin indexar",
+  "d23f60ac53510265": "Esta copia de trabajo aún no se ha indexado. La primera consulta de código la indexa.",
   "d104c721d225d850": "Optional knowledge recall failed; historical evidence was omitted.",
   "d3669889afb408b6": "Delivery to the provider was not confirmed.",
   "0e275ea7488176f6": "This turn was not sent to the provider.",
@@ -24019,12 +24028,13 @@
   "49f45c07eee0d735": [["kind"], " · ", ["status"], " · trust ", ["trust"]],
   "7cce0e18c3b34eb8": "You:",
   "8a8014097c2994b2": "Agent:",
-  "0d934e2cab066d0c": "Install and select the TraceDecay plugin to search code.",
-  "adf860745b8c763a": "Start a thread in this project to search its code.",
-  "9f1a4c1885b5a348": "This thread belongs to another project.",
-  "d2889ff87c60c046": "Code analysis failed for this workspace.",
-  "73f1387f3b44fd6c": "This connection cannot read project files.",
-  "0d63e08e57084f71": "The code index is not ready for this project.",
+  "9f1a4c1885b5a348": "Este hilo pertenece a otro proyecto.",
+  "6cca38dfa4635eda": "The code index could not read this workspace.",
+  "f1eddd198cc249a6": "A symbol path is outside this checkout.",
+  "d2889ff87c60c046": "Falló el análisis de código de este espacio de trabajo.",
+  "496fc9e4772e4714": "Code search is not available on this server.",
+  "73f1387f3b44fd6c": "Esta conexión no puede leer los archivos del proyecto.",
+  "0d63e08e57084f71": "El índice de código de este proyecto aún no está listo.",
   "05553073ce882da5": ["Explore ", ["name"]],
   "d5c8832b2b4728fd": ["Callers and callees · ", ["path"]],
   "bca4e3b83faa3a26": "No matching facts.",
@@ -24189,6 +24199,7 @@
   "09b7f974e89682db": "No static callers found.",
   "9730ee796a242d95": "Callees",
   "456e1799e787b9c7": "No static callees found.",
+  "bb101693c456d9bf": "Update the server to use call paths.",
   "68c9f91dffb8c1cc": "Ruta de llamadas",
   "ea53f6a7b9064130": "Buscar",
   "c13358264167eb22": "El recorrido alcanzó su límite de símbolos antes de llegar a esa profundidad.",
@@ -24297,7 +24308,7 @@
   "ff08b50e5a2e1be6": ["Thread ", ["threadId"], " · Item ", ["itemId"]],
   "44c0f934746c9fe4": "Previous source text",
   "27c8f68aef266b24": "More source text",
-  "f78e333c58e3323b": ["Code index: ", ["label"], ". ", ["detail"]],
+  "f78e333c58e3323b": ["Índice de código: ", ["label"], ". ", ["detail"]],
   "513946dad65aace1": "static",
   "ada06a97c7aa5787": [
     [
@@ -24341,6 +24352,7 @@
   "1d65da6af56bfd52": "Impact",
   "b8a0c02f35d8ca60": "Tests",
   "1bbf6531267f6214": ["Relationships of ", ["symbol"]],
+  "39a4390d762dea2f": "Update the server to use tests.",
   "8486eeb3b16e26d4": "test",
   "4b41a33da0c2c3f6": "file",
   "50994c6fafdcd5e2": "No indexed declarations in this file. Its language may be unsupported, or it declares nothing the index recognizes.",
@@ -24363,11 +24375,33 @@
     " elsewhere in the project matches too."
   ],
   "7dbeb6f878216203": "Only the most relevant facts were ranked; some may be missing.",
+  "e13d115730044fb8": "Reading checkpoint history…",
+  "c9d1a2f162456cd6": "No thread checkpoint in this project has listed this file.",
+  "1afcf8c934670d7c": "Threads present at checkpoints",
+  "8a23d8b64ea573c8": [
+    "present at ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " checkpoint"],
+        "other": [["count"], " checkpoints"]
+      }
+    ],
+    " · ",
+    ["time"]
+  ],
+  "2a7dee8e5c0b7d03": "archived",
+  "e4566b0bc0ed49d0": "Showing the 20 most recent threads.",
+  "496007835e0e06a4": [["count"], " older checkpoints are not indexed yet."],
   "76761b7ac7ebd970": "Decisions",
+  "745dc9636771095c": "Prior work",
   "f517c4eeacd8ad05": "Code relationships",
   "909bfe9ca0b5aca9": "Code relationship views",
+  "dfc5d76d02dff39a": "Update the server to use prior work.",
   "887c0a3e718a0e87": "Abrir en el explorador",
   "58a56cb3f0905132": "Mostrar más",
+  "67906a9bd56aa200": "Presente en el punto de control: el archivo cambió en el espacio de trabajo de ese hilo durante un turno, por el agente o por cualquier persona que comparta el espacio de trabajo.",
   "8e7a552def2810b7": "Relaciones de código",
   "1a27113b13c6ca6a": "compiler indexed",
   "51f05637683210f3": "static candidate",
@@ -24643,6 +24677,7 @@
     ". Results describe the checkout, not the latest push."
   ],
   "e362a32e20d97e97": ["Showing the first ", ["count"], " changed files."],
+  "9c1bbbfd179dc94a": "Update the server to use potentially affected symbols.",
   "e52c67b6d34e6e54": "función llamante",
   "ef01b9ce3c4da26b": "prueba probable",
   "3458cd3c3c79488d": "accesibilidad estática",
@@ -24693,6 +24728,8 @@
   "460f477516fd71e4": "On macOS, check System Settings > Privacy & Security > Local Network and allow T3 Code, then retry. Also check that the host is awake and on the same network.",
   "87e4064c6d79bd4c": "Search Facts, Conversations, and Symbols",
   "2f9b5862cca7b098": "Open Project Memory",
+  "4a852ce125dbf7bd": "Index added projects and worktrees with active agents. Worktree indexes are removed when threads settle. When off, checkouts index only when asked a code question.",
+  "42b750b12f771f91": "Automatic code indexing",
   "1fdf38562bbcf86e": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno de Claude o Codex. Tab lo usa. Cada uno es una solicitud extra en caché de tu plan. Requiere Codex 0.165+. Los hilos de Claude se actualizan al reiniciar.",
   "350fa079e97eac51": [
     "Clear model evaluations for ",

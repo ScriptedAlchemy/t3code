@@ -17,7 +17,7 @@ const VARIANT = { ok: "success", warn: "warning", muted: "secondary" } as const;
 export function CodeIndexBadge(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  /** TraceDecay reads a thread's checkout, so a draft without a server thread shows nothing. */
+  /** A draft has no server thread; the project's own checkout is read instead. */
   readonly threadId?: ThreadId | undefined;
 }) {
   const m = useMessages();
@@ -25,15 +25,15 @@ export function CodeIndexBadge(props: {
   const canQuery = useAtomValue(projectCode.freshness.permissionAtom(props.environmentId));
   const supported =
     config?.environment.capabilities.projectCode === true &&
-    canQuery &&
-    props.threadId !== undefined;
+    config.environment.capabilities.projectCodeFreshness === true &&
+    canQuery;
   const freshness = useEnvironmentQuery(
     supported
       ? projectCode.freshness({
           environmentId: props.environmentId,
           input: {
             projectId: props.projectId,
-            threadId: props.threadId,
+            ...(props.threadId ? { threadId: props.threadId } : {}),
             query: { operation: "freshness" },
           },
         })

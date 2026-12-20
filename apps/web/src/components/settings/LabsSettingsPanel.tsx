@@ -129,6 +129,7 @@ function LabsSettings() {
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
+        <AutoCodeIndexRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
@@ -398,6 +399,29 @@ function WorkflowSkippedRunsRow() {
             </NumberFieldGroup>
           </NumberField>
         </div>
+      }
+    />
+  );
+}
+
+function AutoCodeIndexRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("auto-code-index")}
+      settingKeys={["autoCodeIndexEnabled"]}
+      description={gt`Index added projects and worktrees with active agents. Worktree indexes are removed when threads settle. When off, checkouts index only when asked a code question.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["autoCodeIndexEnabled"]}
+          checked={settings.autoCodeIndexEnabled}
+          onCheckedChange={(checked) => updateSettings({ autoCodeIndexEnabled: Boolean(checked) })}
+          aria-label={gt`Automatic code indexing`}
+        />
       }
     />
   );

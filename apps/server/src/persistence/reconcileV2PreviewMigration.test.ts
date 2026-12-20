@@ -245,7 +245,6 @@ describe("V2 preview upgrade", () => {
         [171, "WorkflowStepThreadIndex"],
         [172, "HomeWidgets"],
         [173, "HomeWidgetInlineWorkOutput"],
-        [174, "DropProjectCodeFileHistory"],
         ...federationManifest,
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -443,7 +442,6 @@ describe("V2 preview upgrade", () => {
         [171, "WorkflowStepThreadIndex"],
         [172, "HomeWidgets"],
         [173, "HomeWidgetInlineWorkOutput"],
-        [174, "DropProjectCodeFileHistory"],
         ...federationManifest,
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

@@ -7,6 +7,7 @@ import {
   ProjectId,
   ThreadId,
   type ProjectFact,
+  type ProjectFileHistoryResult,
   type ProjectKnowledgeSearchResult,
   type ProjectCodeCoverage,
   type ProjectCodeQueryInput,
@@ -58,12 +59,15 @@ vi.mock(
           },
           { permissionAtom: () => Atom.make(true) },
         ),
+        fileHistory: Object.assign(
+          (target: { environmentId: string; input: unknown }) => {
+            state.queries.push(target);
+            return state.results.get("history") ?? Atom.make(AsyncResult.initial(true));
+          },
+          { permissionAtom: () => Atom.make(state.canReadThreads) },
+        ),
       },
     }) as never,
-);
-vi.mock(
-  import("../../state/session"),
-  () => ({ useEnvironmentScope: () => state.canReadThreads }) as never,
 );
 vi.mock(
   import("../../state/projectKnowledge"),
@@ -168,7 +172,15 @@ function setup(outline: ProjectCodeQueryResult) {
   state.queries.length = 0;
   state.searches.length = 0;
   state.searchAtoms.clear();
-  state.capabilities = { projectCode: true, projectKnowledge: true };
+  state.capabilities = {
+    projectCode: true,
+    projectKnowledge: true,
+    projectCodeFreshness: true,
+    projectCodeTests: true,
+    projectCodeFileHistory: true,
+    projectCodePath: true,
+    projectCodeAffected: true,
+  };
   state.canReadThreads = true;
   state.results.clear();
   state.results.set("symbols", Atom.make(AsyncResult.success(outline)));
@@ -332,6 +344,46 @@ it("matches decisions by this file's path and symbol names, warning that names a
   });
 });
 
+it("lists prior work as present at checkpoint and opens the thread", async () => {
+  const registry = setup(result("symbols", { nodes: [greet] }));
+  const history: ProjectFileHistoryResult = {
+    path: "src/defs.ts",
+    relation: "present-at-checkpoint",
+    entries: [
+      {
+        threadId: ThreadId.make("history-thread"),
+        title: "Refactor greetings",
+        archived: true,
+        checkpoints: 2,
+        lastCheckpointAt: "2026-10-01T00:00:00.000Z",
+        lastKind: "modified",
+        additions: 4,
+        deletions: 1,
+      },
+    ],
+    limitReached: false,
+    index: { state: "catching-up", pendingCheckpoints: 30 },
+  };
+  state.results.set("history", Atom.make(AsyncResult.success(history)));
+  await using screen = await renderSection(registry);
+  await screen.getByRole("button", { name: "Code relationships" }).click();
+  await screen.getByRole("button", { name: "Prior work", exact: true }).click();
+
+  await expect
+    .element(screen.getByText(/the file changed in that thread's workspace/))
+    .toBeVisible();
+  await expect.element(screen.getByText("30 older checkpoints are not indexed yet.")).toBeVisible();
+  const row = screen.getByRole("button", { name: /Refactor greetings/ });
+  await expect.element(row).toBeVisible();
+  expect(row.element().textContent).toContain("present at 2 checkpoints");
+  expect(row.element().textContent).toContain("archived");
+  expect(screen.container.textContent).not.toMatch(/authored/i);
+  await row.click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/code-browser/history-thread"),
+  );
+});
+
 it("offers only the views this connection and server can answer", async () => {
   const registry = setup(result("symbols", { nodes: [greet] }));
   state.capabilities = { projectCode: true };
@@ -339,6 +391,9 @@ it("offers only the views this connection and server can answer", async () => {
   await using screen = await renderSection(registry);
   await screen.getByRole("button", { name: "Code relationships" }).click();
   await expect.element(screen.getByRole("button", { name: /^greet/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Prior work", exact: true }).elements()).toHaveLength(
+    0,
+  );
   expect(screen.getByRole("button", { name: "Decisions", exact: true }).elements()).toHaveLength(0);
 });
 
@@ -386,6 +441,23 @@ it("shows a static index badge and tests reaching the selected symbol", async ()
   expect(row.element().textContent).toContain("2 hops · static");
   await row.click();
   expect(activeSurface()).toMatchObject({ relativePath: "src/defs.test.ts", revealLine: 3 });
+});
+
+it("does not request unsupported freshness, tests or prior work and explains the server update", async () => {
+  const registry = setup(result("symbols", { nodes: [greet] }));
+  state.capabilities = { projectCode: true, projectKnowledge: true };
+  await using screen = await renderSection(registry);
+  await screen.getByRole("button", { name: "Code relationships" }).click();
+  await screen.getByRole("button", { name: /^greet/ }).click();
+  await screen.getByRole("button", { name: "Tests", exact: true }).click();
+  await expect.element(screen.getByText("Update the server to use tests.")).toBeVisible();
+  await screen.getByRole("button", { name: "Prior work", exact: true }).click();
+  await expect.element(screen.getByText("Update the server to use prior work.")).toBeVisible();
+  expect(
+    state.queries.every(({ input }) =>
+      ["symbols", "callers"].includes((input as ProjectCodeQueryInput).query?.operation),
+    ),
+  ).toBe(true);
 });
 
 it("requests a bounded decisions page and appends more facts without reinforcing retrieval", async () => {
