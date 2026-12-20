@@ -30,6 +30,7 @@ import {
 } from "@t3tools/contracts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -337,10 +338,16 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         ],
         inputs,
       );
+      let native: ModelCatalog.ProviderCatalog | undefined;
       const { registry, mutator } = yield* makeProviderInstanceRegistry({
         drivers: [driver],
         configMap: { [id]: selected, [otherId]: configured },
-      });
+      }).pipe(
+        Effect.provideService(ModelCatalog.ModelCatalog, {
+          ...(yield* ModelCatalog.ModelCatalog),
+          current: () => Effect.sync(() => native),
+        }),
+      );
       const prepared = (yield* registry.getInstance(id))!;
       const direct = (yield* registry.getInstance(otherId))!;
       const snapshot = yield* prepared.snapshot.getSnapshot;
@@ -368,6 +375,19 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect((yield* prepared.snapshotForCwd!("/workspace")).workspaceModels).toEqual(
         snapshot.models,
       );
+      const entry = { name: "Native", capabilities: null, adapter: {}, profileAdapter: {} };
+      native = {
+        defaultChatModel: "direct",
+        models: [
+          { ...entry, slug: "vendor/model", status: "legacy" },
+          { ...entry, slug: "direct", status: "current" },
+          { ...entry, slug: "Other/Model", status: "current" },
+        ],
+      };
+      const reordered = [snapshot.models[1], snapshot.models[0], ...snapshot.models.slice(2)];
+      expect((yield* prepared.snapshot.refresh).models).toEqual(reordered);
+      expect((yield* prepared.snapshotForCwd!("/workspace")).workspaceModels).toEqual(reordered);
+      expect(created[0]?.preparedModelIds).toEqual(ids);
       expect((yield* direct.snapshot.getSnapshot).models).toEqual(models);
       expect(prepared.continuationIdentity.continuationKey).not.toBe(
         direct.continuationIdentity.continuationKey,
