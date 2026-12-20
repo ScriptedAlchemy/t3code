@@ -2,7 +2,6 @@ import { ThreadPolicyRebindRequest, type OrchestrationV2ServerCommand } from "@t
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 
-// This host context accompanies one dispatch; it is not accepted as command payload authority.
 export const ScopedThreadPolicyRequest = Context.Reference<ThreadPolicyRebindRequest | undefined>(
   "t3/orchestration-v2/ScopedThreadPolicyRequest",
   { defaultValue: () => undefined },

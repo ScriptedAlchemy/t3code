@@ -660,6 +660,9 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
         "delegated-tasks.stop",
       );
 
+      const beforeWalk = yield* Effect.flip(delegate(grandchildThreadId, "late grandchild task"));
+      assert.deepInclude(beforeWalk, { _tag: "ThreadPolicyRefusal", reason: "stale-decision" });
+      assert.isEmpty((yield* orchestrator.getThreadProjection(grandchildThreadId)).subagents);
       yield* threads.stopDelegatedTasks({ threadId: parentThreadId, commandId: stopCommandId });
       assert.deepEqual(yield* threadState(childThreadId), {
         runs: ["interrupted", "queued:held"],

@@ -3340,6 +3340,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
                           : projected,
                         snapshotSequence: snapshot.snapshotSequence,
                         pruneOffWindowMessages,
+                        pendingPolicyApprovalItems: snapshot.pendingPolicyApprovalItems,
                       }).projection;
                       return input.fields !== undefined ? sliceProjection(bounded) : bounded;
                     }),

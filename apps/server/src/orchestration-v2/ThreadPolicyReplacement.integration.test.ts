@@ -13,7 +13,6 @@ import {
 } from "@t3tools/contracts";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as Logger from "effect/Logger";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -42,6 +41,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
+import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   activate,
@@ -161,7 +161,6 @@ it.effect.each(["completed", "failed"] as const)(
         assert.strictEqual(ids.run.userMessageId, source.messageId);
         return { ...ids, sequence: receipt.sequence };
       }).pipe(Effect.provide(runtime()), Effect.scoped);
-      // Reopen a new SQLite connection and host without registering the plugin.
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -304,7 +303,7 @@ it.effect.each(["completed", "failed"] as const)(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect.each(["approve", "decline"] as const)(
+it.effect.each(["approve", "decline", "stop"] as const)(
   "applies a replacement approval exactly once on %s",
   (decision) =>
     Effect.gen(function* () {
@@ -336,11 +335,20 @@ it.effect.each(["approve", "decline"] as const)(
       assert.isEmpty(before.runs);
       assert.isEmpty(before.messages);
       assert.isEmpty(before.subagents);
+      if (decision === "stop") {
+        const stop = {
+          type: "thread.stop" as const,
+          threadId: parent.threadId,
+          commandId: CommandId.make("stop-pending-proposal"),
+        };
+        yield* orchestrator.dispatch(stop);
+        assert.isTrue((yield* orchestrator.dispatch(stop)).replayed);
+      }
       const response = {
         scope,
         proposalId: proposal.id,
         digest: proposal.digest,
-        decision,
+        decision: decision === "stop" ? ("approve" as const) : decision,
         commandId: CommandId.make("replacement-response-" + decision),
       };
       const outcome = yield* orchestrator.respondThreadPolicyApproval(response, scopes, principal);
@@ -358,12 +366,71 @@ it.effect.each(["approve", "decline"] as const)(
         );
         assert.lengthOf(projection.messages, 1);
       } else {
-        assert.strictEqual(outcome.approval.status, "declined");
+        assert.strictEqual(outcome.approval.status, decision === "stop" ? "cancelled" : "declined");
         assert.isEmpty(projection.messages);
         assert.isEmpty(projection.runs);
         assert.isEmpty(projection.subagents);
       }
     }).pipe(Effect.provide(layerRuntime("replacement-approval-" + decision)), Effect.scoped),
+);
+
+it.effect(
+  "keeps an unresolved approval actionable beyond the reconnect window only until Stop",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const { parent, source } = makeSource("reconnect-approval", "Review before starting");
+      const { threadId } = parent;
+      yield* activate(routeReplacement, undefined, 21);
+      yield* createProject();
+      yield* orchestrator.dispatch(parent);
+      yield* orchestrator
+        .dispatch(source)
+        .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, "reviewer"));
+      const [notice] = (yield* orchestrator.getThreadProjection(threadId)).turnItems;
+      if (notice?.type !== "system_notice" || notice.policyApproval?.status !== "pending")
+        return yield* Effect.die("Expected a pending approval");
+      const { policyApproval: _approval, ...next } = notice;
+      yield* sink.write({
+        events: [
+          {
+            type: "turn-item.updated",
+            id: EventId.make("after-approval"),
+            threadId,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...next,
+              id: TurnItemId.make("later-notice"),
+              ordinal: notice.ordinal + 1,
+              message: "Later notice",
+            },
+          },
+        ],
+      });
+      const snapshot = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
+      assert.isFalse(
+        snapshot.projection.visibleTurnItems.some((row) => row.sourceItemId === notice.id),
+      );
+      const bounded = buildBoundedThreadStreamSnapshot(snapshot);
+      const restored = bounded.projection.visibleTurnItems.filter(
+        (row) => row.sourceItemId === notice.id,
+      );
+      assert.deepEqual(
+        bounded.projection.visibleTurnItems.map((row) => row.sourceItemId),
+        [notice.id, "later-notice"],
+      );
+      assert.lengthOf(restored, 1);
+      assert.isTrue(restored[0]?.outsideHistoryWindow);
+      assert.isTrue(bounded.projection.turnItems.some((item) => item.id === notice.id));
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId,
+        commandId: CommandId.make("stop-reconnected"),
+      });
+      const after = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
+      assert.isUndefined(after.pendingPolicyApprovalItems);
+    }).pipe(Effect.provide(layerRuntime("reconnect-approval")), Effect.scoped),
 );
 
 it.effect("Stop interrupts only the captured child after its routing plugin disappears", () =>
@@ -562,14 +629,8 @@ it.effect("bounds database work for ordinary and routed message dispatch", () =>
     assert.equal(routed, 1);
     assert.lengthOf((yield* orchestrator.getThreadProjection(ordinary.threadId)).messages, 1);
     assert.lengthOf((yield* orchestrator.getThreadProjection(selected.threadId)).messages, 1);
-    yield* Effect.logWarning({ chatStatements, policyStatements }).pipe(
-      Effect.provide(
-        Logger.layer([
-          Logger.make(({ message }) => process.stdout.write(JSON.stringify(message) + "\n")),
-        ]),
-      ),
-    );
     assert.isAbove(chatStatements, 0);
+    assert.isAtMost(chatStatements, 36);
     assert.isAtMost(policyStatements - chatStatements, 35);
   }).pipe(Effect.provide(layerRuntime("policy-dispatch-budget"))),
 );

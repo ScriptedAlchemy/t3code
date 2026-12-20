@@ -15,6 +15,8 @@ import {
   ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
+  ProviderInteractionMode,
+  RuntimeMode,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -241,6 +243,9 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
     scope: Schema.optionalKey(DelegatedStopScope),
+    modeLimit: Schema.optionalKey(
+      Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("project-knowledge.scrub-deliveries"),

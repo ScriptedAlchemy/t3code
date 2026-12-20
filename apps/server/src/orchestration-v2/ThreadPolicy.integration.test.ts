@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
@@ -11,6 +12,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2Command,
+  type ThreadPolicyRebindRequest,
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
@@ -135,6 +137,7 @@ const policyRead = (threadId: ThreadId, inProject = projectId) => ({
   scope: { environmentId, projectId: inProject, threadId },
 });
 const readScopes = [AuthOrchestrationReadScope];
+const operateScopes = [AuthOrchestrationOperateScope];
 
 /** Configures the selection and registers the kind as a feature activation would. */
 const activate = Effect.fn("ThreadPolicy.integration.activate")(function* (
@@ -154,7 +157,10 @@ const activate = Effect.fn("ThreadPolicy.integration.activate")(function* (
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       generation: "generation-1",
-      implementation: { declaration, config: Schema.Struct({ label: Schema.String }) },
+      implementation: {
+        declaration,
+        config: Schema.NullOr(Schema.Struct({ label: Schema.String })),
+      },
       isCurrent: () => true,
     })
     .pipe(Scope.provide(scope));
@@ -216,7 +222,6 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
     const custom = create("policy-custom", selection);
     yield* orchestrator.dispatch(ordinary);
     yield* orchestrator.dispatch(custom);
-    // The configuration stays in the policy history, out of every full thread payload.
     assert.deepEqual((yield* orchestrator.getThreadProjection(custom.threadId)).thread.policy, {
       kind: selection.kind,
       configVersion: selection.configVersion,
@@ -251,32 +256,35 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
     assert.equal(wrongProject.code, "invalid-scope");
 
     const rebind = {
-      type: "thread.policy.rebind",
+      ...policyRead(ordinary.threadId),
       commandId: CommandId.make("policy-ordinary:rebind"),
-      threadId: ordinary.threadId,
       expectedBindingRevision: 1,
-      selection,
-    } satisfies OrchestrationV2Command;
-    yield* orchestrator.dispatch(rebind);
+      selection: { ...selection, config: null },
+    } satisfies ThreadPolicyRebindRequest;
+    const denied = yield* orchestrator.rebindThreadPolicy(rebind, readScopes).pipe(Effect.flip);
+    assert.equal(denied.code, "forbidden");
+    const committed = yield* orchestrator.rebindThreadPolicy(rebind, operateScopes);
+    assert.deepEqual(committed.binding, { ...rebind.selection, revision: 2 });
     const bound = yield* orchestrator.getScopedThreadPolicy(
       policyRead(ordinary.threadId),
       readScopes,
     );
-    assert.deepEqual(bound.binding, { ...selection, revision: 2 });
+    assert.deepEqual(bound.binding, committed.binding);
     assert.deepEqual(
       bound.history.entries.map((entry) => entry.binding.revision),
       [2, 1],
     );
-    assert.equal(
-      yield* refusalOf(
-        orchestrator.dispatch({
+    const stale = yield* orchestrator
+      .rebindThreadPolicy(
+        {
           ...rebind,
           commandId: CommandId.make("policy-ordinary:stale"),
           selection: BUILTIN_CHAT_POLICY_BINDING,
-        }),
-      ),
-      "stale-binding",
-    );
+        },
+        operateScopes,
+      )
+      .pipe(Effect.flip);
+    assert.equal(stale.refusal?.reason, "stale-binding");
 
     yield* Scope.close(scope, Exit.void);
     const sql = yield* SqlClient.SqlClient;
@@ -284,7 +292,7 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
       UPDATE orchestration_events SET event_type = 'thread.policy-bound',
         payload_json = ${JSON.stringify({
           previousBinding: BUILTIN_CHAT_POLICY_BINDING,
-          binding: { ...selection, revision: 2 },
+          binding: committed.binding,
         })}
       WHERE stream_id = ${ordinary.threadId} AND event_type = 'thread.policy-summary-bound'
       RETURNING sequence`;
@@ -296,14 +304,17 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
     assert.equal(record?.type, "thread.policy-summary-bound");
     if (record?.type !== "thread.policy-summary-bound")
       return yield* Effect.die("Missing retained event");
-    assert.deepEqual(record.payload.config, selection.config);
+    assert.isNull(record.payload.config);
     const unavailable = yield* orchestrator.getScopedThreadPolicy(
       policyRead(ordinary.threadId),
       readScopes,
     );
     assert.deepEqual(unavailable.availability, { available: false, reason: "unavailable" });
     assert.deepEqual(unavailable.history, bound.history);
-    assert.isTrue((yield* orchestrator.dispatch(rebind)).replayed);
+    assert.deepEqual(yield* orchestrator.rebindThreadPolicy(rebind, operateScopes), {
+      ...committed,
+      replayed: true,
+    });
     assert.equal(
       yield* refusalOf(
         orchestrator.dispatch(
@@ -314,13 +325,15 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
     );
     assert.isEmpty((yield* orchestrator.getThreadProjection(ordinary.threadId)).messages);
 
-    // The way out of a missing policy: rebinding to built-in chat needs no plugin.
-    yield* orchestrator.dispatch({
-      ...rebind,
-      commandId: CommandId.make("policy-ordinary:to-chat"),
-      expectedBindingRevision: 2,
-      selection: BUILTIN_CHAT_POLICY_BINDING,
-    });
+    yield* orchestrator.rebindThreadPolicy(
+      {
+        ...rebind,
+        commandId: CommandId.make("policy-ordinary:to-chat"),
+        expectedBindingRevision: 2,
+        selection: BUILTIN_CHAT_POLICY_BINDING,
+      },
+      operateScopes,
+    );
     const restored = yield* orchestrator.getScopedThreadPolicy(
       policyRead(ordinary.threadId),
       readScopes,
@@ -334,21 +347,22 @@ it.effect("refuses a rebind while the thread has unfinished work", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* activate();
+    yield* createProject(projectId);
     const command = create("policy-busy", selection);
     yield* orchestrator.dispatch(command);
     yield* orchestrator.dispatch(send(command.threadId, "policy-busy", { type: "defer_start" }));
-    assert.equal(
-      yield* refusalOf(
-        orchestrator.dispatch({
-          type: "thread.policy.rebind",
+    const busy = yield* orchestrator
+      .rebindThreadPolicy(
+        {
+          ...policyRead(command.threadId),
           commandId: CommandId.make("policy-busy:rebind"),
-          threadId: command.threadId,
           expectedBindingRevision: 1,
           selection: BUILTIN_CHAT_POLICY_BINDING,
-        }),
-      ),
-      "busy",
-    );
+        },
+        operateScopes,
+      )
+      .pipe(Effect.flip);
+    assert.equal(busy.refusal?.reason, "busy");
   }).pipe(Effect.provide(layerRuntime("thread-policy-busy")), Effect.scoped),
 );
 

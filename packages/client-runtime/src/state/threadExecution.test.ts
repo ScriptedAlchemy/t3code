@@ -27,12 +27,12 @@ import {
   canResumeThread,
   deriveLatestThreadRun,
   deriveResumableRunId,
+  deriveThreadStopTarget,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   formatSelectedEffort,
   isBackgroundWorkStopPending,
   presentRunStop,
-  threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
@@ -273,7 +273,7 @@ describe("thread execution presentation", () => {
       status: "running",
       activeRunId: runningRun.id,
     });
-    expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(true);
+    expect(deriveThreadStopTarget(runtime)).toMatchObject({ runId: runningRun.id });
   });
 
   it("marks an open run whose provider turn already ended", () => {
@@ -376,12 +376,51 @@ describe("thread execution presentation", () => {
       status: "queued",
       activeRunId: null,
     });
-    expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(false);
+    expect(deriveThreadStopTarget(runtime)).toBeNull();
   });
 
-  it("offers Stop for held policy work with no run of its own", () => {
+  it("offers Resume for an ordinary held queue and Stop for a buffered provider wake", () => {
     const cancelledRun = run("run-cancelled", 1, "cancelled");
     const heldRun = { ...run("run-held", 2, "queued"), queueHeld: true };
+    const projection = { ...v2Projection, runs: [cancelledRun, heldRun], updatedAt: now };
+    const ordinaryQueue = deriveThreadRuntime(projection);
+    expect(deriveThreadStopTarget(ordinaryQueue)).toBeNull();
+    expect(canResumeThread(projection, deriveResumableRunId(projection, ordinaryQueue), true)).toBe(
+      true,
+    );
+
+    const bufferedQueue = deriveThreadRuntime({
+      ...projection,
+      runs: [heldRun],
+      messages: [
+        {
+          id: heldRun.userMessageId,
+          threadId: v2Projection.thread.id,
+          runId: heldRun.id,
+          nodeId: null,
+          role: "user",
+          text: "Monitor updated",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "provider",
+          createdAt: now,
+          updatedAt: now,
+          notification: {
+            source: { kind: "monitor" },
+            outcome: "updated",
+            summary: "Monitor updated",
+          },
+        },
+      ],
+    });
+    expect(deriveThreadStopTarget(bufferedQueue)).toEqual({
+      key: `buffered:${heldRun.userMessageId}`,
+      runId: null,
+    });
+  });
+
+  it("offers Stop for a first policy proposal until it is settled", () => {
     const pendingApproval = {
       id: "review-approval:held",
       scope: {
@@ -416,26 +455,19 @@ describe("thread execution presentation", () => {
       level: "info" as const,
     };
 
-    const heldQueue = deriveThreadRuntime({
-      ...v2Projection,
-      runs: [cancelledRun, heldRun],
-      updatedAt: now,
-    });
-    expect(heldQueue).toMatchObject({ status: "cancelled", activeRunId: null });
-    expect(threadRuntimeHasInterruptibleRun(heldQueue)).toBe(true);
-
     const pendingProposal = deriveThreadRuntime({
       ...v2Projection,
-      runs: [cancelledRun],
       turnItems: [{ ...notice, type: "system_notice", policyApproval: pendingApproval }],
       updatedAt: now,
     });
-    expect(pendingProposal).toMatchObject({ status: "cancelled", activeRunId: null });
-    expect(threadRuntimeHasInterruptibleRun(pendingProposal)).toBe(true);
+    expect(pendingProposal).toMatchObject({ status: "idle", activeRunId: null });
+    expect(deriveThreadStopTarget(pendingProposal)).toEqual({
+      key: `approval:${notice.id}`,
+      runId: null,
+    });
 
     const settled = deriveThreadRuntime({
       ...v2Projection,
-      runs: [cancelledRun],
       turnItems: [
         {
           ...notice,
@@ -445,7 +477,7 @@ describe("thread execution presentation", () => {
       ],
       updatedAt: now,
     });
-    expect(threadRuntimeHasInterruptibleRun(settled)).toBe(false);
+    expect(deriveThreadStopTarget(settled)).toBeNull();
   });
 
   it("names a starting provider by its instance display name, falling back to the driver label", () => {

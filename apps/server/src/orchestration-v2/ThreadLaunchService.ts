@@ -1530,7 +1530,7 @@ const make = Effect.gen(function* () {
           request,
           "update-thread",
           request.threadId,
-        )("Change a thread policy with thread.policy.rebind before reusing the thread.");
+        )("Change the scoped thread policy before reusing the thread.");
       }
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.

@@ -3,7 +3,6 @@ import {
   CommandId,
   OrchestrationV2Command,
   ThreadPolicyRefusal,
-  TurnItemId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
   type ThreadId,
@@ -310,7 +309,7 @@ export function notice(
     occurredAt: now,
     payload: {
       type: "system_notice",
-      id: TurnItemId.make(stableId("thread-policy-approval-notice", approval.id)),
+      id: ProjectionStore.policyApprovalNoticeId(approval.id),
       threadId: approval.scope.threadId,
       runId: null,
       nodeId: null,

@@ -7,6 +7,7 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { includeRetainedHistoryRows } from "@t3tools/shared/orchestrationV2Timeline";
 import {
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
@@ -1378,6 +1379,7 @@ export function buildBoundedThreadProjection(input: {
   readonly pruneOffWindowMessages?: boolean | undefined;
   /** Leads the window when the window has no user turn of its own. */
   readonly detachedPrompt?: DetachedPrompt | undefined;
+  readonly pendingPolicyApprovalItems?: ReadonlyArray<OrchestrationV2TurnItem> | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -1407,8 +1409,15 @@ export function buildBoundedThreadProjection(input: {
   };
   const latestLocalTurnOrdinal = computeLatestLocalTurnOrdinal(input.projection.turnItems);
 
+  const pendingApprovals = input.pendingPolicyApprovalItems?.map((item) => ({
+    ...localRow(item, threadId),
+    outsideHistoryWindow: true as const,
+  }));
   const dependencyReserve = (() => {
     let reserve = 0;
+    if (pendingApprovals)
+      for (const row of pendingApprovals)
+        reserve += projectedRowBoundedSnapshotEncodedBytes(row, threadId);
     const pendingRequestIds = pendingRequestIdsOf(controlProjection);
     for (const item of controlProjection.turnItems) {
       if (isRetainedDependency(item, pendingRequestIds)) {
@@ -1429,9 +1438,7 @@ export function buildBoundedThreadProjection(input: {
     policy.maxEncodedBytes - dependencyReserve - controlBytes - 1_024,
   );
   const promptRow =
-    input.detachedPrompt === undefined
-      ? undefined
-      : detachedPromptRow(input.detachedPrompt, threadId);
+    input.detachedPrompt === undefined ? undefined : localRow(input.detachedPrompt.item, threadId);
   // The prompt shares the window's byte budget; it is not an allowance on top of it.
   const promptBytes =
     promptRow === undefined ? 0 : projectedRowBoundedSnapshotEncodedBytes(promptRow, threadId);
@@ -1464,7 +1471,9 @@ export function buildBoundedThreadProjection(input: {
     threadId,
     input.snapshotSequence,
   );
-  const visibleTurnItems = renumberPositions(window.items);
+  const visibleTurnItems = renumberPositions(
+    pendingApprovals ? includeRetainedHistoryRows(pendingApprovals, window.items) : window.items,
+  );
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
     controlProjection,
@@ -1535,24 +1544,24 @@ export function buildBoundedThreadProjection(input: {
   };
 }
 
-/**
- * Puts the prompt before a window of rows from later in its turn. The window's cursor then
- * loads the rows between them, and the top cursor starts at the prompt.
- */
-function detachedPromptRow(prompt: DetachedPrompt, threadId: ThreadId) {
+function localRow(item: OrchestrationV2TurnItem, threadId: ThreadId) {
   return {
     position: 0,
     visibility: "local" as const,
     sourceThreadId: threadId,
-    sourceItemId: prompt.item.id,
-    item: prompt.item,
+    sourceItemId: item.id,
+    item,
   };
 }
 
+/**
+ * Puts the prompt before a window of rows from later in its turn. The window's cursor then
+ * loads the rows between them, and the top cursor starts at the prompt.
+ */
 function withDetachedPrompt(
   window: SelectTimelinePageResult,
   prompt: DetachedPrompt | undefined,
-  promptRow: ReturnType<typeof detachedPromptRow> | undefined,
+  promptRow: ReturnType<typeof localRow> | undefined,
   threadId: ThreadId,
   snapshotSequence: number,
 ): Pick<SelectTimelinePageResult, "items" | "nextCursor" | "hasMoreHistory"> & {

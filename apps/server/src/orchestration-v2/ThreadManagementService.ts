@@ -620,6 +620,7 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
     readonly scope?: DelegatedStopScope | undefined;
+    readonly onlyCaptured?: true;
     /** The accepted root Stop when traversing its already captured descendant scope. */
     readonly stopThreadId?: ThreadId;
   }) => Effect.Effect<
@@ -2191,6 +2192,15 @@ const make = Effect.gen(function* () {
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
+    if (input.onlyCaptured === true) {
+      const scope = yield* orchestrator.getAcceptedDelegatedStopScope({
+        stopThreadId: input.threadId,
+        commandId: input.commandId,
+      });
+      if (scope === undefined) return;
+      const { onlyCaptured: _onlyCaptured, ...request } = input;
+      return yield* stopDelegatedTasks({ ...request, scope });
+    }
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];

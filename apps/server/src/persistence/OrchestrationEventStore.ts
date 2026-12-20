@@ -363,10 +363,12 @@ function metadataForV2Event(event: OrchestrationV2DomainEvent): Record<string, u
 const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow) {
   let payload = yield* parseJson(row.payload_json);
   let type = row.event_type;
+  let legacyPolicyConfig: unknown;
   if (typeof payload === "object" && payload !== null && "policyBinding" in payload) {
     const { policyBinding, ...rest } = payload;
     if (typeof policyBinding === "object" && policyBinding !== null) {
       const binding = policyBinding as Record<string, unknown>;
+      if (type === "thread.created") legacyPolicyConfig = binding.config;
       payload = {
         ...rest,
         policy: {
@@ -402,6 +404,7 @@ const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow
     type,
     occurredAt: row.occurred_at,
     payload,
+    ...(legacyPolicyConfig === undefined ? {} : { legacyPolicyConfig }),
     ...(values.runId === undefined ? {} : { runId: values.runId }),
     ...(values.nodeId === undefined ? {} : { nodeId: values.nodeId }),
     ...(values.driver === undefined ? {} : { driver: values.driver }),

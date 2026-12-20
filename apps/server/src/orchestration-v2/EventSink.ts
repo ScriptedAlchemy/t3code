@@ -1446,10 +1446,12 @@ const layerBase: Layer.Layer<
     const captureDelegatedStopScope = Effect.fn("EventSink.captureDelegatedStopScope")(function* (
       rootThreadId: ThreadId,
     ) {
+      const modeLimit = yield* DispatchModeLimit;
       const taskIds = new Set<NodeId>();
       const threads: Array<DelegatedStopScope["threads"][number]> = [];
       const policyWork: Array<PolicyWorkStopTarget> = [];
       const stopSources = new Map<RunId, OrchestrationV2Run>();
+      const pendingChildSources = new Set<RunId>();
       const visited = new Map<ThreadId, Set<RunId> | null>();
       const capturedRuns = new Set<RunId>();
       const pending: Array<{
@@ -1468,37 +1470,54 @@ const layerBase: Layer.Layer<
         );
         const thread = yield* projectionStore.findThread(next.threadId);
         if (thread === null || thread.deletedAt !== null) continue;
-        const records = yield* projectionStore.getThreadRecords(
-          next.threadId,
-          ["runs", "subagents"],
-          {
+        if (modeLimit !== undefined) {
+          const exceeded = exceededDispatchModeLimit(modeLimit, thread);
+          if (exceeded !== undefined) {
+            if (modeLimit.refused !== undefined)
+              yield* Ref.set(modeLimit.refused, {
+                threadId: thread.id,
+                mode: exceeded,
+                runtimeMode: thread.runtimeMode,
+                interactionMode: thread.interactionMode,
+              });
+            return yield* new ThreadPolicyOperationError({ code: "forbidden" });
+          }
+        }
+        const records = yield* projectionStore
+          .getThreadRecords(next.threadId, ["runs", "subagents"], {
             runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
             includeLatestRun: true,
-          },
-        );
+          })
+          .pipe(
+            Effect.catchTags({
+              ProjectionStoreReadError: (error) =>
+                next.threadId !== rootThreadId &&
+                runIds === undefined &&
+                Schema.isSchemaError(error.cause)
+                  ? Effect.logWarning("Skipping unreadable delegated child during Stop", {
+                      threadId: next.threadId,
+                    })
+                  : Effect.fail(error),
+            }),
+          );
+        if (!records) continue;
         if (next.threadId !== rootThreadId) {
-          // The ordinary freshness snapshot includes unrelated runs on a shared
-          // policy child. Admission closes only the traversal's owned source IDs.
-          const sources =
-            runIds === undefined
-              ? records.runs
-              : (yield* projectionStore.getThreadRecords(next.threadId, ["runs"], { runIds })).runs;
-          for (const run of sources) stopSources.set(run.id, run);
+          // Ordinary children own their Stop event. Until their outbox walk runs,
+          // refuse late delegation without changing the child's activity or history.
           if (runIds === undefined) {
-            // Remote completed-task follow-ups use followUpOwnerRun, whose fallback
-            // is the latest executed run rather than the newest ordinal or shell source.
+            for (const run of records.runs) pendingChildSources.add(run.id);
             const executed = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
               runStatuses: [],
               includeLatestExecutedRun: true,
             });
-            for (const run of executed.runs) stopSources.set(run.id, run);
-            // backgroundSubagentOutlivesRun uses the shell's presented source.
-            // A newer held queue can hide it from the ordinary freshness read.
+            for (const run of executed.runs) pendingChildSources.add(run.id);
             const sourceId = (yield* projectionStore.getThreadShell(next.threadId))?.latestRunId;
-            if (sourceId != null && !stopSources.has(sourceId)) {
-              const source = yield* projectionStore.getRun(next.threadId, sourceId);
-              if (source !== undefined) stopSources.set(source.id, source);
-            }
+            if (sourceId != null) pendingChildSources.add(sourceId);
+          } else {
+            const owned = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
+              runIds,
+            });
+            for (const run of owned.runs) stopSources.set(run.id, run);
           }
         }
         if (previous === undefined)
@@ -1569,13 +1588,22 @@ const layerBase: Layer.Layer<
           }
           // Descendants belong to the captured executions, not to later user runs
           // that happen to reuse this same child thread.
-          if (owned.runs.length > 0)
+          if (owned.runs.length > 0) {
             pending.push({ threadId: task.childThreadId, runIds: owned.runs.map((run) => run.id) });
+          }
         }
       }
       return {
-        scope: { taskIds: [...taskIds], threads, policyWork } satisfies DelegatedStopScope,
+        scope: {
+          taskIds: [...taskIds],
+          threads,
+          policyWork,
+          ...(pendingChildSources.size === 0
+            ? {}
+            : { pendingChildSources: [...pendingChildSources] }),
+        } satisfies DelegatedStopScope,
         stopSources: Array.from(stopSources.values()),
+        modeLimit,
       };
     });
 
@@ -1583,6 +1611,9 @@ const layerBase: Layer.Layer<
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
       sources: ReadonlyArray<OrchestrationV2Run>,
     ) {
+      const stop = input.effects.find((effect) => effect.request.type === "delegated-tasks.stop");
+      const reason =
+        stop?.request.type === "delegated-tasks.stop" ? stop.request.reason : undefined;
       const markers: Array<OrchestrationV2DomainEvent> = [];
       const planned = new Set(
         input.events.flatMap((event) =>
@@ -1634,7 +1665,7 @@ const layerBase: Layer.Layer<
             completedAt: input.acceptedAt,
             updatedAt: input.acceptedAt,
             type: "run_interrupt_request",
-            message: "Stopped with its parent.",
+            message: reason ?? "Stopped with its parent.",
           },
         });
       }
@@ -1666,6 +1697,15 @@ const layerBase: Layer.Layer<
             WHERE thread_id = ${event.threadId} AND subagent_id = ${task.id} LIMIT 1
           `;
           if (existing.length > 0) continue;
+          const pendingStop = yield* sql`
+            SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+            WHERE effect.status IN ('pending', 'running') AND effect.effect_type = 'delegated-tasks.stop'
+              AND EXISTS (
+                SELECT 1 FROM json_each(effect.payload_json, '$.scope.pendingChildSources')
+                WHERE value = ${task.runId}
+              )
+            LIMIT 1
+          `;
           const stoppedInPlan = input.events.some(
             (candidate) =>
               candidate.type === "turn-item.updated" &&
@@ -1674,6 +1714,7 @@ const layerBase: Layer.Layer<
               candidate.payload.runId === task.runId,
           );
           if (
+            pendingStop.length > 0 ||
             stoppedInPlan ||
             (!createdChildren.has(event.threadId) &&
               (yield* projectionStore.hasRunInterruptRequest(event.threadId, task.runId)))
@@ -1686,7 +1727,6 @@ const layerBase: Layer.Layer<
       },
     );
 
-    // A policy request only authorizes the one rebind command it was issued for.
     const admitPolicyRequest = Effect.fn("EventSink.admitPolicyRequest")(function* (input: {
       readonly policyRequest?: ThreadPolicyRebindRequest;
       readonly commandId: CommandId;
@@ -1694,7 +1734,11 @@ const layerBase: Layer.Layer<
       readonly commandType: string;
     }) {
       const request = input.policyRequest;
-      if (request === undefined) return;
+      if (request === undefined) {
+        if (input.commandType === "thread.policy.rebind")
+          return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
+        return;
+      }
       if (
         input.commandType !== "thread.policy.rebind" ||
         input.commandId !== request.commandId ||
@@ -2301,7 +2345,21 @@ const layerBase: Layer.Layer<
           const stopScope = stopCapture?.scope;
           const effects = input.effects.map((effect) =>
             stopScope !== undefined && effect.request.type === "delegated-tasks.stop"
-              ? { ...effect, request: { ...effect.request, scope: stopScope } }
+              ? {
+                  ...effect,
+                  request: {
+                    ...effect.request,
+                    scope: stopScope,
+                    ...(stopCapture?.modeLimit === undefined
+                      ? {}
+                      : {
+                          modeLimit: {
+                            runtimeMode: stopCapture.modeLimit.runtimeMode,
+                            interactionMode: stopCapture.modeLimit.interactionMode,
+                          },
+                        }),
+                  },
+                }
               : effect,
           );
           const events: Array<OrchestrationV2DomainEvent> =
@@ -2380,6 +2438,7 @@ const layerBase: Layer.Layer<
             featureCancelled.length === 0 &&
             input.continuation === undefined &&
             input.approvalExpiryScope === undefined &&
+            !(approvals !== undefined && input.commandType === "thread.stop") &&
             !(
               featureDomains !== undefined &&
               (input.commandType === "thread.stop" || input.commandType === "thread.delete")
@@ -2507,7 +2566,10 @@ const layerBase: Layer.Layer<
             yield* commandReceipts.recordPolicyCommand(input.policyRequest, {
               status: "committed",
               commandId: input.commandId,
-              binding: { ...policyEvent.payload.policy, config: policyEvent.payload.config ?? {} },
+              binding: {
+                ...policyEvent.payload.policy,
+                config: policyEvent.payload.config === undefined ? {} : policyEvent.payload.config,
+              },
               sequence,
             });
           }

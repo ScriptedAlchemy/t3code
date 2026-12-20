@@ -2153,7 +2153,7 @@ function ThreadDetailBody(
                             maxHeight={pendingUserInputMaxHeight}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}
-                            onStopThread={props.onStopThread}
+                            {...(props.canStopThread ? { onStopThread: props.onStopThread } : {})}
                             cardProgress={userInputCardProgress}
                             cardCoverage={userInputCardCoverage}
                             onLayout={

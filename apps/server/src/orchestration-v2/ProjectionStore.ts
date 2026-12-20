@@ -20,6 +20,7 @@ import {
   type ThreadPolicyHistoryPage,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
+import { stableId } from "../plugins/DomainPlanner.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -309,6 +310,9 @@ export type ProjectionSettlementCandidate = Pick<
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
   };
+
+export const policyApprovalNoticeId = (proposalId: string) =>
+  TurnItemId.make(stableId("thread-policy-approval-notice", proposalId));
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
   value == null ? null : DateTime.toEpochMillis(value);
@@ -1249,6 +1253,7 @@ export interface ProjectionStoreV2Shape {
        * with `detachPrompt`, on a thread of its own rows.
        */
       readonly detachedPrompt?: DetachedPrompt | undefined;
+      readonly pendingPolicyApprovalItems?: ReadonlyArray<OrchestrationV2TurnItem>;
     },
     ProjectionStoreV2Error
   >;
@@ -3275,7 +3280,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const policyJson = yield* encodeThreadPolicySummary(policy);
               const bindingJson = yield* encodeThreadPolicyBinding({
                 ...policy,
-                config: config ?? {},
+                config: config === undefined ? {} : config,
               });
               const selectedAt = yield* encodePayloadTimestamp(event.occurredAt);
               // A new thread's first policy repeats the summary its creation already stored.
@@ -3464,17 +3469,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ELSE excluded.payload_json
                 END
             `);
-              // Any other kind's configuration arrives in the `thread.policy-summary-bound` event that follows.
               const createdPolicy = threadPolicyOf(event.payload);
               if (
                 event.type === "thread.created" &&
                 event.payload.deletedAt === null &&
-                isBuiltinChatPolicy(createdPolicy)
+                (event.legacyPolicyConfig !== undefined || isBuiltinChatPolicy(createdPolicy))
               ) {
                 writes.push(sql`
                   INSERT INTO orchestration_v2_thread_policy_history (thread_id, revision, binding_json, selected_at)
                   VALUES (${event.threadId}, ${createdPolicy.revision},
-                    ${yield* encodeThreadPolicyBinding({ ...BUILTIN_CHAT_POLICY_BINDING, revision: createdPolicy.revision })},
+                    ${yield* encodeThreadPolicyBinding({ ...createdPolicy, config: event.legacyPolicyConfig === undefined ? BUILTIN_CHAT_POLICY_BINDING.config : event.legacyPolicyConfig })},
                     ${stringField(payload, "createdAt")})
                   ON CONFLICT(thread_id, revision) DO NOTHING
                 `);
@@ -6905,7 +6909,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (effect, threadId, _window?, _fields?, _filter?) =>
         effect.pipe(
           Effect.mapError((cause) =>
-            isProjectionStoreThreadNotFoundError(cause)
+            isProjectionStoreThreadNotFoundError(cause) || isProjectionStoreReadError(cause)
               ? cause
               : new ProjectionStoreReadError({
                   threadId,
@@ -8791,7 +8795,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       if (rows.length === 0) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
     });
     const controlReadError = (threadId: ThreadId) => (cause: unknown) =>
-      isProjectionStoreThreadNotFoundError(cause)
+      isProjectionStoreThreadNotFoundError(cause) || isProjectionStoreReadError(cause)
         ? cause
         : new ProjectionStoreReadError({ threadId, cause });
 
@@ -12189,6 +12193,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return item === undefined ? undefined : { item, hasEarlier: row.has_earlier === 1 };
     });
 
+    const readPendingPolicyApprovalItems = Effect.fn(
+      "ProjectionStore.readPendingPolicyApprovalItems",
+    )(function* (threadId: ThreadId) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const proposals = yield* sql<{ readonly proposal_id: string }>`
+          SELECT proposal_id FROM plugin_thread_policy_approvals
+          WHERE thread_id = ${threadId} AND status = 'pending' AND expires_at > ${now}
+          ORDER BY expires_at, proposal_id LIMIT 32
+        `;
+      if (proposals.length === 0) return [];
+      const ids = proposals.map(({ proposal_id }) => policyApprovalNoticeId(proposal_id));
+      return yield* decodeRows(
+        decodeTurnItemPayload,
+        threadId,
+      )(
+        yield* sql<PayloadRow>`
+          SELECT payload_json FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId} AND turn_item_id IN ${sql.in(ids)}
+          ORDER BY ordinal, turn_item_id
+        `,
+      );
+    });
+
     const getThreadSnapshotWindow: ProjectionStoreV2Shape["getThreadSnapshotWindow"] = (
       threadId,
       options,
@@ -12224,6 +12251,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             const detachedPrompt = yield* readDetachedPrompt(threadId, projection, options);
+            const pendingPolicyApprovalItems =
+              historyAnchor !== undefined ||
+              projection.thread.policy === undefined ||
+              isBuiltinChatPolicy(projection.thread.policy)
+                ? []
+                : yield* readPendingPolicyApprovalItems(threadId);
             // Pending requests outlive their turn's window; clients read their prompt from the card.
             const retainedIds = new Set(projection.turnItems.map((item) => item.id));
             const pendingCards = (yield* decodeRows(
@@ -12262,6 +12295,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection: windowProjection,
+              ...(pendingPolicyApprovalItems.length === 0 ? {} : { pendingPolicyApprovalItems }),
               ...(detachedPrompt === undefined ? {} : { detachedPrompt }),
             };
           }),

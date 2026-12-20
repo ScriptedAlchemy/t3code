@@ -2545,6 +2545,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("thread.created"),
     payload: OrchestrationV2AppThread,
+    legacyPolicyConfig: Schema.optionalKey(ThreadPolicyConfiguration),
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -3436,6 +3437,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("thread.created"),
     payload: OrchestrationV2AppThreadJson,
+    legacyPolicyConfig: Schema.optionalKey(ThreadPolicyConfiguration),
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
@@ -3596,13 +3598,6 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
 export const OrchestrationV2Command = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("thread.policy.rebind"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    expectedBindingRevision: PositiveInt,
-    selection: ThreadPolicySelection,
-  }),
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
     commandId: CommandId,
@@ -4175,6 +4170,13 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.policy.rebind"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    expectedBindingRevision: PositiveInt,
+    selection: ThreadPolicySelection,
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

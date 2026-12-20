@@ -225,6 +225,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import {
   samePolicyRunWork,
   samePolicyWorkStopTarget,
+  type DelegatedStopScope,
   type PolicyWorkStopTarget,
 } from "./PolicyWorkStop.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
@@ -622,6 +623,10 @@ export interface OrchestratorV2Shape {
     readonly commandId: CommandId;
     readonly target: PolicyWorkStopTarget;
   }) => Effect.Effect<void, OrchestratorV2Error>;
+  readonly getAcceptedDelegatedStopScope: (input: {
+    readonly stopThreadId: ThreadId;
+    readonly commandId: CommandId;
+  }) => Effect.Effect<DelegatedStopScope | undefined, OrchestratorV2Error>;
   readonly stopCapturedDelegatedThread: (input: {
     readonly stopThreadId: ThreadId;
     readonly commandId: CommandId;
@@ -18993,9 +18998,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   run.rootNodeId === null
                 )
                   return yield* refuse("busy");
-                // Key the obligation on the requesting command, not only the attempt: a later
-                // request must be able to replace one whose effect failed permanently.
-                const requestId = TurnItemId.make(`turn-item:policy-interrupt:${sourceCommandId}`);
+                // One decision can interrupt several executions. A later decision can retry the same execution.
+                const interruptId = `${sourceCommandId}:${operation.commandId}`;
+                const requestId = TurnItemId.make(`turn-item:policy-interrupt:${interruptId}`);
                 const persisted = yield* projectionStore.getTurnItem({
                   threadId: target.childThreadId,
                   itemId: requestId,
@@ -19033,7 +19038,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   thread: child.thread,
                   run,
                   target: interrupt,
-                  effectId: `effect:${sourceCommandId}:provider-turn.interrupt-exact`,
+                  effectId: `effect:${interruptId}:provider-turn.interrupt-exact`,
                   events: input.events,
                   effects: input.effects,
                 });
@@ -20211,6 +20216,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
     const policyRequest = yield* ScopedThreadPolicyRequest;
+    if (command.type === "thread.policy.rebind" && policyRequest === undefined)
+      return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
     if (policyRequest !== undefined) {
       if (!matchesScopedThreadPolicyRequest(policyRequest, command))
         return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
@@ -20277,7 +20284,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
     }
 
-    // Capture a default once; later settings or plugin changes cannot retarget a saved binding.
     if (command.type === "thread.policy.rebind" && continuationStore !== undefined)
       yield* continuationStore.reconcile.pipe(
         Effect.tapError((error) =>
@@ -20643,7 +20649,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new ThreadPolicyRefusal({ threadId, reason: "unavailable" });
     }
 
-    if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
+    if (
+      plan.events.length === 0 &&
+      plan.effects.length === 0 &&
+      cancelledTask === undefined &&
+      !(command.type === "thread.stop" && approvalStore !== undefined)
+    ) {
       // A settle that ended nothing still records its receipt: a replayed Stop
       // effect then finds it instead of settling work that appeared since.
       const { resultSequence, inserted } = yield* Effect.gen(function* () {
@@ -21536,27 +21547,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
-  const acceptedStopScope = Effect.fn("Orchestrator.acceptedStopScope")(function* (input: {
-    readonly stopThreadId: ThreadId;
-    readonly commandId: CommandId;
-  }) {
-    const receipt = yield* commandReceipts.getByCommandId(input.commandId);
-    if (
-      Option.isNone(receipt) ||
-      receipt.value.status !== "accepted" ||
-      (receipt.value.commandType !== "thread.stop" &&
-        receipt.value.commandType !== "run.interrupt") ||
-      receipt.value.threadId !== input.stopThreadId
-    )
-      return undefined;
-    const effect = yield* effectOutbox.get(`effect:${input.commandId}:delegated-tasks.stop`);
-    return Option.isSome(effect) &&
-      effect.value.threadId === input.stopThreadId &&
-      effect.value.commandId === input.commandId &&
-      effect.value.request.type === "delegated-tasks.stop"
-      ? effect.value.request.scope
-      : undefined;
-  });
+  const acceptedStopScope: OrchestratorV2Shape["getAcceptedDelegatedStopScope"] = Effect.fn(
+    "Orchestrator.acceptedStopScope",
+  )(
+    function* (input) {
+      const receipt = yield* commandReceipts.getByCommandId(input.commandId);
+      if (
+        Option.isNone(receipt) ||
+        receipt.value.status !== "accepted" ||
+        (receipt.value.commandType !== "thread.stop" &&
+          receipt.value.commandType !== "run.interrupt") ||
+        receipt.value.threadId !== input.stopThreadId
+      )
+        return undefined;
+      const effect = yield* effectOutbox.get(`effect:${input.commandId}:delegated-tasks.stop`);
+      return Option.isSome(effect) &&
+        effect.value.threadId === input.stopThreadId &&
+        effect.value.commandId === input.commandId &&
+        effect.value.request.type === "delegated-tasks.stop"
+        ? effect.value.request.scope
+        : undefined;
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: input.stopThreadId, cause }),
+        ),
+      ),
+  );
 
   const stopCapturedDelegatedThread: OrchestratorV2Shape["stopCapturedDelegatedThread"] = Effect.fn(
     "Orchestrator.stopCapturedDelegatedThread",
@@ -21644,6 +21662,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               commandId,
               threadId: target.childThreadId,
             } as const;
+            yield* refuseAboveDispatchModeLimit(command, target.childThreadId, child.thread);
             const emitEvent = emit(events, command);
             const now = yield* DateTime.now;
 
@@ -22523,6 +22542,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTasks,
     recoverDelegatedTask,
     stopPolicyOwnedWork,
+    getAcceptedDelegatedStopScope: acceptedStopScope,
     stopCapturedDelegatedThread,
     cancelDelegatedTask,
     delegatedTaskResultPending,

@@ -33,6 +33,7 @@ export const DelegatedStopScope = Schema.Struct({
       runs: Schema.Array(Schema.Struct({ runId: RunId, attemptId: Schema.NullOr(RunAttemptId) })),
     }),
   ),
+  pendingChildSources: Schema.optionalKey(Schema.Array(RunId)),
   policyWork: Schema.Array(PolicyWorkStopTarget),
 });
 export type DelegatedStopScope = typeof DelegatedStopScope.Type;

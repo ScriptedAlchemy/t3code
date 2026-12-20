@@ -1,3 +1,4 @@
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
 import { CommandId, ThreadPolicyRefusal, type RunId } from "@t3tools/contracts";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
@@ -919,6 +920,7 @@ export const layerExecutor: Layer.Layer<
               ...(effect.request.scope === undefined ? {} : { scope: effect.request.scope }),
             })
             .pipe(
+              Effect.provideService(DispatchModeLimit, effect.request.modeLimit),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
