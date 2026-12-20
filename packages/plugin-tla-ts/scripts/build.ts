@@ -56,6 +56,7 @@ const bundleWorker = (outfile: string) =>
         bundle: true,
         platform: "node",
         format: "esm",
+        minify: true,
         target: "node22",
         outfile,
         logLevel: "warning",
@@ -91,6 +92,7 @@ const buildFeature = (root: string, output: string, worker: FeatureProjectWorker
               dts: false,
               output: {
                 target: "node",
+                minify: true,
                 assetPrefix: "auto",
                 distPath: { root: output },
                 autoExternal: false,
@@ -104,6 +106,7 @@ const buildFeature = (root: string, output: string, worker: FeatureProjectWorker
                 name: "t3_tla_ts_node",
                 filename: "remoteEntry.js",
                 exposes: { "./feature": "./src/server.ts" },
+                experiments: { optimization: { target: "node", disableRemote: true } },
                 dts: false,
                 shared: makeFeatureProducerShares(featureNodeShareKeys, EffectModules, resolve),
               },
@@ -168,6 +171,7 @@ export const buildCompanion = Effect.gen(function* () {
   ] satisfies FeatureProjectWorkerDeclaration["resources"];
   const worker = { localId: WORKER_ID, version: 1, resources: declared } as const;
   yield* buildFeature(root, path.join(scratch, "node"), worker);
+  yield* fs.remove(path.join(scratch, "node/mf-stats.json"));
   const { release, lock } = yield* Effect.tryPromise({
     try: () =>
       preparePluginArtifacts({

@@ -6,7 +6,7 @@ A passing result covers only the behavior you modeled. TLA-ts does not infer a m
 
 ## Choose what to check
 
-Enabling the plugin applies to every project on that server. Use the thread’s Git worktree when it differs from the project root. Each check uses the current files on disk, including local edits. A checkout without matching models adds no report. The plugin suppresses an unchanged result once the provider accepts it in the same session. When there are new violations, passing results wait until a later turn.
+Enabling the plugin applies to every project on that server. Use the thread’s Git worktree when it differs from the project root. Each check uses the current files on disk, including local edits. Automatic checks skip starting the checker when the checkout has no `tla/` directory. The plugin suppresses an unchanged result once the provider accepts it in the same session. When there are new violations, passing results wait until a later turn.
 
 - Save up to eight standalone models directly under `tla/`. For example, `tla/order_1.tla.ts` works. Use 1–64 letters or digits for the base name. After the first character you can also use hyphens and underscores.
 - Keep each file at or below 64 KiB. The checker reads the first eight matching files in filename order. It skips symlinks and cannot import other files from your repository.
@@ -15,7 +15,7 @@ Enabling the plugin applies to every project on that server. Use the thread’s 
 
 ## Enable the plugin
 
-Build on the platform and architecture that will run the server. Use a checkout of T3 Code that supports server-only feature companions.
+Build on the platform and architecture that will run the server. Use a checkout of T3 Code that supports server-only feature companions. Only install plugins from a source you trust. T3 executes the federated feature in the server process and runs the model checker in a separate worker.
 
 1. From the repository root, build the plugin.
 

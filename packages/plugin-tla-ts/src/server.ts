@@ -1,9 +1,13 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The Node remote has no host FileSystem service before the checker starts.
+import * as NodeFSP from "node:fs/promises";
+
 import type { PluginOperationJson } from "@t3tools/contracts";
 import {
   FeatureContextInvocation,
   type FeatureContextImplementation,
   type FeatureContextReadError,
 } from "@t3tools/plugin-api/feature-context";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import type { FeatureProjectWorkerDeclaration } from "@t3tools/plugin-api/feature-project-workers";
 import {
   FeatureInvocation,
@@ -15,7 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { TlaReport, TlaSnapshot, itemsCurrent, reportItems } from "./model.ts";
+import { MODEL_DIRECTORY, TlaReport, TlaSnapshot, itemsCurrent, reportItems } from "./model.ts";
 import {
   WORKER_ID,
   WORKER_RESOURCE_ID,
@@ -53,6 +57,14 @@ const contextQuery = Effect.gen(function* () {
 const collect: FeatureContextImplementation["collect"] = Effect.fn("TlaTs.collect")(function* () {
   const query = yield* contextQuery;
   if (!query) return [];
+  const { readWorkspace } = yield* FeatureEvidence;
+  const workspace = yield* readWorkspace;
+  const directory = `${workspace.worktreePath ?? workspace.workspaceRoot}/${MODEL_DIRECTORY}`;
+  const info = yield* Effect.tryPromise({
+    try: () => NodeFSP.lstat(directory),
+    catch: () => "unavailable" as const,
+  }).pipe(Effect.option);
+  if (Option.isNone(info) || !info.value.isDirectory()) return [];
   const report = yield* runCheck(query, CONTEXT_TIMEOUT);
   if (Option.isNone(report)) return [];
   const items = reportItems(report.value);
