@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthFilesystemReadScope,
@@ -28,12 +29,15 @@ import {
   FeatureDomainReadError,
 } from "@t3tools/plugin-api/feature-server";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -59,7 +63,10 @@ import * as DomainStore from "./DomainStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import { registerFeatureContributions } from "./FeatureContributions.ts";
 import { FeatureCheckoutIdentity } from "./FeatureCheckoutIdentity.ts";
-import { FeatureProjectRepositories } from "./FeatureProjectRepositories.ts";
+import {
+  FeatureProjectRepositories,
+  FeatureProjectRepositoryError,
+} from "./FeatureProjectRepositories.ts";
 import { unavailableProjectStorage } from "./FeatureProjectStorageStore.ts";
 import { compileFeatureOperations, makeFeatureDispatch } from "./FeatureRuntime.ts";
 import { compileFeatureTools } from "./FeatureToolDispatch.ts";
@@ -200,8 +207,8 @@ const stores = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   ThreadViewers.layer,
   TurnItemPositionStore.layer,
-).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-const layer = Layer.merge(DomainCommit.layer, FeatureEvidenceHost.layer).pipe(
+);
+const services = Layer.merge(DomainCommit.layer, FeatureEvidenceHost.layer).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       EventSink.layerFromStoresWithDomains.pipe(Layer.provideMerge(stores)),
@@ -223,6 +230,7 @@ const layer = Layer.merge(DomainCommit.layer, FeatureEvidenceHost.layer).pipe(
     ),
   ),
 );
+const layer = services.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 // Exercise registration and dispatch with a controlled activation lifetime.
 const setup = Effect.fn("test.featureTools")(function* () {
@@ -272,9 +280,20 @@ const setup = Effect.fn("test.featureTools")(function* () {
     current: true,
     invocations: [] as FeatureInvocation["Service"][],
     workers: [] as Array<string | null>,
+    repositoryReads: 0,
+    duringRepositoryRead: Effect.void as Effect.Effect<void>,
     during: Effect.void as Effect.Effect<void>,
     duringWorker: Effect.void as Effect.Effect<void>,
+    afterScopeRead: Effect.void as Effect.Effect<void>,
   };
+  const afterScopeRead = <A, E>(read: Effect.Effect<A, E>) =>
+    Effect.tap(read, () => {
+      const hook = state.afterScopeRead;
+      state.afterScopeRead = Effect.void;
+      return hook;
+    });
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
   const isCurrent = () => state.current && scope.state._tag !== "Closed";
   const operations = compileFeatureOperations(
     [
@@ -333,6 +352,18 @@ const setup = Effect.fn("test.featureTools")(function* () {
               input: { ...input, action: "inspect" },
             });
           }
+          if (input.action === "repositories" || input.action === "repository-worker") {
+            const evidence = yield* FeatureEvidence;
+            const workspace = yield* evidence.readWorkspaceWithRepositories ?? unavailable();
+            const repository = workspace.repositories?.[0];
+            if (repository === undefined) return yield* unavailable();
+            if (input.action === "repositories")
+              return { id: repository.id, name: repository.name };
+            if (!invocation.queryProjectWorker) return yield* unavailable();
+            return yield* invocation
+              .queryProjectWorker("worker", "inspect", {}, repository.id)
+              .pipe(Effect.mapError(unavailable));
+          }
           if (input.action === "worker") {
             if (!invocation.queryProjectWorker) return yield* unavailable();
             return yield* invocation.queryProjectWorker("worker", "inspect", {}).pipe(
@@ -371,17 +402,46 @@ const setup = Effect.fn("test.featureTools")(function* () {
           operations,
           ...contributions,
           bindEvidence,
-          queryWorker: (_project, path) =>
+          queryWorker: (_project, path, _worker, _resource, _input, repositoryRoot) =>
             Effect.gen(function* () {
               state.workers.push(path);
               yield* state.duringWorker;
-              return path ?? "/project";
+              return repositoryRoot ?? path ?? "/project";
             }),
         },
       ],
     ]),
     () => !state.current,
     tools,
+  ).pipe(
+    Effect.provideService(ProjectStore.ProjectStoreV2, {
+      ...projects,
+      get: (id, options) => afterScopeRead(projects.get(id, options)),
+    }),
+    Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+      ...threads,
+      findThread: (id) => afterScopeRead(threads.findThread(id)),
+    }),
+    Effect.provideService(FeatureProjectRepositories, {
+      ...(yield* FeatureProjectRepositories),
+      threadRepositories: ({ scope, repositoryId }) =>
+        Effect.gen(function* () {
+          state.repositoryReads++;
+          if (scope.projectId !== projectId || scope.threadId !== threadId)
+            return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+          yield* state.duringRepositoryRead;
+          return repositoryId === undefined || repositoryId === "repository-id"
+            ? [
+                {
+                  id: "repository-id",
+                  projectRepositoryId: "project-repo",
+                  name: "lib",
+                  root: "/project/lib",
+                },
+              ]
+            : [];
+        }),
+    }),
   );
   const request = (name: string, action = "inspect", toolId = "child") => ({
     name: tools.find((entry) => entry.declaration.localId === name)!.name,
@@ -441,6 +501,99 @@ describe("feature tool dispatch", () => {
           code: "unavailable",
         });
       }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("lists and queries a scoped repository only on explicit, authorized reads", () =>
+    Effect.gen(function* () {
+      const { runtime, request, state } = yield* setup();
+      const list = request("local", "repositories");
+      expect((yield* runtime.invokeTool(request("local", "worker"), files)).value).toBe("/project");
+      expect(state.repositoryReads).toBe(0);
+      expect(yield* Effect.flip(runtime.invokeTool(list, reader))).toMatchObject({
+        code: "unavailable",
+      });
+      expect(
+        yield* Effect.flip(
+          runtime.invokeTool({ ...list, projectId: ProjectId.make("foreign") }, files),
+        ),
+      ).toMatchObject({ code: "invalid-scope" });
+      expect(state.repositoryReads).toBe(0);
+      expect((yield* runtime.invokeTool(list, files)).value).toEqual({
+        id: "repository-id",
+        name: "lib",
+      });
+      expect(state.repositoryReads).toBe(1);
+      expect((yield* runtime.invokeTool(request("local", "repository-worker"), files)).value).toBe(
+        "/project/lib",
+      );
+      expect(state.workers).toEqual([null, null]);
+      expect(state.repositoryReads).toBe(4);
+      const sql = yield* SqlClient.SqlClient;
+      state.duringRepositoryRead = sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.worktreePath', '/replacement') WHERE thread_id = ${threadId}`.pipe(
+        Effect.orDie,
+        Effect.asVoid,
+      );
+      expect(yield* Effect.flip(runtime.invokeTool(list, files))).toMatchObject({
+        code: "unavailable",
+      });
+      state.current = false;
+      expect(yield* Effect.flip(runtime.invokeTool(list, files))).toMatchObject({
+        code: "unavailable",
+      });
+      expect(state.repositoryReads).toBe(5);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("validates delivery against one snapshot of the project and thread", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "feature-tools-scope-" });
+      const database = SqlitePersistence.layerFromPath(path.join(root, "state.sqlite")).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      yield* Effect.gen(function* () {
+        const { runtime, request, state } = yield* setup();
+        const sql = yield* SqlClient.SqlClient;
+        const moveThread = (worktreePath: string | null) =>
+          sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.worktreePath', ${worktreePath})
+            WHERE thread_id = ${threadId}`;
+        const moveProject = (workspaceRoot: string) =>
+          sql`UPDATE projection_projects SET workspace_root = ${workspaceRoot}
+            WHERE project_id = ${projectId}`;
+        // Commit as a separate writer, outside the handler and any read transaction.
+        const outside = yield* Effect.context<SqlClient.SqlClient>();
+        const commit = (...writes: ReadonlyArray<ReturnType<typeof moveProject>>) =>
+          Effect.all(writes).pipe(
+            Effect.orDie,
+            Effect.asVoid,
+            Effect.updateContext((_: Context.Context<never>) => outside),
+          );
+        // The admitted checkout is /project with no worktree. Each schedule restores the admitted
+        // row that the second final read sees, while the other row has already moved, so the
+        // project and thread never identify /project together during the final check.
+        for (const [handled, betweenReads] of [
+          [commit(moveThread("/worktree")), commit(moveProject("/moved"), moveThread(null))],
+          [commit(moveProject("/moved")), commit(moveProject("/project"), moveThread("/worktree"))],
+        ] as const) {
+          state.during = Effect.andThen(
+            handled,
+            Effect.sync(() => {
+              state.afterScopeRead = betweenReads;
+            }),
+          );
+          expect(yield* Effect.flip(runtime.invokeTool(request("local"), reader))).toMatchObject({
+            code: "invalid-scope",
+          });
+          state.during = Effect.void;
+          state.afterScopeRead = Effect.void;
+          yield* commit(moveProject("/project"), moveThread(null));
+          expect((yield* runtime.invokeTool(request("local"), reader)).value).toBe(threadId);
+        }
+      }).pipe(Effect.provide(services.pipe(Layer.provideMerge(database))));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect(

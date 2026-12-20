@@ -29,6 +29,7 @@ import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
   DeviceToolError,
@@ -452,6 +453,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     const client = limited.client;
+    const hasFileAccess = limited.capabilities.has("project-code");
     const isSessionCurrent = Effect.suspend(() => {
       if (client === undefined)
         return registry
@@ -463,7 +465,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                 current.thread.providerSessionId === limited.thread?.providerSessionId &&
                 current.environmentId === limited.environmentId &&
                 current.thread.threadId === limited.thread?.threadId &&
-                current.capabilities.has("orchestration"),
+                current.capabilities.has("orchestration") &&
+                (!hasFileAccess || current.capabilities.has("project-code")),
             ),
           );
       if (Option.isNone(sessions)) return Effect.succeed(false);
@@ -472,7 +475,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           (session) =>
             session.sessionId === client.sessionId &&
             (session.peerLink === true) === (client.linked === true) &&
-            session.scopes.includes(AuthOrchestrationReadScope),
+            session.scopes.includes(AuthOrchestrationReadScope) &&
+            (!hasFileAccess || session.scopes.includes(AuthFilesystemReadScope)),
         ),
         Effect.orElseSucceed(() => false),
       );
