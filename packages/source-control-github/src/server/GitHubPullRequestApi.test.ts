@@ -104,6 +104,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         headRefName: "feature",
         baseRefName: "main",
         headRefOid: "abc123",
+        baseRefOid: "def456",
         state: "OPEN",
         createdAt: "2026-07-01T00:00:00Z",
         updatedAt: "2026-07-02T00:00:00Z",
@@ -582,12 +583,14 @@ const checkContextsPage = (
   nodes: ReadonlyArray<Record<string, unknown>>,
   endCursor: string | null,
   headRefOid = "abc123",
+  rollupOid = headRefOid,
 ) =>
   encodeJson({
     data: {
       repository: {
         pullRequest: {
           headRefOid,
+          baseRefOid: "b".repeat(40),
           headRefName: "feat/page",
           headRepositoryOwner: { __typename: "User", login: "octocat" },
           isCrossRepository: true,
@@ -596,6 +599,7 @@ const checkContextsPage = (
             nodes: [
               {
                 commit: {
+                  oid: rollupOid,
                   statusCheckRollup: {
                     contexts: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
                   },
@@ -861,16 +865,19 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect.each([false, true])(
-    "reads checks directly across pages without mixing heads (head changed: %s)",
-    (headChanged) =>
+  it.effect.each(["stable", "head changed", "rollup changed"])(
+    "reads checks across pages without mixing revisions (%s)",
+    (scenario) =>
       Effect.gen(function* () {
+        const head = "a".repeat(40);
+        const moved = "c".repeat(40);
         mockedExecute.mockReturnValueOnce(
           Effect.succeed(
             output(
               checkContextsPage(
                 [checkRun({ name: "build", status: "COMPLETED", conclusion: "SUCCESS" })],
                 "next",
+                head,
               ),
             ),
           ),
@@ -881,13 +888,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
               checkContextsPage(
                 [checkRun({ name: "tests", status: "COMPLETED", conclusion: "FAILURE" })],
                 null,
-                headChanged ? "def456" : "abc123",
+                scenario === "head changed" ? moved : head,
+                scenario === "rollup changed" ? moved : head,
               ),
             ),
           ),
         );
         const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-        if (headChanged) {
+        if (scenario !== "stable") {
           expect(yield* api.getPullRequestChecks(pullRequestInput).pipe(Effect.flip)).toMatchObject(
             {
               _tag: "GitHubPullRequestReadError",
@@ -898,7 +906,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
           const result = yield* api.getPullRequestChecks(pullRequestInput);
           expect(result).toMatchObject({
             state: "open",
-            headSha: "abc123",
+            headSha: head,
+            checksRevisions: { targetSha: head, baseSha: "b".repeat(40) },
             headBranch: "feat/page",
             headRepositoryOwner: "octocat",
             isCrossRepository: true,
@@ -3231,6 +3240,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   nodes: [
                     {
                       commit: {
+                        oid: "abc123",
                         statusCheckRollup: {
                           contexts: {
                             nodes: [
@@ -3398,6 +3408,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                     nodes: [
                       {
                         commit: {
+                          oid: "abc123",
                           statusCheckRollup: {
                             contexts: {
                               nodes: [checkRun({ name: "first", conclusion: "SUCCESS" })],

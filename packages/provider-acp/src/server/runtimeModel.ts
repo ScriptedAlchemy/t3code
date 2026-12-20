@@ -41,7 +41,13 @@ export interface AcpToolCallState {
   readonly toolCallId: string;
   readonly kind?: string;
   readonly title?: string;
-  readonly status?: "pending" | "inProgress" | "requiresAction" | "completed" | "failed";
+  readonly status?:
+    | "pending"
+    | "inProgress"
+    | "requiresAction"
+    | "completed"
+    | "failed"
+    | "cancelled";
   readonly command?: string;
   readonly detail?: string;
   readonly data: Record<string, unknown>;
@@ -462,7 +468,8 @@ function normalizePlanStepStatus(
 function normalizeToolCallStatus(
   raw: unknown,
   fallback?: "pending" | "inProgress" | "completed" | "failed",
-): "pending" | "inProgress" | "completed" | "failed" | undefined {
+  options: { readonly preserveCancelled?: boolean } = {},
+): "pending" | "inProgress" | "completed" | "failed" | "cancelled" | undefined {
   switch (raw) {
     case "pending":
       return "pending";
@@ -472,8 +479,9 @@ function normalizeToolCallStatus(
     case "completed":
       return "completed";
     case "failed":
-    case "cancelled":
       return "failed";
+    case "cancelled":
+      return options.preserveCancelled === true ? "cancelled" : "failed";
     default:
       return fallback;
   }
@@ -789,6 +797,7 @@ function makeToolCallState(
   },
   options?: {
     readonly fallbackStatus?: "pending" | "inProgress" | "completed" | "failed";
+    readonly preserveCancelled?: boolean;
   },
 ): AcpToolCallState | undefined {
   const toolCallId = input.toolCallId.trim();
@@ -870,7 +879,7 @@ function makeToolCallState(
     title === undefined && presentation?.summary === TOOL_FALLBACK_SUMMARY
       ? undefined
       : presentation?.summary;
-  const status = normalizeToolCallStatus(input.status, options?.fallbackStatus);
+  const status = normalizeToolCallStatus(input.status, options?.fallbackStatus, options);
   return {
     toolCallId,
     ...(kind ? { kind } : {}),
@@ -1021,7 +1030,7 @@ export function decideToolCallUpdateEmission(
   input: AcpToolCallEmitDecisionInput,
 ): AcpToolCallEmitDecision {
   const { previous, next, lastEmittedDetailLength, skippedSinceEmit } = input;
-  if (next.status === "completed" || next.status === "failed") {
+  if (next.status === "completed" || next.status === "failed" || next.status === "cancelled") {
     return { emit: true, skippedSinceEmit: 0 };
   }
   if (
@@ -1918,17 +1927,22 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       const status =
         upd.status === "completed"
           ? ("completed" as const)
-          : upd.status === "failed" || upd.status === "cancelled"
+          : upd.status === "failed"
             ? ("failed" as const)
-            : ("inProgress" as const);
-      const toolCall = makeToolCallState({
-        toolCallId: `acp-compaction:${upd.compactionId}`,
-        title: "Compact context",
-        kind: "think",
-        status,
-        rawOutput: upd.summary === undefined ? undefined : summary || null,
-        _meta: upd._meta,
-      });
+            : upd.status === "cancelled"
+              ? ("cancelled" as const)
+              : ("inProgress" as const);
+      const toolCall = makeToolCallState(
+        {
+          toolCallId: `acp-compaction:${upd.compactionId}`,
+          title: "Compact context",
+          kind: "think",
+          status,
+          rawOutput: upd.summary === undefined ? undefined : summary || null,
+          _meta: upd._meta,
+        },
+        { preserveCancelled: true },
+      );
       if (toolCall !== undefined) {
         // Summary and error are independent patches; null clears only its own field.
         events.push({

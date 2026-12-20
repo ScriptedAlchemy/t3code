@@ -21,6 +21,67 @@ const pageTitle = Schema.String.check(
   Schema.isMaxLength(120),
 );
 
+const pageTerms = Schema.Array(
+  Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
+).check(Schema.isMaxLength(24));
+const commonSetting = {
+  id: LocalId,
+  label: pageTitle,
+  searchTerms: Schema.optionalKey(pageTerms),
+  scopes: Schema.NonEmptyArray(Schema.Literals(["environment", "project"])).check(
+    Schema.isUnique(),
+  ),
+};
+export const PluginSettingField = Schema.Union([
+  Schema.Struct({ ...commonSetting, kind: Schema.Literal("boolean"), default: Schema.Boolean }),
+  Schema.Struct({
+    ...commonSetting,
+    kind: Schema.Literal("number"),
+    default: Schema.Number.check(Schema.isFinite()),
+  }),
+  Schema.Struct({
+    ...commonSetting,
+    kind: Schema.Literal("text"),
+    default: Schema.String.check(Schema.isMaxLength(4096)),
+  }),
+  Schema.Struct({
+    ...commonSetting,
+    kind: Schema.Literal("secret-reference"),
+    default: Schema.Null,
+  }),
+]);
+export type PluginSettingField = typeof PluginSettingField.Type;
+
+export const UiCommandShortcut = Schema.Struct({
+  code: Schema.String.check(Schema.isPattern(/^(?:Key[A-Z]|Digit[0-9])$/)),
+  shift: Schema.Boolean,
+  alt: Schema.Boolean,
+});
+export type UiCommandShortcut = typeof UiCommandShortcut.Type;
+
+export const uiCommandFields = {
+  kind: Schema.Literal("command"),
+  title: pageTitle,
+  scope: Schema.Literals(["environment", "project", "thread", "composer"]),
+  searchTerms: Schema.optionalKey(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(100))).check(Schema.isMaxLength(24)),
+  ),
+  shortcut: Schema.optionalKey(UiCommandShortcut),
+};
+
+export const SidebarCollectionField = Schema.Literals(["visibility", "order"]);
+export type SidebarCollectionField = typeof SidebarCollectionField.Type;
+export const sidebarCollectionFields = Schema.NonEmptyArray(SidebarCollectionField).check(
+  Schema.isMaxLength(2),
+  Schema.isUnique(),
+);
+
+export const settingsPageFields = {
+  title: pageTitle,
+  searchTerms: Schema.optionalKey(pageTerms),
+  fields: Schema.optionalKey(Schema.Array(PluginSettingField).check(Schema.isMaxLength(64))),
+};
+
 export const UiContributionDeclaration = Schema.Union([
   Schema.Struct({
     ...orderFields,
@@ -87,6 +148,13 @@ export const BrowserUiContributionDeclaration = Schema.Union([
     ),
   }),
   UiContextCodecDeclaration,
+  Schema.Struct({ ...orderFields, kind: Schema.Literal("settings.page"), ...settingsPageFields }),
+  Schema.Struct({ ...orderFields, ...uiCommandFields }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("sidebar.collection"),
+    fields: sidebarCollectionFields,
+  }),
 ]);
 export type BrowserUiContributionDeclaration = typeof BrowserUiContributionDeclaration.Type;
 
@@ -106,6 +174,9 @@ export const BROWSER_UI_CONTRIBUTION_KINDS: ReadonlySet<string> = new Set([
   "browser.menu",
   "browser.panel",
   "browser.navigation.deny",
+  "settings.page",
+  "command",
+  "sidebar.collection",
 ] satisfies ReadonlyArray<BrowserUiContributionDeclaration["kind"]>);
 
 export const UiPluginRelease = Schema.Struct({
@@ -170,6 +241,12 @@ function validateSelection<Selection extends BrowserUiPluginSelection>(
           `UI contribution '${uiContributionId(release.pluginId, contribution.localId)}' is duplicated.`,
         );
       localIds.add(contribution.localId);
+      if (
+        contribution.kind === "settings.page" &&
+        contribution.fields !== undefined &&
+        new Set(contribution.fields.map((field) => field.id)).size !== contribution.fields.length
+      )
+        throw new Error("Duplicate field ID on a plugin settings page.");
       if (
         contribution.kind === "replacement" &&
         (contribution.slots.length !== 2 ||

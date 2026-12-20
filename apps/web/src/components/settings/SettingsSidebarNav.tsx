@@ -14,6 +14,7 @@ import {
   FlaskConicalIcon,
   BotIcon,
   PlugIcon,
+  PuzzleIcon,
   createLucideIcon,
   CalendarClockIcon,
   FileDiffIcon,
@@ -56,6 +57,12 @@ import {
   SidebarMenuItem,
   SidebarInput,
 } from "../ui/sidebar";
+import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
+import {
+  pluginSettingsPageLink,
+  pluginSettingsPagePath,
+  useSettingsPages,
+} from "../plugins/pluginPageSettings";
 import { scrollToSettingsTarget } from "./settingsLayout";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
 import {
@@ -142,6 +149,15 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
 }
 
+function matchesSettingsPage(page: RegisteredSettingsPage, query: string) {
+  const terms = [page.title, ...page.searchTerms].map((term) => term.toLocaleLowerCase());
+  return query
+    .trim()
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .every((token) => terms.some((term) => term.includes(token)));
+}
+
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const gt = useGT();
   const m = useMessages();
@@ -164,8 +180,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
   );
-  const results = searchSettings(query, searchableItems, m);
+  const settingsPages = useSettingsPages();
   const isSearching = query.trim().length > 0;
+  const results: ReadonlyArray<SettingsSearchItem | RegisteredSettingsPage> = [
+    ...searchSettings(query, searchableItems, m),
+    ...(isSearching ? settingsPages.filter((page) => matchesSettingsPage(page, query)) : []),
+  ];
   const hasResults = results.length > 0;
   const maxResultIndex = Math.max(results.length - 1, 0);
   // Persist the clamp so a shrink-then-recover of results keeps the clamped highlight.
@@ -236,7 +256,15 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   };
   // The narrow nav collapses to an icon strip with no room for results.
   if (isNarrow && isSearching && !compactSearchOpen) clearSearch();
-  const handleSearchResultClick = (item: SettingsSearchItem) => {
+  const openSettingsPage = (page: RegisteredSettingsPage) => {
+    setCompactSearchOpen(false);
+    void navigate({ ...pluginSettingsPageLink(page), replace: true });
+  };
+  const handleSearchResultClick = (item: SettingsSearchItem | RegisteredSettingsPage) => {
+    if (!("to" in item)) {
+      openSettingsPage(item);
+      return;
+    }
     setCompactSearchOpen(false);
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
@@ -268,7 +296,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       setScrollActiveResult(true);
       setActiveResultIndex(next);
       const result = results[next];
-      if (result) preloadSection(result.to);
+      if (result && "to" in result) preloadSection(result.to);
       return;
     }
     if (event.key === "ArrowUp") {
@@ -277,7 +305,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       setScrollActiveResult(true);
       setActiveResultIndex(next);
       const result = results[next];
-      if (result) preloadSection(result.to);
+      if (result && "to" in result) preloadSection(result.to);
       return;
     }
     if (event.key === "Enter") {
@@ -423,19 +451,27 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                         setScrollActiveResult(false);
                         setActiveResultIndex(index);
                       }}
-                      onPointerEnter={() => preloadSection(item.to)}
+                      onPointerEnter={() => {
+                        if ("to" in item) preloadSection(item.to);
+                      }}
                       onClick={() => handleSearchResultClick(item)}
                     >
                       <PickerRowContent
-                        icon={<SettingsSectionIcon to={item.to} />}
+                        icon={
+                          "to" in item ? (
+                            <SettingsSectionIcon to={item.to} />
+                          ) : (
+                            <PuzzleIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+                          )
+                        }
                         title={
                           <span className="truncate text-sm font-medium text-sidebar-foreground">
-                            {m(item.title)}
+                            {"to" in item ? m(item.title) : item.title}
                           </span>
                         }
                         description={
                           <span className="truncate text-2xs text-sidebar-muted-foreground/75">
-                            {m(SETTINGS_SECTION_LABELS[item.to])}
+                            {"to" in item ? m(SETTINGS_SECTION_LABELS[item.to]) : gt`Extensions`}
                           </span>
                         }
                       />
@@ -557,6 +593,46 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       </div>
                     </div>
                   ))}
+                  {settingsPages.length > 0 ? (
+                    <div className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4">
+                      <h3
+                        id="settings-nav-group-extensions"
+                        className={cn(
+                          "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
+                          !compactSearchOpen && "max-md:sr-only",
+                        )}
+                      >
+                        <T>Extensions</T>
+                      </h3>
+                      <div role="group" aria-labelledby="settings-nav-group-extensions">
+                        <SidebarMenu>
+                          {settingsPages.map((page) => {
+                            const isActive = pathname === pluginSettingsPagePath(page);
+                            return (
+                              <SidebarMenuItem key={page.id}>
+                                <SidebarMenuButton
+                                  data-settings-section={page.id}
+                                  aria-current={isActive ? "page" : undefined}
+                                  isActive={isActive}
+                                  onClick={() => openSettingsPage(page)}
+                                >
+                                  <PuzzleIcon />
+                                  <span
+                                    className={cn(
+                                      "truncate",
+                                      !compactSearchOpen && "max-md:sr-only",
+                                    )}
+                                  >
+                                    {page.title}
+                                  </span>
+                                </SidebarMenuButton>
+                              </SidebarMenuItem>
+                            );
+                          })}
+                        </SidebarMenu>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             )}

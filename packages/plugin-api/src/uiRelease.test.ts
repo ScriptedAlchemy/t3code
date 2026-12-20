@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { projectFeatureUiRelease } from "./featureReleaseUi.ts";
+import { createComposerUiRegistry } from "./uiRegistry.ts";
 import {
   decodeBrowserUiPluginSelection,
   decodeUiPluginSelection,
@@ -323,10 +324,86 @@ describe("feature browser projection", () => {
     ).toThrow("canonical");
   });
 
+  it("registers settings pages, commands and sidebar collections from a feature release", () => {
+    const settings = {
+      kind: "settings.page",
+      localId: "settings",
+      title: "Draft settings",
+      order: 0,
+      searchTerms: ["drafts"],
+      fields: [
+        {
+          id: "strict",
+          kind: "boolean",
+          label: "Strict mode",
+          scopes: ["project"],
+          default: false,
+        },
+      ],
+    } as const;
+    const command = {
+      kind: "command",
+      localId: "run",
+      title: "Run check",
+      scope: "thread",
+      order: 0,
+      shortcut: { code: "KeyK", shift: true, alt: false },
+    } as const;
+    const collection = {
+      kind: "sidebar.collection",
+      localId: "focus",
+      order: 0,
+      fields: ["visibility"],
+    } as const;
+    const projected = projectFeatureUiRelease({
+      ...traceDecayFeature,
+      contributions: [settings, command, collection],
+    }) as BrowserUiPluginRelease;
+    expect(projected.contributions).toEqual([settings, command, collection]);
+    const implementation = {
+      settings: { kind: "settings.page", localId: "settings", Component: () => null },
+      run: { kind: "command", localId: "run", execute: () => {} },
+      focus: { kind: "sidebar.collection", localId: "focus", select: () => ({}) },
+    };
+    const module = (override: Record<string, unknown> = {}) => ({
+      uiPlugin: {
+        pluginId: projected.pluginId,
+        releaseId: projected.releaseId,
+        hostApiVersion: "1",
+        target: "web",
+        contributions: Object.values({ ...implementation, ...override }),
+      },
+    });
+    const registry = createComposerUiRegistry({
+      format: 1,
+      plugins: [{ enabled: true, release: projected }],
+    });
+    registry.register(projected, module());
+    const snapshot = registry.getSnapshot();
+    expect(snapshot.settingsPages.map(({ id, searchTerms }) => ({ id, searchTerms }))).toEqual([
+      { id: "tracedecay/workspace/settings", searchTerms: ["drafts", "Strict mode"] },
+    ]);
+    expect(snapshot.commands.map(({ id, scope, shortcut }) => ({ id, scope, shortcut }))).toEqual([
+      { id: "tracedecay/workspace/run", scope: "thread", shortcut: command.shortcut },
+    ]);
+    expect(snapshot.sidebarCollections.map(({ id, fields }) => ({ id, fields }))).toEqual([
+      { id: "tracedecay/workspace/focus", fields: ["visibility"] },
+    ]);
+    expect(() =>
+      validateUiPluginIdentity(module({ run: { kind: "command", localId: "run" } }), projected),
+    ).toThrow("execute function");
+    expect(() =>
+      validateUiPluginIdentity(
+        module({ focus: { kind: "sidebar.collection", localId: "focus" } }),
+        projected,
+      ),
+    ).toThrow("select function");
+  });
+
   it.each([
-    [{ kind: "settings.page", localId: "settings", title: "Settings", order: 0 }],
+    [{ kind: "composer.intent.prepare", localId: "prepare", fields: ["text"], order: 0 }],
     [{ kind: "view.decorator", surface: "file.preview", localId: "decorate", order: 0 }],
-    [{ kind: "command", localId: "run", title: "Run", scope: "thread", order: 0 }],
+    [{ kind: "view.replacement", surface: "file.preview", localId: "replace", order: 0 }],
   ] as const)("refuses a release with a kind the browser cannot register: %j", (contribution) => {
     expect(() =>
       projectFeatureUiRelease({

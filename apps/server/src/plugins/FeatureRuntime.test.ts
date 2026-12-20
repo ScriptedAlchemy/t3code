@@ -757,7 +757,9 @@ describe("feature activation and operations", () => {
         ...release,
         format: 29,
         pluginId: "example/unsupported",
-        contributions: [{ kind: "settings.page", localId: "editor", title: "Editor", order: 0 }],
+        contributions: [
+          { kind: "view.decorator", localId: "editor", surface: "file.preview", order: 0 },
+        ],
         operations: [
           { localId: "project-context", version: "1", scope: "project", access: "read" },
         ],

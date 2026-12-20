@@ -203,7 +203,7 @@ describe("feature UI startup", () => {
       format: 29,
       pluginId: "example/unsupported",
       contributions: [
-        { localId: "unsupported", kind: "settings.page", title: "Unsupported", order: 0 },
+        { localId: "unsupported", kind: "view.decorator", surface: "file.preview", order: 0 },
       ],
     } satisfies FeaturePluginRelease;
     const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
@@ -507,7 +507,7 @@ describe("feature browser contributions", () => {
       ...traceDecay,
       contributions: [
         ...traceDecay.contributions,
-        { kind: "settings.page" as const, localId: "editor", title: "Editor", order: 1 },
+        { kind: "view.decorator", localId: "editor", surface: "file.preview", order: 1 } as const,
       ],
     };
     expect(projectBrowserFeatures(select(unsupported)).plugins).toEqual([]);

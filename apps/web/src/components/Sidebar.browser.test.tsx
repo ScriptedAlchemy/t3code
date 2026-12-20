@@ -26,7 +26,11 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import type { SidebarCollectionInput, SidebarCollectionPatch } from "@t3tools/plugin-api/ui";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { installUiComposition } from "../federation/uiComposition";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -831,6 +835,164 @@ describe("sidebar settled pagination", () => {
     await act(() => more().click());
 
     await expect.poll(settledRows).toBe(35);
+  });
+
+  it("pages older settled threads under a sidebar collection policy", async () => {
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const environmentId = activeProject.environmentId;
+    const settled = (name: string, index: number, settledAt: string) =>
+      makeThreadFixture({
+        environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`${name}-${String(index).padStart(3, "0")}`),
+        title: `${name} thread ${index}`,
+        settledOverride: "settled",
+        settledAt,
+      });
+    const recent = Array.from({ length: 10 }, (_, index) =>
+      settled("recent", index, "2026-01-02T00:00:00.000Z"),
+    );
+    const older = Array.from({ length: 200 }, (_, index) =>
+      settled("older", index, "2026-01-01T00:00:00.000Z"),
+    );
+    // The shell holds recent rows; older ones arrive 25 per page as the shelf grows.
+    let shells: readonly EnvironmentThreadShell[] = recent;
+    vi.mocked(useQuietThreadShells).mockImplementation(() => shells);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: true,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    stack.defer(() => vi.mocked(useThreadRouteTarget).mockReset());
+    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => {
+      const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, number>>(() => new Map());
+      const loaded = shells.length - recent.length;
+      return {
+        environments: new Map([
+          [
+            environmentId,
+            {
+              older: { before: "", beforeMs: 0, counts: new Map([[activeProject.id, 200]]) },
+              pages: {
+                reads: [],
+                frontier: loaded === older.length ? null : { settledAt: "2026-01-01T00:00:00Z" },
+                status: "ready" as const,
+              },
+            },
+          ],
+        ]),
+        visibleCount: input.expanded ? input.visibleCount : 0,
+        pages,
+        grow: (next) => {
+          shells = [...recent, ...older.slice(0, (next.get(environmentId) ?? 0) * 25)];
+          setPages(next);
+        },
+        isListed: () => true,
+        unloadedCount: (threads) =>
+          older.length - threads.filter((thread) => thread.id.startsWith("older-")).length,
+        loading: false,
+        failed: false,
+        retry: () => {},
+      };
+    });
+    const collection = {
+      kind: "sidebar.collection",
+      localId: "focus",
+      order: 0,
+      fields: ["visibility"],
+    } as const;
+    const kinds = {
+      format: 1,
+      pluginId: "example/collection",
+      releaseId: "v1",
+      ...uiHostCompatibility,
+      contributions: [collection],
+      artifacts: { web: { entry: "/plugin/mf-manifest.json", expose: "./ui" } },
+    } as const;
+    const installPolicy = (select: (input: SidebarCollectionInput) => SidebarCollectionPatch) => {
+      const registry = createComposerUiRegistry({
+        format: 1,
+        plugins: [{ enabled: true, release: kinds }],
+      });
+      registry.register(kinds, {
+        uiPlugin: { ...kinds, target: "web", contributions: [{ ...collection, select }] },
+      });
+      return installUiComposition(registry);
+    };
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const shelf = () =>
+      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
+    const headerCount = () => shelf()?.querySelector(".tabular-nums")?.textContent ?? null;
+    const more = () =>
+      screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]');
+    const settledRows = () =>
+      screen.container.querySelectorAll(
+        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
+      ).length;
+    await expect.poll(shelf).not.toBeNull();
+    if (shelf()!.getAttribute("aria-expanded") === "false") await act(() => shelf()!.click());
+
+    // Without a policy the header counts every settled thread, loaded or not.
+    await expect.poll(headerCount).toBe("210");
+    expect(more()?.textContent).toBe("Show 25 more");
+    expect(settledRows()).toBe(10);
+
+    // A policy that hides nothing still leaves 200 older threads to page in.
+    const noop = await act(() => installPolicy(() => ({})));
+    expect(more()?.textContent).toBe("Show more");
+    expect(headerCount()).toBeNull();
+    expect(settledRows()).toBe(10);
+    await act(noop);
+
+    // Hides every recent row and every fourth older row, so no loaded row is left to show.
+    const hideRows = ({ threads }: SidebarCollectionInput) => ({
+      hiddenKeys: threads
+        .filter(
+          (thread) =>
+            thread.threadId.startsWith("recent-") ||
+            Number(thread.threadId.split("-")[1]) % 4 === 0,
+        )
+        .map((thread) => thread.key),
+    });
+    const hiding = await act(() => installPolicy(hideRows));
+    expect(more()?.textContent).toBe("Show more");
+    expect(headerCount()).toBeNull();
+    // The shelf reads older pages until it can show 10 rows; hidden rows leave as they animate out.
+    await expect.poll(() => screen.container.textContent).not.toContain("recent thread");
+    expect(settledRows()).toBe(10);
+    await act(hiding);
+
+    // The routed thread stays listed even though the policy hides it.
+    const routed = recent[0]!;
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(environmentId, routed.id),
+    });
+    const routedPolicy = await act(() => installPolicy(hideRows));
+    stack.defer(routedPolicy);
+    await expect.poll(() => screen.container.textContent).not.toContain("recent thread 1");
+    expect(screen.container.textContent).toContain(routed.title);
+    // Six steps of 25 cover the 151 rows the policy leaves.
+    for (let step = 0; step < 6; step += 1) await act(() => more()!.click());
+    // Loaded hidden rows are not unloaded ones, so the shelf finishes with an exact count.
+    await expect.poll(more).toBeNull();
+    expect(headerCount()).toBe(String(1 + 150));
+
+    await act(routedPolicy);
+    expect(headerCount()).toBe("210");
   });
 });
 

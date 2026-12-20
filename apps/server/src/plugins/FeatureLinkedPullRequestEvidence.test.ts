@@ -340,6 +340,43 @@ describe("canonical linked pull request evidence", () => {
     );
   });
 
+  it.effect.each([
+    ["current", "a".repeat(40)],
+    ["superseded", "b".repeat(40)],
+  ] as const)(
+    "reports %s checks only at the commits their own reply named",
+    ([currency, target]) => {
+      const revisions = { targetSha: target, baseSha: "c".repeat(40) };
+      return Effect.gen(function* () {
+        yield* seed;
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        const evidence = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
+        const metadata = yield* evidence.readLinkedPullRequest({ linkKey, part: "detail" });
+        const status = yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" });
+        expect(metadata).toMatchObject({ base: { _tag: "reported", sha: "d".repeat(40) } });
+        expect(status).toMatchObject({
+          head: { _tag: "reported", sha: target },
+          currentHead: { _tag: "reported", sha: "a".repeat(40) },
+          headCurrency: currency,
+          base: { _tag: "reported", sha: "c".repeat(40) },
+          value: { headSha: target, revisions },
+        });
+      }).pipe(
+        Effect.provide(
+          layer({
+            ...reads,
+            detail: () =>
+              Effect.succeed({
+                ...detail,
+                checksRevisions: { targetSha: "a".repeat(40), baseSha: "d".repeat(40) },
+              }),
+            checks: () => Effect.succeed({ ...checks, headSha: "a".repeat(40), revisions }),
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect.each(["detail", "activity", "checks"] as const)(
     "reads %s only from the admitted project and visible host link",
     (part) => {

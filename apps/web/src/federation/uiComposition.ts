@@ -22,8 +22,27 @@ export function getUiComposition() {
   return composition;
 }
 
-export function hasUiComposition() {
-  return composition !== emptyComposition;
+function subscribeRegistrySnapshot(listener: () => void) {
+  let unsubscribe = composition.subscribe(listener);
+  const unsubscribeComposition = subscribeComposition(() => {
+    unsubscribe();
+    unsubscribe = composition.subscribe(listener);
+    listener();
+  });
+  return () => {
+    unsubscribeComposition();
+    unsubscribe();
+  };
+}
+
+export function useUiCompositionValue<Value>(
+  select: (snapshot: ReturnType<typeof composition.getSnapshot>) => Value,
+) {
+  return useSyncExternalStore(
+    subscribeRegistrySnapshot,
+    () => select(composition.getSnapshot()),
+    () => select(emptyComposition.getSnapshot()),
+  );
 }
 
 export function useUiComposition() {

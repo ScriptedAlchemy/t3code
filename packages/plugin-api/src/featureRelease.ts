@@ -211,7 +211,6 @@ export function isHostedFeatureRelease(release: FeaturePluginRelease): boolean {
   return (
     release.format === 29 &&
     !release.previews &&
-    !release.subscriptions &&
     !release.threadKinds &&
     !release.resources &&
     release.contributions.every(({ kind }) => BROWSER_UI_CONTRIBUTION_KINDS.has(kind)) &&

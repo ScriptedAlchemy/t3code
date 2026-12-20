@@ -28,7 +28,7 @@ import {
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
-import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
+import { SecretProviderId, SecretProviderSlug, SecretReference } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import {
   EnvironmentMachineKind,
@@ -1056,9 +1056,15 @@ const TextGeneratorBaseUrl = TrimmedNonEmptyString.check(
   }),
 );
 
+export const TEXT_GENERATOR_FEATURE_INSTRUCTIONS_MAX_LENGTH = 4_096;
+
 /** A model API that only generates text. Its key shares the id namespace with provider instances. */
 export const TextGeneratorConfig = Schema.Struct({
   kind: TextGeneratorKind,
+  /** Sent only with feature generation requests that opt in with `userInstructions: "inherit"`. */
+  featureInstructions: Schema.optionalKey(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(TEXT_GENERATOR_FEATURE_INSTRUCTIONS_MAX_LENGTH)),
+  ),
   label: Schema.optional(TrimmedNonEmptyString),
   baseUrl: TextGeneratorBaseUrl,
   apiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed("")), secretSetting),
@@ -1495,7 +1501,28 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+/** A value a plugin settings page saved. Keys are owned by the web host, not by plugins. */
+export const ExtensionSettingValue = Schema.Union([
+  Schema.Boolean,
+  Schema.Number.check(Schema.isFinite()),
+  Schema.String.check(Schema.isMaxLength(4096)),
+  SecretReference,
+]);
+export type ExtensionSettingValue = typeof ExtensionSettingValue.Type;
+const ExtensionSettingKey = TrimmedNonEmptyString.check(Schema.isMaxLength(1536));
+const ExtensionSettings = Schema.Record(ExtensionSettingKey, ExtensionSettingValue);
+
 export const ServerSettings = Schema.Struct({
+  extensionSettings: Schema.optionalKey(ExtensionSettings).pipe(
+    Schema.decodeTo(
+      ExtensionSettings,
+      SchemaTransformation.transformOptional({
+        decode: (value) => Option.some(Option.getOrElse(value, () => ({}))),
+        // Keep the sparse wire defaults digest compatible with hosts predating extensions.
+        encode: (value) => Option.filter(value, (settings) => Object.keys(settings).length > 0),
+      }),
+    ),
+  ),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -2316,6 +2343,9 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  extensionSettings: Schema.optionalKey(
+    Schema.Record(ExtensionSettingKey, Schema.NullOr(ExtensionSettingValue)),
+  ),
   rememberCodexMcpToolApproval: Schema.optionalKey(CodexMcpToolApproval),
   revokeCodexMcpToolApprovals: Schema.optionalKey(Schema.Array(CodexMcpToolApproval)),
   setModelFavorites: Schema.optionalKey(

@@ -1865,12 +1865,14 @@ function providerRequestKind(kind: string | "unknown"): ProviderRequestKind {
 
 function toolStatus(
   status: AcpToolCallState["status"],
-): "pending" | "running" | "waiting" | "completed" | "failed" {
+): "pending" | "running" | "waiting" | "completed" | "failed" | "interrupted" {
   switch (status) {
     case "completed":
       return "completed";
     case "failed":
       return "failed";
+    case "cancelled":
+      return "interrupted";
     case "pending":
       return "pending";
     case "requiresAction":
@@ -1880,7 +1882,7 @@ function toolStatus(
   }
 }
 
-type ProjectedToolStatus = ReturnType<typeof toolStatus> | "interrupted";
+type ProjectedToolStatus = ReturnType<typeof toolStatus>;
 
 /**
  * Some agents answer Stop's `session/cancel` by failing the tools and subagents
@@ -7174,7 +7176,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   );
                 }
               } else if (callInputKey !== undefined) {
-                const reportedError = compactT3McpToolOutput(resolvedT3Tool, output);
+                const reportedError = compactT3McpToolOutput(resolvedT3Tool, output, input);
                 context.blockedInputRecoveryKeys.add(callInputKey);
                 // Only drain when the failed call reported an explicit output to match;
                 // a bare failure without output must not consume a sibling's cached record.
@@ -7219,7 +7221,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               callInputKey !== undefined &&
               !isError
             ) {
-              const reportedOutput = compactT3McpToolOutput(resolvedT3Tool, output);
+              const reportedOutput = compactT3McpToolOutput(resolvedT3Tool, output, input);
               // ACP runtimes may omit or summarize MCP results, including across repeated or
               // interleaved in_progress updates. Claims are keyed by (callId, tool, inputHash).
               const claimedOutput = context.claimedToolResults.get(callInputKey);

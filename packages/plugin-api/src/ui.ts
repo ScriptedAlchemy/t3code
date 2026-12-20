@@ -29,7 +29,11 @@ import type { WorkspaceResource } from "./activity.ts";
 import type { FeatureOperation } from "./feature.ts";
 import type { FeatureResult } from "./featureClient.ts";
 import type { BrowserSurfaceProps } from "./browser.ts";
+import type { ExtensionSettingValue } from "@t3tools/contracts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
+import type { SidebarCollectionContribution } from "./uiCollections.ts";
+import type { UiCommandContribution } from "./uiCommands.ts";
+import type { PluginSettingField } from "./uiMetadata.ts";
 import type { UiViewContribution } from "./uiViews.ts";
 export {
   BrowserExtensionSurface,
@@ -48,6 +52,28 @@ export {
   type BrowserTarget,
   type BrowserTargetObservation,
 } from "./browser.ts";
+export {
+  isUiCommandAvailable,
+  matchesUiCommandShortcut,
+  runUiCommand,
+  uiCommandSnapshot,
+  type UiCommandContribution,
+  type UiCommandDeclaration,
+  type UiCommandInvocation,
+  type UiCommandResult,
+  type UiCommandSnapshot,
+} from "./uiCommands.ts";
+export {
+  orderSidebarCollection,
+  selectSidebarCollection,
+  type SidebarCollectionContribution,
+  type SidebarCollectionInput,
+  type SidebarCollectionPatch,
+  type SidebarCollectionPolicy,
+  type SidebarCollectionResult,
+  type SidebarCollectionThread,
+} from "./uiCollections.ts";
+export type { PluginSettingField, UiCommandShortcut } from "./uiMetadata.ts";
 export {
   defineComposerContextCodec,
   type ComposerContextCodec,
@@ -147,6 +173,14 @@ export interface ComposerSurfaceProps {
 export type UiContribution =
   | PullRequestCodeViewPlugin["contributions"][number]
   | UiViewContribution
+  | UiCommandContribution
+  | SidebarCollectionContribution
+  | {
+      readonly localId: string;
+      readonly kind: "settings.page";
+      /** Receives `settings` for the fields its declaration names. */
+      readonly Component: ComponentType<PluginPageProps>;
+    }
   | {
       readonly localId: string;
       readonly kind: "search.source";
@@ -197,7 +231,24 @@ export interface PluginPageScope {
   readonly threadId?: string;
 }
 
+export interface PluginSettingState {
+  readonly value: ExtensionSettingValue | null;
+  readonly source: "project" | "environment" | "default";
+}
+
+/** Declared fields of a settings page, saved on the selected environment or project. */
+export interface PluginPageSettings {
+  readonly fields: ReadonlyArray<PluginSettingField>;
+  /** Null when the field is undeclared or the page has no single writable target. */
+  readonly get: (fieldId: string) => PluginSettingState | null;
+  /** Resolves false when the value, target or permission was refused. */
+  readonly set: (fieldId: string, value: ExtensionSettingValue) => Promise<boolean>;
+  readonly reset: (fieldId: string) => Promise<boolean>;
+}
+
 export interface PluginPageProps {
+  /** Present only on settings pages. */
+  readonly settings?: PluginPageSettings;
   /** Opaque identity for presentation state across project remounts in one mounted page.
    * Never use it to retain scoped data, clients or permissions. */
   readonly pageInstance?: object;

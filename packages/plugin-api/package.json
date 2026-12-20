@@ -19,6 +19,21 @@
       "types": "./src/secretProviderSharing.ts",
       "import": "./src/secretProviderSharing.ts"
     },
+    "./native": {
+      "types": "./src/native.ts",
+      "import": "./src/native.ts",
+      "default": "./src/native.ts"
+    },
+    "./native-release": {
+      "types": "./src/nativeRelease.ts",
+      "import": "./src/nativeRelease.ts",
+      "default": "./src/nativeRelease.ts"
+    },
+    "./native-registry": {
+      "types": "./src/nativeRegistry.ts",
+      "import": "./src/nativeRegistry.ts",
+      "default": "./src/nativeRegistry.ts"
+    },
     "./provider-preparation": {
       "types": "./src/providerPreparation.ts",
       "import": "./src/providerPreparation.ts"
@@ -82,6 +97,10 @@
     "./feature-domain": {
       "types": "./src/featureDomain.ts",
       "import": "./src/featureDomain.ts"
+    },
+    "./feature-subscription": {
+      "types": "./src/featureSubscription.ts",
+      "import": "./src/featureSubscription.ts"
     },
     "./feature-project-storage": {
       "types": "./src/featureProjectStorage.ts",

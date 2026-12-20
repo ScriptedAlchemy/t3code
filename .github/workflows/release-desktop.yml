@@ -39,9 +39,10 @@ on:
       label:
         required: true
         type: string
-      runner:
-        required: true
-        type: string
+      use_intel_mac:
+        required: false
+        default: false
+        type: boolean
       platform:
         required: true
         type: string
@@ -85,13 +86,6 @@ on:
         required: false
         default: false
         type: boolean
-      # A runner of the target's own platform and architecture, for a `runner`
-      # that cannot execute the target. The build job skips everything that
-      # runs the packaged binaries, and a second job runs it there.
-      verify_runner:
-        required: false
-        default: ""
-        type: string
       # Whether this job saves the workspace pnpm store. Release's two Macs
       # install the same store on the same runner type, so only one saves it.
       save_pnpm_store:
@@ -137,54 +131,13 @@ permissions:
   contents: read
 
 jobs:
-  # `runner` and `verify_runner` are caller-supplied strings used directly as
-  # `runs-on`, so this workflow cannot tell a hosted pool from a private one on
-  # its own. Fail closed before either job is scheduled: a caller that passes
-  # `self-hosted`, a `*-runner` label, or anything outside the pools this
-  # workflow is designed for stops here instead of running release work (with
-  # release secrets) on hardware this repository does not control. The static
-  # half of the same policy is .github/scripts/check-runner-labels.py.
-  validate:
-    name: Validate runner inputs
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Reject private runner labels
-        shell: bash
-        env:
-          RUNNER_LABEL: ${{ inputs.runner }}
-          VERIFY_RUNNER_LABEL: ${{ inputs.verify_runner }}
-        run: |
-          set -euo pipefail
-          # Standard GitHub-hosted images only.
-          allowed='^(ubuntu-(latest|22\.04|24\.04|26\.04)(-arm)?|macos-(latest|14|15|26)(-intel)?|windows-(latest|2022|2025|11-arm))$'
-          failed=0
-          check_label() {
-            local name="$1" label="$2" required="$3"
-            if [[ -z "$label" ]]; then
-              if [[ "$required" == "true" ]]; then
-                echo "::error::inputs.$name is empty, but this workflow needs a hosted runner label."
-                failed=1
-              fi
-              return 0
-            fi
-            # A private label is either a `*-runner` pool or simply outside the
-            # hosted pools above (GitHub's own self-hosted selector included).
-            if [[ "$label" == *-runner* ]] || [[ ! "$label" =~ $allowed ]]; then
-              echo "::error::inputs.$name=$label is not a hosted runner label (standard GitHub-hosted Ubuntu, macOS or Windows image)."
-              failed=1
-            else
-              echo "inputs.$name=$label is a hosted runner label."
-            fi
-          }
-          check_label runner "$RUNNER_LABEL" true
-          check_label verify_runner "$VERIFY_RUNNER_LABEL" false
-          exit "$failed"
-
   build:
     name: Build ${{ inputs.label }}
-    needs: [validate]
-    runs-on: ${{ inputs.runner }}
+    # Only literal hosted pools can be selected. Windows cross-compiles on Linux.
+    runs-on: >-
+      ${{ inputs.platform == 'mac' && (inputs.use_intel_mac && 'macos-26-intel' || 'macos-latest') ||
+          inputs.platform == 'linux' && inputs.arch == 'arm64' && 'ubuntu-24.04-arm' ||
+          'ubuntu-24.04' }}
     # Windows waits for the Linux CLI archive inside its own budget (see
     # "Wait for Linux CLI archive"), so it gets that wait on top of the usual 30.
     timeout-minutes: ${{ inputs.platform == 'win' && 210 || 30 }}
@@ -596,7 +549,7 @@ jobs:
             ${extra_args[@]+"${extra_args[@]}"}
 
       - name: Smoke-test CLI archive
-        if: inputs.cli_archive && inputs.verify_runner == ''
+        if: inputs.cli_archive && inputs.platform != 'win'
         shell: bash
         run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ inputs.version }}"
 
@@ -654,8 +607,7 @@ jobs:
                 exit 0
               }
               $jobs = Invoke-RestMethod -Headers $headers -Uri "$run/attempts/$env:GITHUB_RUN_ATTEMPT/jobs?per_page=100"
-              # The Linux build is unlisted until its validate job finishes, which
-              # can take any time on a busy hosted queue, so absence is not failure.
+              # The Linux job may not be listed yet when Windows starts first.
               $linux = $jobs.jobs | Where-Object { $_.name.EndsWith($env:LINUX_JOB) } | Select-Object -First 1
               if ($linux -and $linux.conclusion) {
                 # The upload may have landed between the two requests above.
@@ -721,7 +673,7 @@ jobs:
             --skip-build
             --verbose
           )
-          if [[ -n "${{ inputs.verify_runner }}" ]]; then
+          if [[ "${{ inputs.platform }}" == "win" ]]; then
             args+=(--keep-stage)
           fi
 
@@ -870,7 +822,7 @@ jobs:
       # The verify job runs what this host could not: the packaged natives and
       # the CLI. Its scripts are bundled so that job needs no install.
       - name: Stage verification inputs
-        if: inputs.verify_runner != ''
+        if: inputs.platform == 'win'
         shell: bash
         run: |
           set -euo pipefail
@@ -888,7 +840,7 @@ jobs:
             --target=node24 --banner:js="$banner" --outfile=verify/smoke-cli-archive.mjs
 
       - name: Upload verification inputs
-        if: inputs.verify_runner != ''
+        if: inputs.platform == 'win'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verify-${{ inputs.platform }}-${{ inputs.arch }}
@@ -973,9 +925,9 @@ jobs:
 
   verify:
     name: Verify
-    needs: [validate, build]
-    if: inputs.verify_runner != ''
-    runs-on: ${{ inputs.verify_runner }}
+    needs: build
+    if: inputs.platform == 'win'
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 15
     steps:
       - name: Download verification inputs
