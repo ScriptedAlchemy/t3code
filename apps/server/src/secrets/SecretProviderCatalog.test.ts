@@ -5,10 +5,15 @@ import { SecretProviderId, SecretProviderKind } from "@t3tools/contracts";
 import type { SecretProviderPluginSelection } from "@t3tools/plugin-api/secret-provider-release";
 import { secretProviderHostCompatibility } from "@t3tools/plugin-api/secret-provider-sharing";
 import * as Resolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { onePasswordRelease } from "@t3tools/secret-provider-onepassword/release";
+import { driver as onePassword } from "@t3tools/secret-provider-onepassword/server/driver";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../config.ts";
@@ -112,6 +117,40 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
           );
           expect(restored.descriptors).toContainEqual({ ...descriptor, available: true });
         }).pipe(Effect.provide(testConfig())),
+    );
+
+    it.effect("bounds a selected replacement even when it occupies a built-in slot", () =>
+      Effect.gen(function* () {
+        const release = onePasswordRelease("https://example.test/mf-manifest.json");
+        const started = yield* Deferred.make<void>();
+        const reply = yield* Deferred.make<ReadonlyArray<string>>();
+        const driver = {
+          ...onePassword,
+          read: () =>
+            Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(reply))),
+        };
+        const layer = Catalog.layerFromSelection(
+          { format: 1, plugins: [{ enabled: true, release }] },
+          async () => ({
+            secretProviderPlugin: {
+              ...release,
+              target: "node",
+              providers: [{ localId: driver.kind, kind: driver.kind, driver }],
+            },
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const catalog = yield* Catalog.SecretProviderCatalog;
+          const selected = catalog.drivers.find((entry) => entry.kind === driver.kind)!;
+          const read = yield* selected
+            .read({ account: "a" }, ["op://vault/item/field"])
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          yield* TestClock.adjust("46 seconds");
+          yield* Deferred.succeed(reply, ["late"]);
+          expect(yield* Fiber.join(read)).toEqual([undefined]);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(testConfig())),
     );
 
     it.effect("refuses mismatched exports and incompatible releases before exposing a driver", () =>

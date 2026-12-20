@@ -177,8 +177,6 @@ const make = Effect.gen(function* () {
     checkedSequence: number;
     readonly cancelled: Deferred.Deferred<void>;
     phase: "approving" | "ready" | "claimed";
-    /** Set at the claim; the sink is handed this and nothing else. */
-    destination: SecretDestination | undefined;
     invalid: boolean;
   }
   const grants = new Map<string, Grant>();
@@ -457,7 +455,6 @@ const make = Effect.gen(function* () {
           checkedSequence: sequence,
           cancelled: yield* Deferred.make<void>(),
           phase: "approving",
-          destination: undefined,
           invalid: false,
         };
         const id = approvalId;
@@ -492,6 +489,7 @@ const make = Effect.gen(function* () {
     function* (input, sink) {
       const grant = grants.get(input.approvalId);
       const caller = input.caller;
+      const destination = { ...input.destination };
       if (
         grant === undefined ||
         grant.phase === "claimed" ||
@@ -502,7 +500,13 @@ const make = Effect.gen(function* () {
         caller.threadId !== grant.input.threadId ||
         caller.providerInstanceId !== grant.request.providerInstanceId ||
         caller.providerSessionId !== grant.request.providerSessionId ||
-        !isDestination(input.destination)
+        !isDestination(destination) ||
+        (destination.kind === "secret-file"
+          ? input.delivery !== "file" ||
+            destination.threadId !== grant.input.threadId ||
+            destination.turnItemId !== grant.input.turnItemId
+          : input.delivery !== "secretRef" ||
+            (destination.projectId !== null && destination.projectId !== grant.request.projectId))
       )
         return yield* unavailable();
       // Recording "saved" can wake the requesting tool before approval's final live checks finish.
@@ -512,7 +516,6 @@ const make = Effect.gen(function* () {
         return yield* unavailable();
       // No asynchronous gap between checking readiness and the single-use claim.
       grant.phase = "claimed";
-      grant.destination = input.destination;
       return yield* guarded(
         grant,
         Effect.gen(function* () {
@@ -546,7 +549,7 @@ const make = Effect.gen(function* () {
           if (typeof value !== "string" || value.trim() === "" || value.length > 1024 * 1024)
             return yield* unreadable();
           yield* validate(grant, ["saved"]);
-          const result = yield* sink(value, validate(grant, ["saved"]), grant.destination!);
+          const result = yield* sink(value, validate(grant, ["saved"]), destination);
           yield* validate(grant, ["saved"]);
           return result;
         }),

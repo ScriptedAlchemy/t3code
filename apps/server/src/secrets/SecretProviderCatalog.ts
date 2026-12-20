@@ -268,12 +268,10 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
             ),
             Effect.withTracerEnabled(false),
           );
-          // The built-in driver bounds the whole batch and may return partial results at its deadline.
-          const result = builtIn
-            ? Effect.asSome(read)
-            : read.pipe(Effect.timeoutOption("45 seconds"));
           const decode = builtIn ? decodeBuiltInReadResult : decodeReadResult;
-          return result.pipe(
+          return read.pipe(
+            // The 1Password artifact returns partial results at 45 seconds. Allow it to finish first.
+            Effect.timeoutOption(builtIn ? "46 seconds" : "45 seconds"),
             Effect.map((result) => {
               if (!open || Option.isNone(result)) return missing;
               const decoded = decode(result.value);

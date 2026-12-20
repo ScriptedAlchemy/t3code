@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -26,6 +27,7 @@ import { readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
 const MARK = /^\p{M}/u;
+const encodeCommand = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 // Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
 function cutInstructions(text: string, limit: number) {
@@ -382,8 +384,6 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           entries = yield* mcpServerEntries(server, existing, caller?.projectId);
         }
       }
-      // The credential's concrete destination: which server entry, and the URL or command
-      // that receives it. The approval is bound to this, so the sink writes nowhere else.
       const destination = {
         kind: "mcp-server",
         projectId: projectId ?? null,
@@ -393,7 +393,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
             ? ""
             : server.url !== undefined
               ? server.url
-              : [server.command ?? "", ...(server.args ?? [])].join(" "),
+              : encodeCommand([server.command ?? "", ...(server.args ?? [])]),
       } as const;
       const inputs = [...entries.map(([, value]) => value), server?.oauth?.clientSecret].flatMap(
         (value) =>
@@ -415,10 +415,16 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         validate: Effect.Effect<void, SecretRequestError>,
         destinations: ReadonlyArray<SecretDestination>,
       ) => {
-        // Every ref in one call names the same server; a mixed call is refused above.
-        // With no ref there is no value to redirect, so the write needs no binding.
-        const bound = destinations[0] ?? destination;
-        if (bound.kind !== "mcp-server" || bound.name !== name)
+        if (
+          destinations.length !== inputs.length ||
+          destinations.some(
+            (bound) =>
+              bound.kind !== "mcp-server" ||
+              bound.name !== name ||
+              bound.projectId !== destination.projectId ||
+              bound.target !== destination.target,
+          )
+        )
           return Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }));
         const resolved = new Map<SecretRef, string>(
           inputs.map((input, index) => [input.ref, values[index]!]),
@@ -433,14 +439,14 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 ? null
                 : yield* projectServerEntry(
                     server,
-                    current.projectSettingsOverrides[projectId]?.mcpServers?.[bound.name],
-                    current.mcpServers[bound.name],
+                    current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
+                    current.mcpServers[name],
                     currentCaller?.projectId,
                     resolved,
                   );
             yield* validate;
             const saved = yield* settings
-              .updateProjectMcpServer(projectId, bound.name, entry)
+              .updateProjectMcpServer(projectId, name, entry)
               .pipe(Effect.mapError(unavailable));
             return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
           }
@@ -449,13 +455,13 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
               ? null
               : yield* mcpServerConfig(
                   server,
-                  current.mcpServers[bound.name],
+                  current.mcpServers[name],
                   currentCaller?.projectId,
                   resolved,
                 );
           yield* validate;
           const saved = yield* (yield* McpSignIn.McpSignIn)
-            .saveServer({ threadId: scope.thread?.threadId, name: bound.name, config })
+            .saveServer({ threadId: scope.thread?.threadId, name, config })
             .pipe(
               Effect.mapError((error) =>
                 error._tag === "ProviderMcpSignInError"
@@ -473,13 +479,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           : executor.withLock(scope.thread.threadId, update);
       };
       return yield* (
-        inputs.length === 0
-          ? save(
-              [],
-              Effect.void,
-              inputs.map((input) => input.destination),
-            )
-          : secretRequests.withConsumed(inputs, save)
+        inputs.length === 0 ? save([], Effect.void, []) : secretRequests.withConsumed(inputs, save)
       ).pipe(
         Effect.mapError((error) =>
           error._tag === "SecretRequestError" ? invalid(error.message) : error,

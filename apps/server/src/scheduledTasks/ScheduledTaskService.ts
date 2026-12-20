@@ -2293,8 +2293,6 @@ export const layer = Layer.effect(
       });
       if (secretRef === undefined) return yield* save(undefined, Effect.void);
 
-      let sinkEntered = false;
-      // The signing secret's destination is this one task; the approval is bound to it.
       const destination = {
         kind: "scheduled-task",
         projectId: input.projectId,
@@ -2311,25 +2309,19 @@ export const layer = Layer.effect(
             },
           ],
           (values, validate, destinations) => {
-            sinkEntered = true;
             const value = values[0];
             const bound = destinations[0];
-            return value === undefined || bound?.kind !== "scheduled-task" || bound.taskId !== id
+            return value === undefined ||
+              bound?.kind !== "scheduled-task" ||
+              bound.taskId !== id ||
+              bound.projectId !== input.projectId
               ? taskError("Could not use the webhook signing secret.", { taskId: id })
               : save(value, validate);
           },
         )
         .pipe(
           Effect.catchTags({
-            SecretRequestError: (error) =>
-              // Only a previously consumed ref can replay the saved value. Never mask a revoked
-              // approval or a failure after the sink began, including final-write validation.
-              !sinkEntered &&
-              input.commandId !== undefined &&
-              existingWebhook?.secret != null &&
-              error.reason === "ref_unavailable"
-                ? save(undefined, Effect.void)
-                : taskError(error.message, { taskId: id }),
+            SecretRequestError: (error) => taskError(error.message, { taskId: id }),
           }),
         );
     });

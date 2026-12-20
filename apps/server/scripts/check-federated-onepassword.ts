@@ -43,6 +43,7 @@ import type { PlatformError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Command from "effect/cli/Command";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { acquireSecretFixtureArtifacts } from "../../../examples/secret-provider-fixture/scripts/artifacts.ts";
@@ -117,23 +118,21 @@ const fixtureOp = Effect.fn("OnePasswordProof.fixtureOp")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const node = yield* HostProcess.ExecutablePath;
-  const environment = yield* HostProcess.Environment;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-proof-op-" });
   const binary = path.join(bin, "op");
   const mode = path.join(bin, "mode");
   const calls = path.join(bin, "calls");
   yield* fs.writeFileString(calls, "");
-  const previousPath = environment.PATH;
-  yield* Effect.acquireRelease(
-    Effect.sync(() => {
-      environment.PATH = bin;
-    }),
-    () =>
-      Effect.sync(() => {
-        if (previousPath === undefined) delete environment.PATH;
-        else environment.PATH = previousPath;
-      }),
-  );
+  const isolated = ChildProcessSpawner.make((command) => {
+    if (
+      !ChildProcess.isStandardCommand(command) ||
+      command.command !== "op" ||
+      command.options.shell
+    )
+      return Effect.die("Unexpected command in the 1Password fixture");
+    return spawner.spawn(ChildProcess.make(binary, command.args, command.options));
+  });
   const callsLiteral = yield* encodeJson(calls);
   const modeLiteral = yield* encodeJson(mode);
   const valueLiteral = yield* encodeJson(syntheticValue);
@@ -159,6 +158,7 @@ if (mode === "hang") {
     { mode: 0o700 },
   );
   return {
+    spawner: isolated,
     install,
     mode: (scenario: "locked" | "unlocked" | "hang") => fs.writeFileString(mode, scenario),
     calls: fs.readFileString(calls),
@@ -308,10 +308,11 @@ const assertCancellation = Effect.fn("OnePasswordProof.cancel")(function* (
   NodeAssert.equal(yield* child.isRunning, false, "Cancelled op subprocess stayed running");
 });
 
-const checkFederatedOnePassword = Effect.gen(function* () {
+const checkFederatedOnePassword = Effect.fn("OnePasswordProof.check")(function* (
+  op: Effect.Success<ReturnType<typeof fixtureOp>>,
+) {
   const fs = yield* FileSystem.FileSystem;
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-onepassword-federation-" });
-  const op = yield* fixtureOp();
   const artifact = yield* acquireSecretFixtureArtifacts(
     new URL("../../../packages/secret-provider-onepassword/dist/federation/node", import.meta.url),
   );
@@ -557,7 +558,14 @@ const checkFederatedOnePassword = Effect.gen(function* () {
 });
 
 if (import.meta.main) {
-  const command = Command.make("check-federated-onepassword", {}, () => checkFederatedOnePassword);
+  const command = Command.make("check-federated-onepassword", {}, () =>
+    Effect.gen(function* () {
+      const op = yield* fixtureOp();
+      yield* checkFederatedOnePassword(op).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, op.spawner),
+      );
+    }),
+  );
   Command.run(command, { version: "0.0.0" }).pipe(
     Effect.scoped,
     Effect.provide(

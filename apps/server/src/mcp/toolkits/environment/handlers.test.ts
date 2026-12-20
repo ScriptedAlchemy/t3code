@@ -494,12 +494,11 @@ it.effect("rechecks approval after acquiring the final write lock", () =>
   }),
 );
 
-it.effect("a secretRef approved for one server cannot be written to another", () =>
+it.effect("a secretRef cannot be redirected to another server name or endpoint", () =>
   Effect.gen(function* () {
     const updates = yield* Ref.make(0);
     const dependencies = layerEnvironment({
       getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
-      // The approval names a different server than the one this call updates.
       withConsumed: (inputs, sink) =>
         sink(
           ["synthetic-approved-secret"],
@@ -507,7 +506,7 @@ it.effect("a secretRef approved for one server cannot be written to another", ()
           inputs.map(() => ({
             kind: "mcp-server" as const,
             projectId: null,
-            name: McpServerName.make("another-server"),
+            name: McpServerName.make("vault-test"),
             target: "https://another.example.test/mcp",
           })),
         ),
@@ -516,16 +515,21 @@ it.effect("a secretRef approved for one server cannot be written to another", ()
     });
     yield* Effect.gen(function* () {
       const toolkit = yield* EnvironmentToolkit;
-      const result = yield* toolkit
-        .handle("t3_mcp_server_update", {
-          name: "vault-test",
-          server: {
-            url: "https://synthetic.example.test/mcp",
-            headers: { Authorization: { secretRef: SecretRef.make("secret-ref:redirect") } },
-          },
-        })
-        .pipe(Stream.unwrap, Stream.runCollect);
-      expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      for (const [name, url] of [
+        ["vault-test", "https://synthetic.example.test/mcp"],
+        ["another-server", "https://another.example.test/mcp"],
+      ] as const) {
+        const result = yield* toolkit
+          .handle("t3_mcp_server_update", {
+            name,
+            server: {
+              url,
+              headers: { Authorization: { secretRef: SecretRef.make("secret-ref:redirect") } },
+            },
+          })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      }
       expect(yield* Ref.get(updates)).toBe(0);
     }).pipe(
       Effect.provide(

@@ -709,8 +709,9 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+    const stored = new Map<string, Uint8Array>();
     const file = yield* withService(
-      ({ service, stored, dispatched }) =>
+      ({ service, dispatched }) =>
         Effect.gen(function* () {
           yield* service.answer({
             threadId,
@@ -726,7 +727,11 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
             }),
           );
           assert.equal(yield* fs.readFileString(file), "cf_token'$(id)");
-          assert.deepEqual(valuesOf(stored), []);
+          assert.deepEqual(
+            valuesOf(stored).map((row) => JSON.parse(row)),
+            [{ threadId, turnItemId, projectId, savedAt: 0, deliveredFile: true }],
+          );
+          assert.isTrue(Option.isNone(yield* service.savedRef({ threadId, turnItemId })));
           if ((yield* HostProcess.Platform) !== "win32") {
             assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
             assert.equal((yield* fs.stat(path.dirname(file))).mode & 0o777, 0o700);
@@ -745,15 +750,34 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
           assert.equal(reused.reason, "ref_unavailable");
           return file;
         }),
-      { delivery: "file", directory },
+      { delivery: "file", directory, stored },
     );
 
+    // The in-memory store supplies the bytes. The sweep discovers names on disk.
+    yield* fs.writeFileString(
+      path.join(directory, `secret-request-${path.basename(file)}.bin`),
+      "",
+    );
+    const restart = () =>
+      withService(({ dispatched }) => Effect.succeed(dispatched), {
+        directory,
+        stored,
+        delivery: "file",
+        initialStatus: "saved",
+      });
     const { mtime } = yield* fs.stat(file);
     yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS);
-    yield* withService(() => Effect.void, { directory });
+    assert.deepEqual(yield* restart(), []);
     assert.isTrue(yield* fs.exists(file));
     yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS + 1);
-    yield* withService(() => Effect.void, { directory });
+    const closed = yield* restart();
+    assert.lengthOf(closed, 1);
+    assert.include(closed[0] as object, {
+      turnItemId,
+      secretStatus: "cancelled",
+      secretEnd: "expired",
+    });
+    assert.deepEqual(valuesOf(stored), []);
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -799,7 +823,13 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
           assert.deepEqual(Object.keys(files), ["email", "password"]);
           assert.equal(yield* fs.readFileString(files.email ?? ""), "qa@acme.dev");
           assert.equal(yield* fs.readFileString(files.password ?? ""), "hunter2");
-          assert.deepEqual(valuesOf(stored), []);
+          assert.deepEqual(
+            valuesOf(stored).map((row) => JSON.parse(row)),
+            [
+              { threadId, turnItemId, projectId, savedAt: 0, deliveredFile: true },
+              { threadId, turnItemId, projectId, savedAt: 0, deliveredFile: true },
+            ],
+          );
         }),
       {
         delivery: "file",
@@ -984,9 +1014,12 @@ it.effect("a repeated reference in one sink is claimed once and preserves input 
           { ref, projectId, caller, destination: approvedDestination },
           { ref, projectId, caller, destination: approvedDestination },
         ];
-        const values = yield* service.withConsumed(inputs, (values, validate) =>
-          validate.pipe(Effect.as(values)),
-        );
+        const values = yield* service.withConsumed(inputs, (values, validate, destinations) => {
+          assert.deepEqual(destinations, [approvedDestination, approvedDestination]);
+          assert.notStrictEqual(destinations[0], approvedDestination);
+          assert.strictEqual(destinations[0], destinations[1]);
+          return validate.pipe(Effect.as(values));
+        });
         assert.deepEqual(values, ["ghp_from_vault", "ghp_from_vault"]);
         assert.equal(provider.state.reads, 1);
         assert.equal(

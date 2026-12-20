@@ -29,9 +29,10 @@ When an agent calls `request_secret`, T3 Code displays a private card in the thr
 - Enter a value (or pick an external secret reference if configured and permitted) and click **Save securely**, or **Decline**.
 - Values never appear in conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
 
-When you answer a card with an external reference, T3 Code doesn't read the vault yet. The agent's
-current run has two minutes to use the approval; T3 Code then reads the vault once and hands the
-value only to the tool or file the card was for. Unlock the vault on the T3 Code server before
+When you answer a card with an external reference, the agent's current run has two minutes to use
+the approval. For tool delivery, the consuming tool selects the destination when it claims the
+reference. File delivery is tied to the request card. T3 Code reads the vault once and uses the
+value only at that destination. Unlock the vault on the T3 Code server before
 approving. A locked vault, **Stop**, archiving the thread, or changing the provider's settings
 cancels the approval, and the agent has to ask again.
 

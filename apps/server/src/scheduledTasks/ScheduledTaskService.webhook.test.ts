@@ -1264,7 +1264,7 @@ it.effect(
     }),
 );
 
-it.effect("does not turn a final secret validation failure into a successful command replay", () =>
+it.effect("refuses command replays when a grant is missing or final validation fails", () =>
   Effect.gen(function* () {
     let attempt = 0;
     const withConsumed: SecretRequests.SecretRequests["Service"]["withConsumed"] = (
@@ -1272,6 +1272,7 @@ it.effect("does not turn a final secret validation failure into a successful com
       sink,
     ) => {
       attempt++;
+      if (attempt === 3) return Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }));
       return sink(
         [attempt === 1 ? "github-secret" : "unapproved-replacement"],
         attempt === 1
@@ -1293,18 +1294,20 @@ it.effect("does not turn a final secret validation failure into a successful com
             .pipe(
               Effect.provideService(McpInvocationContext.McpInvocationContext, webhookInvocation),
             );
-          const failure = yield* service
-            .upsert({ ...input, title: "Unapproved title" })
-            .pipe(
-              Effect.provideService(McpInvocationContext.McpInvocationContext, webhookInvocation),
-              Effect.flip,
-            );
-          assert.include(failure.message, "already used");
+          for (const title of ["Failed validation", "Missing grant"]) {
+            const failure = yield* service
+              .upsert({ ...input, title })
+              .pipe(
+                Effect.provideService(McpInvocationContext.McpInvocationContext, webhookInvocation),
+                Effect.flip,
+              );
+            assert.include(failure.message, "already used");
+          }
           const rows = yield* sql<{ title: string; webhook_secret: string }>`
           SELECT title, webhook_secret FROM scheduled_tasks WHERE task_id = ${first.task.id}
         `;
           assert.deepEqual(rows, [{ title: input.title, webhook_secret: "github-secret" }]);
-          assert.equal(attempt, 2);
+          assert.equal(attempt, 3);
         }),
       { withConsumed },
     );

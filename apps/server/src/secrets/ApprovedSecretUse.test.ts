@@ -693,12 +693,27 @@ it.effect("delivery is bound to one concrete destination and hands it to the sin
         .pipe(Effect.flip);
       assert.equal(unbound.reason, "ref_unavailable");
       assert.equal(state.reads, 0);
-      // The sink learns where the value goes from the approval, not from its caller.
+      const foreign = yield* service
+        .deliver(
+          {
+            approvalId: id,
+            ref,
+            projectId,
+            delivery: "secretRef",
+            caller,
+            destination: { ...destination, projectId: ProjectId.make("other-project") },
+          },
+          () => Effect.die("a foreign project received the value"),
+        )
+        .pipe(Effect.flip);
+      assert.equal(foreign.reason, "ref_unavailable");
+      assert.equal(state.reads, 0);
       const seen: unknown[] = [];
       assert.equal(
         yield* service.deliver(
           { approvalId: id, ref, projectId, delivery: "secretRef", caller, destination },
           (value, _validate, bound) => {
+            assert.notStrictEqual(bound, destination);
             seen.push(bound);
             state.delivered.push(value);
             return Effect.succeed("delivered");

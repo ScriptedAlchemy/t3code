@@ -43,6 +43,8 @@ const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.bin$/;
 const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
 
 const StoredCard = {
+  projectId: Schema.String,
+  savedAt: Schema.Number,
   /** Absent on entries saved before the card was recorded; those cannot be closed. */
   threadId: Schema.optionalKey(ThreadId),
   turnItemId: Schema.optionalKey(TurnItemId),
@@ -50,16 +52,18 @@ const StoredCard = {
 const StoredSecret = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
-      projectId: Schema.String,
       value: Schema.String,
-      savedAt: Schema.Number,
       approvalId: Schema.optionalKey(Schema.Never),
       ...StoredCard,
     }),
     Schema.Struct({
-      projectId: Schema.String,
       approvalId: Schema.String,
-      savedAt: Schema.Number,
+      value: Schema.optionalKey(Schema.Never),
+      ...StoredCard,
+    }),
+    Schema.Struct({
+      deliveredFile: Schema.Literal(true),
+      approvalId: Schema.optionalKey(Schema.Never),
       value: Schema.optionalKey(Schema.Never),
       ...StoredCard,
     }),
@@ -115,7 +119,6 @@ export class SecretRequests extends Context.Service<
       readonly turnItemId: string;
     }) => Effect.Effect<Option.Option<SecretRef>>;
     /** Legacy typed values only; external approvals must stay scoped through a privileged sink. */
-    /** The legacy typed path reads and deletes in one step, so it binds no destination. */
     readonly consume: (input: {
       readonly ref: SecretRef;
       readonly projectId: ProjectId;
@@ -317,7 +320,10 @@ const make = Effect.gen(function* () {
     function* (input) {
       const ref = yield* refFor(input.threadId, input.turnItemId);
       const stored = yield* store.get(storeName(ref)).pipe(Effect.orElseSucceed(Option.none));
-      return Option.map(stored, () => ref);
+      return Option.flatMap(stored, (bytes) => decodeStored(new TextDecoder().decode(bytes))).pipe(
+        Option.filter((card) => !("deliveredFile" in card)),
+        Option.map(() => ref),
+      );
     },
   );
 
@@ -361,7 +367,13 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.orElseSucceed(() => undefined));
         const item = records?.turnItems.find((candidate) => candidate.id === turnItemId);
-        if (item?.type !== "secret_request" || item.runId === null || item.nodeId === null) return;
+        if (
+          item?.type !== "secret_request" ||
+          item.secretStatus !== "saved" ||
+          item.runId === null ||
+          item.nodeId === null
+        )
+          return;
         yield* threadManagement
           .dispatch({
             type: "secret_request.record",
@@ -385,7 +397,6 @@ const make = Effect.gen(function* () {
           );
       });
 
-  /** Typed values or host-lifetime approval metadata, left in the store. */
   const readRef = Effect.fn("SecretRequests.readRef")(function* (input: {
     readonly ref: SecretRef;
     readonly projectId: ProjectId;
@@ -459,7 +470,7 @@ const make = Effect.gen(function* () {
       unique.set(input.ref, input);
     }
     const pending = [...unique.values()];
-    const values = new Map<SecretRef, string>();
+    const claimed = new Map<SecretRef, { value: string; destination: SecretDestination }>();
     const validations: Array<Effect.Effect<void, SecretRequestError>> = [];
     const next = (index: number): Effect.Effect<A, E | SecretRequestError, R> =>
       Effect.suspend(() => {
@@ -469,9 +480,9 @@ const make = Effect.gen(function* () {
           return validate.pipe(
             Effect.flatMap(() =>
               sink(
-                inputs.map((input) => values.get(input.ref)!),
+                inputs.map((input) => claimed.get(input.ref)!.value),
                 validate,
-                inputs.map((input) => input.destination),
+                inputs.map((input) => claimed.get(input.ref)!.destination),
               ),
             ),
           );
@@ -492,8 +503,8 @@ const make = Effect.gen(function* () {
                     destination: input.destination,
                     onEnd: closeCard(saved),
                   },
-                  (value, validate) => {
-                    values.set(input.ref, value);
+                  (value, validate, destination) => {
+                    claimed.set(input.ref, { value, destination });
                     validations.push(validate);
                     return next(index + 1);
                   },
@@ -509,7 +520,7 @@ const make = Effect.gen(function* () {
             }
             return consume(input).pipe(
               Effect.flatMap((value) => {
-                values.set(input.ref, value);
+                claimed.set(input.ref, { value, destination: input.destination });
                 return next(index + 1);
               }),
             );
@@ -610,27 +621,31 @@ const make = Effect.gen(function* () {
           );
       }
       return yield* Effect.gen(function* () {
-        // One use: the file counts as delivered only once the stored copy is gone. A retry with the
-        // same clientRequestId gets the file the first call wrote and finishes that removal.
-        const removeStored = removeLogged(storeName(ref)).pipe(
-          Effect.flatMap((removed) =>
-            removed ? Effect.succeed(file) : new SecretRequestError({ reason: "consume_failed" }),
-          ),
-        );
-        if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
-          return yield* removeStored;
-        }
-        // The stored value goes only after the file is complete, so a failed write can retry.
+        const exists = yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false));
+        // Older typed deliveries removed the entire entry when the file was written.
+        if (exists && Option.isNone(metadata) && item.secretStatus === "saved") return file;
         const saved = yield* readRef({ ref, projectId });
+        if (exists && "deliveredFile" in saved) return file;
         if (typeof saved.value !== "string")
           return yield* new SecretRequestError({ reason: "ref_unavailable" });
-        yield* writeSecretFile(filesDir, file, saved.value);
-        return yield* removeStored;
+        if (!exists) yield* writeSecretFile(filesDir, file, saved.value);
+        // Expiry needs the card identity after restart. Replace the value with metadata only.
+        const marker = yield* encodeStored({
+          projectId,
+          threadId: input.threadId,
+          turnItemId: TurnItemId.make(item.id),
+          savedAt: saved.savedAt,
+          deliveredFile: true,
+        }).pipe(Effect.orDie);
+        yield* store
+          .set(storeName(ref), new TextEncoder().encode(marker))
+          .pipe(
+            Effect.mapError((cause) => new SecretRequestError({ reason: "consume_failed", cause })),
+          );
+        return file;
       }).pipe(consumeLock.withPermits(1));
     });
     const { fields } = item;
-    // The file stays readable for a retried request, so this card is not closed here;
-    // the sweep closes it as expired once the file is gone.
     if (fields === undefined) return { file: yield* deliver(undefined) };
     const files: Record<string, string> = {};
     for (const field of fields) {
@@ -682,7 +697,7 @@ const make = Effect.gen(function* () {
       // could fall through to the legacy typed-file retry path after a restart.
       if (
         Option.isSome(decoded) &&
-        typeof decoded.value.approvalId === "string" &&
+        typeof decoded.value.value !== "string" &&
         filesDir !== undefined &&
         (yield* fileSystem.exists(path.join(filesDir, name.slice("secret-request-".length))))
       )
