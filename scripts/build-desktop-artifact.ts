@@ -42,7 +42,7 @@ import {
   findInlinedExternalPackages,
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
-import { signLocalMacApp } from "./lib/local-mac-signing.ts";
+import { LocalMacSigningInputError, signLocalMacApp } from "./lib/local-mac-signing.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -4485,22 +4485,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
   }
 
-  const fingerprint = process.env.T3CODE_LOCAL_MAC_SIGNING_IDENTITY?.trim();
-  if (fingerprint && !options.signed && options.platform === "mac" && options.target === "dir") {
-    const appId = stagePackageJson.build.appId;
-    if (typeof appId !== "string") return yield* Effect.fail(new Error("Missing macOS app ID."));
-    for (const app of yield* macAppBundles(stageDistDir)) {
-      yield* Effect.try({
-        try: () => signLocalMacApp(app, appId, fingerprint),
-        catch: (cause) => new Error(`Local signing failed for ${app}`, { cause }),
-      });
-    }
-  }
-
-  const copiedArtifacts = yield* copyDesktopBuildArtifacts(
+  const copiedArtifacts = yield* finalizeDesktopBuildArtifacts(
     stageDistDir,
-    options.outputDir,
-    options.target === "dir",
+    options,
+    stagePackageJson.build.appId,
   );
 
   if (copiedArtifacts.length === 0) {
@@ -4522,6 +4510,35 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   const repoRoot = yield* RepoRoot;
   return yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options));
 });
+
+export const finalizeDesktopBuildArtifacts = Effect.fn("desktopArtifact.finalizeArtifacts")(
+  function* (
+    stageDistDir: string,
+    options: Pick<ResolvedBuildOptions, "outputDir" | "platform" | "signed" | "target">,
+    appId: unknown,
+  ) {
+    if (!options.signed && options.platform === "mac" && options.target === "dir") {
+      const identity = yield* Config.String("T3CODE_LOCAL_MAC_SIGNING_IDENTITY").pipe(
+        Config.withDefault(""),
+      );
+      const fingerprint = identity.trim();
+      if (fingerprint) {
+        if (typeof appId !== "string") {
+          return yield* new LocalMacSigningInputError({ reason: "missing-app-id" });
+        }
+        for (const app of yield* macAppBundles(stageDistDir)) {
+          yield* signLocalMacApp(app, appId, fingerprint);
+        }
+      }
+    }
+
+    return yield* copyDesktopBuildArtifacts(
+      stageDistDir,
+      options.outputDir,
+      options.target === "dir",
+    );
+  },
+);
 
 export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(function* (
   stageDistDir: string,
