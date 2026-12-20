@@ -3,7 +3,14 @@ import {
   FeatureGenerationError,
   type FeatureGenerationPolicy,
 } from "@t3tools/plugin-api/feature-generation";
-import { ProjectId, TextGenerationError } from "@t3tools/contracts";
+import {
+  MessageId,
+  ProjectId,
+  RunId,
+  TextGenerationError,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -15,6 +22,16 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import {
+  makePersistenceLayers,
+  makeRun,
+  makeThread,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import type * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -455,6 +472,109 @@ const bindTransport = Effect.fn("test.bindTransport")(function* (
   });
   return { generation, rows: providers.listDispatches(claim.taskId, claim.commandId) };
 });
+
+it.effect.each(["local", "inherited", "side-chat parent", "unrelated"] as const)(
+  "checks %s history at HTTP dispatch when a message changes within one millisecond",
+  (source) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projection = yield* ProjectionStore.ProjectionStoreV2;
+      const { threadId, projectId } = claim.scope;
+      const sourceId = source === "local" ? threadId : ThreadId.make("generation-source-thread");
+      const sideChat = source === "side-chat parent";
+      const now = DateTime.makeUnsafe(3_000);
+      const runId = RunId.make("generation-run");
+      const run = makeRun(sourceId, runId, now, { status: "completed" });
+      const item = {
+        id: TurnItemId.make("generation-answer"),
+        type: "assistant_message",
+        threadId: sourceId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "running",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        messageId: MessageId.make("generation-answer"),
+        text: "draft reply",
+        streaming: true,
+      } as const;
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("generation-source-created", makeThread(sourceId, now, { projectId })),
+          runEvent("generation-run-created", "run.created", run, now),
+          turnItemUpdatedEvent("generation-draft", item),
+        ],
+      });
+      if (source !== "local") {
+        yield* sink.write({
+          events: [
+            threadCreatedEvent(
+              "generation-thread-created",
+              makeThread(threadId, now, {
+                projectId,
+                ...(source !== "unrelated" && {
+                  forkedFrom: { type: "run", threadId: sourceId, runId },
+                  lineage: {
+                    parentThreadId: sourceId,
+                    rootThreadId: sourceId,
+                    relationshipToParent: "fork",
+                    ...(sideChat && { sideChat: true }),
+                  },
+                }),
+              }),
+            ),
+          ],
+        });
+      }
+      const before = yield* projection.getThreadShell(threadId);
+      assert.isNotNull(before);
+      const bodies: string[] = [];
+      const transport = layerTransport({
+        projection,
+        http: Effect.sync(() =>
+          Response.json({ choices: [{ message: { content: '{"answer":"ok"}' } }] }),
+        ),
+        onHttpBody: (body) => bodies.push(body),
+      });
+      yield* Effect.gen(function* () {
+        const { generation } = yield* bindTransport();
+        const complete = sink.write({
+          events: [
+            turnItemUpdatedEvent("generation-answer-completed", {
+              ...item,
+              status: "completed",
+              completedAt: now,
+              text: "finished reply",
+              streaming: false,
+            }),
+          ],
+        });
+        const outcome = yield* generation
+          .withDispatchAdmission(complete.pipe(Effect.orDie), generation.generate(withHistory))
+          .pipe(Effect.result);
+        const after = yield* projection.getThreadShell(threadId);
+        assert.strictEqual(after?.visibleItemCount, before?.visibleItemCount);
+        assert.deepStrictEqual(after?.updatedAt, before?.updatedAt);
+        if (source === "local" || source === "inherited") {
+          assert.isEmpty(bodies);
+          assert(outcome._tag === "Failure");
+          assert.strictEqual(outcome.failure.code, "stale");
+        } else {
+          assert.lengthOf(bodies, 1);
+          assert.notMatch(bodies[0]!, /draft reply|finished reply/);
+          assert(outcome._tag === "Success");
+          assert.deepStrictEqual(outcome.success, { answer: "ok" });
+        }
+      }).pipe(Effect.scoped, Effect.provide(transport));
+    }).pipe(Effect.provide(makePersistenceLayers().layerAll)),
+);
 
 it.effect.each(["native", "configured"] as const)(
   "%s rechecks evidence only after reservation and transport setup, without exposing host services",

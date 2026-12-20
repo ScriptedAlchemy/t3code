@@ -152,6 +152,13 @@ const generationError = (error: FeatureGenerationError | TextGenerationError) =>
           retryable: false,
         });
 
+const generationAdmissionError = (cause: FeatureGenerationError) =>
+  new TextGenerationError({
+    operation: "generateFeature",
+    detail: "The generation task is no longer current.",
+    cause,
+  });
+
 const formatPrompt = Effect.fn("GenerationPort.formatPrompt")(function* (
   prompt: string,
   output: Schema.Codec<unknown, unknown>,
@@ -289,6 +296,9 @@ const make = Effect.gen(function* () {
         }
         return lines.length === 0 ? "" : header + lines.toReversed().join("\n");
       }, Effect.mapError(internal));
+      const readHistoryRevision = Effect.suspend(() =>
+        projections.getTimelineRevision(threadId),
+      ).pipe(Effect.mapError(internal));
 
       const execute = Effect.fn("GenerationPort.execute")(function* <Output>(
         effect: Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
@@ -356,7 +366,7 @@ const make = Effect.gen(function* () {
           yield* assertCurrent();
           const runner =
             Object.keys(selected.options ?? {}).length === 0
-              ? yield* generators.featureRunner(selected.instanceId, Effect.void)
+              ? yield* generators.featureRunner(selected.instanceId, { admit: Effect.void })
               : undefined;
           if (runner === undefined) return yield* unsupported();
           yield* assertCurrent();
@@ -387,24 +397,26 @@ const make = Effect.gen(function* () {
           };
           const operation = Effect.gen(function* () {
             let source: Source | undefined;
+            let historyRevision: number | undefined;
             const sourceCurrent = Effect.suspend(() =>
               source === undefined ? Effect.void : sourceUnchanged(source, policy.history),
             );
-            const runner = yield* generators.featureRunner(
-              modelSelection.instanceId,
-              assertCurrent().pipe(
+            const historyCurrent = Effect.gen(function* () {
+              if (
+                historyRevision !== undefined &&
+                (yield* readHistoryRevision) !== historyRevision
+              ) {
+                return yield* stale();
+              }
+            }).pipe(Effect.mapError(generationAdmissionError));
+            const runner = yield* generators.featureRunner(modelSelection.instanceId, {
+              admit: assertCurrent().pipe(
                 Effect.andThen(beforeDispatch),
                 Effect.andThen(sourceCurrent),
-                Effect.mapError(
-                  (cause) =>
-                    new TextGenerationError({
-                      operation: "generateFeature",
-                      detail: "The generation task is no longer current.",
-                      cause,
-                    }),
-                ),
+                Effect.mapError(generationAdmissionError),
               ),
-            );
+              ...(policy.history === "thread" && { beforeSend: historyCurrent }),
+            });
             if (runner === undefined) return yield* unsupported();
             const send = <S extends Schema.Top>(
               prompt: string,
@@ -471,6 +483,8 @@ const make = Effect.gen(function* () {
               }
             }
             if (policy.history === "thread") {
+              // Sample first so a commit between these reads also invalidates admission.
+              historyRevision = yield* readHistoryRevision;
               prompt += yield* readHistory(maxPromptBytes - promptBytes(prompt));
             }
             return yield* send(prompt, PluginOperationJson, answerTokens);

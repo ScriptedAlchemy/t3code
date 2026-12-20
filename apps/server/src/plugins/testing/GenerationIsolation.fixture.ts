@@ -104,30 +104,36 @@ export interface SourceOptions {
   readonly git?: VcsProcess.VcsProcess["Service"]["run"];
 }
 
-const layerSource = ({
-  thread = () => sourceThread,
-  messages = () => [],
-  git = () => Effect.die("Unexpected Git command"),
-}: SourceOptions) =>
+const layerSource = (
+  {
+    thread = () => sourceThread,
+    messages = () => [],
+    git = () => Effect.die("Unexpected Git command"),
+  }: SourceOptions,
+  projection?: ProjectionStore.ProjectionStoreV2["Service"],
+) =>
   Layer.mergeAll(
-    Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      getThreadShell: (threadId) =>
-        Effect.sync(() =>
-          threadId === claim.scope.threadId
-            ? (thread() as OrchestrationV2ThreadShell | null)
-            : null,
-        ),
-      getTimelinePage: (threadId, options) =>
-        Effect.sync(() => {
-          if (threadId !== claim.scope.threadId || options.view !== "messages") {
-            throw new Error("Unexpected timeline read");
-          }
-          const items = messages()
-            .slice(-options.limit)
-            .map((item) => ({ item }) as OrchestrationV2ProjectedTurnItem);
-          return { items, totalItems: items.length, hasMore: false, hasEarlier: false };
+    projection
+      ? Layer.succeed(ProjectionStore.ProjectionStoreV2, projection)
+      : Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: (threadId) =>
+            Effect.sync(() =>
+              threadId === claim.scope.threadId
+                ? (thread() as OrchestrationV2ThreadShell | null)
+                : null,
+            ),
+          getTimelineRevision: () => Effect.succeed(0),
+          getTimelinePage: (threadId, options) =>
+            Effect.sync(() => {
+              if (threadId !== claim.scope.threadId || options.view !== "messages") {
+                throw new Error("Unexpected timeline read");
+              }
+              const items = messages()
+                .slice(-options.limit)
+                .map((item) => ({ item }) as OrchestrationV2ProjectedTurnItem);
+              return { items, totalItems: items.length, hasMore: false, hasEarlier: false };
+            }),
         }),
-    }),
     Layer.mock(ProjectStore.ProjectStoreV2)({
       get: (projectId) =>
         Effect.succeed(
@@ -190,8 +196,12 @@ export const layer = ({
             layerSource(source),
             Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
             Layer.mock(TextGenerators.TextGenerators)({
-              featureRunner: (id, admit) =>
-                Effect.succeed(id === GENERATOR_ID ? run(admit) : undefined),
+              featureRunner: (id, { admit, beforeSend }) =>
+                Effect.succeed(
+                  id === GENERATOR_ID
+                    ? run(admit.pipe(Effect.andThen(beforeSend ?? Effect.void)))
+                    : undefined,
+                ),
             }),
             Layer.mock(FeatureProviders.FeatureProviders)({
               models: () => Effect.succeed([PROVIDER_CHOICE]),
@@ -219,6 +229,7 @@ export const layerTransport = ({
   kind = "openaiCompatible",
   featureInstructions,
   onHttpBody = () => {},
+  projection,
 }: {
   readonly native?: (input: FeatureGenerationInput) => Effect.Effect<unknown, TextGenerationError>;
   readonly http?: Effect.Effect<Response>;
@@ -226,6 +237,7 @@ export const layerTransport = ({
   readonly kind?: "openaiCompatible" | "anthropic";
   readonly featureInstructions?: string;
   readonly onHttpBody?: (body: string) => void;
+  readonly projection?: ProjectionStore.ProjectionStoreV2["Service"];
 }) => {
   const driver = ProviderDriverKind.make("fixture");
   const snapshot = account.pipe(
@@ -274,7 +286,7 @@ export const layerTransport = ({
     Layer.provide(
       Layer.mergeAll(
         sqliteLayer,
-        layerSource({}),
+        layerSource({}, projection),
         Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           getOrCreateRandom: (_, size) => Effect.succeed(new Uint8Array(size)),

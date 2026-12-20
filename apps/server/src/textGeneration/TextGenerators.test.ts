@@ -115,7 +115,7 @@ it.effect("refuses a stale feature task immediately before sending a model reque
       Effect.provide(layer({ apiKey: "secret" })),
     );
     const rejected = new TextGenerationError({ operation: "generateFeature", detail: "stale" });
-    const run = yield* generators.featureRunner(ID, Effect.fail(rejected));
+    const run = yield* generators.featureRunner(ID, { admit: Effect.fail(rejected) });
     const failure = yield* run!({ ...request, operation: "generateFeature" }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, upstream),
       Effect.flip,
