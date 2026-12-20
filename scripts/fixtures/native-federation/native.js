@@ -22,6 +22,7 @@ function NoteButton({ title, onPress, disabled = false }) {
 
 function Notes({ parameters }) {
   const page = useNativePage();
+  const foreground = useColorScheme() === "dark" ? "#f5f5f5" : "#1a1a1a";
   const [label, setLabel] = useState("");
   useEffect(() => {
     let mounted = true;
@@ -34,10 +35,11 @@ function Notes({ parameters }) {
   }, []);
   return (
     <View style={{ padding: 20, gap: 12 }}>
-      <Text accessibilityRole="header">Federated notes</Text>
-      <Text>{label || "Loading native extension"}</Text>
-      {parameters.note ? <Text>{parameters.note}</Text> : null}
-      <Text>{page.scope.threadId ?? "Open this page from a thread to insert context."}</Text>
+      <Text style={{ color: foreground }}>{label || "Loading native extension"}</Text>
+      {parameters.note ? <Text style={{ color: foreground }}>{parameters.note}</Text> : null}
+      <Text style={{ color: foreground }}>
+        {page.scope.threadId ?? "Open this page from a thread to insert context."}
+      </Text>
       <NoteButton
         title="Open note sheet"
         onPress={() => page.openPage("note", { note: "Keep this native route" })}
@@ -60,9 +62,10 @@ function Notes({ parameters }) {
 
 function Note({ parameters }) {
   const page = useNativePage();
+  const foreground = useColorScheme() === "dark" ? "#f5f5f5" : "#1a1a1a";
   return (
     <View style={{ padding: 20, gap: 12 }}>
-      <Text>{parameters.note}</Text>
+      <Text style={{ color: foreground }}>{parameters.note}</Text>
       <NoteButton title="Back to notes" onPress={page.back} />
     </View>
   );

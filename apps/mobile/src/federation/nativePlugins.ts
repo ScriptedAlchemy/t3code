@@ -1,3 +1,4 @@
+import { getInstance } from "@module-federation/runtime";
 import {
   createNativePluginRegistry,
   type NativePageEntry,
@@ -44,9 +45,6 @@ export const useNativePluginPages = (): readonly NativePageEntry[] =>
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
 async function loadNativePlugin(release: NativePluginRelease): Promise<unknown> {
-  // Loaded on demand so builds without a native selection never evaluate the federation runtime.
-  const { getInstance } =
-    require("@module-federation/runtime") as typeof import("@module-federation/runtime");
   const runtime = getInstance();
   if (!runtime) throw new Error("Native federation has not initialized.");
   runtime.registerRemotes([{ name: release.artifact.container, entry: release.artifact.entry }]);
