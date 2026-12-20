@@ -45,6 +45,8 @@ import { requestIdentity } from "../mcp/requestIdentity.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
+  delegationDenied,
+  delegationTargets,
   providerOptionDescriptors,
   resolveInteractionMode,
   resolveRuntimeMode,
@@ -389,6 +391,27 @@ const make = Effect.gen(function* () {
       parent.thread.projectId,
       target.projectId,
     );
+    // The environment there checks its own policy too; this one governs what this thread starts.
+    yield* threads
+      .admitDelegation({
+        policy: { type: "thread", thread: parent.thread },
+        request: {
+          phase: "before-delegation",
+          route: "outgoing",
+          caller: {
+            environmentId: hereId,
+            threadId: parent.thread.id,
+            projectId: parent.thread.projectId,
+          },
+          project: { environmentId: target.environmentId, projectId },
+          ...delegationTargets(target, {
+            instanceId,
+            model,
+            ...(options === undefined ? {} : { options }),
+          }),
+        },
+      })
+      .pipe(Effect.mapError(delegationDenied));
     const task = taskPrompt(input);
     const title = input.title ?? parent.thread.title;
     // An acknowledged launch must acquire its durable local owner before cancellation lands.

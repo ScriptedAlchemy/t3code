@@ -68,6 +68,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadPolicyDelegationRefusal } from "../plugins/ThreadPolicyRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -879,6 +880,7 @@ const makeLaptop = (
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
   beforeRecord: Effect.Effect<void> = Effect.void,
+  admitDelegation?: ThreadManagement.ThreadManagementService["Service"]["admitDelegation"],
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -937,6 +939,7 @@ const makeLaptop = (
                 const threads = yield* ThreadManagement.ThreadManagementService;
                 return {
                   ...threads,
+                  ...(admitDelegation === undefined ? {} : { admitDelegation }),
                   dispatch: (command) =>
                     command.type === "delegated_task.remote.request"
                       ? beforeRecord.pipe(Effect.andThen(threads.dispatch(command)))
@@ -1423,6 +1426,86 @@ it.effect("coalesces concurrent retries before asking the peer to launch", () =>
       expect(retry.taskId).toBe(first.taskId);
       expect(yield* Ref.get(thread.launchCount)).toBe(1);
       expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("the parent's policy refuses a task for the box before it launches there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const asked: Array<unknown> = [];
+      let refusing = true;
+      const a = yield* makeLaptop(
+        database,
+        offers,
+        undefined,
+        undefined,
+        undefined,
+        ({ policy, request }) => {
+          asked.push({ policy: policy.type, request });
+          return refusing
+            ? Effect.fail(
+                new ThreadPolicyDelegationRefusal({
+                  policy: "example/budget",
+                  reason: "denied",
+                  detail: "Use gpt-5.4-mini on the box.",
+                }),
+              )
+            : Effect.void;
+        },
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const refused = yield* a.call("delegate_task", {
+        task: "Run the full suite on the box.",
+        target: {
+          environmentId: box.environmentId,
+          providerInstanceId: instanceId,
+          model: "gpt-5.4",
+        },
+        mode: "async",
+        clientRequestId: "suite-on-box",
+      });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain("delegation_denied");
+      expect(JSON.stringify(refused.content)).toContain("Use gpt-5.4-mini on the box.");
+      expect(yield* Ref.get(thread.launchCount)).toBe(0);
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(0);
+      expect(asked).toEqual([
+        {
+          policy: "thread",
+          request: {
+            phase: "before-delegation",
+            route: "outgoing",
+            caller: {
+              environmentId: laptop.environmentId,
+              threadId: parentThreadId,
+              projectId: ProjectId.make("project:laptop"),
+            },
+            project: { environmentId: box.environmentId, projectId: boxProject },
+            requested: { providerInstanceId: instanceId, model: "gpt-5.4" },
+            resolved: { providerInstanceId: instanceId, model: "gpt-5.4", options: [] },
+          },
+        },
+      ]);
+      expect(JSON.stringify(asked)).not.toContain("full suite");
+
+      // A refusal leaves no record, so the same key can launch once allowed. The recorded
+      // task then replays without asking again, even after the policy tightens.
+      refusing = false;
+      const first = yield* delegateToBox(a);
+      refusing = true;
+      const retry = yield* delegateToBox(a);
+      expect(retry.taskId).toBe(first.taskId);
+      expect(asked).toHaveLength(2);
+      expect(yield* Ref.get(thread.launchCount)).toBe(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

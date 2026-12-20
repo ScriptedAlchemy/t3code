@@ -1,6 +1,7 @@
 import {
   CheckpointId,
   CommandId,
+  EnvironmentId,
   EventId,
   IsoDateTime,
   MessageId,
@@ -10,6 +11,10 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2RunStatus,
   OrchestrationV2Subagent,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderOptionSelection,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -18,6 +23,7 @@ import {
   ThreadPolicyBinding,
   ThreadPolicyContinuationLineage,
   ThreadPolicyWorkTarget,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -223,6 +229,50 @@ export const FeatureThreadContinuationDecision = Schema.Union([
 ]);
 export type FeatureThreadContinuationDecision = typeof FeatureThreadContinuationDecision.Type;
 
+/**
+ * What a bound thread asks to start. It carries no task text, title or credentials.
+ * `local` runs here, `outgoing` asks a linked environment, and `incoming` arrives from one.
+ */
+export const FeatureThreadDelegationRequest = Schema.Struct({
+  phase: Schema.Literal("before-delegation"),
+  route: Schema.Literals(["local", "outgoing", "incoming"]),
+  caller: Schema.Struct({
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    projectId: Schema.optionalKey(ProjectId),
+  }),
+  project: Schema.Struct({ environmentId: EnvironmentId, projectId: ProjectId }),
+  requested: Schema.Struct({
+    providerInstanceId: Schema.optionalKey(ProviderInstanceId),
+    driverKind: Schema.optionalKey(ProviderDriverKind),
+    model: Schema.optionalKey(TrimmedNonEmptyString),
+    options: Schema.optionalKey(Schema.Array(ProviderOptionSelection)),
+  }),
+  /** Inherited choices included: what the child would actually run with. */
+  resolved: Schema.Struct({
+    providerInstanceId: ProviderInstanceId,
+    model: TrimmedNonEmptyString,
+    options: Schema.Array(ProviderOptionSelection),
+  }),
+});
+export type FeatureThreadDelegationRequest = typeof FeatureThreadDelegationRequest.Type;
+
+export const FeatureThreadDelegationInput = Schema.Struct({
+  ...FeatureThreadDelegationRequest.fields,
+  binding: ThreadPolicyBinding,
+});
+export type FeatureThreadDelegationInput = typeof FeatureThreadDelegationInput.Type;
+
+/** Deny-only: an allow never overrides a check the host already failed. */
+export const FeatureThreadDelegationDecision = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("allow") }),
+  Schema.Struct({
+    type: Schema.Literal("deny"),
+    reason: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(1000)),
+  }),
+]);
+export type FeatureThreadDelegationDecision = typeof FeatureThreadDelegationDecision.Type;
+
 export interface FeatureThreadKindImplementation {
   readonly declaration: FeatureThreadKindDeclaration;
   readonly config: Schema.Codec<unknown, unknown>;
@@ -231,6 +281,8 @@ export interface FeatureThreadKindImplementation {
   readonly continuation?: (
     input: FeatureThreadContinuationInput,
   ) => FeatureThreadContinuationDecision;
+  /** Runs before the host creates a delegated child or prepares its checkout. Synchronous, no I/O. */
+  readonly delegation?: (input: FeatureThreadDelegationInput) => FeatureThreadDelegationDecision;
 }
 
 const Implementation = Schema.Struct({
@@ -245,6 +297,11 @@ const Implementation = Schema.Struct({
   ),
   continuation: Schema.optionalKey(
     Schema.declare((value): value is NonNullable<FeatureThreadKindImplementation["continuation"]> =>
+      Predicate.isFunction(value),
+    ),
+  ),
+  delegation: Schema.optionalKey(
+    Schema.declare((value): value is NonNullable<FeatureThreadKindImplementation["delegation"]> =>
       Predicate.isFunction(value),
     ),
   ),
@@ -265,5 +322,7 @@ export function validateFeatureThreadKindImplementation(
     throw new Error("A feature must implement exactly its declared routing hook.");
   if ((declaration.continuation.type === "plugin") !== (implementation.continuation !== undefined))
     throw new Error("A feature must implement exactly its declared continuation hook.");
+  if ((declaration.delegation !== undefined) !== (implementation.delegation !== undefined))
+    throw new Error("A feature must implement exactly its declared delegation hook.");
   return implementation;
 }

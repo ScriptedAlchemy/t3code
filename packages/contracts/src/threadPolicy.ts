@@ -67,6 +67,8 @@ export const ThreadKindDeclaration = Schema.Struct({
   configVersion: PositiveInt,
   routing: Schema.Union([BuiltinChatPolicy, PluginRoutingPolicy]),
   continuation: Schema.Union([BuiltinChatPolicy, PluginContinuationPolicy]),
+  /** Opt-in check before a bound thread's `delegate_task` starts a child. It can only deny. */
+  delegation: Schema.optionalKey(Schema.Struct({ type: Schema.Literal("plugin") })),
 });
 export type ThreadKindDeclaration = typeof ThreadKindDeclaration.Type;
 
