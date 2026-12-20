@@ -1,4 +1,9 @@
-import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  StackActions,
+  useNavigation,
+  useRoute,
+  type StaticScreenProps,
+} from "@react-navigation/native";
 import { NativePageHost, type NativePageController } from "@t3tools/plugin-api/native";
 import type { NativePageEntry } from "@t3tools/plugin-api/native-registry";
 import {
@@ -42,8 +47,7 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
           (page) =>
             page.release.pluginId === target.pluginId && page.declaration.localId === target.pageId,
         );
-  const navState = navigation.getState();
-  const isSheet = navState?.routes[navState?.index ?? 0]?.name === "NativePluginSheet";
+  const isSheet = useRoute().name === "NativePluginSheet";
   const back = () => {
     // A cold deep link can be the first route; there is nothing to pop, so land on Home.
     if (navigation.canGoBack()) navigation.goBack();
