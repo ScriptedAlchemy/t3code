@@ -1,5 +1,10 @@
 import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts";
-import type { BrowserActionResult, BrowserActions, BrowserSnapshot } from "@t3tools/plugin-api/ui";
+import type { PreviewStreamClient } from "@t3tools/client-runtime/preview/server-browser-stream";
+import type {
+  BrowserActionRefusal,
+  BrowserActionResult,
+  BrowserSnapshot,
+} from "@t3tools/plugin-api/ui";
 
 export interface PreviewExtensionBinding {
   readonly key: string;
@@ -25,21 +30,15 @@ interface PreviewExtensionRoutes {
   readonly streamed: () => {
     readonly navigate: (url: string) => boolean;
     readonly reload: () => boolean;
-    /** Claims the server's control lease; false when another viewer holds it. */
-    readonly takeControl: () => boolean;
+    readonly withControl: PreviewStreamClient["withControl"];
   } | null;
-  readonly deniesNavigation: (url: string) => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
   readonly onNavigate: (url: string) => void;
 }
 
 const dispatched = Object.freeze({ status: "dispatched" } as const);
 const failed = Object.freeze({ status: "failed" } as const);
 
-/**
- * Why a toolbar action cannot run at all. Not being in control is not listed: the
- * streamed route claims the lease on the first click, and the native bridge acts on
- * the webContents directly, so the user never has to click twice.
- */
 export function previewExtensionDisabledReason(state: PreviewExtensionState) {
   if (!state.visible) return "inactive" as const;
   if (!state.binding?.connection || !state.ready || state.renderer === "unavailable")
@@ -68,46 +67,68 @@ function absoluteHttpUrl(input: string): string | null {
   }
 }
 
-/** The live check and route invocation are synchronous; a sent action cannot be recalled. */
 export function createPreviewExtensionActions(
   binding: PreviewExtensionBinding,
   readState: () => PreviewExtensionState,
   routes: PreviewExtensionRoutes,
-): BrowserActions {
-  const dispatch = async (
-    input: { readonly type: "navigate"; readonly url: string } | { readonly type: "reload" },
-  ): Promise<BrowserActionResult> => {
-    const url = input.type === "navigate" ? absoluteHttpUrl(input.url) : null;
-    if (input.type === "navigate" && url === null)
-      return { status: "refused", reason: "invalid-url" };
-    const state = readState();
+) {
+  const refused = (reason: BrowserActionRefusal): BrowserActionResult => ({
+    status: "refused",
+    reason,
+  });
+  const blocked = (state: PreviewExtensionState, reload: boolean, signal: AbortSignal) => {
+    if (signal.aborted) return "inactive";
     if (
       state.binding?.key !== binding.key ||
       state.binding.runtimeTabId !== binding.runtimeTabId ||
       state.binding.connection !== binding.connection
     )
-      return { status: "refused", reason: "stale-target" };
-    const disabled = previewExtensionDisabledReason(state);
-    if (disabled !== null) return { status: "refused", reason: disabled };
-    if (url !== null && routes.deniesNavigation(url))
-      return { status: "refused", reason: "navigation-policy" };
-    if (input.type === "reload" && !state.hasPage)
-      return { status: "refused", reason: "unavailable" };
+      return "stale-target";
+    return (
+      previewExtensionDisabledReason(state) ?? (reload && !state.hasPage ? "unavailable" : null)
+    );
+  };
+  const dispatch = async (
+    input: { readonly type: "navigate"; readonly url: string } | { readonly type: "reload" },
+    signal: AbortSignal,
+  ): Promise<BrowserActionResult> => {
+    const url = input.type === "navigate" ? absoluteHttpUrl(input.url) : null;
+    if (input.type === "navigate" && url === null) return refused("invalid-url");
+    const state = readState();
+    const reason = blocked(state, url === null, signal);
+    if (reason !== null) return refused(reason);
     try {
       if (state.renderer === "streamed") {
         const stream = routes.streamed();
-        if (stream === null) return { status: "refused", reason: "unavailable" };
-        // The first click takes control and runs the action; a refused lease is the
-        // one case the action cannot run, and the plugin is told so.
-        if (state.control !== "human" && !stream.takeControl())
-          return { status: "refused", reason: "not-controlling" };
-        const sent = input.type === "navigate" ? stream.navigate(url!) : stream.reload();
-        if (!sent) return { status: "refused", reason: "not-controlling" };
+        if (stream === null) return refused("unavailable");
+        const pending = new AbortController();
+        let refusal: BrowserActionRefusal = "not-controlling";
+        const revalidate = () => {
+          if (pending.signal.aborted) return;
+          const reason = blocked(readState(), url === null, signal);
+          if (reason !== null || routes.streamed() !== stream) {
+            refusal = reason ?? "stale-target";
+            pending.abort();
+          }
+        };
+        const unsubscribe = routes.subscribe(revalidate);
+        let sent: boolean;
+        try {
+          sent = await stream.withControl(AbortSignal.any([signal, pending.signal]), () => {
+            revalidate();
+            return (
+              !pending.signal.aborted && (url === null ? stream.reload() : stream.navigate(url))
+            );
+          });
+        } finally {
+          unsubscribe();
+        }
+        if (!sent) return refused(signal.aborted ? "inactive" : refusal);
       } else if (state.renderer === "native" && routes.native !== null) {
-        if (input.type === "navigate") await routes.native.navigate(binding.runtimeTabId, url!);
-        else await routes.native.reload(binding.runtimeTabId);
+        if (url === null) await routes.native.reload(binding.runtimeTabId);
+        else await routes.native.navigate(binding.runtimeTabId, url);
       } else {
-        return { status: "refused", reason: "unavailable" };
+        return refused("unavailable");
       }
       if (url !== null) routes.onNavigate(url);
       return dispatched;
@@ -116,7 +137,7 @@ export function createPreviewExtensionActions(
     }
   };
   return Object.freeze({
-    navigate: (url: string) => dispatch({ type: "navigate", url }),
-    reload: () => dispatch({ type: "reload" }),
+    navigate: (url: string, signal: AbortSignal) => dispatch({ type: "navigate", url }, signal),
+    reload: (signal: AbortSignal) => dispatch({ type: "reload" }, signal),
   });
 }

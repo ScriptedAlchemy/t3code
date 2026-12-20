@@ -186,6 +186,91 @@ describe("preview stream control", () => {
     client.stop();
   });
 
+  it.each([{ type: "navigate", url: "https://example.com/" }, { type: "reload" }] as const)(
+    "sends one $type command after the control acknowledgement",
+    async (input) => {
+      const { client, socket } = connect();
+      try {
+        socket.control(agent);
+        const { signal } = new AbortController();
+        const run = () => client.send(input);
+        const first = client.withControl(signal, run);
+        expect(await client.withControl(signal, run)).toBe(false);
+        expect(socket.sent).toEqual(['{"type":"takeControl"}']);
+
+        const grant = { ...agent, controller: "you", generation: 2 } as const;
+        socket.control(grant);
+        expect(await client.withControl(signal, run)).toBe(false);
+        expect(await first).toBe(true);
+        expect(socket.sent).toEqual(['{"type":"takeControl"}', JSON.stringify(input)]);
+
+        expect(await client.withControl(signal, run)).toBe(true);
+        expect(socket.sent).toEqual([
+          '{"type":"takeControl"}',
+          JSON.stringify(input),
+          JSON.stringify(input),
+        ]);
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it.each([
+    "abort",
+    "abort after grant",
+    "permission loss",
+    "another viewer",
+    "disconnect",
+    "stop",
+    "timeout",
+  ] as const)("discards the pending action on %s", async (ending) => {
+    vi.useFakeTimers();
+    const { client, socket } = connect();
+    try {
+      socket.control(agent);
+      const lifetime = new AbortController();
+      const pending = client.withControl(lifetime.signal, () => client.send({ type: "reload" }));
+      const grant = { ...agent, controller: "you", generation: 2 } as const;
+      switch (ending) {
+        case "abort after grant":
+          socket.control(grant);
+          lifetime.abort();
+          break;
+        case "abort":
+          lifetime.abort();
+          break;
+        case "permission loss":
+          socket.control({ ...agent, canOperate: false });
+          break;
+        case "another viewer":
+          socket.control({ ...grant, controller: "another-viewer" });
+          break;
+        case "disconnect":
+          socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+          vi.advanceTimersByTime(500);
+          break;
+        case "stop":
+          client.stop();
+          break;
+        case "timeout":
+          vi.advanceTimersToNextTimer();
+          break;
+      }
+      expect(await pending).toBe(false);
+      socket.control(grant);
+      expect(socket.sent).toEqual(['{"type":"takeControl"}']);
+      if (ending === "disconnect") {
+        expect(FakeSocket.current).not.toBe(socket);
+        FakeSocket.current.control(grant);
+        expect(FakeSocket.current.sent).toEqual([]);
+      }
+    } finally {
+      client.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("revokes input immediately on release and exposes pending dialog state", () => {
     const { client, socket, onControl } = connect();
     const owned = {

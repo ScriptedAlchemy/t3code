@@ -251,52 +251,6 @@ describe("browser controller ownership", () => {
     owner.dispose();
   });
 
-  it("uses exact selected origins for preview navigation even before a remote loads", () => {
-    const policy: BrowserUiPluginRelease = {
-      ...release,
-      contributions: [
-        {
-          localId: "gate",
-          kind: "browser.navigation.deny",
-          order: 0,
-          origins: ["https://blocked.example"],
-        },
-      ],
-    };
-    const select = (enabled: boolean, item = policy) =>
-      createComposerUiRegistry({ format: 1, plugins: [{ enabled, release: item }] });
-    const registry = select(true);
-    expect(
-      registry.deniesPreviewNavigation("https://BLOCKED.example:443/private?token=redacted"),
-    ).toBe(true);
-    for (const url of [
-      "http://blocked.example/",
-      "https://blocked.example:444/",
-      "https://blocked.example.other/",
-    ]) {
-      expect(registry.deniesPreviewNavigation(url)).toBe(false);
-    }
-    registry.markUnavailable(policy.pluginId, new Error("remote unavailable"));
-    expect(registry.deniesPreviewNavigation("https://blocked.example/")).toBe(true);
-    const disabled = select(false);
-    expect(disabled.deniesPreviewNavigation("https://blocked.example/")).toBe(false);
-    expect(() =>
-      select(true, {
-        ...policy,
-        contributions: [
-          {
-            localId: "bad",
-            kind: "browser.navigation.deny",
-            order: 0,
-            origins: ["https://blocked.example/a"],
-          },
-        ],
-      }),
-    ).toThrow("canonical");
-    registry.dispose();
-    disabled.dispose();
-  });
-
   it("does not activate disabled browser plugins and rejects cross-surface ordering", () => {
     const disabled = createComposerUiRegistry({
       format: 1,
@@ -404,8 +358,14 @@ describe("execution host origin rules", () => {
 
   it("reads the configured selection in place of the installed one", () => {
     const configured = browserHostOriginPolicy(JSON.stringify(select(true)), installed(false));
-    expect(configured.denies("https://blocked.example/private")).toBe(true);
-    expect(configured.denies("https://allowed.example/")).toBe(false);
+    expect(configured.denies("https://BLOCKED.example:443/private?token=redacted")).toBe(true);
+    for (const url of [
+      "http://blocked.example/",
+      "https://blocked.example:444/",
+      "https://blocked.example.other/",
+    ]) {
+      expect(configured.denies(url)).toBe(false);
+    }
     expect(browserHostOriginPolicy(undefined, installed(true)).active).toBe(true);
     expect(browserHostOriginPolicy(undefined, installed(false)).active).toBe(false);
     expect(browserHostOriginPolicy(undefined, undefined).denies("https://blocked.example/")).toBe(
@@ -416,6 +376,14 @@ describe("execution host origin rules", () => {
   it("keeps the rules of a selected release whose artifacts failed verification", () => {
     const policy = browserHostOriginPolicy(undefined, installed(false, ["example/policy"]));
     expect(policy.denies("https://blocked.example/")).toBe(true);
+  });
+
+  it("requires canonical origins in the host selection", () => {
+    const invalid = JSON.stringify(select(true)).replace(
+      '"https://blocked.example"',
+      '"https://blocked.example/a"',
+    );
+    expect(() => browserHostOriginPolicy(invalid, undefined)).toThrow("canonical");
   });
 
   it("refuses every reachable address when the selection cannot be read", () => {

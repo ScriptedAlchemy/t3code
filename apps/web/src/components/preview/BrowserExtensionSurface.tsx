@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -11,7 +12,6 @@ import {
   createBrowserController,
   type BrowserActionButtonProps,
   type BrowserActionResult,
-  type BrowserActions,
   type BrowserSnapshot,
   type BrowserController,
   type BrowserContributionScope,
@@ -31,12 +31,13 @@ import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { Button } from "~/components/ui/button";
 import { HostFeatureClientProvider } from "~/federation/featureClient";
-import { getUiComposition } from "~/federation/uiComposition";
+import { getUiComposition, useUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { DEFAULT_LOCALE } from "~/i18n/locales";
 import { randomUUID } from "~/lib/utils";
 import {
   previewNavStatus,
+  previewStateAtom,
   readThreadPreviewState,
   rememberPreviewUrl,
   type DesktopPreviewOverlay,
@@ -191,16 +192,30 @@ function PreviewExtensionSlots(props: {
 
 function ExtensionOwner(props: {
   readonly snapshot: BrowserSnapshot;
-  readonly actions: BrowserActions;
+  readonly actions: ReturnType<typeof createPreviewExtensionActions>;
   readonly scope: BrowserContributionScope;
   readonly panelContainer?: HTMLDivElement | null | undefined;
 }) {
-  const [owner] = useState(() => createBrowserController(props.snapshot, props.actions));
+  const [owner] = useState(() => {
+    let lifetime = new AbortController();
+    const controller = createBrowserController(props.snapshot, {
+      navigate: (url) => props.actions.navigate(url, lifetime.signal),
+      reload: () => props.actions.reload(lifetime.signal),
+    });
+    return {
+      ...controller,
+      mount: () => {
+        if (lifetime.signal.aborted) lifetime = new AbortController();
+        controller.resume();
+        return () => {
+          lifetime.abort();
+          controller.dispose();
+        };
+      },
+    };
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the external controller lifetime, including Strict Mode reconnects
-  useLayoutEffect(() => {
-    owner.resume();
-    return owner.dispose;
-  }, [owner]);
+  useLayoutEffect(owner.mount, [owner]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed preview observations to federated consumers
   useLayoutEffect(() => owner.publish(props.snapshot), [owner, props.snapshot]);
   return (
@@ -224,6 +239,18 @@ export function BrowserExtensionSurface(props: {
   readonly visible: boolean;
   readonly serverSurfaceRef: RefObject<ServerBrowserHandle | null>;
 }) {
+  const registry = useUiComposition();
+  const { browserToolbar, browserMenu, browserPanels } = useSyncExternalStore(
+    registry.subscribe,
+    registry.getSnapshot,
+    registry.getSnapshot,
+  );
+  return props.visible && browserToolbar.length + browserMenu.length + browserPanels.length > 0 ? (
+    <SelectedBrowserExtensions {...props} />
+  ) : null;
+}
+
+function SelectedBrowserExtensions(props: Parameters<typeof BrowserExtensionSurface>[0]) {
   const { threadRef, session, renderer } = props;
   const thread = useQuietThreadShell(threadRef);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
@@ -272,10 +299,30 @@ export function BrowserExtensionSurface(props: {
     canReload: reason === null && state.hasPage,
     disabledReason: reason,
   };
+  const subscribe = useStableCallback((listener: () => void) => {
+    const unsubscribePreview = appAtomRegistry.subscribe(
+      previewStateAtom(scopedThreadKey(threadRef)),
+      listener,
+    );
+    const unsubscribeTransport = appAtomRegistry.subscribe(transportAtom, listener);
+    const unsubscribePermission = appAtomRegistry.subscribe(
+      environmentSession.sessionStateAtom(threadRef.environmentId),
+      listener,
+    );
+    return () => {
+      unsubscribePreview();
+      unsubscribeTransport();
+      unsubscribePermission();
+    };
+  });
   const readState = useStableCallback((): PreviewExtensionState => {
     const live = readThreadPreviewState(threadRef);
     const selected = live.sessions[session.tabId];
-    if (!selected || (props.followActiveTab && live.activeTabId !== session.tabId)) {
+    if (
+      !selected ||
+      live.closingTabIds.has(session.tabId) ||
+      (props.followActiveTab && live.activeTabId !== session.tabId)
+    ) {
       return { ...state, binding: null };
     }
     const liveRenderer =
@@ -312,14 +359,13 @@ export function BrowserExtensionSurface(props: {
         }
       : null,
     streamed: () => props.serverSurfaceRef.current,
-    deniesNavigation: (url) => getUiComposition().deniesPreviewNavigation(url),
+    subscribe,
     onNavigate: (url) => {
       rememberPreviewUrl(threadRef, url);
       if ((session.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== INCOGNITO_BROWSER_PROFILE_ID)
         recordVisitForThread(threadRef, url);
     },
   });
-  if (!props.visible) return null;
   return (
     <ExtensionOwner
       key={snapshot.target.generation}

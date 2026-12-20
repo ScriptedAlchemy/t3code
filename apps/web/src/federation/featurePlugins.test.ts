@@ -124,7 +124,7 @@ describe("feature UI startup", () => {
     }
   });
 
-  it("registers a feature's browser surfaces and keeps its origin rules without a remote", async () => {
+  it("registers browser surfaces only when the feature's remote loads", async () => {
     const browser = {
       ...feature,
       format: 29,
@@ -169,7 +169,6 @@ describe("feature UI startup", () => {
         ["example/browser/reload"],
         ["example/browser/title"],
       ]);
-      expect(getUiComposition().deniesPreviewNavigation("https://blocked.example/a")).toBe(true);
     } finally {
       loaded.dispose();
     }
@@ -178,7 +177,6 @@ describe("feature UI startup", () => {
     });
     try {
       expect(getUiComposition().getSnapshot().browserToolbar).toEqual([]);
-      expect(getUiComposition().deniesPreviewNavigation("https://blocked.example/a")).toBe(true);
     } finally {
       failed.dispose();
     }

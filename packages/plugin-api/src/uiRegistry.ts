@@ -13,7 +13,6 @@ import type {
 } from "./ui.ts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import {
-  compileBrowserOriginPolicy,
   decodeBrowserUiPluginSelection,
   uiContributionId,
   validateUiPluginIdentity,
@@ -124,8 +123,6 @@ export interface ComposerUiRegistry {
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
   readonly subscribe: (listener: () => void) => () => void;
   readonly validate: (intent: ComposerIntent) => ComposerValidationResult;
-  /** True when a selected release denies the destination's origin, or after disposal. */
-  readonly deniesPreviewNavigation: (url: string) => boolean;
   readonly dispose: () => void;
 }
 
@@ -205,7 +202,6 @@ const allow = Object.freeze({ decision: "allow" } as const);
 export function createComposerUiRegistry(input: BrowserUiPluginSelection): ComposerUiRegistry {
   const selection = decodeBrowserUiPluginSelection(input);
   const planned = orderContributions(selection);
-  const originPolicy = compileBrowserOriginPolicy(selection.plugins);
   const selected = new Map(
     selection.plugins
       .filter((entry) => entry.enabled)
@@ -429,7 +425,6 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
   };
 
   return Object.freeze({
-    deniesPreviewNavigation: (url: string) => disposed || originPolicy.denies(url),
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => {
       if (disposed) return () => {};

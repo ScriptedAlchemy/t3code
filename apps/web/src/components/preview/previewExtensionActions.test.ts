@@ -28,52 +28,51 @@ function fixture(renderer: PreviewExtensionState["renderer"] = "native") {
   const stream = {
     navigate: vi.fn((_url: string) => true),
     reload: vi.fn(() => true),
-    takeControl: vi.fn(() => true),
+    withControl: vi.fn(async (signal: AbortSignal, run: () => boolean) => !signal.aborted && run()),
   };
-  const deniesNavigation = vi.fn(() => false);
+  const lifetime = new AbortController();
+  const listeners = new Set<() => void>();
   const onNavigate = vi.fn();
   const actions = createPreviewExtensionActions(binding, () => state, {
     native,
     streamed: () => stream,
-    deniesNavigation,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     onNavigate,
   });
   return {
-    actions,
+    actions: {
+      navigate: (url: string) => actions.navigate(url, lifetime.signal),
+      reload: () => actions.reload(lifetime.signal),
+    },
     native,
     stream,
-    deniesNavigation,
     onNavigate,
     binding,
+    listeners,
+    deferControl: () => {
+      const grant = Promise.withResolvers<boolean>();
+      stream.withControl.mockImplementationOnce(async (signal, run) => {
+        const cancel = () => grant.resolve(false);
+        signal.addEventListener("abort", cancel, { once: true });
+        try {
+          return (await grant.promise) && !signal.aborted && run();
+        } finally {
+          signal.removeEventListener("abort", cancel);
+        }
+      });
+      return () => grant.resolve(true);
+    },
     update: (patch: Partial<PreviewExtensionState>) => {
       state = { ...state, ...patch };
+      for (const listener of listeners) listener();
     },
   };
 }
 
 describe("preview extension host actions", () => {
-  it.each(["native", "streamed"] as const)(
-    "checks deny-only rules before control or dispatch on %s",
-    async (renderer) => {
-      const f = fixture(renderer);
-      f.update({ control: "other" });
-      f.deniesNavigation.mockReturnValue(true);
-      expect(await f.actions.navigate("https://blocked.example/private?q=1")).toEqual({
-        status: "refused",
-        reason: "navigation-policy",
-      });
-      expect(f.stream.takeControl).not.toHaveBeenCalled();
-      expect(f.stream.navigate).not.toHaveBeenCalled();
-      expect(f.native.navigate).not.toHaveBeenCalled();
-      expect(f.onNavigate).not.toHaveBeenCalled();
-      f.update({ canOperate: false });
-      expect(await f.actions.navigate("https://blocked.example/")).toEqual({
-        status: "refused",
-        reason: "permission-denied",
-      });
-      expect(f.deniesNavigation).toHaveBeenCalledTimes(1);
-    },
-  );
   it("routes absolute navigation and reload to the captured native tab", async () => {
     const f = fixture();
     expect(await f.actions.navigate("https://example.com")).toEqual({ status: "dispatched" });
@@ -137,18 +136,20 @@ describe("preview extension host actions", () => {
     expect(f.native.navigate).not.toHaveBeenCalled();
   });
 
-  it("refuses revoked permission, hidden views, agent ownership and unavailable paths", async () => {
+  it("refuses revoked permission, hidden views and unavailable paths", async () => {
     for (const [patch, reason] of [
       [{ canOperate: false }, "permission-denied"],
       [{ visible: false }, "inactive"],
       [{ renderer: "unavailable" }, "unavailable"],
       [{ ready: false }, "unavailable"],
     ] as const) {
-      const f = fixture();
-      f.update(patch);
-      expect(await f.actions.reload()).toEqual({ status: "refused", reason });
-      expect(f.native.reload).not.toHaveBeenCalled();
-      expect(f.stream.reload).not.toHaveBeenCalled();
+      for (const renderer of ["native", "streamed"] as const) {
+        const f = fixture(renderer);
+        f.update(patch);
+        expect(await f.actions.reload()).toEqual({ status: "refused", reason });
+        expect(f.native.reload).not.toHaveBeenCalled();
+        expect(f.stream.withControl).not.toHaveBeenCalled();
+      }
     }
   });
 
@@ -163,9 +164,7 @@ describe("preview extension host actions", () => {
     f.stream.navigate.mockReturnValue(true);
     expect(await f.actions.navigate("https://example.com/")).toEqual({ status: "dispatched" });
     expect(await f.actions.reload()).toEqual({ status: "dispatched" });
-    // Another viewer holds the lease and refuses to give it up.
-    f.update({ control: "other" });
-    f.stream.takeControl.mockReturnValue(false);
+    f.stream.withControl.mockResolvedValueOnce(false);
     expect(await f.actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
     expect(f.stream.reload).toHaveBeenCalledTimes(1);
     expect(f.native.navigate).not.toHaveBeenCalled();
@@ -182,32 +181,34 @@ describe("preview extension host actions", () => {
       "scoped-tab-a",
       "https://example.com/",
     );
-    expect(f.stream.takeControl).not.toHaveBeenCalled();
+    expect(f.stream.withControl).not.toHaveBeenCalled();
   });
 
-  it("takes control and runs the streamed action on the first click", async () => {
+  it("records navigation after the first click receives control and dispatches", async () => {
     const f = fixture("streamed");
-    f.update({ control: "agent" });
-    // The server grants the lease to this viewer, as the real stream does.
-    f.stream.takeControl.mockImplementation(() => {
-      f.update({ control: "human" });
-      return true;
-    });
-    expect(await f.actions.navigate("https://example.com/")).toEqual({ status: "dispatched" });
-    expect(f.stream.takeControl).toHaveBeenCalledTimes(1);
+    const grant = f.deferControl();
+    const pending = f.actions.navigate("https://example.com/");
+    expect(f.stream.navigate).not.toHaveBeenCalled();
+    expect(f.onNavigate).not.toHaveBeenCalled();
+    grant();
+    expect(await pending).toEqual({ status: "dispatched" });
     expect(f.stream.navigate).toHaveBeenCalledExactlyOnceWith("https://example.com/");
-    expect(await f.actions.reload()).toEqual({ status: "dispatched" });
-    // Already in control: the second action does not claim it again.
-    expect(f.stream.takeControl).toHaveBeenCalledTimes(1);
-    expect(f.stream.reload).toHaveBeenCalledTimes(1);
+    expect(f.onNavigate).toHaveBeenCalledExactlyOnceWith("https://example.com/");
+    expect(f.listeners.size).toBe(0);
   });
 
-  it("explains that the streamed action cannot run when control is refused", async () => {
+  it.each([
+    ["permission-denied", { canOperate: false }],
+    ["stale-target", { binding: null }],
+  ] as const)("cancels a pending action when the route becomes %s", async (reason, patch) => {
     const f = fixture("streamed");
-    f.update({ control: "other" });
-    f.stream.takeControl.mockReturnValue(false);
-    expect(await f.actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
+    const grant = f.deferControl();
+    const pending = f.actions.reload();
+    f.update(patch);
+    expect(await pending).toEqual({ status: "refused", reason });
+    grant();
     expect(f.stream.reload).not.toHaveBeenCalled();
+    expect(f.listeners.size).toBe(0);
   });
 
   it("distinguishes a failed bridge call from a dispatched action", async () => {

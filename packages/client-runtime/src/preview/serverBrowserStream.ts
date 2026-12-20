@@ -247,6 +247,7 @@ export interface PreviewStreamEvents {
 
 export interface PreviewStreamClient {
   readonly send: (input: PreviewStreamInput) => boolean;
+  readonly withControl: (signal: AbortSignal, run: () => boolean) => Promise<boolean>;
   readonly setPaused: (paused: boolean) => void;
   /**
    * Changes the frame size cap on the open connection, since reconnecting drops control.
@@ -256,6 +257,7 @@ export interface PreviewStreamClient {
   readonly stop: () => void;
 }
 
+const CONTROL_REQUEST_TIMEOUT_MS = 3_000;
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
@@ -283,6 +285,7 @@ export function createPreviewStreamClient(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
+  let controlRequest: ((next: PreviewStreamControl | null) => void) | null = null;
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
   // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
@@ -448,12 +451,14 @@ export function createPreviewStreamClient(
         };
         control = nextControl;
         events.onControl?.(nextControl);
+        controlRequest?.(nextControl);
       }
     });
     ws.addEventListener("close", (event) => {
       if (socket !== ws) return;
       socket = null;
       control = null;
+      controlRequest?.(null);
       pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
@@ -487,13 +492,51 @@ export function createPreviewStreamClient(
 
   connect();
 
+  const send = (input: PreviewStreamInput) => {
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    if (!control?.canOperate) return false;
+    if (input.type !== "takeControl" && control.controller !== "you") return false;
+    socket.send(JSON.stringify(input));
+    return true;
+  };
   return {
-    send: (input) => {
-      if (socket?.readyState !== WebSocket.OPEN) return false;
-      if (!control?.canOperate) return false;
-      if (input.type !== "takeControl" && control.controller !== "you") return false;
-      socket.send(JSON.stringify(input));
-      return true;
+    send,
+    withControl: async (signal, run) => {
+      const ws = socket;
+      if (
+        signal.aborted ||
+        ws?.readyState !== WebSocket.OPEN ||
+        !control?.canOperate ||
+        control.controller === "another-viewer" ||
+        controlRequest !== null
+      )
+        return false;
+      if (control.controller === "you") return run();
+
+      const stillHasControl = () => control?.canOperate === true && control.controller === "you";
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const cancel = () => resolve(false);
+      controlRequest = (next) => {
+        if (!next?.canOperate || next.controller === "another-viewer") cancel();
+        else if (next.controller === "you") resolve(true);
+      };
+      const timer = setTimeout(cancel, CONTROL_REQUEST_TIMEOUT_MS);
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        return (
+          send({ type: "takeControl" }) &&
+          (await promise) &&
+          !signal.aborted &&
+          socket === ws &&
+          ws.readyState === WebSocket.OPEN &&
+          stillHasControl() &&
+          run()
+        );
+      } finally {
+        controlRequest = null;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
+      }
     },
     setPaused: (nextPaused) => {
       if (stopped || paused === nextPaused) return;
@@ -521,6 +564,7 @@ export function createPreviewStreamClient(
       const ws = socket;
       socket = null;
       control = null;
+      controlRequest?.(null);
       pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
