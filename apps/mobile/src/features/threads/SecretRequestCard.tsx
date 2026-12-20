@@ -65,9 +65,11 @@ export function SecretRequestCard(props: {
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
       ? LOCK_SYMBOL
-      : display.outcome === "saved"
-        ? "checkmark"
-        : "minus";
+      : display.kind === "ended"
+        ? "clock"
+        : display.outcome === "saved"
+          ? "checkmark"
+          : "minus";
   return (
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
@@ -136,18 +138,19 @@ function PendingSecretRequestForm(props: {
     }
   };
   const save = (typed: Readonly<Record<string, string>>) => {
-    if (source === null) {
+    if (sourceId !== null && !source?.available) return;
+    if (sourceId === null) {
       void send({ type: "save", values: typed });
-    } else if (secretRequestReference(source, reference) === undefined) {
+    } else if (source && secretRequestReference(source, reference) === undefined) {
       setError(source.invalidReferenceMessage);
-    } else {
+    } else if (source) {
       void send({ type: "reference", source, reference });
     }
   };
   const canSave =
-    source === null
+    sourceId === null
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
-      : reference.trim().length > 0;
+      : source?.available === true && reference.trim().length > 0;
   const link = secretRequestLink(item);
 
   return (
@@ -178,12 +181,12 @@ function PendingSecretRequestForm(props: {
           ) : null}
         </View>
       ) : null}
-      {sources.length > 0 ? (
+      {sources.length > 0 || sourceId !== null ? (
         <View className="flex-row flex-wrap gap-2">
           <Chip
             label={gt({ context: "noun, enter the secret value directly" })`Value`}
             size="small"
-            selected={source === null}
+            selected={sourceId === null}
             disabled={submitting}
             onPress={() => {
               setSourceId(null);
@@ -193,10 +196,14 @@ function PendingSecretRequestForm(props: {
           {sources.map((candidate) => (
             <Chip
               key={candidate.id}
-              label={candidate.label}
+              label={
+                candidate.available
+                  ? candidate.label
+                  : gt`${{ label: candidate.label }} (unavailable)`
+              }
               size="small"
-              selected={candidate.id === source?.id}
-              disabled={submitting}
+              selected={candidate.id === sourceId}
+              disabled={submitting || !candidate.available}
               onPress={() => {
                 setSourceId(candidate.id);
                 setError(null);
@@ -205,7 +212,7 @@ function PendingSecretRequestForm(props: {
           ))}
         </View>
       ) : null}
-      {source === null ? (
+      {sourceId === null ? (
         inputs.map((input, index) => {
           const last = index === inputs.length - 1;
           const field = (
@@ -240,15 +247,15 @@ function PendingSecretRequestForm(props: {
         })
       ) : (
         <TextInput
-          key={source.id}
-          accessibilityLabel={gt`${{ label: item.label }} reference in ${{ source: source.label }}`}
-          placeholder={source.referencePlaceholder}
+          key={sourceId}
+          accessibilityLabel={gt`${{ label: item.label }} reference in ${{ source: source?.label ?? sourceId }}`}
+          placeholder={source?.referencePlaceholder}
           value={reference}
           onChangeText={(next) => {
             setReference(next);
             setError(null);
           }}
-          editable={!submitting}
+          editable={!submitting && source?.available === true}
           autoCorrect={false}
           autoCapitalize="none"
           autoComplete="off"

@@ -25,6 +25,8 @@ on:
       - apps/server/vite.config.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
+      - apps/server/scripts/check-federated-secret-provider.ts
+      - apps/server/scripts/check-federated-onepassword.ts
       - apps/server/src/binCli.ts
       - apps/server/src/cli/plugins.ts
       - apps/server/src/feedback/FeedbackReport*
@@ -49,6 +51,9 @@ on:
       - apps/server/src/policy/**
       - apps/server/src/settingsSecrets.ts
       - apps/server/src/serverSettings.ts
+      - apps/server/src/secrets/**
+      - apps/server/src/scheduledTasks/**
+      - apps/server/testkit/**
       - apps/server/src/terminal/Manager.ts
       - apps/web/package.json
       - apps/web/tsconfig.json
@@ -67,17 +72,20 @@ on:
       - apps/web/src/components/settings/AddProviderInstanceDialog*
       - apps/web/src/components/settings/ProviderInstanceCard*
       - apps/web/src/components/settings/providerStatus*
+      - apps/web/src/components/settings/Secret*
       - apps/web/src/connection/runtime.ts
       - apps/web/src/vite-env.d.ts
       - apps/web/test/federation*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/test/secret-provider-dialog*
       - apps/web/test/feature-*
       - apps/desktop/**
       - packages/client-runtime/package.json
       - packages/client-runtime/vite.config.ts
       - packages/client-runtime/src/providerClients*
       - packages/client-runtime/src/providerPlugins*
+      - packages/client-runtime/src/secretRequest*
       - packages/client-runtime/src/registry/**
       - packages/client-runtime/src/state/server.ts
       - packages/client-runtime/src/rpc/session*
@@ -86,6 +94,8 @@ on:
       - packages/client-runtime/stories/RpcSession.story.ts
       - packages/provider-cursor/**
       - examples/provider-fixture/**
+      - examples/secret-provider-fixture/**
+      - packages/secret-provider-*/**
       - packages/plugin-api/**
       - packages/plugin-composer-layout/**
       - packages/plugin-draft-action/**
@@ -131,6 +141,7 @@ jobs:
       T3CODE_PROVIDER_PLUGINS: ""
       T3CODE_UI_PLUGINS: ""
       T3CODE_FEATURE_PLUGINS: ""
+      T3CODE_SECRET_PROVIDER_PLUGINS: ""
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -149,18 +160,18 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-tracedecay-search... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-tracedecay-search... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
 
       - name: Check the affected packages
         run: >-
           vp exec effect-tsgo vp check --no-fmt
-          apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture packages/plugin-api
+          apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
           packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-tracedecay-search examples/plugin-thread-context packages/contracts
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tracedecay-search build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tracedecay-search build:federation
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
@@ -174,6 +185,10 @@ jobs:
       - name: Test plugin release compatibility and ownership
         run: vp run --filter @t3tools/plugin-api test
 
+      - name: Test the 1Password CLI driver and reference validation
+        working-directory: packages/secret-provider-onepassword
+        run: vp test run --config ../../vite.config.ts --dir . --maxWorkers=1
+
       - name: Verify TraceDecay search replies
         run: vp test run packages/plugin-tracedecay-search/src/worker.test.ts
 
@@ -184,6 +199,11 @@ jobs:
           src/provider/ProviderDriverCatalog.test.ts
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
+          src/secrets/SecretProviderCatalog.test.ts
+          src/secrets/ApprovedSecretUse.test.ts
+          src/secrets/SecretRequests.test.ts
+          src/mcp/toolkits/environment/handlers.test.ts
+          src/scheduledTasks/ScheduledTaskService.webhook.test.ts
           src/auth/RpcAuthorization.test.ts
           src/feedback/FeedbackReport.test.ts
           src/http.test.ts
@@ -201,6 +221,7 @@ jobs:
           vp test run --maxWorkers=2
           src/providerClients.test.ts
           src/providerPlugins.test.ts
+          src/secretRequest.test.ts
           src/rpc/featureOperations.test.ts
           stories/RpcSession.story.ts
 
@@ -218,6 +239,7 @@ jobs:
           src/federation/featureClientLifetime.test.ts
           src/components/chat/composerSubmission.test.ts
           src/components/settings/providerStatus.test.ts
+          src/components/settings/SecretProviderDialog.logic.test.ts
           src/bootstrap.test.ts
           src/main.test.ts
 
@@ -259,6 +281,14 @@ jobs:
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
+
+      - name: Verify the emitted vault, settings, and real credential consumer
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-federated-secret-provider.ts
+
+      - name: Verify 1Password release selection through T3CODE_SECRET_PROVIDER_PLUGINS
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-federated-onepassword.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3

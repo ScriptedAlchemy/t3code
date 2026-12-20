@@ -497,7 +497,18 @@
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
+  "00a4005ffdca4a10": "Utilisé par l'agent",
+  "529c1788b5185f6f": "Expiré. Demandez-en un nouveau",
+  "a21e711d7c0fed69": "Révoqué. Demandez-en un nouveau",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
+  "5fb4815acc6947ae": "Compte",
+  "8da03f673567b074": [
+    "Le raccourci du compte, l’adresse de connexion sans ",
+    ["scheme"],
+    ", ou l’ID affiché par ",
+    ["command"],
+    "."
+  ],
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
   "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],
@@ -19009,23 +19020,28 @@
   "a8fad08ceff4e04f": "Les tâches désactivées restent enregistrées mais ne s’exécutent pas.",
   "defe064067aaf23a": "Secret enregistré, saisissez une nouvelle valeur pour le remplacer",
   "baae238d32303934": "Non défini",
-  "7b421fa00833aeca": "Saisissez un nom.",
-  "ee817488b5716bc0": "Saisissez le compte 1Password.",
+  "404143c662c1ff95": "Ce fournisseur de secrets n'est pas disponible.",
+  "151ffb2effbfae74": "Saisissez un nom de 64 caractères maximum.",
   "75302d75e5939d6a": "Un fournisseur de secrets porte déjà ce nom.",
+  "8fc8d35b92066614": ["Saisissez ", ["field"], "."],
+  "0f5a9c8bfcb0f1d9": ["Utilisez au plus ", ["count"], " caractères."],
+  "a51c46df95ade69e": "Vérifiez cette valeur.",
   "96f46fc6fb6f61f4": ["Modifier ", ["label"]],
-  "a6163bffd6001d73": "Ajouter un fournisseur 1Password",
+  "7a7f558757613071": "Ajouter un fournisseur de secrets",
+  "f08a2066601d507f": "Type de fournisseur de secrets",
+  "30bc625b0f991ee2": [["label"], " (indisponible)"],
   "bb3d45845cb2f870": "Personnel",
   "bfea440b9c1f4c9d": "Enregistrer les modifications",
-  "8fce5b783b71ed3f": [
-    "Les variables de fournisseur sur ",
+  "3849de4ae23475eb": [
+    "Les secrets sont lus par le fournisseur sélectionné sur ",
     {
       "i": 1,
       "v": "v"
     },
-    " peuvent y lire des valeurs par nom. Les valeurs sont lues avec la CLI op sur ce serveur au démarrage d’un fournisseur."
+    ". Les paramètres enregistrés conservent une référence à la valeur."
   ],
+  "9c3cadd160139f46": "Le fournisseur n'a pas été enregistré. Vérifiez les paramètres et réessayez.",
   "daf8daec701f0863": "Compte",
-  "c3d6c8494c7d4b8f": "Le raccourci du compte, l’adresse de connexion sans https://, ou l’ID affiché par op account list.",
   "455cb08bf8dff9c6": "Valeur",
   "d80eb0fbe8db13df": ["Source de ", ["label"]],
   "d9f3b43b0caae8f3": "Impossible de joindre le serveur",
@@ -19037,11 +19053,15 @@
   "da2f9537da3bbaf5": [["label"], " résolu"],
   "efb19324bb4104ae": ["Référence de ", ["label"]],
   "7b4a7b001b62dc5e": ["Vérifier ", ["label"]],
+  "a4a2e0534e01bf2c": "Ce fournisseur de secrets n'est pas disponible. La référence enregistrée est conservée.",
   "5207923ffaa3ba45": ["Voix · ", ["provider"]],
   "f4c41486b4a774b1": "Aucun fournisseur de secrets configuré.",
-  "64f4418aeb64d5dc": "Ajoutez un compte 1Password, puis choisissez-le comme source d’une variable de fournisseur.",
+  "bb644a3fc607b175": "Ajoutez un fournisseur de secrets disponible, puis choisissez-le comme source d'une variable du fournisseur.",
   "89f807b5e63060fe": "Afficher ou masquer le compte",
-  "c65abbd37077ac5b": ["Fournisseur non pris en charge (", ["kind"], ")"],
+  "43c07ab78793ade7": [
+    ["label"],
+    " n'est pas disponible. La configuration et les références enregistrées sont conservées."
+  ],
   "4894cdf29cd39a41": [
     "Mettez à jour T3 Code sur ",
     {

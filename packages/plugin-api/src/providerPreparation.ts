@@ -33,6 +33,12 @@ export const ProviderPreparationDeclaration = Schema.Struct({
 });
 export type ProviderPreparationDeclaration = typeof ProviderPreparationDeclaration.Type;
 
+const CatalogText = Schema.NonEmptyString.check(
+  Schema.isTrimmed(),
+  Schema.isMaxLength(256),
+  Schema.isPattern(/^[^\p{Cc}]+$/u),
+);
+
 export const ProviderPreparationPatch = Schema.Struct({
   /** Values use the driver's decoded setting types; the host validates them before launch. */
   config: Schema.Record(Field, Schema.Json),
@@ -43,17 +49,13 @@ export const ProviderPreparationPatch = Schema.Struct({
       sensitive: Schema.Boolean,
     }),
   ).check(Schema.isMaxLength(64)),
-  /** A selected endpoint can narrow the driver catalog. Positions are one-based. */
+  /** The selected endpoint supplies the exact model IDs. Positions are one-based. */
   catalog: Schema.optionalKey(
     Schema.Struct({
       endpoint: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1024 })),
-      models: Schema.NonEmptyArray(
-        Schema.NonEmptyString.check(
-          Schema.isTrimmed(),
-          Schema.isMaxLength(256),
-          Schema.isPattern(/^[^\p{Cc}]+$/u),
-        ),
-      ),
+      models: Schema.NonEmptyArray(CatalogText),
+      /** Optional [model ID, public display name] pairs. These never add selectable IDs. */
+      displayNames: Schema.optionalKey(Schema.Array(Schema.Tuple([CatalogText, CatalogText]))),
     }),
   ),
   /** Change when external resources alter which native conversations remain compatible. */
