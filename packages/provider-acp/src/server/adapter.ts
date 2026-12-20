@@ -1865,12 +1865,14 @@ function providerRequestKind(kind: string | "unknown"): ProviderRequestKind {
 
 function toolStatus(
   status: AcpToolCallState["status"],
-): "pending" | "running" | "waiting" | "completed" | "failed" {
+): "pending" | "running" | "waiting" | "completed" | "failed" | "interrupted" {
   switch (status) {
     case "completed":
       return "completed";
     case "failed":
       return "failed";
+    case "cancelled":
+      return "interrupted";
     case "pending":
       return "pending";
     case "requiresAction":
@@ -1880,7 +1882,7 @@ function toolStatus(
   }
 }
 
-type ProjectedToolStatus = ReturnType<typeof toolStatus> | "interrupted";
+type ProjectedToolStatus = ReturnType<typeof toolStatus>;
 
 /**
  * Some agents answer Stop's `session/cancel` by failing the tools and subagents

@@ -5,6 +5,7 @@ import { FetchHttpClient } from "effect/http";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -515,6 +516,7 @@ const layerBaseRuntime = Layer.mergeAll(
 );
 
 const layerScheduledTasksForCleanup = RuntimeLayer.layerScheduledTask.pipe(
+  Layer.provide(SessionStore.layer.pipe(Layer.provide(ServerEnvironment.layerIdentity))),
   Layer.provide(
     Layer.mergeAll(
       ManagedPolicy.layerTest(),

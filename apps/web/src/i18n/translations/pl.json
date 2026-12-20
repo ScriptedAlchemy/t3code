@@ -509,7 +509,18 @@
   "a378af4be3c2c500": "Przechowywane poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i zachowane w prywatności",
+  "00a4005ffdca4a10": "Użyte przez agenta",
+  "529c1788b5185f6f": "Wygasło. Poproś ponownie",
+  "a21e711d7c0fed69": "Odwołano. Poproś ponownie",
   "383ec0d25615ca90": ["Użyj odwołania 1Password, na przykład ", ["example"], "."],
+  "5fb4815acc6947ae": "Konto",
+  "8da03f673567b074": [
+    "Skrót konta, adres logowania bez ",
+    ["scheme"],
+    " lub identyfikator pokazywany przez ",
+    ["command"],
+    "."
+  ],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],
@@ -20376,23 +20387,28 @@
   "a8fad08ceff4e04f": "Wyłączone zadania pozostają zapisane, ale się nie uruchamiają.",
   "defe064067aaf23a": "Zapisany sekret, wprowadź nową wartość, aby go zastąpić",
   "baae238d32303934": "Nie ustawiono",
-  "7b421fa00833aeca": "Podaj nazwę.",
-  "ee817488b5716bc0": "Podaj konto 1Password.",
+  "404143c662c1ff95": "Ten dostawca sekretów jest niedostępny.",
+  "151ffb2effbfae74": "Wpisz nazwę o długości do 64 znaków.",
   "75302d75e5939d6a": "Dostawca sekretów o tej nazwie już istnieje.",
+  "8fc8d35b92066614": ["Wpisz ", ["field"], "."],
+  "0f5a9c8bfcb0f1d9": ["Użyj maksymalnie ", ["count"], " znaków."],
+  "a51c46df95ade69e": "Sprawdź tę wartość.",
   "96f46fc6fb6f61f4": ["Edytuj ", ["label"]],
-  "a6163bffd6001d73": "Dodaj dostawcę 1Password",
+  "7a7f558757613071": "Dodaj dostawcę sekretów",
+  "f08a2066601d507f": "Typ dostawcy sekretów",
+  "30bc625b0f991ee2": [["label"], " (niedostępny)"],
   "bb3d45845cb2f870": "Osobiste",
   "bfea440b9c1f4c9d": "Zapisz zmiany",
-  "8fce5b783b71ed3f": [
-    "Zmienne dostawcy w ",
+  "3849de4ae23475eb": [
+    "Sekrety odczytuje wybrany dostawca na ",
     {
       "i": 1,
       "v": "v"
     },
-    " mogą odczytywać z niej wartości po nazwie. Wartości są odczytywane za pomocą CLI op na tym serwerze przy uruchamianiu dostawcy."
+    ". Zapisane ustawienia przechowują odwołanie do wartości."
   ],
+  "9c3cadd160139f46": "Nie zapisano dostawcy. Sprawdź ustawienia i spróbuj ponownie.",
   "daf8daec701f0863": "Konto",
-  "c3d6c8494c7d4b8f": "Skrót konta, adres logowania bez https:// lub identyfikator pokazywany przez op account list.",
   "455cb08bf8dff9c6": "Wartość",
   "d80eb0fbe8db13df": ["Źródło ", ["label"]],
   "d9f3b43b0caae8f3": "Nie udało się połączyć z serwerem",
@@ -20404,11 +20420,15 @@
   "da2f9537da3bbaf5": [["label"], ": rozwiązano"],
   "efb19324bb4104ae": ["Odwołanie ", ["label"]],
   "7b4a7b001b62dc5e": ["Sprawdź ", ["label"]],
+  "a4a2e0534e01bf2c": "Ten dostawca sekretów jest niedostępny. Zapisane odwołanie zostaje zachowane.",
   "5207923ffaa3ba45": ["Głos · ", ["provider"]],
   "f4c41486b4a774b1": "Nie skonfigurowano żadnych dostawców sekretów.",
-  "64f4418aeb64d5dc": "Dodaj konto 1Password, a następnie wybierz je jako źródło zmiennej dostawcy.",
+  "bb644a3fc607b175": "Dodaj dostępnego dostawcę sekretów, a potem wybierz go jako źródło zmiennej dostawcy.",
   "89f807b5e63060fe": "Przełącz widoczność konta",
-  "c65abbd37077ac5b": ["Nieobsługiwany dostawca (", ["kind"], ")"],
+  "43c07ab78793ade7": [
+    ["label"],
+    " jest niedostępny. Zapisana konfiguracja i odwołania zostają zachowane."
+  ],
   "4894cdf29cd39a41": [
     "Zaktualizuj T3 Code na ",
     {
@@ -26614,5 +26634,6 @@
   "b57c43eff93face6": "This redeems one credit on your account and clears the current rate-limit windows. It cannot be undone.",
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "One login, one quota: these instances share this limit.",
-  "a2c460d09df7da77": "Układ przeglądu"
+  "a2c460d09df7da77": "Układ przeglądu",
+  "558a5467eef0a94e": "Instrukcje dla wtyczek, które o nie proszą (opcjonalnie)"
 }

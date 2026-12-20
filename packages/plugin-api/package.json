@@ -7,6 +7,18 @@
       "types": "./src/federation.ts",
       "import": "./src/federation.ts"
     },
+    "./secret-provider-release": {
+      "types": "./src/secretProviderRelease.ts",
+      "import": "./src/secretProviderRelease.ts"
+    },
+    "./secret-provider-server": {
+      "types": "./src/secretProviderServer.ts",
+      "import": "./src/secretProviderServer.ts"
+    },
+    "./secret-provider-sharing": {
+      "types": "./src/secretProviderSharing.ts",
+      "import": "./src/secretProviderSharing.ts"
+    },
     "./provider-preparation": {
       "types": "./src/providerPreparation.ts",
       "import": "./src/providerPreparation.ts"
@@ -66,6 +78,10 @@
     "./feature-domain": {
       "types": "./src/featureDomain.ts",
       "import": "./src/featureDomain.ts"
+    },
+    "./feature-subscription": {
+      "types": "./src/featureSubscription.ts",
+      "import": "./src/featureSubscription.ts"
     },
     "./feature-project-storage": {
       "types": "./src/featureProjectStorage.ts",
@@ -140,6 +156,7 @@
     "@t3tools/contracts": "workspace:*",
     "@t3tools/pr-review-plugin-api": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
+    "@t3tools/secret-provider-core": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "effect": "catalog:",
     "react": "catalog:"

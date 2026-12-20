@@ -122,6 +122,45 @@ it.effect("polls checks without loading pull request details and keeps fork appr
 );
 
 it.effect.each([
+  { rollup: "a".repeat(40), attributed: true },
+  { rollup: "b".repeat(40), attributed: false },
+])(
+  "attributes open checks merged with head workflow runs only when the rollup is that head",
+  ({ rollup, attributed }) =>
+    Effect.gen(function* () {
+      const checksRevisions = { targetSha: rollup, baseSha: "c".repeat(40) };
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+            listUnfinishedWorkflowRuns: () => Effect.succeed([]),
+            listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+            revalidateChecks: (_input, read) => read,
+            getPullRequestChecks: () =>
+              Effect.succeed({
+                state: "open",
+                headSha: "a".repeat(40),
+                headBranch: "feature",
+                headRepositoryOwner: "acme",
+                isCrossRepository: false,
+                checks: [],
+                checksRevisions,
+              }),
+          }),
+        ),
+      );
+      const read = provider.getChangeRequestChecks;
+      if (read === undefined) return yield* Effect.die("checks read missing");
+      const checks = yield* read({
+        cwd: "/w",
+        host: "github.com",
+        repository: "acme/web",
+        number: 7,
+      });
+      expect(checks.revisions).toEqual(attributed ? checksRevisions : undefined);
+    }),
+);
+
+it.effect.each([
   { status: 403, githubErrorTypes: [], reason: "forbidden" },
   { status: 503, githubErrorTypes: [], reason: "failed" },
   { status: 200, githubErrorTypes: ["FORBIDDEN"], reason: "forbidden" },

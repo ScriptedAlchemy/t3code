@@ -16,7 +16,10 @@ import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import type {
+  ProviderTextGeneration,
+  ProviderTextGenerationRuntime,
+} from "@t3tools/provider-core/server/textGeneration";
 import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
@@ -45,6 +48,7 @@ interface FakeCodexInput {
   requiredArgs?: ReadonlyArray<string>;
   forbidArg?: string;
   disabledFeatures?: ReadonlyArray<string>;
+  isolatedConfigMustContain?: ReadonlyArray<string>;
   stdinMustContain?: string;
   stdinMustNotContain?: string;
   mcpServers?: ReadonlyArray<{ name: string; enabled: boolean }> | number;
@@ -69,6 +73,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requiredArgs: input.requiredArgs ?? [],
     forbidArg: input.forbidArg ?? null,
     disabledFeatures: input.disabledFeatures ?? [],
+    isolatedConfigMustContain: input.isolatedConfigMustContain ?? [],
     stdinMustContain: input.stdinMustContain ?? null,
     stdinMustNotContain: input.stdinMustNotContain ?? null,
     mcpServers: input.mcpServers ?? [],
@@ -140,6 +145,9 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "for (const name of check.disabledFeatures) {",
         '  const last = args.filter(arg => arg.startsWith("features." + name + "=")).at(-1);',
         '  if (last !== "features." + name + "=false") fail("feature not disabled: " + name, 8);',
+        "}",
+        "for (const text of check.isolatedConfigMustContain) {",
+        '  if (!NodeFS.readFileSync(process.env.CODEX_HOME + "/config.toml", "utf8").includes(text)) fail("isolated config missing: " + text, 17);',
         "}",
         "if (check.requireIsolatedHome) {",
         "  const home = process.env.CODEX_HOME;",
@@ -484,6 +492,32 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         }),
     );
   });
+
+  it.effect("stops a Codex feature call from retrying through a custom provider", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ answer: "ok" }),
+        configToml: `model_provider = "private"\n[model_providers.private]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\n`,
+        requireIsolatedHome: true,
+        disabledFeatures: ["unbounded_connection_retries"],
+        isolatedConfigMustContain: ["request_max_retries = 0", "stream_max_retries = 0"],
+        events: [{ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }],
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generate = (textGeneration as ProviderTextGenerationRuntime).generateFeature;
+          if (generate === undefined) return yield* Effect.die("feature generation missing");
+          const result = yield* generate({
+            cwd: process.cwd(),
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            prompt: "Answer.",
+            outputSchema: Schema.Struct({ answer: Schema.String }),
+            beforeDispatch: Effect.void,
+          });
+          expect(result).toEqual({ answer: "ok" });
+        }),
+    ),
+  );
 
   it.effect("preserves a service tier when an existing runtime resolves its executable", () =>
     withFakeCodexEnv(

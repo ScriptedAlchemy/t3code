@@ -4,6 +4,7 @@ import {
   type ProviderInstanceId,
   type SecretReference,
   type ServerProvider,
+  TEXT_GENERATOR_FEATURE_INSTRUCTIONS_MAX_LENGTH,
   TextGeneratorConfig,
   type TextGeneratorModel,
   type TextGeneratorUpdate,
@@ -63,6 +64,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { useSearchableSetting } from "./settingsSearch";
@@ -305,6 +307,9 @@ function TextGeneratorWizard({
   const [preset, setPreset] = useState(TEXT_GENERATOR_PRESETS[0]!);
   const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? preset.baseUrl);
   const [label, setLabel] = useState(existing?.label ?? "");
+  const [featureInstructions, setFeatureInstructions] = useState(
+    existing?.featureInstructions ?? "",
+  );
   const secretSources = useSecretSources(environmentId);
   const [keyDraft, setKeyDraft] = useState<string | SecretReference>(
     isSecretReference(existing?.apiKey) ? existing.apiKey : "",
@@ -325,6 +330,7 @@ function TextGeneratorWizard({
   const config = decodeTextGenerator({
     kind,
     ...(label.trim() ? { label: label.trim() } : {}),
+    ...(featureInstructions.trim() ? { featureInstructions: featureInstructions.trim() } : {}),
     baseUrl: baseUrl.trim(),
     apiKey,
     enabled: existing?.enabled ?? true,
@@ -497,6 +503,17 @@ function TextGeneratorWizard({
                     }
                     value={label}
                     onChange={(event) => setLabel(event.target.value)}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="text-generator-feature-instructions">
+                    <T>Instructions for plugins that request them (optional)</T>
+                  </Label>
+                  <Textarea
+                    id="text-generator-feature-instructions"
+                    value={featureInstructions}
+                    maxLength={TEXT_GENERATOR_FEATURE_INSTRUCTIONS_MAX_LENGTH}
+                    onChange={(event) => setFeatureInstructions(event.target.value)}
                   />
                 </div>
                 {removed ? (

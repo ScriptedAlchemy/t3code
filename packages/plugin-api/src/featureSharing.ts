@@ -46,6 +46,7 @@ export const featureClientShareKeys = [
   "@t3tools/plugin-api/feature-client",
   "@t3tools/plugin-api/feature-domain",
   "@t3tools/plugin-api/feature-services",
+  "@t3tools/plugin-api/feature-subscription",
   "@t3tools/plugin-api/ui",
   ...effectShareKeys,
   "react",

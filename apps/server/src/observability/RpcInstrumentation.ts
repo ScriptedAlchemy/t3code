@@ -31,6 +31,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectCodeSubscribeIndex]: "projectCode",
   [WS_METHODS.pluginsInvoke]: "plugins",
   [WS_METHODS.pluginsCommand]: "plugins",
+  [WS_METHODS.pluginsSubscribe]: "plugins",
   [WS_METHODS.pluginsPreviewWatch]: "plugins",
   [WS_METHODS.pluginsPreviewClick]: "plugins",
   [WS_METHODS.pluginsPreviewStop]: "plugins",

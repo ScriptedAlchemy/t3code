@@ -269,6 +269,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
@@ -2457,6 +2458,7 @@ export const layerServerConfigWsRpc = (options: {
       const pstack = yield* PstackPack.PstackPack;
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
+      const secretProviderCatalog = yield* SecretProviderCatalog.SecretProviderCatalog;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
@@ -2533,6 +2535,7 @@ export const layerServerConfigWsRpc = (options: {
         const settings = ServerSettings.redactServerSettingsForClient(
           currentSettings,
           settingsClient,
+          secretProviderCatalog,
         );
         const pstackSkills = yield* pstack.catalog;
         const discovery = yield* resolveOpenDiscoveryForConfig({
@@ -2627,6 +2630,7 @@ export const layerServerConfigWsRpc = (options: {
           threadFindProgressive: true,
           threadFindServerSkills: true,
           secretProviderSettings: true,
+          secretProviderCatalog: secretProviderCatalog.descriptors,
           secretReferences: true,
           secretRequestReferences: true,
           featureFlags: {
@@ -2651,7 +2655,11 @@ export const layerServerConfigWsRpc = (options: {
           }),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
-            ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+            ServerSettings.redactServerSettingsForClient(
+              settings,
+              settingsClient,
+              secretProviderCatalog,
+            ),
           ),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -2670,7 +2678,11 @@ export const layerServerConfigWsRpc = (options: {
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
-            const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+            const redacted = ServerSettings.redactServerSettingsForClient(
+              settings,
+              settingsClient,
+              secretProviderCatalog,
+            );
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
               ? { ...redacted, sparseWire: true as const }
@@ -2965,6 +2977,7 @@ export const layerServerConfigWsRpc = (options: {
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
+                          secretProviderCatalog,
                         ),
                         pstackSkills: yield* pstack.catalog,
                       };
@@ -2975,6 +2988,7 @@ export const layerServerConfigWsRpc = (options: {
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
+                          secretProviderCatalog,
                         ),
                       },
                     } satisfies ServerConfigStreamEvent;
@@ -3852,6 +3866,7 @@ const layerWsRpc = (
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
+          [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
           [WS_METHODS.pluginsPreviewWatch]: (input) =>
             featurePreviews.watch(input.environmentId, currentSession),
           [WS_METHODS.pluginsPreviewClick]: (input) => featurePreviews.click(input, currentSession),
@@ -4234,7 +4249,7 @@ const layerWsRpc = (
             ),
           [WS_METHODS.secretsAnswerRequest]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-              Effect.andThen(secretRequests.answer(input)),
+              Effect.andThen(secretRequests.answer(input, currentSession)),
             ),
           [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
           [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
