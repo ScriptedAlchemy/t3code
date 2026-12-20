@@ -1,5 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
-import { BUILTIN_CHAT_POLICY_BINDING, type ThreadPolicyBinding } from "@t3tools/contracts";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type ThreadPolicyBinding,
+} from "@t3tools/contracts";
 import type {
   FeaturePluginRelease,
   FeaturePluginSelection,
@@ -156,6 +163,63 @@ describe("ThreadPolicyRegistry", () => {
       });
       const chat = yield* ThreadPolicyRegistry.resolveThreadPolicyDefault(null, registry);
       assert.deepEqual(chat.binding, BUILTIN_CHAT_POLICY_BINDING);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a delegation whenever its hook cannot give a valid synchronous answer", () =>
+    Effect.gen(function* () {
+      const delegating = { ...declaration, delegation: { type: "plugin" } } as const;
+      const registry = yield* harness({
+        plugins: [{ enabled: true, release: { ...release, threadKinds: [delegating] } }],
+      });
+      const register = (delegation?: (input: unknown) => unknown) =>
+        Effect.acquireRelease(Scope.make(), (owned) => Scope.close(owned, Exit.void)).pipe(
+          Effect.tap((scope) =>
+            registry
+              .register({
+                pluginId: release.pluginId,
+                releaseId: release.releaseId,
+                generation: "generation-1",
+                implementation: {
+                  declaration: delegating,
+                  config: Schema.Struct({ label: Schema.String }),
+                  ...(delegation === undefined
+                    ? {}
+                    : { delegation: delegation as () => { type: "allow" } }),
+                },
+                isCurrent: () => true,
+              })
+              .pipe(Scope.provide(scope)),
+          ),
+        );
+      assert.equal((yield* register().pipe(Effect.flip)).reason, "incompatible");
+
+      const request = {
+        phase: "before-delegation",
+        route: "local",
+        caller: { environmentId: EnvironmentId.make("here"), threadId: ThreadId.make("caller") },
+        project: { environmentId: EnvironmentId.make("here"), projectId: ProjectId.make("p") },
+        requested: {},
+        resolved: { providerInstanceId: ProviderInstanceId.make("codex"), model: "m", options: [] },
+      } as const;
+      const admit = ThreadPolicyRegistry.admitThreadPolicyDelegation(
+        registry.resolve(binding),
+        "example/thread-kinds/review",
+        request,
+      );
+      for (const hook of [
+        () => {
+          throw new Error("policy crashed");
+        },
+        () => Promise.resolve({ type: "allow" }),
+        () => ({ type: "allow", grant: "premium" }),
+      ]) {
+        const scope = yield* register(hook);
+        assert.equal((yield* admit.pipe(Effect.flip)).reason, "unavailable");
+        yield* Scope.close(scope, Exit.void);
+      }
+      yield* register(() => ({ type: "allow" }));
+      yield* admit;
     }).pipe(Effect.scoped),
   );
 });

@@ -46,6 +46,8 @@ import {
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
+  delegationDenied,
+  delegationTargets,
   providerOptionDescriptors,
   refuseAgentModePick,
   resolveRuntimeMode,
@@ -629,6 +631,32 @@ const launchesThread = McpToolAccess.startsThreads(
               title: linkedSender.title,
             }
           : undefined;
+      // Work another environment delegates here answers to this project's own policy.
+      if (delegatedFrom !== undefined && !replaying) {
+        const requested = input.modelSelection;
+        yield* context.threads
+          .admitDelegation({
+            policy: { type: "project-default", projectId },
+            request: {
+              phase: "before-delegation",
+              route: "incoming",
+              caller: {
+                environmentId: delegatedFrom.environmentId,
+                threadId: delegatedFrom.threadId,
+              },
+              project: { environmentId: scope.environmentId, projectId },
+              ...delegationTargets(
+                requested && {
+                  providerInstanceId: requested.instanceId,
+                  model: requested.model,
+                  options: requested.options,
+                },
+                modelSelection,
+              ),
+            },
+          })
+          .pipe(Effect.mapError(delegationDenied));
+      }
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,

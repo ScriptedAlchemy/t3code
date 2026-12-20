@@ -525,6 +525,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
         if (!release.domains?.some((domain) => domain.localId === continuation.domainId))
           throw new Error("A feature continuation hook requires its declared domain.");
       }
+      if (kind.delegation !== undefined && release.format < 29)
+        throw new Error("Feature delegation hooks require manifest format 29 or later.");
     }
   }
   if (release.contexts !== undefined) {

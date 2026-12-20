@@ -16,7 +16,11 @@ import {
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
-import type { FeatureThreadKindDeclaration } from "@t3tools/plugin-api/feature-thread-policy";
+import type {
+  FeatureThreadDelegationInput,
+  FeatureThreadDelegationRequest,
+  FeatureThreadKindDeclaration,
+} from "@t3tools/plugin-api/feature-thread-policy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -44,6 +48,14 @@ const declaration: FeatureThreadKindDeclaration = {
   routing: builtin,
   continuation: builtin,
 };
+const budgetDeclaration: FeatureThreadKindDeclaration = {
+  localId: "budget",
+  contractVersion: "1",
+  configVersion: 1,
+  routing: builtin,
+  continuation: builtin,
+  delegation: { type: "plugin" },
+};
 const release = {
   format: 29,
   pluginId: "example/thread-policy-integration",
@@ -53,13 +65,30 @@ const release = {
   reactVersion: "19.3.0",
   operations: [],
   contributions: [],
-  threadKinds: [declaration],
+  threadKinds: [declaration, budgetDeclaration],
   artifacts: { node: { entry: "https://example.com/mf-manifest.json", expose: "./feature" } },
 } satisfies FeaturePluginRelease;
 const selection: ThreadPolicySelection = {
   kind: { pluginId: release.pluginId, localId: declaration.localId, contractVersion: "1" },
   configVersion: 1,
   config: { label: "Review" },
+};
+const budgetSelection: ThreadPolicySelection = {
+  kind: { pluginId: release.pluginId, localId: budgetDeclaration.localId, contractVersion: "1" },
+  configVersion: 1,
+  config: { model: "worker-model", effort: "low" },
+};
+const BudgetConfig = Schema.Struct({ model: Schema.String, effort: Schema.String });
+const decodeBudgetConfig = Schema.decodeUnknownSync(BudgetConfig);
+// The same worker model on either account passes; anything else is refused, even if inherited.
+const delegationsSeen: Array<FeatureThreadDelegationInput> = [];
+const budgetPolicy = (input: FeatureThreadDelegationInput) => {
+  delegationsSeen.push(input);
+  const { model, effort } = decodeBudgetConfig(input.binding.config);
+  const resolvedEffort = input.resolved.options.find((option) => option.id === "reasoningEffort");
+  return input.resolved.model === model && resolvedEffort?.value === effort
+    ? ({ type: "allow" } as const)
+    : ({ type: "deny", reason: `Use ${model} at ${effort} effort.` } as const);
 };
 const environmentId = EnvironmentId.make("thread-policy-test-environment");
 const projectId = ProjectId.make("thread-policy-project");
@@ -160,6 +189,19 @@ const activate = Effect.fn("ThreadPolicy.integration.activate")(function* (
       implementation: {
         declaration,
         config: Schema.NullOr(Schema.Struct({ label: Schema.String })),
+      },
+      isCurrent: () => true,
+    })
+    .pipe(Scope.provide(scope));
+  yield* registry
+    .register({
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      generation: "generation-1",
+      implementation: {
+        declaration: budgetDeclaration,
+        config: BudgetConfig,
+        delegation: budgetPolicy,
       },
       isCurrent: () => true,
     })
@@ -403,6 +445,112 @@ it.effect("captures project, environment and distribution defaults at creation",
           [chatProject]: { defaultThreadPolicySelection: null },
           [distributionProject]: { defaultThreadPolicySelection: "distribution" },
         },
+      }),
+    ),
+    Effect.scoped,
+  ),
+);
+
+const delegationRequest = (
+  callerThreadId: ThreadId,
+  model: string,
+  effort: string,
+  instance = "account-a",
+): FeatureThreadDelegationRequest => ({
+  phase: "before-delegation",
+  route: "local",
+  caller: { environmentId, threadId: callerThreadId, projectId },
+  project: { environmentId, projectId },
+  requested: { model },
+  resolved: {
+    providerInstanceId: ProviderInstanceId.make(instance),
+    model,
+    options: [{ id: "reasoningEffort", value: effort }],
+  },
+});
+
+it.effect("a bound thread's delegation hook decides who starts which worker", () =>
+  Effect.gen(function* () {
+    delegationsSeen.length = 0;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const scope = yield* activate();
+    yield* createProject(projectId);
+    const coordinator = create("policy-coordinator", budgetSelection);
+    const ordinary = create("policy-unbound");
+    yield* orchestrator.dispatch(coordinator);
+    yield* orchestrator.dispatch(ordinary);
+    const coordinatorThread = (yield* orchestrator.getThreadProjection(coordinator.threadId))
+      .thread;
+    const admit = (request: FeatureThreadDelegationRequest, thread = coordinatorThread) =>
+      orchestrator.admitDelegation({ policy: { type: "thread", thread }, request });
+
+    yield* admit(delegationRequest(coordinator.threadId, "worker-model", "low"));
+    yield* admit(delegationRequest(coordinator.threadId, "worker-model", "low", "account-b"));
+    const higherEffort = yield* admit(
+      delegationRequest(coordinator.threadId, "worker-model", "high"),
+    ).pipe(Effect.flip);
+    assert.equal(higherEffort.reason, "denied");
+    assert.equal(
+      higherEffort.message,
+      `Thread policy ${release.pluginId}/budget denied this delegated task: Use worker-model at low effort. No task was created.`,
+    );
+    const premium = yield* admit(
+      delegationRequest(coordinator.threadId, "premium-model", "low"),
+    ).pipe(Effect.flip);
+    assert.equal(premium.reason, "denied");
+    assert.deepEqual(delegationsSeen[0], {
+      ...delegationRequest(coordinator.threadId, "worker-model", "low"),
+      binding: { ...budgetSelection, revision: 1 },
+    });
+
+    // A thread without the hook keeps today's behavior and never reaches the plugin.
+    const unbound = (yield* orchestrator.getThreadProjection(ordinary.threadId)).thread;
+    yield* admit(delegationRequest(ordinary.threadId, "premium-model", "high"), unbound);
+    assert.equal(delegationsSeen.length, 4);
+
+    // Without its plugin, the policy cannot be asked, so nothing starts.
+    yield* Scope.close(scope, Exit.void);
+    const unavailable = yield* admit(
+      delegationRequest(coordinator.threadId, "worker-model", "low"),
+    ).pipe(Effect.flip);
+    assert.equal(unavailable.reason, "unavailable");
+    assert.equal(delegationsSeen.length, 4);
+  }).pipe(Effect.provide(layerRuntime("thread-policy-delegation")), Effect.scoped),
+);
+
+it.effect("work delegated here answers to the receiving project's default policy", () =>
+  Effect.gen(function* () {
+    delegationsSeen.length = 0;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* activate();
+    const sender = ThreadId.make("linked-sender-thread");
+    const incoming = (inProject: ProjectId, model: string) =>
+      orchestrator.admitDelegation({
+        policy: { type: "project-default", projectId: inProject },
+        request: {
+          ...delegationRequest(sender, model, "low"),
+          route: "incoming",
+          caller: { environmentId: EnvironmentId.make("linked-environment"), threadId: sender },
+          project: { environmentId, projectId: inProject },
+        },
+      });
+
+    const refused = yield* incoming(projectId, "premium-model").pipe(Effect.flip);
+    assert.equal(refused.reason, "denied");
+    yield* incoming(projectId, "worker-model");
+    yield* incoming(chatProject, "premium-model");
+    assert.deepEqual(
+      delegationsSeen.map((input) => [input.route, input.resolved.model]),
+      [
+        ["incoming", "premium-model"],
+        ["incoming", "worker-model"],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      layerRuntime("thread-policy-incoming-delegation", {
+        defaultThreadPolicySelection: budgetSelection,
+        projectSettingsOverrides: { [chatProject]: { defaultThreadPolicySelection: null } },
       }),
     ),
     Effect.scoped,

@@ -155,6 +155,8 @@ import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
+  delegationDenied,
+  delegationTargets,
   interactionModeRank,
   refuseAgentModePick,
   resolveInteractionMode,
@@ -3465,6 +3467,25 @@ const make = Effect.gen(function* () {
         parent.thread.interactionMode,
         input.interactionMode,
       );
+      // A retry replays its accepted task, so a policy change since then cannot refuse it.
+      if (!isRetryOfAcceptedDelegation) {
+        yield* threadManagement
+          .admitDelegation({
+            policy: { type: "thread", thread: parent.thread },
+            request: {
+              phase: "before-delegation",
+              route: "local",
+              caller: {
+                environmentId: scope.environmentId,
+                threadId: parent.thread.id,
+                projectId: parent.thread.projectId,
+              },
+              project: { environmentId: scope.environmentId, projectId: parent.thread.projectId },
+              ...delegationTargets(input.target, target.modelSelection),
+            },
+          })
+          .pipe(Effect.mapError(delegationDenied));
+      }
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (
         input.isolation === "worktree" &&

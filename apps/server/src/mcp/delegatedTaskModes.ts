@@ -4,6 +4,8 @@ import {
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpInteractionMode,
   type OrchestratorMcpRuntimeMode,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
@@ -154,3 +156,35 @@ export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
     ? input.task
     : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
 }
+
+/** The targets a delegation policy sees. Task text, title and credentials never reach it. */
+export function delegationTargets(
+  requested:
+    | {
+        readonly providerInstanceId?: ProviderInstanceId | undefined;
+        readonly driverKind?: ProviderDriverKind | undefined;
+        readonly model?: string | undefined;
+        readonly options?: ReadonlyArray<ProviderOptionSelection> | undefined;
+      }
+    | undefined,
+  resolved: ModelSelection,
+) {
+  return {
+    requested: {
+      ...(requested?.providerInstanceId === undefined
+        ? {}
+        : { providerInstanceId: requested.providerInstanceId }),
+      ...(requested?.driverKind === undefined ? {} : { driverKind: requested.driverKind }),
+      ...(requested?.model === undefined ? {} : { model: requested.model }),
+      ...(requested?.options === undefined ? {} : { options: requested.options }),
+    },
+    resolved: {
+      providerInstanceId: resolved.instanceId,
+      model: resolved.model,
+      options: resolved.options ?? [],
+    },
+  };
+}
+
+export const delegationDenied = (refusal: { readonly message: string }) =>
+  new OrchestratorMcpFailure({ code: "delegation_denied", message: refusal.message });
