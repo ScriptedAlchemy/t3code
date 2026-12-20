@@ -132,7 +132,7 @@ export type LocalRelease = Pick<ProviderPluginRelease, "pluginId" | "releaseId" 
 type LocalFeatureRelease = Extract<FeaturePluginRelease, { format: 1 | 2 }> | BrowserFeatureRelease;
 type LocalArtifactRelease = LocalRelease | BrowserFeatureRelease;
 type PluginKind = "provider" | "feature";
-export interface LocalSelection<Release extends LocalArtifactRelease> {
+export interface LocalSelection<Release extends LocalArtifactRelease | FeaturePluginRelease> {
   readonly format: 1;
   readonly plugins: ReadonlyArray<{ readonly enabled: boolean; readonly release: Release }>;
 }
@@ -724,13 +724,7 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
     const variant = yield* readPinnedCompanionVariant(lockBytes, pointer.lockSha256);
     const { release, inventorySha256 } = variant;
     const { web } = release.artifacts;
-    if (web === undefined) {
-      return yield* new ProviderInstallationError({
-        problem: "This feature host requires a companion with a browser artifact.",
-      });
-    }
-    const selected = { ...release, artifacts: { node: release.artifacts.node, web } };
-    const requested = { enabled: pointer.enabled, release: selected };
+    const requested = { enabled: pointer.enabled, release };
     const requestedSelection = { format: 1 as const, plugins: [requested] };
     const nodeFiles = new Map<string, Uint8Array>();
     const webFiles = new Map<string, Uint8Array>();
@@ -755,19 +749,20 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
         plugin = { ...plugin, enabled: false };
       } else {
         const { files, targets, resourceRoot } = artifact.success;
+        const prefix = WEB_INSTALLED_PREFIX + inventorySha256 + "/";
         if (resourceRoot !== undefined) resourceRoots.set(release.pluginId, resourceRoot);
         for (const [file, bytes] of files) {
           companionBytes += bytes.length;
-          const pathname = WEB_INSTALLED_PREFIX + inventorySha256 + "/" + file;
-          if (file.startsWith("web/")) webFiles.set(pathname, bytes);
-          if (file.startsWith("node/")) nodeFiles.set(pathname, bytes);
+          if (web !== undefined && file.startsWith("web/")) webFiles.set(prefix + file, bytes);
+          if (file.startsWith("node/")) nodeFiles.set(prefix + file, bytes);
         }
+        const entry = web === undefined ? prefix + targets.node : targets.node;
+        const node = { ...release.artifacts.node, entry };
         plugin = {
           ...plugin,
-          release: {
-            ...selected,
-            artifacts: { web, node: { ...release.artifacts.node, entry: targets.node } },
-          },
+          release: isBundledFeatureRelease(release)
+            ? { ...release, artifacts: { node, web: release.artifacts.web } }
+            : { ...release, artifacts: { ...release.artifacts, node } },
         };
       }
     }

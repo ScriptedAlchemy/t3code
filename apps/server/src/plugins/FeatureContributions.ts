@@ -18,6 +18,7 @@ import { ContextDeliveryStore, type ContextDeliveryError } from "./ContextDelive
 import { ContextRegistry, type ContextRegistrationInput } from "./ContextRegistry.ts";
 import { DomainCommit } from "./DomainCommit.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
+import { FeatureCheckoutIdentity } from "./FeatureCheckoutIdentity.ts";
 import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 import { FinalizationContributions } from "./FinalizationContributions.ts";
@@ -150,6 +151,20 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
       const deliveries = yield* Effect.serviceOption(ContextDeliveryStore);
       if (Option.isNone(registry) || Option.isNone(deliveries))
         return yield* new MissingHostService({ service: "context delivery" });
+      const query =
+        release.evidence &&
+        bindEvidence &&
+        release.projectWorkers?.some(({ resources }) =>
+          resources?.some(({ protocol }) => protocol === "query-v1"),
+        )
+          ? input.queryWorker
+          : undefined;
+      const checkouts =
+        query === undefined
+          ? undefined
+          : yield* Effect.serviceOption(FeatureCheckoutIdentity).pipe(
+              Effect.map(Option.getOrUndefined),
+            );
       for (const implementation of plugin.contexts) {
         yield* registry.value.register({
           pluginId,
@@ -161,6 +176,7 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
           projectStorage: projectStorage.reader,
           services,
           ...(bindEvidence && { evidence: bindEvidence }),
+          ...(query && checkouts && { projectWorker: { query, checkouts } }),
           ...(release.evidence && { evidenceVersion: release.evidence.version }),
           invocation: (request, current) =>
             contextInvocation(request, pluginId, deliveries.value, readDomain, current),

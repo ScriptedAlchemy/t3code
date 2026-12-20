@@ -91,6 +91,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadPolicyDelegationRefusal } from "../plugins/ThreadPolicyRegistry.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -3150,6 +3151,173 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       storedEvents: [subagentUpdatedEvent(1, task)],
                     }),
                   ),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("a thread policy refuses a delegated task before its child or checkout exists", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const asked = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const gitReads = yield* Ref.make(0);
+      const highEffort = [{ id: "reasoningEffort", value: "high" }];
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const refused = yield* service
+          .delegateTask(scope, {
+            task: "Secret plan: rewrite the billing module.",
+            title: "Billing rewrite",
+            isolation: "worktree",
+            mode: "async",
+            clientRequestId: "delegate-policy-refused",
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused.code, "delegation_denied");
+        assert.include(refused.message, "Use gpt-5.4 at low effort.");
+        assert.include(refused.message, "No task was created.");
+        assert.isEmpty(yield* Ref.get(dispatched));
+        assert.equal(yield* Ref.get(gitReads), 0);
+        const requests = yield* Ref.get(asked);
+        assert.deepEqual(requests, [
+          {
+            policy: "thread",
+            request: {
+              phase: "before-delegation",
+              route: "local",
+              caller: { environmentId: scope.environmentId, threadId: parentThreadId, projectId },
+              project: { environmentId: scope.environmentId, projectId },
+              requested: {},
+              // The child would inherit the caller's high effort, so the policy sees it.
+              resolved: {
+                providerInstanceId: codexInstanceId,
+                model: "gpt-5.4",
+                options: highEffort,
+              },
+            },
+          },
+        ]);
+        assert.notInclude(JSON.stringify(requests), "Secret plan");
+        assert.notInclude(JSON.stringify(requests), "Billing rewrite");
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+                optionValues: ["low", "high"],
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: () =>
+                  Effect.succeed(
+                    parentProjection([], {
+                      instanceId: codexInstanceId,
+                      model: "gpt-5.4",
+                      options: highEffort,
+                    }),
+                  ),
+                admitDelegation: ({ policy, request }) =>
+                  Ref.update(asked, (all) => [...all, { policy: policy.type, request }]).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new ThreadPolicyDelegationRefusal({
+                          policy: "example/budget",
+                          reason: "denied",
+                          detail: "Use gpt-5.4 at low effort.",
+                        }),
+                      ),
+                    ),
+                  ),
+                dispatch: (command) =>
+                  Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                    Effect.andThen(Effect.die("A refused delegation must not dispatch.")),
+                  ),
+              }),
+            wrapGit: (real) =>
+              GitVcsDriver.GitVcsDriver.of({
+                ...real,
+                resolveCommit: (input) =>
+                  Ref.update(gitReads, (count) => count + 1).pipe(
+                    Effect.andThen(real.resolveCommit(input)),
+                  ),
+              }),
+            wrapThreadLaunch: (real) =>
+              ThreadLaunchService.ThreadLaunchService.of({
+                ...real,
+                isNonGitProject: () => Effect.succeed(false),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("a retry of an accepted delegation replays without asking the policy again", () =>
+    Effect.gen(function* () {
+      const asked = yield* Ref.make(0);
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        providerInstanceId: codexInstanceId,
+        childThreadId,
+        prompt: "Summarize the diff.",
+        model: "gpt-5.4",
+        status: "running",
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service.delegateTask(scope, {
+          task: "Summarize the diff.",
+          mode: "async",
+          clientRequestId: "delegate-policy-replayed",
+        });
+        assert.equal(result.taskId, taskId);
+        assert.equal(yield* Ref.get(asked), 0);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+            ],
+            adapterInstanceIds: [codexInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(true),
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(
+                    threadId === parentThreadId ? parentProjection([task]) : childProjection,
+                  ),
+                admitDelegation: () =>
+                  Ref.update(asked, (count) => count + 1).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new ThreadPolicyDelegationRefusal({
+                          policy: "example/budget",
+                          reason: "denied",
+                        }),
+                      ),
+                    ),
+                  ),
+                dispatch: () =>
+                  Effect.succeed({ sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] }),
               }),
           }),
         ),

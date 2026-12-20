@@ -67,7 +67,11 @@ const FeatureInventory = Schema.Struct({
   releaseId: CompanionManifest.fields.releaseId,
   platforms: Schema.NonEmptyArray(Platform),
   architectures: Schema.NonEmptyArray(Architecture),
-  targets: Schema.Struct({ node: ArtifactPath, web: ArtifactPath, resources: ArtifactPath }),
+  targets: Schema.Struct({
+    node: ArtifactPath,
+    web: Schema.optionalKey(ArtifactPath),
+    resources: ArtifactPath,
+  }),
   files: Schema.NonEmptyArray(
     Schema.Struct({
       path: ArtifactPath,
@@ -103,6 +107,20 @@ export const verifyCompanionPin = Effect.fn("FeatureInstallation.verifyPin")(fun
   }
 });
 
+const decodePlatform = Schema.decodeUnknownEffect(Platform);
+const decodeArchitecture = Schema.decodeUnknownEffect(Architecture);
+export const companionHostTarget = Effect.gen(function* () {
+  const platform = yield* decodePlatform(yield* HostProcess.Platform);
+  const architecture = yield* decodeArchitecture(yield* HostProcess.Architecture);
+  const libc =
+    platform === "linux"
+      ? (yield* HostProcess.LinuxLibc) === "gnu"
+        ? "glibc"
+        : "musl"
+      : undefined;
+  return { platform, architecture, libc } as const;
+}).pipe(Effect.mapError(invalid("Unsupported companion host platform or architecture.")));
+
 export const selectCompanionVariant = Effect.fn("FeatureInstallation.selectVariant")(function* (
   bytes: Uint8Array,
 ) {
@@ -110,10 +128,7 @@ export const selectCompanionVariant = Effect.fn("FeatureInstallation.selectVaria
     try: () => decodeManifest(parseJson(bytes), strict),
     catch: invalid("Invalid companion manifest."),
   });
-  const platform = yield* HostProcess.Platform;
-  const architecture = yield* HostProcess.Architecture;
-  const libc =
-    platform === "linux" ? ((yield* HostProcess.LinuxLibc) === "gnu" ? "glibc" : "musl") : "";
+  const { platform, architecture, libc } = yield* companionHostTarget;
   const napi = yield* NodeApiVersion;
   const targets = new Set<string>();
   for (const variant of manifest.variants) {
@@ -154,7 +169,7 @@ export const selectCompanionVariant = Effect.fn("FeatureInstallation.selectVaria
     (candidate) =>
       candidate.platform === platform &&
       candidate.architecture === architecture &&
-      ("libc" in candidate ? candidate.libc : "") === libc &&
+      ("libc" in candidate ? candidate.libc : undefined) === libc &&
       candidate.minNapi <= napi,
   );
   if (!variant) {
@@ -176,13 +191,14 @@ function validateFeatureInventory(inventory: FeatureInventory, variant: FeatureC
     inventory.architectures.length !== 1 ||
     inventory.architectures[0] !== architecture ||
     (release.artifacts.web !== undefined &&
-      release.artifacts.web.entry !== `${WEB_INSTALLED_PREFIX}${inventorySha256}/${targets.web}`)
+      (targets.web === undefined ||
+        release.artifacts.web.entry !== `${WEB_INSTALLED_PREFIX}${inventorySha256}/${targets.web}`))
   ) {
     throw new Error("Feature inventory identity or target differs from the companion variant.");
   }
-  for (const target of ["node", "web", "resources"] as const) {
-    assertArtifactPath(targets[target]);
-    if (!targets[target].startsWith(`${target}/`)) {
+  for (const [target, entry] of Object.entries(targets)) {
+    assertArtifactPath(entry);
+    if (!entry.startsWith(`${target}/`)) {
       throw new Error("Feature targets must be in their own directories.");
     }
   }
@@ -248,11 +264,11 @@ export const validateCompanionHostCompatibility = Effect.fn(
     try: () => {
       const { release, platform } = variant;
       validateFeatureReleaseCompatibility(release, featureHostCompatibility);
-      if (release.reactVersion !== featureHostCompatibility.reactVersion) {
+      if (
+        release.artifacts.web !== undefined &&
+        release.reactVersion !== featureHostCompatibility.reactVersion
+      ) {
         throw new Error("Feature companion requires a different React version.");
-      }
-      if (release.artifacts.web === undefined) {
-        throw new Error("This feature host requires a companion with a browser artifact.");
       }
       if (
         platform === "win32" &&
@@ -315,6 +331,7 @@ const verifyCompanionContents = Effect.fn("FeatureInstallation.verifyCompanionCo
         [inventory.targets.web, web],
       ] as const) {
         if (artifact === undefined) continue;
+        if (entry === undefined) throw new Error("Artifact is missing its federation manifest.");
         const bytes = files.get(entry);
         if (!bytes) throw new Error("Artifact is missing its federation manifest.");
         validateManifest(bytes, entry, artifact.expose, files, "feature");

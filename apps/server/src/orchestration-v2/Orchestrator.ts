@@ -41,6 +41,7 @@ import {
   ThreadPolicyRefusal,
   isBuiltinChatPolicy,
   threadPolicySummaryOf,
+  threadPolicyOf,
   type ThreadPolicyBinding,
   ThreadPolicyWorkOwner,
   type ThreadPolicyRunWork,
@@ -240,7 +241,10 @@ import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuat
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
-import { FEATURE_THREAD_RELATED_WORK_LIMIT } from "@t3tools/plugin-api/feature-thread-policy";
+import {
+  FEATURE_THREAD_RELATED_WORK_LIMIT,
+  type FeatureThreadDelegationRequest,
+} from "@t3tools/plugin-api/feature-thread-policy";
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -637,6 +641,13 @@ export interface OrchestratorV2Shape {
   readonly processThreadContinuation: (
     claim: ThreadPolicyContinuationStore.ContinuationClaim,
   ) => Effect.Effect<void, ThreadPolicyRefusal>;
+  /** Asks the policy that governs a delegated child before anything is created or prepared. */
+  readonly admitDelegation: (input: {
+    readonly policy:
+      | { readonly type: "thread"; readonly thread: OrchestrationV2AppThread }
+      | { readonly type: "project-default"; readonly projectId: ProjectId };
+    readonly request: FeatureThreadDelegationRequest;
+  }) => Effect.Effect<void, ThreadPolicyRegistry.ThreadPolicyDelegationRefusal>;
   readonly getScopedThreadPolicy: (
     input: ThreadPolicyReadInput,
     scopes: ReadonlyArray<string>,
@@ -22525,6 +22536,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     respondThreadPolicyApproval,
     recoverThreadPolicyApproval,
     processThreadContinuation,
+    admitDelegation: Effect.fn("OrchestratorV2.admitDelegation")(function* ({ policy, request }) {
+      if (policy.type === "thread") {
+        const { kind } = threadPolicyOf(policy.thread);
+        return yield* ThreadPolicyRegistry.admitThreadPolicyDelegation(
+          loadPolicy(policy.thread).pipe(
+            Effect.flatMap((binding) =>
+              ThreadPolicyRegistry.resolveThreadPolicy(binding, threadPolicies),
+            ),
+          ),
+          `${kind.pluginId}/${kind.localId}`,
+          request,
+        );
+      }
+      return yield* ThreadPolicyRegistry.admitThreadPolicyDelegation(
+        serverSettings.getSettings.pipe(
+          Effect.flatMap((settings) =>
+            ThreadPolicyRegistry.resolveThreadPolicyDefault(
+              resolveProjectSettings(settings, policy.projectId).settings
+                .defaultThreadPolicySelection,
+              threadPolicies,
+            ),
+          ),
+        ),
+        `for project ${policy.projectId}`,
+        request,
+      );
+    }),
     getScopedThreadPolicy: Effect.fn("OrchestratorV2.getScopedThreadPolicy")(
       function* (input, scopes) {
         const request = yield* decodePolicyRead(input).pipe(

@@ -5,6 +5,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
+import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import {
   WEB_INSTALLED_PREFIX,
   type LocalRelease,
@@ -19,7 +20,7 @@ import * as Option from "effect/Option";
 import { ProviderPluginError } from "./ProviderPluginError.ts";
 
 export const serveInstalledNode = Effect.fn("InstalledNodeArtifacts.serve")(function* <
-  Release extends LocalRelease,
+  Release extends LocalRelease | FeaturePluginRelease,
 >({
   nodeFiles,
   selection,
@@ -64,10 +65,19 @@ export const serveInstalledNode = Effect.fn("InstalledNodeArtifacts.serve")(func
   const plugins = selection.plugins.map((plugin) => {
     const { release } = plugin;
     const { node, web } = release.artifacts;
-    if (!plugin.enabled || !web.entry.startsWith(WEB_INSTALLED_PREFIX)) return plugin;
-    const artifactPrefix = web.entry.slice(0, WEB_INSTALLED_PREFIX.length + 64);
-    const entry = `http://${host}${prefix}${artifactPrefix}/${node.entry}`;
-    return { ...plugin, release: { ...release, artifacts: { web, node: { ...node, entry } } } };
+    if (!plugin.enabled) return plugin;
+    const path =
+      web === undefined
+        ? node.entry
+        : web.entry.startsWith(WEB_INSTALLED_PREFIX)
+          ? web.entry.slice(0, WEB_INSTALLED_PREFIX.length + 64) + "/" + node.entry
+          : undefined;
+    if (path === undefined || !nodeFiles.has(path)) return plugin;
+    const entry = `http://${host}${prefix}${path}`;
+    return {
+      ...plugin,
+      release: { ...release, artifacts: { ...release.artifacts, node: { ...node, entry } } },
+    };
   });
   return { ...selection, plugins };
 });

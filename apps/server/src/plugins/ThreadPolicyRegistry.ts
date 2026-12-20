@@ -14,11 +14,14 @@ import {
 import {
   FeatureThreadContinuationDecision,
   FeatureThreadContinuationInput,
+  FeatureThreadDelegationDecision,
+  FeatureThreadDelegationInput,
   FeatureThreadRoutingDecision,
   FeatureThreadRoutingInput,
   validateFeatureThreadKindImplementation,
   type FeatureThreadContinuationRequest,
   type FeatureThreadContinuationReadyDecision,
+  type FeatureThreadDelegationRequest,
   type FeatureThreadRoutingRequest,
   type FeatureThreadKindDeclaration,
   type FeatureThreadKindImplementation,
@@ -61,6 +64,11 @@ export interface ThreadPolicyPin {
     readonly decide: (
       request: FeatureThreadContinuationRequest,
     ) => Effect.Effect<FeatureThreadContinuationDecision, ThreadPolicyDecisionError>;
+  };
+  readonly delegation?: {
+    readonly decide: (
+      request: FeatureThreadDelegationRequest,
+    ) => Effect.Effect<FeatureThreadDelegationDecision, ThreadPolicyDecisionError>;
   };
 }
 
@@ -117,6 +125,23 @@ export class ThreadPolicyResolutionError extends Schema.TaggedError<
       case "stale":
         return "The selected thread policy changed. Retry the message with its current selection.";
     }
+  }
+}
+
+/** A bound thread's policy refused a delegated task, or could not be asked. Nothing was created. */
+export class ThreadPolicyDelegationRefusal extends Schema.TaggedError<ThreadPolicyDelegationRefusal>()(
+  "ThreadPolicyDelegationRefusal",
+  {
+    policy: Schema.String,
+    reason: Schema.Literals(["denied", "unavailable"]),
+    detail: Schema.optionalKey(Schema.String),
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason === "denied"
+      ? `Thread policy ${this.policy} denied this delegated task: ${this.detail ?? "no reason given."} No task was created.`
+      : `Thread policy ${this.policy} could not check this delegated task, so no task was created. Restore the policy's plugin, or ask the user how to proceed.`;
   }
 }
 
@@ -197,6 +222,18 @@ const decodeContinuationDecision = Schema.decodeUnknownResult(FeatureThreadConti
 });
 const encodeContinuationDecision = Schema.encodeResult(continuationDecisionCodec);
 const decodeContinuationDecisionJson = Schema.decodeResult(continuationDecisionCodec);
+const delegationInputCodec = Schema.fromJsonString(FeatureThreadDelegationInput);
+const decodeDelegationInput = Schema.decodeUnknownResult(FeatureThreadDelegationInput, {
+  onExcessProperty: "error",
+});
+const encodeDelegationInput = Schema.encodeResult(delegationInputCodec);
+const decodeDelegationInputJson = Schema.decodeResult(delegationInputCodec);
+const delegationDecisionCodec = Schema.fromJsonString(FeatureThreadDelegationDecision);
+const decodeDelegationDecision = Schema.decodeUnknownResult(FeatureThreadDelegationDecision, {
+  onExcessProperty: "error",
+});
+const encodeDelegationDecision = Schema.encodeResult(delegationDecisionCodec);
+const decodeDelegationDecisionJson = Schema.decodeResult(delegationDecisionCodec);
 const sameSummary = Schema.toEquivalence(ThreadPolicySummary);
 const sameContinuationHandler = Schema.toEquivalence(ThreadPolicyContinuationHandler);
 
@@ -331,6 +368,7 @@ const copyDeclaration = (declaration: FeatureThreadKindDeclaration): FeatureThre
     ...declaration,
     routing: Object.freeze({ ...declaration.routing }),
     continuation: Object.freeze({ ...declaration.continuation }),
+    ...(declaration.delegation && { delegation: Object.freeze({ ...declaration.delegation }) }),
   });
 
 const copyBinding = Effect.fn("ThreadPolicyRegistry.copyBinding")((binding: ThreadPolicyBinding) =>
@@ -567,6 +605,36 @@ const make = Effect.gen(function* () {
                 }),
             ),
           });
+    const delegation =
+      registration.implementation.declaration.delegation === undefined
+        ? undefined
+        : Object.freeze({
+            decide: Effect.fn("ThreadPolicyRegistry.decideDelegation")(
+              (request: FeatureThreadDelegationRequest) =>
+                decidePolicy({
+                  isCurrent: registration.isCurrent,
+                  decodeInput: () =>
+                    decodeDelegationInput({ ...request, binding }).pipe(
+                      Result.flatMap(encodeDelegationInput),
+                      Result.flatMap(decodeDelegationInputJson),
+                    ),
+                  isInputValid: () => true,
+                  callPlugin: (input) => {
+                    const output: unknown = registration.implementation.delegation!(input);
+                    if (Predicate.isPromise(output)) {
+                      void output.catch(() => undefined);
+                      throw new Error("Thread delegation decisions must be synchronous.");
+                    }
+                    return output;
+                  },
+                  decodeDecision: (output) =>
+                    decodeDelegationDecision(output).pipe(
+                      Result.flatMap(encodeDelegationDecision),
+                      Result.flatMap(decodeDelegationDecisionJson),
+                    ),
+                }),
+            ),
+          });
     return Object.freeze({
       binding,
       releaseId: registration.releaseId,
@@ -580,6 +648,7 @@ const make = Effect.gen(function* () {
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
       ...(continuation === undefined ? {} : { continuation }),
+      ...(delegation === undefined ? {} : { delegation }),
     });
   });
 
@@ -704,6 +773,38 @@ export const resolveThreadPolicyDefault = Effect.fn(
     return yield* new ThreadPolicyResolutionError({ reason: "unavailable" });
   return yield* available.resolveDistributionDefault;
 });
+
+/** A policy without a delegation hook admits everything; any failure to ask it refuses. */
+export const admitThreadPolicyDelegation = Effect.fn("ThreadPolicyRegistry.admitDelegation")(
+  function* <E>(
+    pin: Effect.Effect<ThreadPolicyPin, E>,
+    /** Names the policy when it cannot be resolved. */
+    policy: string,
+    request: FeatureThreadDelegationRequest,
+  ) {
+    const resolved = yield* pin.pipe(
+      Effect.mapError(
+        (cause) => new ThreadPolicyDelegationRefusal({ policy, reason: "unavailable", cause }),
+      ),
+    );
+    if (resolved.delegation === undefined) return;
+    const label = `${resolved.binding.kind.pluginId}/${resolved.binding.kind.localId}`;
+    const decision = yield* resolved.delegation
+      .decide(request)
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadPolicyDelegationRefusal({ policy: label, reason: "unavailable", cause }),
+        ),
+      );
+    if (decision.type === "deny")
+      return yield* new ThreadPolicyDelegationRefusal({
+        policy: label,
+        reason: "denied",
+        detail: decision.reason,
+      });
+  },
+);
 
 export const optionalThreadPolicyRegistry = Effect.serviceOption(ThreadPolicyRegistry).pipe(
   Effect.map(Option.getOrUndefined),

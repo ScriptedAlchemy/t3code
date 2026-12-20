@@ -2,7 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { DesktopBackendBootstrap, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
 import { selectCompanionVariant } from "@t3tools/plugin-api/feature-installation";
+import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import { readFeatureInstallation, readFeaturePin } from "@t3tools/plugin-api/installation";
@@ -270,9 +272,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
       );
     });
-    it.effect(
-      "enables a local companion, reuses it offline, disables and rolls back independently of providers",
-      () =>
+    it.effect.each([
+      { flavor: "paired", nodeOnly: false },
+      { flavor: "Node-only", nodeOnly: true },
+    ])(
+      "enables a $flavor companion, reuses it offline, disables and rolls back independently of providers",
+      ({ nodeOnly }) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
@@ -284,13 +289,15 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           yield* fs.writeFileString(providerActivation, "previous provider selection");
           const pluginId = "example/companion";
           const first = yield* writeCompanion(source, {
-            hosted: true,
+            hosted: !nodeOnly,
+            nodeOnly,
             resourceTarget: "resources/" + featureResourceDirectory(pluginId, "companion-v1"),
           });
           const service = yield* installer(stateDir);
           expect((yield* service.enable(source, first.pin)).canRollback).toBe(false);
           const second = yield* writeCompanion(source, {
-            hosted: true,
+            hosted: !nodeOnly,
+            nodeOnly,
             releaseId: "companion-v2",
             resourceTarget: "resources/" + featureResourceDirectory(pluginId, "companion-v2"),
           });
@@ -299,6 +306,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(active.plugins[0]?.release.releaseId).toBe(second.releaseId);
           yield* fs.remove(source, { recursive: true });
           expect(yield* service.enable(source, second.pin)).toEqual(active);
+          expect(yield* service.status()).toEqual(active);
           const installed = yield* onCompanionHost(readFeatureInstallation(stateDir));
           const prefix = "/federation/installed/" + second.inventorySha256;
           const root = yield* fs.realPath(path.join(stateDir, "feature-artifacts", "installed"));
@@ -308,8 +316,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           if (!resourceRoot || !installed?.selection.plugins[0]) {
             return yield* Effect.die("Expected the verified selected release and resource root.");
           }
-          const { release } = installed.selection.plugins[0];
-          if (!("operations" in release)) return yield* Effect.die("Expected a paired release.");
+          const selected = projectServerFeatures(installed.selection).plugins[0];
+          if (!selected?.enabled) return yield* Effect.die("Expected an enabled Node release.");
+          const { release } = selected;
           const workerFile = path.join(path.dirname(selectedRoot), second.resources, "engine.mjs");
           const digest = yield* Digest.Digest;
           const bytes = new TextEncoder().encode("export {};");
@@ -359,9 +368,19 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             .dataPath("engine");
           expect(stagedFile).not.toBe(workerFile);
           expect(yield* fs.readFileString(stagedFile)).toBe("export {};");
-          expect(release.artifacts.node.entry).toBe("node/mf-manifest.json");
+          expect(release.artifacts.node.entry).toBe(
+            nodeOnly ? prefix + "/node/mf-manifest.json" : "node/mf-manifest.json",
+          );
+          expect(release.artifacts.web?.entry).toBe(
+            nodeOnly ? undefined : prefix + "/web/mf-manifest.json",
+          );
+          expect(installed.nodeFiles.has(prefix + "/node/mf-manifest.json")).toBe(true);
           expect(installed?.nodeFiles.has(prefix + "/node/remoteEntry.js")).toBe(true);
-          expect(installed?.webFiles.has(prefix + "/web/remoteEntry.js")).toBe(true);
+          expect(installed.webFiles.has(prefix + "/web/remoteEntry.js")).toBe(!nodeOnly);
+          if (nodeOnly) {
+            expect(installed.webFiles.size).toBe(0);
+            expect(projectBrowserFeatures(installed.selection).plugins).toEqual([]);
+          }
           // A cached older release must not supply resources for a missing or damaged selection.
           const moved = path.join(stateDir, "moved-engine.mjs");
           yield* fs.rename(workerFile, moved);

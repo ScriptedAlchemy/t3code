@@ -313,14 +313,9 @@ export function decodeInstalledFeatureSelection(input: unknown): InstalledFeatur
 export function projectServerFeatures(selection: InstalledFeatureSelection) {
   return {
     format: 1 as const,
-    plugins: selection.plugins.flatMap(({ enabled, release }) => {
-      if (!("operations" in release)) return [];
-      const { node, web } = release.artifacts;
-      if (web === undefined) {
-        throw new Error("Installed Node features require a browser artifact.");
-      }
-      return [{ enabled, release: { ...release, artifacts: { node, web } } }];
-    }),
+    plugins: selection.plugins.flatMap(({ enabled, release }) =>
+      "operations" in release ? [{ enabled, release }] : [],
+    ),
   };
 }
 
@@ -523,6 +518,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
         if (!release.domains?.some((domain) => domain.localId === continuation.domainId))
           throw new Error("A feature continuation hook requires its declared domain.");
       }
+      if (kind.delegation !== undefined && release.format < 29)
+        throw new Error("Feature delegation hooks require manifest format 29 or later.");
     }
   }
   if (release.contexts !== undefined) {
