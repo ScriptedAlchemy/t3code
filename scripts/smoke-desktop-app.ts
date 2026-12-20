@@ -9,6 +9,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import * as Effect from "effect/Effect";
 import { chromium, type Browser, type Response as BrowserResponse } from "playwright-core";
 
 import { serveThreadContextArtifacts } from "../examples/plugin-thread-context/scripts/artifacts.ts";
@@ -19,6 +20,8 @@ import {
   stageFixtureDistribution,
 } from "../examples/provider-fixture/scripts/artifacts.ts";
 import { packagedProviderSelection } from "./provider-plugin-smoke-selection.ts";
+
+import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
 // does for every upgrading user. It holds one project and two threads, nothing else.
@@ -206,6 +209,19 @@ try {
     );
   } else if (checksFederation) {
     fixtureArtifacts = await serveFixtureArtifacts(3102);
+  }
+  if (values["server-entry"]) {
+    step = "building and querying the packaged code index";
+    await Effect.runPromise(
+      smokeCodeIntelligenceProcess(executable, [
+        "--no-global-search-paths",
+        "--liftoff-only",
+        NodePath.resolve(values["server-entry"]),
+      ]),
+    );
+    console.log(
+      "Packaged code index check passed: a fresh generation returned its expected caller.",
+    );
   }
   step = "launching the app";
   child = NodeChildProcess.spawn(

@@ -27,6 +27,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectKnowledgeReadFact]: "projectKnowledge",
   [WS_METHODS.projectKnowledgeStatus]: "projectKnowledge",
   [WS_METHODS.projectCodeQuery]: "projectCode",
+  [WS_METHODS.projectCodeFileHistory]: "projectCode",
+  [WS_METHODS.projectCodeSubscribeIndex]: "projectCode",
   [WS_METHODS.pluginsInvoke]: "plugins",
   [WS_METHODS.pluginsCommand]: "plugins",
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",

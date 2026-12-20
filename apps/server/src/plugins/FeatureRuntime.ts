@@ -908,6 +908,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
           if (!active()) return yield* failure("unavailable");
           if (operation.requiresCheckout && !filesAllowed()) return yield* failure("forbidden");
         });
+        const verifyFileRead = verifyWorker.pipe(Effect.tap(() => Effect.sync(requireFileAccess)));
         const queryProjectWorker =
           activation.queryWorker !== undefined &&
           Option.isSome(checkouts) &&
@@ -918,7 +919,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                 scope: threadScope,
                 workspaceRoot: project.workspaceRoot,
                 worktreePath: thread.worktreePath,
-                verifyScope: verifyWorker.pipe(Effect.tap(() => Effect.sync(requireFileAccess))),
+                verifyScope: verifyFileRead,
                 checkouts: checkouts.value,
                 repositories: repositories.value,
               })
@@ -1075,6 +1076,25 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
             scope,
             verifyCheckout.pipe(Effect.match({ onFailure: () => false, onSuccess: active })),
           ) ?? unavailableEvidence("undeclared");
+        const readWorkspaceWithRepositories =
+          authority?.admission.admitted && Option.isSome(repositories) && activation.bindEvidence
+            ? Effect.gen(function* () {
+                yield* verifyFileRead;
+                const workspace = yield* boundEvidence.readWorkspace;
+                const listed = yield* repositories.value.threadRepositories({
+                  scope,
+                  threadCheckoutOnly: false,
+                });
+                yield* verifyFileRead;
+                return freezeDecodedInput({ ...workspace, repositories: listed });
+              }).pipe(
+                Effect.mapError((error) =>
+                  isEvidenceError(error)
+                    ? error
+                    : new FeatureEvidenceError({ reason: "unavailable" }),
+                ),
+              )
+            : undefined;
         const evidence = incoming
           ? peerEvidence(boundEvidence)
           : descendant && !authority
@@ -1085,7 +1105,9 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                 readRecord: boundEvidence.readRecord,
                 readChanges: boundEvidence.readChanges,
               }
-            : boundEvidence;
+            : readWorkspaceWithRepositories === undefined
+              ? boundEvidence
+              : { ...boundEvidence, readWorkspaceWithRepositories };
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The admitted remote's error is validated with its declared codec below.
         const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
           Effect.mapError((cause) => new FeatureHandlerError({ cause })),
