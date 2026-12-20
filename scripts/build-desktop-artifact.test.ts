@@ -568,7 +568,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const nodeModules = path.join(root, "node_modules");
         const destination = path.join(root, "resources/node_modules");
         const store = symlinksSupported ? path.join(root, "store") : nodeModules;
-        for (const basePackage of ["@cursor/sdk"]) {
+        for (const basePackage of ["@cursor/sdk", "@colbymchenry/codegraph"]) {
           yield* fs.makeDirectory(path.join(store, basePackage), { recursive: true });
           if (symlinksSupported) {
             yield* fs.makeDirectory(path.dirname(path.join(nodeModules, basePackage)), {
@@ -585,6 +585,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           "@cursor/sdk-darwin-arm64/vendor/tree-sitter-bash/binding.node",
           "@cursor/sdk-darwin-arm64/package.json",
           "@cursor/sdk-win32-x64/bin/rg.exe",
+          "@colbymchenry/codegraph-darwin-arm64/lib/dist/index.js",
+          "@colbymchenry/codegraph-darwin-arm64/lib/node_modules/web-tree-sitter/package.json",
         ];
         for (const file of files) {
           const source = path.join(store, file);

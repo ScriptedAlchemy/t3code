@@ -162,6 +162,7 @@ interface HarnessOptions {
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly oracle?: Partial<PullRequestOracle.PullRequestOracle["Service"]>;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
+  readonly folders?: ReadonlyArray<WorkspaceFolders.ThreadFolder>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
 }
@@ -296,11 +297,13 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         ...realWorkspaceFolders,
         forThread: () =>
           Effect.succeed({
-            folders: (project.trackedFolders ?? []).map((folder) => ({
-              name: folder.name,
-              path: folder.path,
-              isGitRepository: true,
-            })),
+            folders:
+              options.folders ??
+              (project.trackedFolders ?? []).map((folder) => ({
+                name: folder.name,
+                path: folder.path,
+                isGitRepository: true,
+              })),
             extraRoots: [],
           }),
       }),
@@ -1599,6 +1602,98 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         );
         expect(error.message).toContain("(site, api)");
       }),
+    );
+
+    it.effect(
+      "creates and links from the selected task checkout, even with a root repository",
+      () =>
+        Effect.gen(function* () {
+          const opened: Array<string> = [];
+          const harness = yield* makeHarness({
+            thread: { ...makeThread([]), worktreePath: "/task" },
+            folders: [
+              { name: "site", path: "/task/site", isGitRepository: true },
+              {
+                name: "api",
+                path: "/task/service",
+                isGitRepository: true,
+                repositoryPath: "/shared/api",
+              },
+            ],
+            git: {
+              createPullRequest: (input) =>
+                Effect.sync(() => opened.push(input.cwd)).pipe(
+                  Effect.as({
+                    status: "created" as const,
+                    url: "https://github.com/t3tools/api/pull/43",
+                    number: 43,
+                    baseBranch: "main",
+                    headBranch: "tools",
+                    title: input.title,
+                  }),
+                ),
+            },
+          });
+          const result = yield* harness.call("pull_request_create", {
+            title: "Add tools",
+            body: "Adds tools.",
+            workspaceFolder: "api",
+          });
+          expect(opened).toEqual(["/task/service"]);
+          expect(result).toMatchObject({ repository: "t3tools/api", number: 43 });
+          expect(yield* Ref.get(harness.commands)).toMatchObject([
+            { type: "thread.pull-request.link", repository: "t3tools/api", number: 43 },
+          ]);
+        }),
+    );
+
+    it.effect(
+      "requires an exact checkout for duplicate names and rejects out-of-scope folders before pushing",
+      () =>
+        Effect.gen(function* () {
+          const opened: Array<string> = [];
+          const harness = yield* makeHarness({
+            project: makeProject(null),
+            folders: [
+              {
+                name: "api",
+                path: "/task/a/api",
+                isGitRepository: true,
+                repositoryPath: "/shared/api",
+              },
+              { name: "api", path: "/task/b/api", isGitRepository: true },
+              { name: "notes", path: "/task/notes", isGitRepository: false },
+            ],
+            git: {
+              createPullRequest: (input) =>
+                Effect.sync(() => opened.push(input.cwd)).pipe(
+                  Effect.as({
+                    status: "opened_existing" as const,
+                    url: "https://github.com/t3tools/t3code/pull/44",
+                    number: 44,
+                    baseBranch: "main",
+                    headBranch: "tools",
+                    title: input.title,
+                  }),
+                ),
+            },
+          });
+          const create = (workspaceFolder: string) =>
+            harness.call("pull_request_create", {
+              title: "Add tools",
+              body: "Adds tools.",
+              workspaceFolder,
+            });
+          const error = yield* Effect.flip(create("api"));
+          expect(error.message).toContain("/task/a/api, /task/b/api");
+          for (const invalid of ["notes", "/shared/api", "/task/b/api/..", "API", "missing"]) {
+            expect((yield* Effect.flip(create(invalid))).message).toContain("workspaceFolder");
+          }
+          expect(opened).toEqual([]);
+          expect(yield* Ref.get(harness.commands)).toEqual([]);
+          expect(yield* create("/task/b/api")).toMatchObject({ created: false, number: 44 });
+          expect(opened).toEqual(["/task/b/api"]);
+        }),
     );
 
     describe("pull_request_create and the repository's push hooks", () => {

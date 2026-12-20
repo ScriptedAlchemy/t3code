@@ -493,19 +493,22 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
-  // A multi-repository project's folder is usually not a repository itself, so the PR opens from
-  // the one repository the thread works in there.
   const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
     thread: OrchestrationV2ThreadShell,
     project: OrchestrationProjectShell,
+    workspaceFolder: string | undefined,
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
-    if (project.repositoryIdentity != null) return own;
-    // A repository with no remote also has no identity; its PR must not go to a nested one.
-    const ownIsRepository = yield* fileSystem
-      .exists(path.join(own, ".git"))
-      .pipe(Effect.orElseSucceed(() => false));
-    if (ownIsRepository) return own;
+    // A repository without a remote has no identity. Keep the root as the default there too.
+    if (workspaceFolder === undefined || workspaceFolder === own) {
+      if (project.repositoryIdentity != null) return own;
+      const ownIsRepository = yield* fileSystem
+        .exists(path.join(own, ".git"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (ownIsRepository) return own;
+    }
+    // A task folder exposes its own checkouts. Never construct a path from the argument or
+    // follow repositoryPath back to a different checkout of the same repository.
     const { folders } = yield* workspaceFolders
       .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
       .pipe(
@@ -519,12 +522,24 @@ const make = Effect.gen(function* () {
         ),
       );
     const repositories = folders.filter((folder) => folder.isGitRepository);
-    if (repositories.length <= 1) return repositories[0]?.path ?? own;
+    if (workspaceFolder === undefined) {
+      if (repositories.length <= 1) return repositories[0]?.path ?? own;
+      return yield* new PullRequestForgeError({
+        local: "several-repositories",
+        detail: `This project has several repositories (${repositories.map((folder) => folder.name).join(", ")}). Pass workspaceFolder with the exact folder name or absolute checkout path.`,
+      });
+    }
+    const absolute = path.isAbsolute(workspaceFolder);
+    const matches = repositories.filter(
+      (folder) => (absolute ? folder.path : folder.name) === workspaceFolder,
+    );
+    if (matches.length === 1) return matches[0]!.path;
     return yield* new PullRequestForgeError({
-      local: "several-repositories",
-      detail: `This project's folder is not a repository and holds several (${repositories
-        .map((folder) => folder.name)
-        .join(", ")}), so pull_request_create cannot tell which one to open a PR from.`,
+      local: matches.length > 1 ? "several-repositories" : "workspace-folder-unknown",
+      detail:
+        matches.length > 1
+          ? `Several Git folders match workspaceFolder. Pass an exact checkout path (${matches.map((folder) => folder.path).join(", ")}).`
+          : "workspaceFolder must match a Git folder in this thread. Use its exact name or absolute checkout path, or omit it for the thread's own repository.",
     });
   });
 
@@ -1388,7 +1403,7 @@ const make = Effect.gen(function* () {
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
-        const cwd = yield* pullRequestCwd(thread, project);
+        const cwd = yield* pullRequestCwd(thread, project, input.workspaceFolder);
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]

@@ -1,4 +1,5 @@
 import { part, plural } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
   ProjectCodeCoverage,
@@ -20,6 +21,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { projectCode } from "~/state/projectCode";
 import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
 import { CodeIndexBadge } from "../files/CodeIndexBadge";
 import {
   CoverageNote,
@@ -536,6 +538,8 @@ export default function CodeExplorer(
   },
 ) {
   const m = useMessages();
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const canQueryPath = config?.environment.capabilities.projectCodePath === true;
   const [history, setHistory] = useState<ReadonlyArray<ProjectCodeSymbol>>([props.symbol]);
   const [hops, setHops] = useState<ExplorerHops>(1);
   const current = history.at(-1) ?? props.symbol;
@@ -724,14 +728,18 @@ export default function CodeExplorer(
           onOpen={props.onOpen}
         />
       </div>
-      <PathQuery
-        key={focus.id}
-        environmentId={props.environmentId}
-        projectId={props.projectId}
-        serverThreadId={props.serverThreadId}
-        focus={focus}
-        onRecenter={recenter}
-      />
+      {canQueryPath ? (
+        <PathQuery
+          key={focus.id}
+          environmentId={props.environmentId}
+          projectId={props.projectId}
+          serverThreadId={props.serverThreadId}
+          focus={focus}
+          onRecenter={recenter}
+        />
+      ) : (
+        <EmptyNote>{m(msg("Update the server to use call paths."))}</EmptyNote>
+      )}
     </div>
   );
 }

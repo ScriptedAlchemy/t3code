@@ -43,6 +43,8 @@ describe("shouldBundleCliDependency", () => {
       "onnxruntime-node",
       "@clerk/electron-passkeys",
       "node-addon-api",
+      "@colbymchenry/codegraph",
+      "@colbymchenry/codegraph-darwin-arm64",
     ]) {
       assert.strictEqual(shouldBundleCliDependency(id), false, id);
     }

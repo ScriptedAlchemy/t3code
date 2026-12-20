@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { ProjectId, ThreadId } from "./baseSchemas.ts";
+import { IsoDateTime, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 const limit = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 })));
 const depth = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 })));
@@ -109,15 +109,35 @@ export const ProjectCodeQueryInput = Schema.Struct({
 });
 export type ProjectCodeQueryInput = typeof ProjectCodeQueryInput.Type;
 
-// The TraceDecay plugin answers code queries; T3 has no engine of its own.
+export const ProjectCodeIndexTarget = Schema.Struct({
+  projectId: ProjectId,
+  threadId: Schema.optional(ThreadId),
+});
+export type ProjectCodeIndexTarget = typeof ProjectCodeIndexTarget.Type;
+
+/** A checkout's index changed: a generation was published, or a build of one failed. */
+export const ProjectCodeIndexEvent = Schema.Struct({
+  outcome: Schema.Literals(["published", "failed"]),
+  // The generation that now answers queries; null while the checkout has none.
+  generation: Schema.NullOr(NonNegativeInt),
+});
+export type ProjectCodeIndexEvent = typeof ProjectCodeIndexEvent.Type;
+
 export const ProjectCodeError = Schema.Union([
-  // TraceDecay is not installed and selected on this server, or its release is being replaced.
-  Schema.TaggedStruct("plugin-unavailable", {}),
-  // The plugin reads a thread's checkout, so a query names the thread.
-  Schema.TaggedStruct("thread-required", {}),
+  Schema.TaggedStruct("project-not-found", { projectId: ProjectId }),
   Schema.TaggedStruct("thread-project-mismatch", { projectId: ProjectId, threadId: ThreadId }),
+  Schema.TaggedStruct("authority-failed", {
+    authority: Schema.Literals([
+      "project-store",
+      "thread-store",
+      "workspace-paths",
+      "workspace-entries",
+    ]),
+  }),
+  Schema.TaggedStruct("path-outside-checkout", { path: BoundedPath }),
   Schema.TaggedStruct("analysis-failed", {
-    reason: Schema.Literals(["plugin-failed", "invalid-query", "invalid-result"]),
+    path: BoundedPath,
+    reason: Schema.Literals(["worker-failed", "invalid-result"]),
   }),
 ]);
 export type ProjectCodeError = typeof ProjectCodeError.Type;
@@ -225,6 +245,9 @@ export const ProjectCodeIndexInfo = Schema.Struct({
   indexedAt: Schema.NullOr(Schema.Number),
   changedFiles: NonNegativeInt,
   changedPaths: Schema.Array(BoundedPath).check(Schema.isMaxLength(20)),
+  // The successor of the generation that answered: being built, or its last build failed.
+  // Absent when neither; older servers always omit it.
+  refresh: Schema.optionalKey(Schema.Literals(["building", "failed"])),
 });
 export type ProjectCodeIndexInfo = typeof ProjectCodeIndexInfo.Type;
 
@@ -280,3 +303,42 @@ export const ProjectCodeQueryResult = Schema.Struct({
   pathSearch: Schema.optionalKey(ProjectCodePathSearch),
 });
 export type ProjectCodeQueryResult = typeof ProjectCodeQueryResult.Type;
+
+export const ProjectFileHistoryInput = Schema.Struct({
+  projectId: ProjectId,
+  path: NonEmptyText.check(Schema.isMaxLength(2048)),
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 }))),
+});
+export type ProjectFileHistoryInput = typeof ProjectFileHistoryInput.Type;
+
+export const ProjectFileHistoryEntry = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String.check(Schema.isMaxLength(512)),
+  archived: Schema.Boolean,
+  checkpoints: PositiveInt,
+  lastCheckpointAt: IsoDateTime,
+  lastKind: BoundedName,
+  additions: NonNegativeInt,
+  deletions: NonNegativeInt,
+});
+export type ProjectFileHistoryEntry = typeof ProjectFileHistoryEntry.Type;
+
+export const ProjectFileHistoryResult = Schema.Struct({
+  path: BoundedPath,
+  // A checkpoint lists files that changed in its workspace since the previous one, whoever
+  // changed them; shared workspaces make "authored" a claim this index cannot back.
+  relation: Schema.Literal("present-at-checkpoint"),
+  entries: Schema.Array(ProjectFileHistoryEntry).check(Schema.isMaxLength(50)),
+  limitReached: Schema.Boolean,
+  index: Schema.Struct({
+    state: Schema.Literals(["complete", "catching-up"]),
+    pendingCheckpoints: NonNegativeInt,
+  }),
+});
+export type ProjectFileHistoryResult = typeof ProjectFileHistoryResult.Type;
+
+export const ProjectFileHistoryError = Schema.Union([
+  Schema.TaggedStruct("project-not-found", { projectId: ProjectId }),
+  Schema.TaggedStruct("history-unavailable", {}),
+]);
+export type ProjectFileHistoryError = typeof ProjectFileHistoryError.Type;

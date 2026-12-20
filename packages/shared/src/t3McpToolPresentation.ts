@@ -479,6 +479,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Query", "Querying", "Queried", "the project code graph"],
     "project-code-query",
   ),
+  t3_project_file_history: tool(["Read", "Reading", "Read", "file history"], "project-read"),
   t3_knowledge_search: tool(["Search", "Searching", "Searched", "project memory"], "project-read"),
   t3_knowledge_list: tool(["List", "Listing", "Listed", "project memories"], "project-read"),
   t3_knowledge_read_fact: tool(["Read", "Reading", "Read", "a project fact"], "project-read"),

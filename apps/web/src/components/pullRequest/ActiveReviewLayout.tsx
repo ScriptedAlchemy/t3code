@@ -142,6 +142,10 @@ export function ActiveReviewLayout({
         query,
       },
     };
+    if (query.operation === "freshness" && !config?.environment.capabilities.projectCodeFreshness)
+      return { ok: false, code: "incompatible" };
+    if (query.operation === "affected" && !config?.environment.capabilities.projectCodeAffected)
+      return { ok: false, code: "incompatible" };
     const atom = projectCode.query(target);
     const result = await Effect.runPromiseExit(
       AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(

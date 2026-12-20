@@ -15,6 +15,7 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
+  AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   AuthSessionId,
@@ -526,6 +527,58 @@ const layerServerConfigRpcServices = (id: string) =>
         }),
     }),
   );
+
+it.effect("advertises legacy code methods according to each connection's permissions", () =>
+  Effect.gen(function* () {
+    const config = pickWsRpcs([WS_METHODS.serverGetConfig]);
+    const descriptor = yield* ServerEnvironment.ServerEnvironment;
+    const environment = yield* descriptor.getDescriptor;
+    const legacy = {
+      projectCode: true,
+      projectCodeFreshness: true,
+      projectCodeTests: true,
+      projectCodeAffected: true,
+      projectCodePath: true,
+      projectCodeIndexEvents: true,
+    };
+    const services = layerServerConfigRpcServices("code-config").pipe(
+      Layer.merge(
+        Layer.succeed(ServerEnvironment.ServerEnvironment, {
+          ...descriptor,
+          getDescriptor: Effect.succeed({
+            ...environment,
+            capabilities: { ...environment.capabilities, ...legacy, projectCodeFileHistory: true },
+          }),
+        }),
+      ),
+    );
+    const read = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(config).pipe(
+          Effect.provide(
+            makeServerConfigRpcLayer("code-config", scopes).pipe(
+              Layer.provide(services),
+              Layer.merge(RpcAuthorization.layer(scopes)),
+            ),
+          ),
+        );
+        return (yield* client[WS_METHODS.serverGetConfig]({})).environment.capabilities;
+      });
+    assert.include(yield* read([AuthOrchestrationReadScope, AuthFilesystemReadScope]), {
+      ...legacy,
+      projectCodeFileHistory: true,
+    });
+    assert.include(yield* read([AuthOrchestrationReadScope]), {
+      projectCode: false,
+      projectCodeFreshness: false,
+      projectCodeTests: false,
+      projectCodeAffected: false,
+      projectCodePath: false,
+      projectCodeIndexEvents: false,
+      projectCodeFileHistory: true,
+    });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
 
 const ReplayTestLayer = Layer.mergeAll(
   OrchestrationEventStore.layer,

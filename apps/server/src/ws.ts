@@ -5,13 +5,17 @@ import * as ConversationSummaries from "./project/conversationSummaries/Conversa
 import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
 import { conversationSummariesRpcHandlers } from "./conversationSummariesRpc.ts";
-import * as ProjectCode from "./project/ProjectCode.ts";
+import * as CodeIntelligence from "./project/knowledge/CodeIntelligence.ts";
+import * as FileHistory from "./project/knowledge/FileHistory.ts";
 import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
-  type ProjectCodeError,
+  ProjectCodeError,
+  type ProjectFileHistoryError,
+  ProjectId as ProjectIdSchema,
   ProviderPluginManagementError,
+  ThreadId as ThreadIdSchema,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -57,6 +61,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
@@ -1257,6 +1262,8 @@ const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 const ServerCoreWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.projectCodeQuery,
+  WS_METHODS.projectCodeFileHistory,
+  WS_METHODS.projectCodeSubscribeIndex,
   WS_METHODS.projectKnowledgeSearch,
   WS_METHODS.projectKnowledgeList,
   WS_METHODS.projectKnowledgeReadSource,
@@ -1319,39 +1326,76 @@ const layerKnowledgeRpc = WsProjectKnowledgeRpcGroup.middleware(
     };
   }),
 );
-const layerProjectCodeRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
-  WsProjectCodeRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation).toLayer(
-    Effect.gen(function* () {
-      const context = yield* Effect.context<
-        FeatureRuntime.FeatureRuntime | SecureRandom.SecureRandom
-      >();
-      const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+function toProjectCodeError(
+  error: Effect.Error<ReturnType<CodeIntelligence.CodeIntelligence["Service"]["query"]>>,
+): ProjectCodeError {
+  switch (error._tag) {
+    case "CodeIntelligenceProjectNotFound":
       return {
-        [WS_METHODS.projectCodeQuery]: (input) =>
-          ProjectCode.query(input, {
-            environmentId,
-            sessionId: currentSession.sessionId,
-            scopes: currentSession.scopes,
-          }).pipe(
-            Effect.catchTags({
-              ProjectCodeUnavailable: () =>
-                Effect.fail<ProjectCodeError>({ _tag: "plugin-unavailable" }),
-              ProjectCodeThreadRequired: () =>
-                Effect.fail<ProjectCodeError>({ _tag: "thread-required" }),
-              ProjectCodeThreadMismatch: ({ projectId, threadId }) =>
-                Effect.fail<ProjectCodeError>({
-                  _tag: "thread-project-mismatch",
-                  projectId,
-                  threadId,
-                }),
-              ProjectCodeQueryFailed: ({ reason }) =>
-                Effect.fail<ProjectCodeError>({ _tag: "analysis-failed", reason }),
-            }),
-            Effect.provide(context),
+        _tag: "project-not-found",
+        projectId: ProjectIdSchema.make(error.projectId),
+      } as const;
+    case "CodeIntelligenceThreadMismatch":
+      return {
+        _tag: "thread-project-mismatch",
+        projectId: ProjectIdSchema.make(error.projectId),
+        threadId: ThreadIdSchema.make(error.threadId),
+      } as const;
+    case "CodeIntelligencePathOutsideCheckout":
+      return { _tag: "path-outside-checkout", path: error.path } as const;
+    case "WorkspacePathOutsideRootError":
+      return { _tag: "path-outside-checkout", path: error.relativePath } as const;
+    case "CodeIntelligenceInspectionFailed":
+      return {
+        _tag: "analysis-failed",
+        path: error.path,
+        reason: error.reason,
+      } as const;
+    case "ProjectStoreV2Error":
+      return { _tag: "authority-failed", authority: "project-store" } as const;
+    case "ProjectionStoreSetupError":
+    case "ProjectionStoreApplyEventError":
+    case "ProjectionStoreThreadNotFoundError":
+    case "ProjectionStoreReadError":
+      return { _tag: "authority-failed", authority: "thread-store" } as const;
+    case "WorkspaceRootNotExistsError":
+    case "WorkspaceRootCreateFailedError":
+    case "WorkspaceRootStatFailedError":
+    case "WorkspaceRootNotDirectoryError":
+      return { _tag: "authority-failed", authority: "workspace-paths" } as const;
+    case "WorkspaceEntriesReadDirectoryError":
+    case "WorkspaceSearchIndexCreateFailed":
+    case "WorkspaceSearchIndexScanTimedOut":
+    case "WorkspaceSearchIndexSearchFailed":
+      return { _tag: "authority-failed", authority: "workspace-entries" } as const;
+  }
+}
+const layerProjectCodeRpc = WsProjectCodeRpcGroup.middleware(
+  RpcInstrumentation.RpcInstrumentation,
+).toLayer(
+  Effect.gen(function* () {
+    const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
+    const fileHistory = yield* FileHistory.FileHistory;
+    return {
+      [WS_METHODS.projectCodeFileHistory]: (input) =>
+        fileHistory
+          .read(input)
+          .pipe(
+            Effect.mapError((error): ProjectFileHistoryError =>
+              error._tag === "FileHistoryProjectNotFound"
+                ? { _tag: "project-not-found", projectId: ProjectIdSchema.make(error.projectId) }
+                : { _tag: "history-unavailable" },
+            ),
           ),
-      };
-    }),
-  );
+      [WS_METHODS.projectCodeQuery]: (input) =>
+        codeIntelligence.query(input).pipe(Effect.mapError(toProjectCodeError)),
+      [WS_METHODS.projectCodeSubscribeIndex]: (input) =>
+        Stream.unwrap(codeIntelligence.subscribeIndex(input)).pipe(
+          Stream.mapError(toProjectCodeError),
+        ),
+    };
+  }),
+);
 
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerCoreWsRpcGroup>;
 const serverWsRpcs = Array.from(ServerCoreWsRpcGroup.requests.values());
@@ -2422,6 +2466,8 @@ export const layerServerConfigWsRpc = (options: {
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
+      const canReadFiles = currentSession.scopes.includes(AuthFilesystemReadScope);
+      const canReadThreads = currentSession.scopes.includes(AuthOrchestrationReadScope);
       const withMcpFailures = (
         providers: ReadonlyArray<ServerProvider>,
         failures: Effect.Success<typeof mcpSessions.startupFailures>,
@@ -2511,9 +2557,15 @@ export const layerServerConfigWsRpc = (options: {
             ...environment,
             capabilities: {
               ...environment.capabilities,
-              ...(ProjectCode.isAvailable(featureRuntime.tools, currentSession.scopes)
-                ? { projectCode: true }
-                : {}),
+              ...(!canReadFiles && {
+                projectCode: false,
+                projectCodeFreshness: false,
+                projectCodeTests: false,
+                projectCodeAffected: false,
+                projectCodePath: false,
+                projectCodeIndexEvents: false,
+              }),
+              ...(!canReadThreads && { projectCodeFileHistory: false }),
               ...(directFileAttachments && environment.capabilities.fileAttachments !== undefined
                 ? { fileAttachments: directFileAttachments }
                 : {}),
@@ -3515,7 +3567,7 @@ const layerWsRpc = (
     layerConversationSummariesRpc,
     layerModelEvaluationsRpc,
     layerExternalHistoryRpc,
-    layerProjectCodeRpc(currentSession),
+    layerProjectCodeRpc,
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,

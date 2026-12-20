@@ -250,8 +250,17 @@ describe("RPC authorization scopes", () => {
     );
   });
 
-  it("requires filesystem read permission for project code queries", () => {
+  it("requires filesystem read permission for project code queries and index events", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.projectCodeQuery)).toBe(AuthFilesystemReadScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.projectCodeSubscribeIndex)).toBe(
+      AuthFilesystemReadScope,
+    );
+  });
+
+  it("requires thread read permission for file history, which joins files to threads", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.projectCodeFileHistory)).toBe(
+      AuthOrchestrationReadScope,
+    );
   });
 
   it("separates passive terminal observation from operations that can change a shell", () => {
@@ -316,6 +325,22 @@ const projectCodeClient = (scopes: Parameters<typeof RpcAuthorization.layer>[0])
               Effect.andThen(Effect.never),
             ),
           ),
+          group.toLayerHandler(WS_METHODS.projectCodeFileHistory, (input) =>
+            Effect.sync(() => handled.push(WS_METHODS.projectCodeFileHistory)).pipe(
+              Effect.as({
+                path: input.path,
+                relation: "present-at-checkpoint" as const,
+                entries: [],
+                limitReached: false,
+                index: { state: "complete" as const, pendingCheckpoints: 0 },
+              }),
+            ),
+          ),
+          group.toLayerHandler(WS_METHODS.projectCodeSubscribeIndex, () =>
+            Stream.fromEffect(
+              Effect.sync(() => handled.push(WS_METHODS.projectCodeSubscribeIndex)),
+            ).pipe(Stream.flatMap(() => Stream.never)),
+          ),
           RpcAuthorization.layer(scopes),
         ),
       ),
@@ -336,6 +361,41 @@ it.effect("denies project code queries before the handler without filesystem rea
       requiredPermission: AuthFilesystemReadScope,
     });
     expect(handled).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("denies index events before the handler without filesystem read permission", () =>
+  Effect.gen(function* () {
+    const { client, handled } = yield* projectCodeClient([AuthOrchestrationReadScope]);
+    expect(
+      yield* client[WS_METHODS.projectCodeSubscribeIndex]({
+        projectId: ProjectId.make("project-1"),
+      }).pipe(Stream.runDrain, Effect.flip),
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthFilesystemReadScope,
+    });
+    expect(handled).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("joins file history to threads only for credentials that can read threads", () =>
+  Effect.gen(function* () {
+    const input = { projectId: ProjectId.make("project-1"), path: "src/a.ts" };
+    const filesOnly = yield* projectCodeClient([AuthFilesystemReadScope]);
+    expect(
+      yield* filesOnly.client[WS_METHODS.projectCodeFileHistory](input).pipe(Effect.flip),
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationReadScope,
+    });
+    expect(filesOnly.handled).toEqual([]);
+
+    const threadReader = yield* projectCodeClient([AuthOrchestrationReadScope]);
+    expect((yield* threadReader.client[WS_METHODS.projectCodeFileHistory](input)).relation).toBe(
+      "present-at-checkpoint",
+    );
+    expect(threadReader.handled).toEqual([WS_METHODS.projectCodeFileHistory]);
   }).pipe(Effect.scoped),
 );
 

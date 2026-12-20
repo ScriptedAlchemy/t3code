@@ -1,16 +1,43 @@
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as ProjectCode from "../../../project/ProjectCode.ts";
+import * as CodeIntelligence from "../../../project/knowledge/CodeIntelligence.ts";
+import * as FileHistory from "../../../project/knowledge/FileHistory.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { readCaller, unavailable } from "../../threadAccess.ts";
 import { ProjectCodeToolkit } from "./tools.ts";
 
-const failure = (code: OrchestratorMcpFailure["code"], message: string) =>
-  Effect.fail(new OrchestratorMcpFailure({ code, message }));
+const queryFailure = (
+  error:
+    | CodeIntelligence.CodeIntelligenceProjectNotFound
+    | CodeIntelligence.CodeIntelligenceThreadMismatch
+    | CodeIntelligence.CodeIntelligencePathOutsideCheckout
+    | CodeIntelligence.CodeIntelligenceInspectionFailed,
+) => {
+  switch (error._tag) {
+    case "CodeIntelligenceProjectNotFound":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The project is not available for code analysis.",
+      });
+    case "CodeIntelligenceThreadMismatch":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The selected thread does not belong to this project.",
+      });
+    case "CodeIntelligencePathOutsideCheckout":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The selected path is outside the registered project checkout.",
+      });
+    case "CodeIntelligenceInspectionFailed":
+      return new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: `The code graph query failed for '${error.path}' (${error.reason}).`,
+      });
+    default:
+      return unavailable();
+  }
+};
 
 export const layer = McpToolAccess.toLayer(ProjectCodeToolkit, {
   t3_project_code_query: McpToolAccess.readsWithCapability(
@@ -31,32 +58,35 @@ export const layer = McpToolAccess.toLayer(ProjectCodeToolkit, {
             message: "The selected thread is not available to this credential.",
           });
         }
-        const sessionId = scope.client?.sessionId ?? scope.thread?.providerSessionId;
-        if (sessionId === undefined)
-          return yield* failure("capability_denied", "Project code queries need an MCP caller.");
-        return yield* ProjectCode.query(input, {
-          environmentId: scope.environmentId,
-          sessionId,
-          // Both capabilities were checked above: project-code is filesystem:read.
-          scopes: [AuthFilesystemReadScope, AuthOrchestrationReadScope],
-          ...(scope.thread ? { threadId: scope.thread.threadId } : {}),
-        }).pipe(
-          Effect.catchTags({
-            ProjectCodeUnavailable: (error) => failure("provider_unavailable", error.message),
-            ProjectCodeThreadRequired: () =>
-              failure("invalid_request", "Pass the threadId whose checkout to query."),
-            ProjectCodeThreadMismatch: () =>
-              failure(
-                "invalid_request",
-                "The selected thread is not an active thread of this project.",
-              ),
-            ProjectCodeQueryFailed: (error) =>
-              failure(
-                error.reason === "invalid-query" ? "invalid_request" : "orchestration_error",
-                error.message,
-              ),
-          }),
-        );
+        const code = yield* CodeIntelligence.CodeIntelligence;
+        return yield* code
+          .query(input)
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "CodeIntelligenceProjectNotFound" ||
+              error._tag === "CodeIntelligenceThreadMismatch" ||
+              error._tag === "CodeIntelligencePathOutsideCheckout" ||
+              error._tag === "CodeIntelligenceInspectionFailed"
+                ? queryFailure(error)
+                : unavailable(),
+            ),
+          );
       }),
+  ),
+  t3_project_file_history: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      yield* readCaller();
+      const history = yield* FileHistory.FileHistory;
+      return yield* history.read(input).pipe(
+        Effect.mapError((error) =>
+          error._tag === "FileHistoryProjectNotFound"
+            ? new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "The project is not available for file history.",
+              })
+            : unavailable(),
+        ),
+      );
+    }),
   ),
 });

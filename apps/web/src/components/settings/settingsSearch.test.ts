@@ -198,6 +198,7 @@ describe("searchSettings", () => {
     expect(blockedInAllScope).toEqual([
       "blind-model-evaluations",
       "model-evaluation-judge",
+      "auto-code-index",
       "worktree-fast-checkout",
       "external-history",
     ]);

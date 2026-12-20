@@ -59,7 +59,10 @@ import * as DomainStore from "./DomainStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import { registerFeatureContributions } from "./FeatureContributions.ts";
 import { FeatureCheckoutIdentity } from "./FeatureCheckoutIdentity.ts";
-import { FeatureProjectRepositories } from "./FeatureProjectRepositories.ts";
+import {
+  FeatureProjectRepositories,
+  FeatureProjectRepositoryError,
+} from "./FeatureProjectRepositories.ts";
 import { unavailableProjectStorage } from "./FeatureProjectStorageStore.ts";
 import { compileFeatureOperations, makeFeatureDispatch } from "./FeatureRuntime.ts";
 import { compileFeatureTools } from "./FeatureToolDispatch.ts";
@@ -272,6 +275,8 @@ const setup = Effect.fn("test.featureTools")(function* () {
     current: true,
     invocations: [] as FeatureInvocation["Service"][],
     workers: [] as Array<string | null>,
+    repositoryReads: 0,
+    duringRepositoryRead: Effect.void as Effect.Effect<void>,
     during: Effect.void as Effect.Effect<void>,
     duringWorker: Effect.void as Effect.Effect<void>,
   };
@@ -333,6 +338,18 @@ const setup = Effect.fn("test.featureTools")(function* () {
               input: { ...input, action: "inspect" },
             });
           }
+          if (input.action === "repositories" || input.action === "repository-worker") {
+            const evidence = yield* FeatureEvidence;
+            const workspace = yield* evidence.readWorkspaceWithRepositories ?? unavailable();
+            const repository = workspace.repositories?.[0];
+            if (repository === undefined) return yield* unavailable();
+            if (input.action === "repositories")
+              return { id: repository.id, name: repository.name };
+            if (!invocation.queryProjectWorker) return yield* unavailable();
+            return yield* invocation
+              .queryProjectWorker("worker", "inspect", {}, repository.id)
+              .pipe(Effect.mapError(unavailable));
+          }
           if (input.action === "worker") {
             if (!invocation.queryProjectWorker) return yield* unavailable();
             return yield* invocation.queryProjectWorker("worker", "inspect", {}).pipe(
@@ -371,17 +388,38 @@ const setup = Effect.fn("test.featureTools")(function* () {
           operations,
           ...contributions,
           bindEvidence,
-          queryWorker: (_project, path) =>
+          queryWorker: (_project, path, _worker, _resource, _input, repositoryRoot) =>
             Effect.gen(function* () {
               state.workers.push(path);
               yield* state.duringWorker;
-              return path ?? "/project";
+              return repositoryRoot ?? path ?? "/project";
             }),
         },
       ],
     ]),
     () => !state.current,
     tools,
+  ).pipe(
+    Effect.provideService(FeatureProjectRepositories, {
+      ...(yield* FeatureProjectRepositories),
+      threadRepositories: ({ scope, repositoryId }) =>
+        Effect.gen(function* () {
+          state.repositoryReads++;
+          if (scope.projectId !== projectId || scope.threadId !== threadId)
+            return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+          yield* state.duringRepositoryRead;
+          return repositoryId === undefined || repositoryId === "repository-id"
+            ? [
+                {
+                  id: "repository-id",
+                  projectRepositoryId: "project-repo",
+                  name: "lib",
+                  root: "/project/lib",
+                },
+              ]
+            : [];
+        }),
+    }),
   );
   const request = (name: string, action = "inspect", toolId = "child") => ({
     name: tools.find((entry) => entry.declaration.localId === name)!.name,
@@ -441,6 +479,48 @@ describe("feature tool dispatch", () => {
           code: "unavailable",
         });
       }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("lists and queries a scoped repository only on explicit, authorized reads", () =>
+    Effect.gen(function* () {
+      const { runtime, request, state } = yield* setup();
+      const list = request("local", "repositories");
+      expect((yield* runtime.invokeTool(request("local", "worker"), files)).value).toBe("/project");
+      expect(state.repositoryReads).toBe(0);
+      expect(yield* Effect.flip(runtime.invokeTool(list, reader))).toMatchObject({
+        code: "unavailable",
+      });
+      expect(
+        yield* Effect.flip(
+          runtime.invokeTool({ ...list, projectId: ProjectId.make("foreign") }, files),
+        ),
+      ).toMatchObject({ code: "invalid-scope" });
+      expect(state.repositoryReads).toBe(0);
+      expect((yield* runtime.invokeTool(list, files)).value).toEqual({
+        id: "repository-id",
+        name: "lib",
+      });
+      expect(state.repositoryReads).toBe(1);
+      expect((yield* runtime.invokeTool(request("local", "repository-worker"), files)).value).toBe(
+        "/project/lib",
+      );
+      expect(state.workers).toEqual([null, null]);
+      expect(state.repositoryReads).toBe(4);
+      const sql = yield* SqlClient.SqlClient;
+      state.duringRepositoryRead = sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.worktreePath', '/replacement') WHERE thread_id = ${threadId}`.pipe(
+        Effect.orDie,
+        Effect.asVoid,
+      );
+      expect(yield* Effect.flip(runtime.invokeTool(list, files))).toMatchObject({
+        code: "unavailable",
+      });
+      state.current = false;
+      expect(yield* Effect.flip(runtime.invokeTool(list, files))).toMatchObject({
+        code: "unavailable",
+      });
+      expect(state.repositoryReads).toBe(5);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
   it.effect(

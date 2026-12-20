@@ -38,6 +38,8 @@ if (!TELEMETRY_CHANNELS.includes(telemetryChannel)) {
   );
 }
 
+// tsdown SEA needs one chunk (sourcemaps count) and Node >=25.7, so package separately.
+const packCodeIntelligenceWorker = process.env.T3CODE_PACK_CODE_INTELLIGENCE_WORKER === "1";
 // "bundle" emits the embedded CLI. "1" builds dist-exe/t3 from the bootstrap.
 const packMode = process.env.T3CODE_PACK_EXE;
 const packBootstrap = packMode === "1";
@@ -87,13 +89,25 @@ export default mergeConfig(
         },
       ],
       // SEA embeds one entry; expose the workers as hidden subcommands.
-      entry: packBootstrap
-        ? ["src/bin.ts"]
-        : packExecutable
-          ? ["src/binMain.ts"]
-          : ["src/bin.ts", "src/claude-history-worker.ts"],
-      outDir: packBootstrap ? "dist-exe" : packExecutable ? cliAssetDir : "dist",
-      sourcemap: !packExecutable,
+      entry: packCodeIntelligenceWorker
+        ? ["src/project/knowledge/codeIntelligenceWorkerThread.ts"]
+        : packBootstrap
+          ? ["src/bin.ts"]
+          : packExecutable
+            ? ["src/binMain.ts"]
+            : [
+                "src/bin.ts",
+                "src/claude-history-worker.ts",
+                "src/project/knowledge/codeIntelligenceWorkerThread.ts",
+              ],
+      outDir: packCodeIntelligenceWorker
+        ? "dist-exe-code-intelligence-worker"
+        : packBootstrap
+          ? "dist-exe"
+          : packExecutable
+            ? cliAssetDir
+            : "dist",
+      sourcemap: !packExecutable && !packCodeIntelligenceWorker,
       // V8 keeps every loaded module's source resident.
       minify: true,
       clean: true,
@@ -104,7 +118,7 @@ export default mergeConfig(
         // The SEA main can only resolve built-ins; bin.ts serves the CLI's chunks from SEA assets.
         ...(packBootstrap ? { codeSplitting: false } : {}),
       },
-      ...(packBootstrap
+      ...(!packCodeIntelligenceWorker && packBootstrap
         ? {
             exe: {
               ...packExecutableTarget,
