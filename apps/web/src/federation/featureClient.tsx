@@ -3,6 +3,7 @@ import {
   EnvironmentRegistry,
   type EnvironmentSupervisor,
 } from "@t3tools/client-runtime/connection";
+import { projectCodeIndexBadge } from "@t3tools/client-runtime/projectCode";
 import {
   createFeatureCommandTransport,
   executeFeatureCommand,
@@ -16,7 +17,7 @@ import {
   resolveFeatureSubscription,
   watchFeatureSubscription,
 } from "@t3tools/client-runtime/rpc/feature-subscriptions";
-import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { requestInSession, type RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   createThreadPolicyTransports,
   readFeatureThreadPolicy,
@@ -26,13 +27,16 @@ import {
 import {
   environmentConnectionAtom,
   provideAtomRuntime,
+  runEnvironmentCommand,
   withEnvironmentRpcPermissions,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
   CLIENT_GUARDED_RPC_SCOPES,
   EnvironmentId,
+  ProjectId,
   WS_METHODS,
+  type ProjectCodeQueryInput,
   type ServerConfig,
 } from "@t3tools/contracts";
 import {
@@ -47,6 +51,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { AsyncResult } from "effect/reactivity";
+import { msg, useLocale, useMessages, type M } from "gt-react";
 import { useInsertionEffect, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -71,6 +76,16 @@ const threadPolicyTransports = createThreadPolicyTransports(connectionAtomRuntim
 const readConnection = (environmentId: EnvironmentId) =>
   appAtomRegistry.get(environmentConnectionAtom(connectionAtomRuntime, environmentId));
 
+function supportsProjectCode(
+  config: Pick<ServerConfig, "environment"> | null,
+  environmentId: EnvironmentId,
+) {
+  return (
+    config?.environment.environmentId === environmentId &&
+    config.environment.capabilities.projectCode === true
+  );
+}
+
 const connectedSession = (value: ReturnType<typeof readConnection>): RpcSession | null => {
   const connection = AsyncResult.getOrElse(value, () => null);
   return connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
@@ -84,6 +99,7 @@ export function createHostFeatureClient(
   canReadFiles: boolean,
   lifetime: FeatureClientLifetime,
   canOperate = false,
+  m?: M,
 ): FeatureClient {
   const projectId = owner.projectId ?? null;
   const threadId = owner.threadId ?? null;
@@ -327,7 +343,64 @@ export function createHostFeatureClient(
     if (Exit.isSuccess(result)) return result.value;
     return stopped(Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable");
   };
+  const projectSymbolSearch: FeatureClient["projectSymbolSearch"] =
+    projectId !== null &&
+    threadId === null &&
+    session !== null &&
+    canReadFiles &&
+    m !== undefined &&
+    supportsProjectCode(config, environmentId)
+      ? {
+          checkoutDescription: m(msg("Search the project's current checkout.")),
+          search: async (text, signal) => {
+            const query = text.trim();
+            const hasCapability = () =>
+              supportsProjectCode(
+                appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+                environmentId,
+              );
+            if (!query || !hasCapability() || signal.aborted) return null;
+            const pending = lifetime.begin(signal);
+            if (pending === null) return null;
+            const method = WS_METHODS.projectCodeQuery;
+            const input = {
+              projectId: ProjectId.make(projectId),
+              query: { operation: "search", text: query, limit: 10 },
+            } satisfies ProjectCodeQueryInput;
+            const request = runEnvironmentCommand(
+              environmentId,
+              requestInSession(session, method, input),
+              { method, input },
+            ).pipe(provideAtomRuntime(appAtomRegistry, connectionAtomRuntime));
+            const result = await Effect.runPromiseExit(request, { signal: pending.signal });
+            pending.release();
+            if (
+              pending.signal.aborted ||
+              !lifetime.isActive() ||
+              !hasCapability() ||
+              Exit.isFailure(result)
+            ) {
+              return null;
+            }
+            const { coverage, index, matches } = result.value;
+            if (coverage.state === "unavailable") {
+              return index?.state === "unindexed" || index?.state === "indexing"
+                ? { symbols: [], indexNotice: projectCodeIndexBadge(index, m).detail }
+                : null;
+            }
+            return {
+              symbols: matches.map(({ symbol: { name, kind, path, startLine } }) => ({
+                name,
+                kind,
+                path,
+                startLine,
+              })),
+            };
+          },
+        }
+      : undefined;
   return {
+    ...(projectSymbolSearch === undefined ? {} : { projectSymbolSearch }),
     threadPolicy,
     availability,
     invoke,
@@ -342,6 +415,8 @@ export function HostFeatureClientProvider(props: {
   readonly scope: HostFeatureScope;
   readonly children?: ReactNode;
 }) {
+  const m = useMessages();
+  const locale = useLocale();
   const projectId = props.scope.projectId ?? null;
   const threadId = props.scope.threadId ?? null;
   const environmentId = EnvironmentId.make(props.scope.environmentId);
@@ -353,6 +428,13 @@ export function HostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, pluginsInvokeScope);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canOperate = useEnvironmentScope(environmentId, pluginsCommandScope);
+  const projectSearchLocale =
+    projectId !== null &&
+    threadId === null &&
+    canReadFiles &&
+    supportsProjectCode(config, environmentId)
+      ? locale
+      : null;
   const bind = () => {
     // Downgrades and disconnects revoke this client before the replacement render commits.
     const lifetime = createFeatureClientLifetime(
@@ -370,10 +452,12 @@ export function HostFeatureClientProvider(props: {
       canReadFiles,
       lifetime,
       canOperate,
+      m,
     );
     return {
       lifetime,
       featureClient,
+      projectSearchLocale,
       environmentId,
       projectId,
       threadId,
@@ -387,6 +471,7 @@ export function HostFeatureClientProvider(props: {
   };
   const [binding, setBinding] = useState(bind);
   if (
+    binding.projectSearchLocale !== projectSearchLocale ||
     binding.environmentId !== environmentId ||
     binding.projectId !== projectId ||
     binding.threadId !== threadId ||

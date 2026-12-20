@@ -2605,7 +2605,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     useComposerExtension({
       environmentId,
       projectId: activeProjectId,
-      threadId: activeThreadId,
+      threadId: props.activeThreadShell?.id ?? null,
       draftKey: attachmentTargetKey,
       text: activePendingProgress?.customAnswer ?? prompt,
       attachmentCount: composerAttachmentCount,
