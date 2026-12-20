@@ -216,7 +216,8 @@ const verifyInstalled = Effect.fn("FeatureFederationCheck.verifyInstalled")(func
   const release = selection.plugins[0]!.release;
   yield* assert("identity", () => {
     NodeAssert.equal(release.releaseId, releaseId);
-    NodeAssert.ok(installed.webFiles.has(release.artifacts.web.entry));
+    const web = release.artifacts.web;
+    NodeAssert.ok(web && installed.webFiles.has(web.entry));
   });
   const path = yield* Path.Path;
   yield* verifyRelease(release, {

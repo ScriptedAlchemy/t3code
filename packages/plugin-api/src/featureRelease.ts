@@ -285,14 +285,9 @@ export function decodeInstalledFeatureSelection(input: unknown): InstalledFeatur
 export function projectServerFeatures(selection: InstalledFeatureSelection) {
   return {
     format: 1 as const,
-    plugins: selection.plugins.flatMap(({ enabled, release }) => {
-      if (!("operations" in release)) return [];
-      const { node, web } = release.artifacts;
-      if (web === undefined) {
-        throw new Error("Installed Node features require a browser artifact.");
-      }
-      return [{ enabled, release: { ...release, artifacts: { node, web } } }];
-    }),
+    plugins: selection.plugins.flatMap(({ enabled, release }) =>
+      "operations" in release ? [{ enabled, release }] : [],
+    ),
   };
 }
 

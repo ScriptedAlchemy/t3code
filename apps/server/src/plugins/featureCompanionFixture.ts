@@ -27,6 +27,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly releaseId?: string;
     readonly hosted?: boolean;
     readonly incompatible?: boolean;
+    readonly nodeOnly?: boolean;
     readonly resourceTarget?: string;
   } = {},
 ) {
@@ -44,10 +45,12 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   const contents = new Map<string, Uint8Array>([
     ["node/mf-manifest.json", encoder.encode(manifest("feature"))],
     ["node/remoteEntry.js", encoder.encode("module.exports = {};")],
-    ["web/mf-manifest.json", encoder.encode(manifest("ui"))],
-    ["web/remoteEntry.js", encoder.encode("self.ui = {};")],
-    [`${resources}/engine.mjs`, encoder.encode("export {};")],
   ]);
+  if (!options.nodeOnly) {
+    contents.set("web/mf-manifest.json", encoder.encode(manifest("ui")));
+    contents.set("web/remoteEntry.js", encoder.encode("self.ui = {};"));
+  }
+  contents.set(`${resources}/engine.mjs`, encoder.encode("export {};"));
   const files = [];
   for (const [file, bytes] of contents) {
     files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode: 0o444 });
@@ -59,7 +62,11 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
       releaseId,
       platforms: ["darwin"],
       architectures: ["arm64"],
-      targets: { node: "node/mf-manifest.json", web: "web/mf-manifest.json", resources },
+      targets: {
+        node: "node/mf-manifest.json",
+        ...(!options.nodeOnly && { web: "web/mf-manifest.json" }),
+        resources,
+      },
       files,
     }),
   );
@@ -71,7 +78,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     releaseId,
     hostApiVersion: options.incompatible ? "unavailable" : FEATURE_PLUGIN_API_VERSION,
     effectVersion: featureHostCompatibility.effectVersion,
-    reactVersion: featureHostCompatibility.reactVersion,
+    reactVersion: options.nodeOnly ? "unused" : featureHostCompatibility.reactVersion,
     operations: [
       {
         localId: "project-map",
@@ -83,10 +90,12 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     contributions: options.hosted ? [{ kind: "toolbar", localId: "tools", order: 0 }] : [],
     artifacts: {
       node: { entry: "http://127.0.0.1:1/unavailable/mf-manifest.json", expose: "./feature" },
-      web: {
-        entry: `/federation/installed/${inventorySha256}/web/mf-manifest.json`,
-        expose: "./ui",
-      },
+      ...(!options.nodeOnly && {
+        web: {
+          entry: `/federation/installed/${inventorySha256}/web/mf-manifest.json`,
+          expose: "./ui",
+        },
+      }),
     },
     ...(!options.hosted && {
       projectWorkers: [
