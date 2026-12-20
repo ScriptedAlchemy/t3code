@@ -9,6 +9,8 @@ import type {
   PluginSearch,
   UiContribution,
 } from "./ui.ts";
+import type { SidebarCollectionPolicy } from "./uiCollections.ts";
+import type { UiCommandContribution, UiCommandDeclaration } from "./uiCommands.ts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import {
   decodeBrowserUiPluginSelection,
@@ -17,6 +19,7 @@ import {
   type BrowserUiContributionDeclaration,
   type BrowserUiPluginRelease,
   type BrowserUiPluginSelection,
+  type PluginSettingField,
   type UiViewName,
 } from "./uiRelease.ts";
 import type { UiViewContribution } from "./uiViews.ts";
@@ -86,8 +89,26 @@ export interface RegisteredContextCodec extends RegisteredFeatureContribution {
   readonly codec: ComposerContextCodec;
 }
 
+export interface RegisteredSettingsPage extends RegisteredFeatureContribution {
+  readonly title: string;
+  /** The page's own terms followed by its field labels and field terms. */
+  readonly searchTerms: ReadonlyArray<string>;
+  readonly fields: ReadonlyArray<PluginSettingField>;
+  readonly Component: ComponentType<PluginPageProps>;
+}
+
+export interface RegisteredUiCommand extends RegisteredFeatureContribution, UiCommandDeclaration {
+  readonly available?: NonNullable<UiCommandContribution["available"]>;
+  readonly execute: UiCommandContribution["execute"];
+}
+
 export interface ComposerUiRegistrySnapshot {
   readonly pages: ReadonlyArray<RegisteredPluginPage>;
+  readonly settingsPages: ReadonlyArray<RegisteredSettingsPage>;
+  readonly commands: ReadonlyArray<RegisteredUiCommand>;
+  readonly hasCommandShortcuts: boolean;
+  readonly hasComposerValidators: boolean;
+  readonly sidebarCollections: ReadonlyArray<SidebarCollectionPolicy>;
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
   readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
   readonly views: ReadonlyArray<RegisteredUiView>;
@@ -179,14 +200,20 @@ function orderContributions(
 const renderedKind = (kind: BrowserUiContributionDeclaration["kind"]) =>
   kind !== "composer.intent.validate" &&
   kind !== "search.source" &&
-  kind !== "composer.context.codec";
+  kind !== "composer.context.codec" &&
+  kind !== "command" &&
+  kind !== "sidebar.collection";
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const allow = Object.freeze({ decision: "allow" } as const);
+const emptyContributions = Object.freeze([]);
 
 export function createComposerUiRegistry(input: BrowserUiPluginSelection): ComposerUiRegistry {
   const selection = decodeBrowserUiPluginSelection(input);
   const planned = orderContributions(selection);
+  const hasComposerValidators = planned.some(
+    ({ declaration }) => declaration.kind === "composer.intent.validate",
+  );
   const selected = new Map(
     selection.plugins
       .filter((entry) => entry.enabled)
@@ -225,6 +252,9 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
     const views: RegisteredUiView[] = [];
     const searchSources: RegisteredSearchSource[] = [];
     const contextCodecs: RegisteredContextCodec[] = [];
+    const settingsPages: RegisteredSettingsPage[] = [];
+    const commands: RegisteredUiCommand[] = [];
+    const sidebarCollections: SidebarCollectionPolicy[] = [];
     let replacement: RegisteredUiComponent | null = null;
     let editor: RegisteredUiComponent | null = null;
     for (const entry of planned) {
@@ -253,6 +283,52 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
               surface: contribution.surface,
               Component: contribution.Component,
             }) as RegisteredUiView,
+          );
+        continue;
+      }
+      if (contribution.kind === "settings.page") {
+        const declaration = entry.declaration;
+        if (declaration.kind === contribution.kind) {
+          const fields = declaration.fields ?? [];
+          settingsPages.push(
+            Object.freeze({
+              ...owner,
+              title: declaration.title,
+              searchTerms: Object.freeze([
+                ...(declaration.searchTerms ?? []),
+                ...fields.flatMap((field) => [field.label, ...(field.searchTerms ?? [])]),
+              ]),
+              fields: Object.freeze(fields.map((field) => Object.freeze({ ...field }))),
+              Component: contribution.Component,
+            }),
+          );
+        }
+        continue;
+      }
+      if (contribution.kind === "command") {
+        const declaration = entry.declaration;
+        if (declaration.kind === contribution.kind)
+          commands.push(
+            Object.freeze({
+              ...owner,
+              title: declaration.title,
+              scope: declaration.scope,
+              searchTerms: Object.freeze([...(declaration.searchTerms ?? [])]),
+              ...(declaration.shortcut && { shortcut: declaration.shortcut }),
+              ...(contribution.available && { available: contribution.available }),
+              execute: contribution.execute,
+            }),
+          );
+        continue;
+      }
+      if (contribution.kind === "sidebar.collection") {
+        if (entry.declaration.kind === contribution.kind)
+          sidebarCollections.push(
+            Object.freeze({
+              id: entry.id,
+              fields: entry.declaration.fields,
+              select: contribution.select,
+            }),
           );
         continue;
       }
@@ -341,6 +417,12 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
     }
     return Object.freeze({
       pages: Object.freeze(pages),
+      settingsPages: settingsPages.length === 0 ? emptyContributions : Object.freeze(settingsPages),
+      commands: commands.length === 0 ? emptyContributions : Object.freeze(commands),
+      hasCommandShortcuts: commands.some((command) => command.shortcut !== undefined),
+      hasComposerValidators: !disposed && hasComposerValidators,
+      sidebarCollections:
+        sidebarCollections.length === 0 ? emptyContributions : Object.freeze(sidebarCollections),
       workspacePanels: Object.freeze(workspacePanels),
       toolbar: Object.freeze(toolbar),
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),

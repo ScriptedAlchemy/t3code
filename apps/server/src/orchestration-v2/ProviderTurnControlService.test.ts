@@ -164,6 +164,7 @@ function layerSessions(
   return Layer.succeed(
     ProviderSessionManager.ProviderSessionManagerV2,
     ProviderSessionManager.ProviderSessionManagerV2.of({
+      getExactInterruptRuntime: () => Effect.succeedNone,
       holdForTurnStart: (_input, effect) => effect,
       shutdown: Effect.void,
       checkCompatible: () => Effect.void,

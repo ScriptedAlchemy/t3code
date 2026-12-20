@@ -68,7 +68,7 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
       );
   const unselected = [
     ...unselectedDirectories(providerPlugins, ["grok", "fixture", "installed"]),
-    ...unselectedDirectories(uiPlugins, ["composer-layout", "draft-action"]),
+    ...unselectedDirectories(uiPlugins, ["composer-layout", "draft-action", "follow"]),
   ];
   // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
   const allowedHosts = [

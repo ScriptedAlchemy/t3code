@@ -13,6 +13,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { translatableMessage } from "../errors/translatable.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   EnvironmentRpcUnavailableError,
@@ -31,7 +32,7 @@ const requireProjectCode = Effect.fn("ProjectCode.requireCapability")(function* 
   if (config.environment.capabilities.projectCode !== true) {
     return yield* new EnvironmentRpcUnavailableError({
       environmentId: supervisor.target.environmentId,
-      message: "This server does not support project code queries.",
+      ...translatableMessage(msg("Code search is not available on this server.")),
     });
   }
 });
@@ -113,10 +114,8 @@ export function createProjectCodeAtoms<R, E>(
       label: "project-code:file-history",
       tag: WS_METHODS.projectCodeFileHistory,
       staleTimeMs: 0,
-      execute: Effect.fn("ProjectCode.fileHistory")(function* (input: ProjectFileHistoryInput) {
-        yield* requireProjectCode();
-        return yield* requestGuarded(WS_METHODS.projectCodeFileHistory, input);
-      }),
+      execute: (input: ProjectFileHistoryInput) =>
+        requestGuarded(WS_METHODS.projectCodeFileHistory, input),
     }),
   };
 }

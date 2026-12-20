@@ -242,7 +242,7 @@ node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --remote-provid
 Web and desktop builds can load two optional composer fixtures independently of provider selection. They use the public `@t3tools/plugin-api/ui` interface and require only browser artifacts. Build and stage them from the same revision as the host.
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
+vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow build:federation
 node scripts/stage-composer-federation.ts
 export T3CODE_UI_PLUGINS="$(node scripts/composer-plugin-smoke-selection.ts)"
 vp run dev --home-dir /tmp/t3-composer-plugin-pilot
@@ -288,6 +288,21 @@ rm -rf "$work"
 ```
 
 Restart the server and reload the page, or quit and reopen desktop. Use **Send** to submit from the plain-text editor. Run `t3 plugins feature editor default` and restart to restore the built-in editor. A custom build's explicit `selectedEditor` takes precedence.
+
+### Follow agent work
+
+The Follow plugin adds a **Follow** panel that shows what the agent is working on now: the file it read or changed, the browser tab or device it drove, or the PR it touched. Browser tabs and devices are watched, not controlled. Scrolling, clicking or typing in the panel pauses it, **Pin** keeps the current view while the agent moves on, and **Resume** returns to the latest work. A paused view can be attached to the draft.
+
+```sh
+work=$(mktemp -d)
+vp run --filter @t3tools/plugin-follow build:federation
+node --input-type=module -e 'import { followRelease } from "./packages/plugin-follow/src/release.ts"; console.log(JSON.stringify({format: 1, plugins: [{enabled: true, release: followRelease()}]}))' > "$work/follow.json"
+pin=$(node scripts/pack-feature-plugin.ts "$work/follow.json" packages/plugin-follow/dist/federation "$work/follow")
+t3 plugins feature add "$work/follow" --lock-sha256 "$pin"
+rm -rf "$work"
+```
+
+Restart the server and reload the page, or quit and reopen desktop. Open **Follow** from the right panel's add menu or the command palette. Run `t3 plugins feature disable t3/follow` and restart to remove it. Native mobile clients do not load browser UI plugins.
 
 ## Scoped feature queries
 
@@ -360,7 +375,7 @@ Both artifacts run as trusted code. Acquire resources inside activation or invoc
 The Node check installs the server-only TLA-ts plugin and verifies a counterexample from its packaged worker. It also packages and installs both thread-context releases alongside a provider fixture. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-tla-ts build:federation
+vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-tla-ts build:federation
 node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-federation.ts
 cd apps/web
@@ -429,6 +444,40 @@ The federation workflow runs `node apps/server/scripts/check-federated-onepasswo
 emitted artifact using a temporary `op` executable at an absolute path. Build the secret provider fixture too to exercise
 release mismatch.
 
+## Native mobile UI releases
+
+The React Native app (`apps/mobile`) accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` selection at build or Metro startup. Without it, the app keeps its normal Expo entry and bundling path. The Nitro client (`apps/mobile-nitro`) has no compatible federation runtime and ignores native releases.
+
+Selected releases use `@t3tools/plugin-api/native`, which has no DOM imports. Before fetching an artifact, the host checks the exact API, React, React Native, Effect and installed Expo `runtimeVersion`, the platform and the installed capabilities. A remote must share the host's SDK and runtime objects, so it cannot bundle its own React or Effect. Adding a native module still requires a new binary; an artifact cannot extend the compiled capability set.
+
+Selected pages appear in Settings and, when declared, in the thread composer's Extensions menu. The host owns page and sheet navigation, Back, deep links (`extensions/<plugin>/<page>`), bounded route parameters and restoring the last page on launch. A missing or incompatible release shows an unavailable view and keeps the saved route. A page can insert text or a relative workspace-file token into the draft of the thread it was opened from. It cannot send a turn. Draft edits, scope changes, release removal and closing the page revoke that ability; new-thread and queued-edit drafts do not offer the menu.
+
+The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project cannot read, and a thread page can only narrow to its own project. Closing the route cancels reads; a connection or server generation change discards outstanding replies.
+
+Build the fixture remote and a selection from the repository root:
+
+```sh
+node apps/mobile/scripts/federation-cli.cjs bundle-mf-remote \
+  --project-root scripts/fixtures/native-federation --platform ios --dev false \
+  --max-workers 2 --output artifacts/native-contract
+node scripts/fixtures/native-federation/selection.mjs \
+  https://artifacts.example.com/native-contract/ios/mf-manifest.json \
+  INSTALLED_RUNTIME_VERSION ios > native-selection.json
+```
+
+Serve the complete platform output from a trusted HTTPS origin (HTTP loopback works for local simulation). Set `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` to the generated JSON before starting Metro or running Expo prebuild, using the installed app's exact runtime version: the app version for an `appVersion`-policy binary, or the fingerprint Expo's updates resource phase writes next to the embedded manifest for a `fingerprint`-policy binary. The selection never supplies the host's runtime identity; a mismatched one makes the release unavailable. A selected embedded build uses the federation host command, which the Expo config plugin wires into the iOS and Android bundle phases:
+
+```sh
+cd apps/mobile
+vp run bundle:federation --platform ios \
+  --bundle-output ../../artifacts/native-host/main.jsbundle \
+  --assets-dest ../../artifacts/native-host/assets
+```
+
+`expo export` rejects a selected build because the pinned adapter disables federation there. The Metro adapter is pinned to a Module Federation Core preview until a release supports Metro 0.87; keep the Metro peer pins aligned with Expo. Native scoped services (`useNativePage().service`) are not available yet.
+
+An embedded build with OTA updates disabled reports no `runtimeVersion` to JS. The host bundle command therefore stamps the host's resolved runtime version into the JS before bundling, using Expo's own fingerprint computation, so a `fingerprint`-policy binary admits exactly the releases selected for its fingerprint on both platforms. This only happens for an explicit selection in that command: unselected builds and the plain Metro dev path do no fingerprint work, and a `fingerprint`-policy binary served by plain Metro `start` (rather than built with the host command) cannot resolve its version in JS and shows selected releases as unavailable.
+
 ## Remaining limits
 
-Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.
+Feature operations support individual thread reads. Mutations, streams, signatures and code isolation are outside this pilot.

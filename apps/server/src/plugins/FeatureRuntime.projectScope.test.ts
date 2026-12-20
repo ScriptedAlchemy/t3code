@@ -122,7 +122,7 @@ const release = decodeFeaturePluginSelection({
 
 const layerRecords = Layer.merge(ProjectStore.layer, ProjectionStore.layer).pipe(
   Layer.provide(NodeCrypto.layerDigest),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.tap((context) =>
     Effect.gen(function* () {
       const projects = Context.get(context, ProjectStore.ProjectStoreV2);

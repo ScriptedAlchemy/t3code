@@ -634,6 +634,9 @@ importers:
 
   apps/mobile:
     dependencies:
+      '@babel/runtime':
+        specifier: 7.29.7
+        version: 7.29.7
       '@clerk/expo':
         specifier: 4.18.8
         version: 4.18.8(f3824595654b0f790445c44335cacd65)
@@ -673,6 +676,12 @@ importers:
       '@material/material-color-utilities':
         specifier: 0.3.0
         version: 0.3.0
+      '@module-federation/metro':
+        specifier: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058
+        version: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058(@babel/types@7.29.18)(metro-config@0.87.1(supports-color@8.1.1))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)
+      '@module-federation/runtime':
+        specifier: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
+        version: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
       '@pierre/diffs':
         specifier: 1.7.0-beta.4
         version: 1.7.0-beta.4(patch_hash=5eae399aa4f300d5c757e3bb1a3d17bb2425f338aafcd71f21cfe34cb5e63389)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -709,6 +718,9 @@ importers:
       '@t3tools/mobile-terminal-native':
         specifier: file:./modules/t3-terminal
         version: file:apps/mobile/modules/t3-terminal
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -941,6 +953,21 @@ importers:
       jsdom:
         specifier: ^30.0.1
         version: 30.1.0(@noble/hashes@1.8.0)
+      metro:
+        specifier: 0.87.1
+        version: 0.87.1(supports-color@8.1.1)
+      metro-config:
+        specifier: 0.87.1
+        version: 0.87.1(supports-color@8.1.1)
+      metro-file-map:
+        specifier: 0.87.1
+        version: 0.87.1(supports-color@8.1.1)
+      metro-resolver:
+        specifier: 0.87.1
+        version: 0.87.1
+      metro-source-map:
+        specifier: 0.87.1
+        version: 0.87.1(supports-color@8.1.1)
       nitrogen:
         specifier: 0.37.2
         version: 0.37.2
@@ -1616,6 +1643,9 @@ importers:
       '@t3tools/plugin-draft-action':
         specifier: workspace:*
         version: link:../../packages/plugin-draft-action
+      '@t3tools/plugin-follow':
+        specifier: workspace:*
+        version: link:../../packages/plugin-follow
       '@t3tools/plugin-thread-context':
         specifier: workspace:*
         version: link:../../examples/plugin-thread-context
@@ -2235,6 +2265,31 @@ importers:
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.0
+
+  packages/plugin-follow:
+    dependencies:
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+    devDependencies:
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@rslib/core':
+        specifier: 1.1.0
+        version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
+      vite-plus:
+        specifier: 1.9.0
+        version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
 
   packages/plugin-pr-lens:
     dependencies:
@@ -3366,6 +3421,30 @@ importers:
       vite-plus:
         specifier: 1.9.0
         version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+
+  scripts/fixtures/native-federation:
+    dependencies:
+      '@module-federation/metro':
+        specifier: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058
+        version: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058(@babel/types@7.29.18)(metro-config@0.87.1(supports-color@8.1.1))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)
+      '@module-federation/runtime':
+        specifier: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
+        version: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-api
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+      expo:
+        specifier: 58.0.26
+        version: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+      react-native:
+        specifier: 0.88.1
+        version: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
 
 packages:
 
@@ -5267,6 +5346,11 @@ packages:
   '@expo/metro-file-map@58.0.6':
     resolution: {integrity: sha512-+kPFI328BSUxpK7OO0kM31NQlYG/z7WOTISbPEuY4fMZxmN/nLnmJIDNG8NTtM5ZHXlNPqgjRvdukxtsBEkvuw==}
 
+  '@expo/metro-runtime@5.0.5':
+    resolution: {integrity: sha512-P8UFTi+YsmiD1BmdTdiIQITzDMcZgronsA3RTQ4QKJjHM3bas11oGzLQOnFaIZnlEV8Rrr3m1m+RHxvnpL+t/A==}
+    peerDependencies:
+      react-native: '*'
+
   '@expo/metro-runtime@58.0.17':
     resolution: {integrity: sha512-onJvBi90uwLj69F1EaVPmPeds/ndxc2/vNc0Z5n8rqcMKToMyLxGaL3Be6yf7OVjPhGvoDj+LWQ/IcbpN1hnoA==}
     peerDependencies:
@@ -5961,6 +6045,16 @@ packages:
       vue-tsc:
         optional: true
 
+  '@module-federation/dts-plugin@https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@0535058':
+    resolution: {integrity: sha512-9U/49bXqM5TbXVAFxoXKbAqW6vrNmBFUWUiIJyrEqGeEfpg1wutvPbyxJtyV82jRmGhlKvgSTWAcnFKOykw4Pw==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@0535058}
+    version: 2.9.7
+    peerDependencies:
+      typescript: ^4.9.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
+      vue-tsc: '>=1.0.24'
+    peerDependenciesMeta:
+      vue-tsc:
+        optional: true
+
   '@module-federation/enhanced@2.9.4':
     resolution: {integrity: sha512-iSWql3EzwJPm2sZh+cxkjX6PSNFG16EpNQNhXYaPoez+7JrxvlBWM2IOLy0wxDrNaEHur6qDc4kzqgbEpVt7QQ==}
     hasBin: true
@@ -5979,6 +6073,10 @@ packages:
   '@module-federation/error-codes@2.9.4':
     resolution: {integrity: sha512-4JjaxBlQisDfkCTnMC4BaHphJRnlIYeobBNCgYSQY8xSnh1Y6rFFBHX7gyObDTJk66IrAB765G7xA9VYCcLB/g==}
 
+  '@module-federation/error-codes@https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058':
+    resolution: {integrity: sha512-QCJzoKmS88GW18hEhNDwpAy07LIZ9QJsBJ2l+Pjv/ly/eIXofOTPO0nEFl839VUM66Hbk0JXmH42/qS1/Ll5DA==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058}
+    version: 2.9.7
+
   '@module-federation/inject-external-runtime-core-plugin@2.9.4':
     resolution: {integrity: sha512-bexL22nQejbPnwswIyJ+tF8vGOMG+U9rw8trcbv3Ojd0Is5LOHVOoUqxH2W9G1lV6leO8/4V6Nj2C0sVskT5TQ==}
     peerDependencies:
@@ -5987,8 +6085,30 @@ packages:
   '@module-federation/managers@2.9.4':
     resolution: {integrity: sha512-lUrZ0NNloZ29xqafwNah82a/1RgW+RRgpbPGnKaXUptENpGiH9Ky3wqmAGSrQCNtv2o9N+UbzLjGVyT4T+qJpA==}
 
+  '@module-federation/managers@https://pkg.pr.new/module-federation/core/@module-federation/managers@0535058':
+    resolution: {integrity: sha512-RLLUR/aHrG3OhR1mvVGL5Q6dKgVmAGT/pN75fOzU3arRUZRtQoCILKmvuwq5cf7hWBtDVXGI+TT8yCGYD1Otfw==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/managers@0535058}
+    version: 2.9.7
+
   '@module-federation/manifest@2.9.4':
     resolution: {integrity: sha512-FdyFa0YSL8a25dhA73/FjKaPSnbbNZMmtZGt7ffYhUr/9qsR2vUEQoba0pLYQSDRvGfcxzz58nUsO/YteAMl+g==}
+
+  '@module-federation/metro@https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058':
+    resolution: {integrity: sha512-++xEtHY6FXb933+fOBcfZmiavCIAgeMl/PeJo/RZuhL4kNVqwQlVr5OQRD+pM5oD4Zkp2DCAdM1WRR5YQl0apA==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058}
+    version: 2.9.7
+    peerDependencies:
+      '@babel/types': ^7.25.0
+      metro: ^0.82.1 || ^0.87.1
+      metro-config: ^0.82.1 || ^0.87.1
+      metro-file-map: ^0.82.1 || ^0.87.1
+      metro-resolver: ^0.82.1 || ^0.87.1
+      metro-source-map: ^0.82.1 || ^0.87.1
+      react: '>=19.0.0'
+      react-native: '>=0.79.0'
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-native:
+        optional: true
 
   '@module-federation/node@2.7.54':
     resolution: {integrity: sha512-TTo29ZEo9D31E2K3Hlg95K2l/TvmCtvGYfLYSNsDNCX6XbcfRuKquohZ/CsudqdomnQ7xh+XU1leRr5YmhhPzg==}
@@ -6022,17 +6142,33 @@ packages:
   '@module-federation/runtime-core@2.9.4':
     resolution: {integrity: sha512-i2uEHkJGliwRmjb5ZOzWkA9xzTPwYjPMReqO0ZnIkpp0JuHaE4nDme9vacMnU2P4qRC2xzhGD0/Tb7uGUsUMtg==}
 
+  '@module-federation/runtime-core@https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@0535058':
+    resolution: {integrity: sha512-iZ6FE37PGdCcRPZLd73anOcohyGFZydLpCKApp6zXZT0ko9TQOSCkLguyQHn4eENsq+2cyAz22bT18Bul5l1Hg==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@0535058}
+    version: 2.9.7
+
   '@module-federation/runtime-tools@2.9.4':
     resolution: {integrity: sha512-dnC11AMYl5v4VLs3B6ubbDR64MfDX5LQxgffYDN7Dwha+2dyePwkA1BifIDxXekNahezw/0z184A4oarzki9gg==}
 
   '@module-federation/runtime@2.9.4':
     resolution: {integrity: sha512-iU5CqFNkmNVZHprp/glbaSn46q4/6PhSlMefrrzCBPMpoTd/pul+d+JbzQVHRtLv4w44SoGS+kFe3x9JF1BGog==}
 
+  '@module-federation/runtime@https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058':
+    resolution: {integrity: sha512-tUI70aAE1vQry0tZoi8QlaQri3Y5CV2pMEOVaCju0vAjelKUmXmkXDlcoztjvCp/Z+J9P15X+2C9afuQmkTAhw==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058}
+    version: 2.9.7
+
   '@module-federation/sdk@2.9.4':
     resolution: {integrity: sha512-o7VGOEXtM3ITWrYtFOiaB3y/ssFv6mLs5TBx6QEgwXVzm3URgVgqh1KR1husFa94GTheP4Ei8hq4/B6xMQpT8g==}
 
+  '@module-federation/sdk@https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058':
+    resolution: {integrity: sha512-BAbVmd2phXMHWURTr8NoOPys9oT191nLZL9rkNzPLFrNoK0RFcoaqIwR1Uyv18tueRUbkUKGu7BOfUxY8lmcKA==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058}
+    version: 2.9.7
+
   '@module-federation/third-party-dts-extractor@2.9.4':
     resolution: {integrity: sha512-eD8jYf7tiF1gg9v503xL4+VKIgza6RmQSQXUlYiFlR25h9JMQY1u6mmLWxJ4zuxYsd0lK51DaCJk7MyRBF3/ww==}
+
+  '@module-federation/third-party-dts-extractor@https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@0535058':
+    resolution: {integrity: sha512-nXDXT1tx79L7c9aGdgAxbEJfYd641NiuZGkolzNvx/skKUra2K0ISjxfPfQkdNYkEtPsSpTSxTHc+qHF8wDDcQ==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@0535058}
+    version: 2.9.7
 
   '@module-federation/webpack-bundler-runtime@2.9.4':
     resolution: {integrity: sha512-EL9XPf2voqB7p/Cb/PiNu+xy1BhL3fXNEMayoNGNE/L7Q/TdZemyVnj3Y1RKUYTm8QXaAcWkVbIgWIsdYiE7xQ==}
@@ -18199,6 +18335,10 @@ snapshots:
       - supports-color
       - typescript
 
+  '@expo/metro-runtime@5.0.5(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))':
+    dependencies:
+      react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
+
   '@expo/metro-runtime@58.0.17(6d3bf7bd1ca511dbe14aacfd3ac1c1e5)':
     dependencies:
       '@expo/log-box': 58.0.15(908587f3c7090ce08e8931e0ee044450)
@@ -18931,6 +19071,21 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
+  '@module-federation/dts-plugin@https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@0535058(typescript@6.0.3)':
+    dependencies:
+      '@module-federation/error-codes': https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058
+      '@module-federation/managers': https://pkg.pr.new/module-federation/core/@module-federation/managers@0535058
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
+      '@module-federation/third-party-dts-extractor': https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@0535058
+      adm-zip: 0.6.1
+      isomorphic-ws: 5.0.0(ws@8.22.0)
+      typescript: 6.0.3
+      undici: 7.30.1
+      ws: 8.22.0
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
   '@module-federation/enhanced@2.9.4(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)':
     dependencies:
       '@module-federation/bridge-react-webpack-plugin': 2.9.4
@@ -18955,6 +19110,8 @@ snapshots:
 
   '@module-federation/error-codes@2.9.4': {}
 
+  '@module-federation/error-codes@https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058': {}
+
   '@module-federation/inject-external-runtime-core-plugin@2.9.4(@module-federation/runtime-tools@2.9.4)':
     dependencies:
       '@module-federation/runtime-tools': 2.9.4
@@ -18963,11 +19120,37 @@ snapshots:
     dependencies:
       '@module-federation/sdk': 2.9.4
 
+  '@module-federation/managers@https://pkg.pr.new/module-federation/core/@module-federation/managers@0535058':
+    dependencies:
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
+
   '@module-federation/manifest@2.9.4(typescript@6.0.3)':
     dependencies:
       '@module-federation/dts-plugin': 2.9.4(typescript@6.0.3)
       '@module-federation/managers': 2.9.4
       '@module-federation/sdk': 2.9.4
+    transitivePeerDependencies:
+      - bufferutil
+      - typescript
+      - utf-8-validate
+      - vue-tsc
+
+  '@module-federation/metro@https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058(@babel/types@7.29.18)(metro-config@0.87.1(supports-color@8.1.1))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)':
+    dependencies:
+      '@babel/types': 7.29.18
+      '@expo/metro-runtime': 5.0.5(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))
+      '@module-federation/dts-plugin': https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@0535058(typescript@6.0.3)
+      '@module-federation/runtime': https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
+      metro: 0.87.1(supports-color@8.1.1)
+      metro-config: 0.87.1(supports-color@8.1.1)
+      metro-file-map: 0.87.1(supports-color@8.1.1)
+      metro-resolver: 0.87.1
+      metro-source-map: 0.87.1(supports-color@8.1.1)
+      semver: 7.8.6
+    optionalDependencies:
+      react: 19.3.0
+      react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
     transitivePeerDependencies:
       - bufferutil
       - typescript
@@ -19025,6 +19208,11 @@ snapshots:
       '@module-federation/error-codes': 2.9.4
       '@module-federation/sdk': 2.9.4
 
+  '@module-federation/runtime-core@https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@0535058':
+    dependencies:
+      '@module-federation/error-codes': https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
+
   '@module-federation/runtime-tools@2.9.4':
     dependencies:
       '@module-federation/runtime': 2.9.4
@@ -19036,9 +19224,19 @@ snapshots:
       '@module-federation/runtime-core': 2.9.4
       '@module-federation/sdk': 2.9.4
 
+  '@module-federation/runtime@https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058':
+    dependencies:
+      '@module-federation/error-codes': https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058
+      '@module-federation/runtime-core': https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@0535058
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
+
   '@module-federation/sdk@2.9.4': {}
 
+  '@module-federation/sdk@https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058': {}
+
   '@module-federation/third-party-dts-extractor@2.9.4': {}
+
+  '@module-federation/third-party-dts-extractor@https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@0535058': {}
 
   '@module-federation/webpack-bundler-runtime@2.9.4':
     dependencies:
@@ -26213,8 +26411,8 @@ snapshots:
 
   metro-source-map@0.87.1(supports-color@8.1.1):
     dependencies:
-      '@babel/traverse': 7.29.7(supports-color@8.1.1)
-      '@babel/types': 7.29.8
+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
+      '@babel/types': 7.29.18
       flow-enums-runtime: 0.0.6
       invariant: 2.2.4
       metro-symbolicate: 0.87.1
@@ -26237,9 +26435,9 @@ snapshots:
   metro-transform-plugins@0.87.1(supports-color@8.1.1):
     dependencies:
       '@babel/core': 7.29.7(supports-color@8.1.1)
-      '@babel/generator': 7.29.7
-      '@babel/template': 7.29.7
-      '@babel/traverse': 7.29.7(supports-color@8.1.1)
+      '@babel/generator': 7.29.17
+      '@babel/template': 7.29.17
+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
       flow-enums-runtime: 0.0.6
       nullthrows: 1.1.1
     transitivePeerDependencies:
@@ -26248,9 +26446,9 @@ snapshots:
   metro-transform-worker@0.87.1(supports-color@8.1.1):
     dependencies:
       '@babel/core': 7.29.7(supports-color@8.1.1)
-      '@babel/generator': 7.29.7
-      '@babel/parser': 7.29.8
-      '@babel/types': 7.29.8
+      '@babel/generator': 7.29.17
+      '@babel/parser': 7.29.18
+      '@babel/types': 7.29.18
       flow-enums-runtime: 0.0.6
       metro: 0.87.1(supports-color@8.1.1)
       metro-babel-transformer: 0.87.1(supports-color@8.1.1)
@@ -26267,13 +26465,13 @@ snapshots:
 
   metro@0.87.1(supports-color@8.1.1):
     dependencies:
-      '@babel/code-frame': 7.29.7
+      '@babel/code-frame': 7.29.17
       '@babel/core': 7.29.7(supports-color@8.1.1)
-      '@babel/generator': 7.29.7
-      '@babel/parser': 7.29.8
-      '@babel/template': 7.29.7
-      '@babel/traverse': 7.29.7(supports-color@8.1.1)
-      '@babel/types': 7.29.8
+      '@babel/generator': 7.29.17
+      '@babel/parser': 7.29.18
+      '@babel/template': 7.29.17
+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
+      '@babel/types': 7.29.18
       accepts: 2.0.0
       connect: 3.7.0(supports-color@8.1.1)
       debug: 4.4.3(supports-color@8.1.1)

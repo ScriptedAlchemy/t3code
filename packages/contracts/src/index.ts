@@ -33,7 +33,7 @@ export * from "./keybindings.ts";
 export * from "./server.ts";
 export * from "./plugins.ts";
 export { PluginPreviewDeclaration } from "./pluginPreview.ts";
-export { ThreadKindDeclaration } from "./threadPolicy.ts";
+export * from "./threadPolicy.ts";
 export * from "./settings.ts";
 export * from "./managedPolicy.ts";
 export * from "./agentTools.ts";

@@ -7,7 +7,9 @@ import type { ProviderPluginIdentity, ProviderPluginRelease } from "@t3tools/plu
 import type {
   AnyProviderDriver,
   ProviderDriverCreateInput,
+  ProviderWorkspaceSnapshot,
 } from "@t3tools/provider-core/server/driver";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { isProviderPreparationVariable } from "@t3tools/contracts";
 import type {
   ModelSelection,
@@ -127,11 +129,27 @@ export function createPreparedProviderInputs() {
   };
 }
 
+// Only exact matches inherit picker order. Leave the endpoint IDs used for launch and continuation alone.
+function orderPreparedModels(
+  ids: ReadonlyArray<string>,
+  catalog: ModelCatalog.ProviderCatalog | undefined,
+): ReadonlyArray<string> {
+  if (!catalog) return ids;
+  const remaining = new Set(ids);
+  const ordered: string[] = [];
+  for (const status of ["current", "legacy"]) {
+    for (const model of catalog.models) {
+      if (model.status === status && remaining.delete(model.slug)) ordered.push(model.slug);
+    }
+  }
+  return [...ordered, ...remaining];
+}
+
 export function withProviderPreparations<R, UsageR>(
   driver: AnyProviderDriver<R, UsageR>,
   bindings: ReadonlyArray<ProviderPreparationBinding<R>>,
   inputs: ReturnType<typeof createPreparedProviderInputs>,
-): AnyProviderDriver<R, UsageR> {
+): AnyProviderDriver<R | ModelCatalog.ModelCatalog, UsageR> {
   const available = new Map<string, ProviderPreparationBinding<R> | undefined>();
   for (const binding of bindings) {
     if (!binding.declaration.driverKinds.includes(driver.driverKind)) continue;
@@ -306,15 +324,22 @@ export function withProviderPreparations<R, UsageR>(
       const { catalog } = prepared;
       const displayNames = new Map(catalog?.displayNames);
       const exactModels = prepared.input.preparedModelIds;
+      const modelCatalog = yield* ModelCatalog.ModelCatalog;
+      const pickerIds =
+        exactModels === undefined
+          ? Effect.undefined
+          : modelCatalog
+              .current(driver.driverKind)
+              .pipe(Effect.map((native) => orderPreparedModels(exactModels, native)));
       const projectModels = (
+        ids: ReadonlyArray<string>,
         snapshot: ServerProvider,
         workspaceModels?: ReadonlyArray<ServerProviderModel>,
       ): ReadonlyArray<ServerProviderModel> => {
-        if (exactModels === undefined) return snapshot.models;
         const byId = new Map(
           [...snapshot.models, ...(workspaceModels ?? [])].map((model) => [model.slug, model]),
         );
-        return exactModels.map((slug) => {
+        return ids.map((slug) => {
           const model = byId.get(slug);
           const name = displayNames.get(slug) ?? model?.name;
           return {
@@ -331,24 +356,28 @@ export function withProviderPreparations<R, UsageR>(
           };
         });
       };
-      const restamp = <S extends ServerProvider>(snapshot: S): S => {
-        const models = projectModels(snapshot);
-        return {
-          ...snapshot,
-          models,
-          ...(catalog === undefined
-            ? {}
-            : {
-                preparationCatalog: {
-                  selection: marker.value,
-                  endpoint: catalog.endpoint,
-                  modelCount: models.length,
-                },
-                updateRequiredModels: [],
-              }),
-          continuation: { groupKey: continuationKey },
-        };
-      };
+      const restamp = <S extends ProviderWorkspaceSnapshot>(snapshot: S) =>
+        Effect.map(pickerIds, (ids): S => {
+          const models = ids === undefined ? snapshot.models : projectModels(ids, snapshot);
+          return {
+            ...snapshot,
+            models,
+            ...(ids === undefined || snapshot.workspaceModels === undefined
+              ? {}
+              : { workspaceModels: projectModels(ids, snapshot, snapshot.workspaceModels) }),
+            ...(catalog === undefined
+              ? {}
+              : {
+                  preparationCatalog: {
+                    selection: marker.value,
+                    endpoint: catalog.endpoint,
+                    modelCount: models.length,
+                  },
+                  updateRequiredModels: [],
+                }),
+            continuation: { groupKey: continuationKey },
+          };
+        });
       const { orchestrationAdapter } = instance;
       const modelIds = exactModels === undefined ? undefined : new Set(exactModels);
       const guard =
@@ -400,22 +429,16 @@ export function withProviderPreparations<R, UsageR>(
         continuationIdentity: { ...instance.continuationIdentity, continuationKey },
         snapshot: {
           ...snapshot,
-          getSnapshot: Effect.suspend(() => snapshot.getSnapshot).pipe(Effect.map(restamp)),
-          refresh: Effect.suspend(() => snapshot.refresh).pipe(Effect.map(restamp)),
-          streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(restamp)),
+          getSnapshot: Effect.suspend(() => snapshot.getSnapshot).pipe(Effect.flatMap(restamp)),
+          refresh: Effect.suspend(() => snapshot.refresh).pipe(Effect.flatMap(restamp)),
+          streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(
+            Stream.mapEffect(restamp),
+          ),
         },
         ...(snapshotForCwd === undefined
           ? {}
           : {
-              snapshotForCwd: (cwd: string) =>
-                snapshotForCwd(cwd).pipe(
-                  Effect.map((workspace) => ({
-                    ...restamp(workspace),
-                    ...(exactModels === undefined || workspace.workspaceModels === undefined
-                      ? {}
-                      : { workspaceModels: projectModels(workspace, workspace.workspaceModels) }),
-                  })),
-                ),
+              snapshotForCwd: (cwd: string) => snapshotForCwd(cwd).pipe(Effect.flatMap(restamp)),
             }),
       };
     }),

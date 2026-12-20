@@ -23,10 +23,11 @@ import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 import { FinalizationContributions } from "./FinalizationContributions.ts";
 import { TaskRegistry } from "./TaskRegistry.ts";
+import { ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
 
 interface Contributions {
   readonly release: FeaturePluginRelease;
-  readonly plugin: Pick<ServerFeaturePlugin, "domains" | "contexts">;
+  readonly plugin: Pick<ServerFeaturePlugin, "domains" | "contexts" | "threadKinds">;
   readonly generation: string;
   readonly services: FeatureServices["Service"];
   readonly projectStorage: ProjectStorageBinding;
@@ -179,6 +180,20 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
           ...(release.evidence && { evidenceVersion: release.evidence.version }),
           invocation: (request, current) =>
             contextInvocation(request, pluginId, deliveries.value, readDomain, current),
+        });
+      }
+    }
+    if (plugin.threadKinds?.length) {
+      const registry = yield* Effect.serviceOption(ThreadPolicyRegistry);
+      if (Option.isNone(registry))
+        return yield* new MissingHostService({ service: "thread policy" });
+      for (const implementation of plugin.threadKinds) {
+        yield* registry.value.register({
+          pluginId,
+          releaseId,
+          generation,
+          implementation,
+          isCurrent,
         });
       }
     }

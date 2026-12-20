@@ -498,7 +498,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       };
     case "dynamic_tool": {
       const { output: rawOutput, ...projected } = item;
-      const output = compactDynamicToolOutput(rawOutput, item.toolName);
+      const output = compactDynamicToolOutput(rawOutput, item.toolName, item.input);
       return {
         ...projected,
         input: summarizeDynamicValue(item.input),
@@ -678,6 +678,14 @@ export function projectThreadProjectionForWire(
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
+  if (event.type === "thread.created" && event.legacyPolicyConfig !== undefined) {
+    const { legacyPolicyConfig: _config, ...wire } = event;
+    return wire;
+  }
+  if (event.type === "thread.policy-summary-bound") {
+    const { config: _config, ...payload } = event.payload;
+    return { ...event, payload };
+  }
   return event.type === "turn-item.updated"
     ? { ...event, payload: projectTurnItemForWire(event.payload) }
     : event.type === "context-handoff.updated"
