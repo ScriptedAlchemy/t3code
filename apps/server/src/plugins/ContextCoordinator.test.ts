@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -10,6 +11,7 @@ import {
   SourceControlProviderKind,
   ThreadId,
   type PluginOperationScope,
+  type PluginOperationJson,
 } from "@t3tools/contracts";
 import {
   FeatureContextInvocation,
@@ -20,7 +22,7 @@ import {
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   FEATURE_PLUGIN_API_VERSION,
-  type FeaturePluginSelection,
+  type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Context from "effect/Context";
@@ -29,8 +31,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -43,10 +47,15 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ContextCoordinator from "./ContextCoordinator.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
+import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
+import { registerFeatureContributions } from "./FeatureContributions.ts";
+import { unavailableProjectStorage } from "./FeatureProjectStorageStore.ts";
+import { ProjectWorkersError, type QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 
 // The real host binds evidence to the same SQLite database the coordinator checks at dispatch.
@@ -175,7 +184,8 @@ const applyChange = (change: Change) =>
         return yield* appendThreadEvent(threadId, "thread.metadata-updated");
       case "thread-deleted":
         yield* appendThreadEvent(threadId, "thread.deleted");
-        yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-18'
+        yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-18',
+          payload_json = json_set(payload_json, '$.deletedAt', '2026-12-18T00:00:00.000Z')
           WHERE thread_id = ${threadId}`;
         return;
       case "projected-unlink":
@@ -223,6 +233,13 @@ const isolated = <A, E>(
 ) => setup.pipe(Effect.andThen(effect), Effect.scoped, Effect.provide(Layer.fresh(database)));
 
 interface SourceOptions {
+  readonly collect?: FeatureContextImplementation["collect"];
+  readonly worker?: {
+    readonly protocol?: "query-v1";
+    readonly query?: QueryProjectWorker;
+    readonly checkouts?: CheckoutIdentity.FeatureCheckoutIdentity["Service"];
+    readonly declareEvidence?: false;
+  };
   readonly transition?: FeatureContextImplementation["transition"];
   readonly version?: "2" | "3";
   readonly pluginId: string;
@@ -259,20 +276,24 @@ const registrationFor = (
   const implementation: FeatureContextImplementation = {
     declaration,
     ...(options.transition ? { transition: options.transition } : {}),
-    collect: () =>
-      Effect.gen(function* () {
-        const evidence = yield* FeatureEvidence;
-        if (options.read === "thread") yield* evidence.readWorkspace;
-        if (options.read === "linked-pr" || options.read === "mixed")
-          yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" });
-        if (options.read === "execution" || options.read === "mixed")
-          yield* evidence.query({ kind: "node", limit: 1 });
-        if (options.read === "changes") yield* evidence.readChanges({ afterSequence: 0, limit: 1 });
-        if (options.read === "session") yield* (yield* FeatureContextInvocation).readNativeSession;
-        if (options.entered) yield* Deferred.succeed(options.entered, undefined);
-        if (options.pause) yield* Deferred.await(options.pause);
-        return [item("note", `Context from ${options.pluginId}.`)];
-      }),
+    collect:
+      options.collect ??
+      (() =>
+        Effect.gen(function* () {
+          const evidence = yield* FeatureEvidence;
+          if (options.read === "thread") yield* evidence.readWorkspace;
+          if (options.read === "linked-pr" || options.read === "mixed")
+            yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" });
+          if (options.read === "execution" || options.read === "mixed")
+            yield* evidence.query({ kind: "node", limit: 1 });
+          if (options.read === "changes")
+            yield* evidence.readChanges({ afterSequence: 0, limit: 1 });
+          if (options.read === "session")
+            yield* (yield* FeatureContextInvocation).readNativeSession;
+          if (options.entered) yield* Deferred.succeed(options.entered, undefined);
+          if (options.pause) yield* Deferred.await(options.pause);
+          return [item("note", `Context from ${options.pluginId}.`)];
+        })),
     revalidate: () => (options.duringRevalidation ?? Effect.void).pipe(Effect.as(true)),
   };
   return {
@@ -320,38 +341,87 @@ const boot = Effect.fn("ContextCoordinator.test.boot")(function* (
   );
   const registry = Context.get(built, ContextRegistry.ContextRegistry);
   const store = Context.get(built, ContextDeliveryStore.ContextDeliveryStore);
-  const registrations = sources.map((source) => registrationFor(source, host, store));
-  const selection: FeaturePluginSelection = {
-    format: 1,
-    plugins: registrations.map((registration) => ({
-      enabled: true,
-      release: {
-        format: 25,
-        pluginId: registration.pluginId,
-        releaseId: registration.releaseId,
-        hostApiVersion: FEATURE_PLUGIN_API_VERSION,
-        effectVersion: effectPackageJson.version,
-        reactVersion: "19.2.4",
-        operations: [],
-        contributions: [],
-        artifacts: {
-          node: {
-            entry: `https://plugins.example.test/${registration.pluginId}/mf-manifest.json`,
-            expose: "./feature",
-          },
+  const entries = sources.map((source) => {
+    const registration = registrationFor(source, host, store);
+    const worker = source.worker;
+    const release: FeaturePluginRelease = {
+      format: worker === undefined ? 25 : 27,
+      pluginId: registration.pluginId,
+      releaseId: registration.releaseId,
+      hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+      effectVersion: effectPackageJson.version,
+      reactVersion: "19.2.4",
+      operations: [],
+      contributions: [],
+      artifacts: {
+        node: {
+          entry: `https://plugins.example.test/${registration.pluginId}/mf-manifest.json`,
+          expose: "./feature",
         },
-        contexts: [registration.declaration],
-        evidence: { version: registration.evidenceVersion ?? "2" },
       },
-    })),
-  };
-  yield* registry.configure(selection);
+      contexts: [registration.declaration],
+      ...(worker?.declareEvidence !== false && {
+        evidence: { version: registration.evidenceVersion ?? "2" },
+      }),
+      ...(worker !== undefined && {
+        projectWorkers: [
+          {
+            localId: "index",
+            version: 1,
+            resources: [
+              {
+                localId: "query",
+                kind: "node-worker",
+                ...(worker.protocol && { protocol: worker.protocol }),
+                path: "worker.mjs",
+                sha256: "0".repeat(64),
+                size: 0,
+                platforms: ["darwin", "linux", "win32"],
+                architectures: ["arm64", "x64"],
+                maxInputBytes: 1_024,
+                maxFrameBytes: 1_024,
+              },
+            ],
+          },
+        ],
+      }),
+    };
+    return { release, registration, worker };
+  });
+  yield* registry.configure({
+    format: 1,
+    plugins: entries.map(({ release }) => ({ enabled: true, release })),
+  });
   const lifetime = yield* Effect.scope;
   const activations = new Map<string, Scope.Closeable>();
-  for (const registration of registrations) {
+  for (const { registration, release, worker } of entries) {
     const activation = yield* Scope.fork(lifetime);
     activations.set(registration.pluginId, activation);
-    yield* registry.register(registration).pipe(Scope.provide(activation));
+    if (worker === undefined) {
+      yield* registry.register(registration).pipe(Scope.provide(activation));
+    } else {
+      yield* registerFeatureContributions({
+        release,
+        plugin: { contexts: [registration.implementation] },
+        generation: registration.generation,
+        services: { resolve: () => Effect.die("unexpected feature service lookup") },
+        projectStorage: unavailableProjectStorage,
+        queryWorker: worker.query,
+        bindEvidence: release.evidence === undefined ? undefined : registration.evidence,
+        isCurrent: registration.isCurrent,
+        isOpen: () => activation.state._tag !== "Closed",
+      }).pipe(
+        Effect.provideService(
+          CheckoutIdentity.FeatureCheckoutIdentity,
+          worker.checkouts ?? {
+            capture: (path) => Effect.succeed({ path, root: path, key: path }),
+            verify: () => Effect.void,
+          },
+        ),
+        Effect.provideContext(built),
+        Scope.provide(activation),
+      );
+    }
   }
   yield* registry.finish;
   const coordinator = Context.get(
@@ -412,6 +482,279 @@ const fakeProvider = () => {
   };
 };
 const classify = () => "unsent" as const;
+
+const queryWorker = Effect.fn("ContextCoordinator.test.queryWorker")(function* (
+  workerId = "index",
+  resourceId = "query",
+  payload: typeof PluginOperationJson.Type = { query: "example" },
+) {
+  const { queryProjectWorker } = yield* FeatureContextInvocation;
+  if (!queryProjectWorker) return yield* Effect.die("missing project worker query");
+  return yield* queryProjectWorker(workerId, resourceId, payload);
+});
+
+describe("project worker context reads", () => {
+  it.effect(
+    "routes JSON to the contributor's worker using the persisted project and checkout",
+    () =>
+      isolated(
+        Effect.gen(function* () {
+          yield* applyChange("projected-worktree");
+          const calls: Parameters<QueryProjectWorker>[] = [];
+          let query: FeatureContextInvocation["Service"]["queryProjectWorker"];
+          const { coordinator } = yield* boot([
+            {
+              pluginId: "example/worker",
+              worker: {
+                protocol: "query-v1",
+                query: (...args) =>
+                  Effect.sync(() => {
+                    calls.push(args);
+                    return "from worker";
+                  }),
+              },
+              collect: () =>
+                Effect.gen(function* () {
+                  expect(Option.isNone(yield* Effect.serviceOption(SqlClient.SqlClient))).toBe(
+                    true,
+                  );
+                  query = (yield* FeatureContextInvocation).queryProjectWorker;
+                  const value = yield* queryWorker("index", "query", {
+                    path: "/caller/path",
+                    projectId: "caller-project",
+                  });
+                  return [item("worker", String(value))];
+                }),
+            },
+          ]);
+          const provider = fakeProvider();
+          yield* coordinator.deliver(input(), provider.send, classify);
+          expect(provider.sent).toEqual([
+            "[Plugin context: example/worker/context/worker]\nfrom worker",
+          ]);
+          expect(query).toBeDefined();
+          const error = yield* query!("index", "query", null).pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "FeatureContextReadError", reason: "unavailable" });
+          expect(calls).toEqual([
+            [
+              projectId,
+              "/work/moved",
+              "index",
+              "query",
+              { path: "/caller/path", projectId: "caller-project" },
+            ],
+          ]);
+        }),
+      ),
+  );
+
+  it.effect("omits the query unless a query-v1 worker registered and evidence was declared", () =>
+    isolated(
+      Effect.gen(function* () {
+        const deny = () => Effect.die("ineligible worker was called");
+        const collect = () =>
+          Effect.gen(function* () {
+            expect("queryProjectWorker" in (yield* FeatureContextInvocation)).toBe(false);
+            return [];
+          });
+        const { coordinator } = yield* boot([
+          { pluginId: "example/unregistered", worker: { protocol: "query-v1" }, collect },
+          { pluginId: "example/legacy", worker: { query: deny }, collect },
+          {
+            pluginId: "example/no-evidence",
+            worker: { protocol: "query-v1", query: deny, declareEvidence: false },
+            collect,
+          },
+        ]);
+        const provider = fakeProvider();
+        yield* coordinator.deliver(input(), provider.send, classify);
+        expect(provider.sent).toEqual([""]);
+      }),
+    ),
+  );
+
+  it.effect("denies an unknown worker and skips the query when the thread is deleted", () =>
+    isolated(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const names: string[] = [];
+        const { coordinator } = yield* boot([
+          {
+            pluginId: "example/worker",
+            worker: {
+              protocol: "query-v1",
+              query: (_projectId, _worktreePath, workerId) =>
+                Effect.sync(() => names.push(workerId)).pipe(
+                  Effect.andThen(Effect.fail(new ProjectWorkersError({ reason: "unavailable" }))),
+                ),
+            },
+            collect: () =>
+              Effect.gen(function* () {
+                const unknownWorker = yield* queryWorker("foreign").pipe(Effect.flip);
+                expect(unknownWorker).toMatchObject({
+                  _tag: "FeatureContextReadError",
+                  reason: "unavailable",
+                });
+                yield* applyChange("thread-deleted").pipe(
+                  Effect.provideService(SqlClient.SqlClient, sql),
+                );
+                const deletedThread = yield* queryWorker().pipe(Effect.flip);
+                expect(deletedThread).toMatchObject({
+                  _tag: "FeatureContextReadError",
+                  reason: "unavailable",
+                });
+                return [];
+              }),
+          },
+        ]);
+        const provider = fakeProvider();
+        const error = yield* coordinator
+          .deliver(input(), provider.send, classify)
+          .pipe(Effect.flip);
+        expect(error.reason).toBe("stale");
+        expect(names).toEqual(["foreign"]);
+        expect(provider.sent).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect.each(["projected-worktree", "message"] as const)(
+    "denies a worker reply after %s while the query is pending",
+    (change) =>
+      isolated(
+        Effect.gen(function* () {
+          const entered = yield* Deferred.make<void>();
+          const reply = yield* Deferred.make<string>();
+          const { coordinator } = yield* boot([
+            {
+              pluginId: "example/worker",
+              worker: {
+                protocol: "query-v1",
+                query: () =>
+                  Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(reply))),
+              },
+              collect: () =>
+                Effect.gen(function* () {
+                  const error = yield* queryWorker().pipe(Effect.flip);
+                  expect(error).toMatchObject({
+                    _tag: "FeatureContextReadError",
+                    reason: "unavailable",
+                  });
+                  return [];
+                }),
+            },
+          ]);
+          const provider = fakeProvider();
+          const delivery = yield* coordinator
+            .deliver(input(), provider.send, classify)
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(entered);
+          yield* applyChange(change);
+          yield* Deferred.succeed(reply, "stale worker content");
+          const rejection = yield* Fiber.join(delivery).pipe(Effect.result);
+          if (change === "message") {
+            expect(rejection).toMatchObject({ _tag: "Failure", failure: { reason: "stale" } });
+            expect(provider.sent).toEqual([]);
+          } else {
+            expect(rejection._tag).toBe("Success");
+            expect(provider.sent).toEqual([""]);
+          }
+        }),
+      ),
+  );
+
+  it.live("denies a worker reply when another Git checkout replaces it at the same path", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcs = yield* VcsProcess.VcsProcess;
+      const checkouts = yield* CheckoutIdentity.FeatureCheckoutIdentity;
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-context-worker-" });
+      const checkout = path.join(temp, "checkout");
+      const replacement = path.join(temp, "replacement");
+      for (const directory of [checkout, replacement]) {
+        yield* fs.makeDirectory(directory);
+        yield* vcs.run({
+          operation: "ContextCoordinator.test.initCheckout",
+          command: "git",
+          cwd: directory,
+          args: ["init", "--template="],
+        });
+      }
+      yield* isolated(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`UPDATE projection_projects SET workspace_root = ${checkout} WHERE project_id = ${projectId}`;
+          const { coordinator } = yield* boot([
+            {
+              pluginId: "example/worker",
+              worker: {
+                protocol: "query-v1",
+                checkouts,
+                query: () =>
+                  fs
+                    .rename(checkout, path.join(temp, "original"))
+                    .pipe(
+                      Effect.andThen(fs.rename(replacement, checkout)),
+                      Effect.orDie,
+                      Effect.as("stale worker content"),
+                    ),
+              },
+              collect: () =>
+                Effect.gen(function* () {
+                  const error = yield* queryWorker().pipe(Effect.flip);
+                  expect(error).toMatchObject({
+                    _tag: "FeatureContextReadError",
+                    reason: "unavailable",
+                  });
+                  return [];
+                }),
+            },
+          ]);
+          const provider = fakeProvider();
+          yield* coordinator.deliver(input(), provider.send, classify);
+          expect(provider.sent).toEqual([""]);
+          expect(yield* fs.exists(path.join(temp, "original"))).toBe(true);
+          yield* checkouts.capture(checkout);
+        }),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        CheckoutIdentity.layer.pipe(
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("checks the worker's workspace revision again at provider dispatch", () =>
+    isolated(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const { coordinator } = yield* boot([
+          {
+            pluginId: "example/worker",
+            worker: { protocol: "query-v1", query: () => Effect.succeed("earlier revision") },
+            collect: () =>
+              queryWorker().pipe(Effect.map((value) => [item("worker", String(value))])),
+            duringRevalidation: applyChange("message").pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.orDie,
+            ),
+          },
+        ]);
+        const provider = fakeProvider();
+        const error = yield* coordinator
+          .deliver(input(), provider.send, classify)
+          .pipe(Effect.flip);
+        expect(error.reason).toBe("stale");
+        expect(provider.sent).toEqual([]);
+      }),
+    ),
+  );
+});
 
 describe("final plugin context delivery", () => {
   {

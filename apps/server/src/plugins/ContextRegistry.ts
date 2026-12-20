@@ -18,6 +18,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import type { FeatureCheckoutIdentity } from "./FeatureCheckoutIdentity.ts";
+import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 
 export interface ContextDeclaration {
   readonly pluginId: string;
@@ -29,6 +31,10 @@ export interface ContextRegistrationInput extends ContextDeclaration {
   readonly generation: string;
   readonly implementation: FeatureContextImplementation;
   readonly projectStorage?: FeatureProjectStorage["Service"];
+  readonly projectWorker?: {
+    readonly query: QueryProjectWorker;
+    readonly checkouts: FeatureCheckoutIdentity["Service"];
+  };
   readonly services?: FeatureServices["Service"];
   readonly invocation: (
     request: FeatureContextRequest,
