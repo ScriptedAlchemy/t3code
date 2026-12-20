@@ -220,6 +220,9 @@
       "entry": ["src/client.tsx!"],
       "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
+    "packages/plugin-tla-ts": {
+      "entry": ["src/{server,worker}.ts!"],
+    },
     "packages/plugin-tracedecay-search": {
       "includeEntryExports": true,
       "entry": ["src/{client,server}.{ts,tsx}!"],

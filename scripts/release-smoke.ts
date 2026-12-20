@@ -45,6 +45,7 @@ const workspaceFiles = [
   "packages/plugin-draft-action/package.json",
   "packages/plugin-pr-lens/package.json",
   "packages/plugin-tracedecay-search/package.json",
+  "packages/plugin-tla-ts/package.json",
   "packages/pr-review-plugin-api/package.json",
   "examples/plugin-thread-context/package.json",
   "packages/provider-core/package.json",

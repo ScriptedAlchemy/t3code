@@ -293,6 +293,8 @@ Restart the server and reload the page, or quit and reopen desktop. Use **Send**
 
 The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
 
+For automatic model checks, [enable the server-only TLA-ts plugin](../../packages/plugin-tla-ts/README.md). It sends the thread’s agent a bounded result for models in the current checkout, including the actions that caused a violation.
+
 ### Install a paired release
 
 A stock self-hosted web app or bundled desktop client can load a feature from its local installation. Both halves run as trusted code. For a distribution from someone else, obtain the SHA-256 of `lock.json` independently from a publisher you trust. A digest bundled with the files only checks consistency.
