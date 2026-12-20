@@ -376,6 +376,57 @@ The host commits the document and its migration records in one SQLite transactio
 
 Disabling a feature, removing it or losing its artifact preserves the document and namespace. An import requires an explicit mapping to a versioned snapshot. Stop the feature before using the host's cleanup service because each activation holds an immutable snapshot. Cleanup clears the document and migration records but retains ownership and the import receipt to prevent takeover or accidental reimport.
 
+## Secret provider plugins
+
+The server loads Node secret-provider artifacts before Settings. Set
+`T3CODE_SECRET_PROVIDER_PLUGINS` to a format-1 secret-provider selection on the owning server; the
+selected release supplies the public field and reference metadata, and its Node artifact supplies
+the driver. Settings and clients use the existing transport, the resolver calls the loaded driver
+directly, and provider IDs and references keep their format. Selection changes take effect on
+restart. An unavailable or disabled release keeps its saved instances, private configuration and
+references.
+
+Build and exercise the independent vault fixture with:
+
+```sh
+vp run --filter @t3tools/secret-provider-fixture build:federation
+node apps/server/scripts/check-federated-secret-provider.ts
+```
+
+The checker uses synthetic credentials, isolated settings and the real provider instance registry
+through selected, disabled, missing, incompatible and restored artifacts.
+
+### 1Password Node artifact
+
+Build with `vp run --filter @t3tools/secret-provider-onepassword build:federation` and serve the
+contents of `packages/secret-provider-onepassword/dist/federation/node` from a trusted artifact
+host. Use the manifest URL to generate the release selection before starting the server.
+
+```sh
+export T3CODE_SECRET_PROVIDER_PLUGINS="$(node --input-type=module - 'https://artifacts.example.com/mf-manifest.json' <<'JS'
+import { onePasswordRelease } from './packages/secret-provider-onepassword/src/release.ts';
+console.log(JSON.stringify({
+  format: 1,
+  plugins: [{ enabled: true, release: onePasswordRelease(process.argv[2]) }],
+}));
+JS
+)"
+```
+
+The `t3/builtin` owner can select a replacement for `one_password` using the same local ID.
+Selections from third-party owners cannot claim that slot. Add the release to the existing `plugins`
+array if the server already selects other secret plugins. The artifact runs code on the server.
+
+The existing [1Password setup](../user/secrets.md#connect-1password) applies. The slot keeps its
+Settings form, saved provider IDs, and references. If the selection omits `one_password`, the
+bundled driver runs. If the selected release is disabled or its artifact is missing or incompatible,
+the slot is unavailable and retains its saved settings. Remove the release and restart to use the
+bundled driver again.
+
+The federation workflow runs `node apps/server/scripts/check-federated-onepassword.ts` against the
+emitted artifact using a temporary `op` executable at an absolute path. Build the secret provider fixture too to exercise
+release mismatch.
+
 ## Native mobile UI releases
 
 The React Native app (`apps/mobile`) accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` selection at build or Metro startup. Without it, the app keeps its normal Expo entry and bundling path. The Nitro client (`apps/mobile-nitro`) has no compatible federation runtime and ignores native releases.

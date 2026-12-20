@@ -248,6 +248,16 @@
       "entry": ["src/{client,client-v2,server,server-v2}.ts!"],
       "ignoreIssues": { "src/{client,client-v2,server,server-v2}.ts": ["exports"] },
     },
+    "examples/secret-provider-fixture": {
+      "includeEntryExports": true,
+      "entry": ["src/server.ts!"],
+      "ignoreIssues": { "src/server.ts": ["exports"] },
+    },
+    "packages/secret-provider-onepassword": {
+      "includeEntryExports": true,
+      "entry": ["src/server.ts!"],
+      "ignoreIssues": { "src/server.ts": ["exports"] },
+    },
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.

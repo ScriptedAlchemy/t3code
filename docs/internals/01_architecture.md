@@ -27,6 +27,22 @@ their owning server. An unavailable settings target must never fall back to anot
 **All environments** is an explicit bulk edit of currently connected servers, not a durable global
 default or sync promise.
 
+## Secret provider extensions
+
+Federated vault drivers extend the existing secret-provider catalog and `SecretReference` format.
+The server loads the catalog before Settings so it can validate provider configuration before
+hydrating accounts. A disabled or unavailable driver keeps its instance IDs, references and private
+configuration on the server; clients only see a redacted descriptor marked unavailable. A desktop
+vault is never an implicit fallback for a remote environment.
+
+Selecting a secret, unlocking a vault and permission to consume a value are separate decisions. The
+host owns approval and delivers a value only to the approved consumer. Plugin code never sees
+approval state, and values stay out of plugin state, transcripts and ordinary RPC. An approval
+belongs to its original request, authenticated grantor and execution lifetime. The broker reads the
+driver afresh outside the thread command lock, so Stop still works, and keeps the approval active
+through the final privileged write. A relevant configuration change invalidates the approval even
+if it is later changed back.
+
 ## Durable intent and side effects
 
 Orchestration state is decided as events, and persisted projections are the source of truth once
