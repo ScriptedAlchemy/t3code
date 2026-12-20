@@ -656,6 +656,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     input: PluginOperationInput,
     principal: FeaturePrincipal,
     tool?: FeatureToolInput,
+    delivery?: FeaturePreviews.FeaturePreviewDelivery,
     descendant?: DescendantCall,
   ): Effect.fn.Return<PluginOperationResult, PluginOperationError> {
     const sessionId = principal.sessionId;
@@ -988,7 +989,6 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
           }),
         );
         const principalIdentity = Object.freeze({ sessionId });
-        // Only a local, direct call may open or observe a preview; the facade ends with this call.
         const boundPreviews =
           previews === undefined || incoming || descendant
             ? previewsUnavailable
@@ -997,6 +997,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                 generation: activation.generation,
                 scope,
                 operationId: request.requestId,
+                delivery,
               });
         const unavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
         const withinInvocation = Effect.fn("FeatureInvocation.withinInvocation")(function* <A>(
@@ -1058,6 +1059,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                   input,
                 },
                 principal,
+                undefined,
                 undefined,
                 {
                   invoking: thread,

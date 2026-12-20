@@ -54,18 +54,35 @@ interface Frame {
   readonly observation: PluginPreviewObservation;
   readonly image: FeaturePreviewCapture;
 }
+interface RetainedFrame extends Frame {
+  references: number;
+}
 interface Session {
   snapshot: PluginPreviewSession;
   readonly registration: Registration;
   readonly cancelled: Deferred.Deferred<void>;
-  frame: Frame | undefined;
-  agentFrame: Frame | undefined;
+  frame: RetainedFrame | undefined;
+  readonly deliveries: Map<FeaturePreviewDelivery, RetainedFrame>;
   capturedAt: number;
   input:
-    | { readonly mediaId: string; readonly receipt: string; readonly capturedAt: number }
+    | {
+        readonly mediaId: string;
+        readonly receipt: string;
+        readonly capturedAt: number;
+        readonly delivery: FeaturePreviewDelivery | undefined;
+      }
     | undefined;
   clicking: boolean;
   pending: Deferred.Deferred<Frame, PluginPreviewError> | undefined;
+}
+
+export interface FeaturePreviewDelivery {
+  readonly sessions: Set<Session>;
+  closed: boolean;
+  readonly read: (
+    handle: PluginPreviewHandle,
+    mediaId: string,
+  ) => Effect.Effect<Frame, PluginPreviewError>;
 }
 
 export class FeaturePreviews extends Context.Service<
@@ -79,7 +96,9 @@ export class FeaturePreviews extends Context.Service<
       readonly generation: string;
       readonly scope: PluginOperationScope;
       readonly operationId: string;
+      readonly delivery?: FeaturePreviewDelivery | undefined;
     }) => Effect.Effect<PublicFeaturePreviews["Service"], never, Scope.Scope>;
+    readonly bindDelivery: () => Effect.Effect<FeaturePreviewDelivery, never, Scope.Scope>;
     readonly watch: (
       environmentId: EnvironmentId,
       principal: Principal,
@@ -92,23 +111,11 @@ export class FeaturePreviews extends Context.Service<
       input: PluginPreviewClickInput,
       principal: Principal,
     ) => Effect.Effect<void, PluginPreviewError>;
-    readonly agentFrame: (
-      input: {
-        readonly session: PluginPreviewSessionInput;
-        readonly pluginId: string;
-        readonly generation: string;
-        readonly requestId: string;
-        readonly mediaId: string;
-      },
-      principal: Principal,
-    ) => Effect.Effect<Frame, PluginPreviewError>;
     readonly stop: (
       input: PluginPreviewSessionInput,
       principal: Principal,
     ) => Effect.Effect<void, PluginPreviewError>;
     readonly stopThread: (threadId: ThreadId, deleted?: boolean) => Effect.Effect<void>;
-    /** Threads with a live bound invocation; bounded by in-flight operations, never by threads stopped. */
-    readonly boundThreadCount: () => number;
   }
 >()("t3/plugins/FeaturePreviews") {}
 
@@ -146,9 +153,6 @@ const make = Effect.gen(function* () {
   const snapshots = yield* SubscriptionRef.make<PluginPreviewSnapshot>({ sessions: [] });
   const registrations = new Map<string, Registration>();
   const sessions = new Map<string, Session>();
-  // One record per thread with a live bound invocation. Stop bumps `epoch` so an invocation bound
-  // before it can no longer open a preview; the record leaves when the last such invocation ends,
-  // so a thread that never bound one, or has none left, holds no cancellation state.
   const epochs = new Map<ThreadId, { epoch: number; binds: number }>();
   const epochOf = (threadId: ThreadId) => epochs.get(threadId)?.epoch ?? 0;
   const bumpEpoch = (threadId: ThreadId) => {
@@ -163,13 +167,24 @@ const make = Effect.gen(function* () {
     SubscriptionRef.set(snapshots, {
       sessions: [...sessions.values()].map((session) => session.snapshot),
     });
-  const retainedBytes = (session: Session) =>
-    (session.frame?.bytes.byteLength ?? 0) +
-    (session.agentFrame === session.frame ? 0 : (session.agentFrame?.bytes.byteLength ?? 0));
-  const clearFrames = (session: Session) => {
-    mediaBytes -= retainedBytes(session);
+  const retain = (frame: RetainedFrame) => {
+    if (frame.references++ === 0) mediaBytes += frame.bytes.byteLength;
+  };
+  const release = (frame: RetainedFrame | undefined) => {
+    if (frame && --frame.references === 0) mediaBytes -= frame.bytes.byteLength;
+  };
+  const clearViewerFrame = (session: Session) => {
+    release(session.frame);
     session.frame = undefined;
-    session.agentFrame = undefined;
+  };
+  const clearDelivery = (session: Session, delivery: FeaturePreviewDelivery) => {
+    release(session.deliveries.get(delivery));
+    session.deliveries.delete(delivery);
+    delivery.sessions.delete(session);
+  };
+  const clearFrames = (session: Session) => {
+    clearViewerFrame(session);
+    for (const delivery of session.deliveries.keys()) clearDelivery(session, delivery);
   };
   const current = (session: Session) =>
     session.snapshot.status === "active" &&
@@ -225,9 +240,15 @@ const make = Effect.gen(function* () {
 
   const capture = Effect.fn("FeaturePreviews.capture")(function* (
     session: Session,
-    purpose: "agent" | "viewer",
-    operationId?: string,
+    agent?: {
+      readonly operationId: string;
+      readonly delivery: FeaturePreviewDelivery | undefined;
+      readonly isLive: () => boolean;
+    },
   ): Effect.fn.Return<Frame, PluginPreviewError> {
+    const purpose = agent === undefined ? "viewer" : "agent";
+    if (agent !== undefined && !agent.isLive())
+      return yield* new PluginPreviewError({ code: "ended" });
     if (!current(session))
       return yield* new PluginPreviewError({
         code: session.snapshot.status === "ended" ? "ended" : "unavailable",
@@ -244,9 +265,7 @@ const make = Effect.gen(function* () {
           return session.frame;
         if (session.pending !== undefined) {
           const frame = yield* restore(Deferred.await(session.pending));
-          return purpose === "viewer"
-            ? frame
-            : yield* restore(capture(session, purpose, operationId));
+          return purpose === "viewer" ? frame : yield* restore(capture(session, agent));
         }
         if (session.clicking) return yield* new PluginPreviewError({ code: "unavailable" });
         if (activeCaptures >= MAX_CAPTURES) return yield* new PluginPreviewError({ code: "limit" });
@@ -287,19 +306,23 @@ const make = Effect.gen(function* () {
               width: captured.width,
               height: captured.height,
               purpose,
-              ...(operationId === undefined ? {} : { operationId }),
+              ...(agent === undefined ? {} : { operationId: agent.operationId }),
             });
-            // Viewer polling must not replace an agent observation awaiting its tool response.
-            const agentFrame = purpose === "viewer" ? session.agentFrame : undefined;
-            if (
-              mediaBytes -
-                retainedBytes(session) +
-                captured.bytes.byteLength +
-                (agentFrame?.bytes.byteLength ?? 0) >
-              MAX_MEDIA_BYTES
-            )
+            // The capture can outlive its caller when other requests are waiting for it.
+            const delivery =
+              agent?.isLive() && !agent.delivery?.closed ? agent.delivery : undefined;
+            const previous = session.frame;
+            const previousDelivery = delivery && session.deliveries.get(delivery);
+            // The viewer and a pending tool response can share the same bytes.
+            const reclaimed =
+              (previous?.references === (previous === previousDelivery ? 2 : 1)
+                ? previous.bytes.byteLength
+                : 0) +
+              (previousDelivery !== previous && previousDelivery?.references === 1
+                ? previousDelivery.bytes.byteLength
+                : 0);
+            if (mediaBytes - reclaimed + captured.bytes.byteLength > MAX_MEDIA_BYTES)
               return yield* new PluginPreviewError({ code: "limit" });
-            clearFrames(session);
             const image = Object.freeze({
               ...captured,
               bytes: new Uint8Array(captured.bytes),
@@ -313,21 +336,28 @@ const make = Effect.gen(function* () {
                     }),
                   }),
             });
-            const frame: Frame = {
+            const frame: RetainedFrame = {
               bytes: image.bytes,
               contentType: image.contentType,
               observation,
               image,
+              references: 0,
             };
+            clearViewerFrame(session);
             session.frame = frame;
-            session.agentFrame = purpose === "agent" ? frame : agentFrame;
-            mediaBytes += retainedBytes(session);
+            retain(frame);
+            if (delivery) {
+              clearDelivery(session, delivery);
+              delivery.sessions.add(session);
+              session.deliveries.set(delivery, frame);
+              retain(frame);
+            }
             session.capturedAt = clock.currentTimeMillisUnsafe();
             if (purpose === "agent") {
               session.input =
                 image.receipt === undefined
                   ? undefined
-                  : { mediaId, receipt: image.receipt, capturedAt: session.capturedAt };
+                  : { mediaId, receipt: image.receipt, capturedAt: session.capturedAt, delivery };
             }
             session.snapshot = Object.freeze({ ...session.snapshot, observation });
             yield* publish();
@@ -375,6 +405,30 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const bindDelivery = Effect.fn("FeaturePreviews.bindDelivery")(function* () {
+    const delivery: FeaturePreviewDelivery = {
+      sessions: new Set(),
+      closed: false,
+      read: Effect.fn("FeaturePreviews.readDelivery")(function* (handle, mediaId) {
+        const session = sessions.get(handle.sessionId);
+        if (session === undefined || session.snapshot.incarnation !== handle.incarnation)
+          return yield* new PluginPreviewError({ code: "invalid-scope" });
+        yield* validateScope(session.snapshot.scope);
+        const frame = session.deliveries.get(delivery);
+        if (!current(session) || frame?.observation.mediaId !== mediaId)
+          return yield* new PluginPreviewError({ code: "invalid-scope" });
+        return frame;
+      }),
+    };
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        delivery.closed = true;
+        for (const session of delivery.sessions) clearDelivery(session, delivery);
+      }),
+    );
+    return delivery;
+  });
+
   const bind: FeaturePreviews["Service"]["bind"] = Effect.fn("FeaturePreviews.bind")(
     function* (input) {
       const threadId = input.scope.threadId;
@@ -384,6 +438,11 @@ const make = Effect.gen(function* () {
       if (record === undefined) epochs.set(threadId, { epoch, binds: 1 });
       else record.binds++;
       let live = true;
+      const agent = {
+        operationId: input.operationId,
+        delivery: input.delivery,
+        isLive: () => live,
+      };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           live = false;
@@ -480,7 +539,7 @@ const make = Effect.gen(function* () {
             registration,
             cancelled: Deferred.makeUnsafe<void>(),
             frame: undefined,
-            agentFrame: undefined,
+            deliveries: new Map(),
             capturedAt: 0,
             input: undefined,
             clicking: false,
@@ -497,7 +556,8 @@ const make = Effect.gen(function* () {
         }),
         observe: Effect.fn("FeaturePreviews.observe")(function* (handle) {
           const session = yield* owned(handle);
-          const frame = yield* capture(session, "agent", input.operationId);
+          const frame = yield* capture(session, agent);
+          if (!live || !current(session)) return yield* new PluginPreviewError({ code: "ended" });
           return {
             observation: frame.observation,
             image: { ...frame.image, bytes: frame.bytes.slice() },
@@ -529,8 +589,8 @@ const make = Effect.gen(function* () {
   return FeaturePreviews.of({
     register,
     bind,
+    bindDelivery,
     stopThread,
-    boundThreadCount: () => epochs.size,
     watch: (requestedEnvironment, principal) => {
       if (!principal.scopes.includes(AuthOrchestrationReadScope))
         return Stream.fail(new PluginPreviewError({ code: "forbidden" }));
@@ -555,7 +615,7 @@ const make = Effect.gen(function* () {
     },
     frame: Effect.fn("FeaturePreviews.frame")(function* (input, principal) {
       const session = yield* lookup(input, principal, AuthOrchestrationReadScope);
-      const result = yield* capture(session, "viewer");
+      const result = yield* capture(session);
       yield* lookup(input, principal, AuthOrchestrationReadScope);
       if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
       return result;
@@ -577,7 +637,8 @@ const make = Effect.gen(function* () {
         return yield* new PluginPreviewError({ code: "unavailable" });
       const receipt = observation.receipt;
       // Claim synchronously before yielding to adapter code. Reconnects and retries cannot reuse the frame.
-      clearFrames(session);
+      clearViewerFrame(session);
+      if (observation.delivery) clearDelivery(session, observation.delivery);
       session.input = undefined;
       session.clicking = true;
       return yield* Effect.raceFirst(
@@ -609,20 +670,6 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-    }),
-    agentFrame: Effect.fn("FeaturePreviews.agentFrame")(function* (input, principal) {
-      const session = yield* lookup(input.session, principal, AuthOrchestrationReadScope);
-      const frame = session.agentFrame;
-      if (
-        !current(session) ||
-        session.registration.pluginId !== input.pluginId ||
-        session.registration.generation !== input.generation ||
-        frame?.observation.purpose !== "agent" ||
-        frame.observation.operationId !== input.requestId ||
-        frame.observation.mediaId !== input.mediaId
-      )
-        return yield* new PluginPreviewError({ code: "invalid-scope" });
-      return frame;
     }),
     stop: Effect.fn("FeaturePreviews.stop")(function* (input, principal) {
       const session = yield* lookup(input, principal, AuthPreviewOperateScope);

@@ -162,6 +162,7 @@ export function makeToolDispatch(
     request: PluginOperationInput,
     principal: FeaturePrincipal,
     tool: FeatureToolInput,
+    delivery?: FeaturePreviews.FeaturePreviewDelivery,
   ) => Effect.Effect<PluginOperationResult, PluginOperationError>,
   previews?: FeaturePreviews.FeaturePreviews["Service"],
 ): ToolDispatch {
@@ -201,45 +202,44 @@ export function makeToolDispatch(
       );
       if (!tool.isCurrent() || sessionId !== principal.sessionId)
         return yield* failure("unavailable");
-      const result = yield* invoke(
-        {
-          pluginId: tool.pluginId,
-          releaseId: tool.releaseId,
-          generation: tool.generation,
-          operationId: tool.declaration.operationId,
-          operationVersion: tool.version,
-          requestId,
-          scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
-          input: value,
-        },
-        principal,
-        input,
-      );
-      if (media === undefined || previews === undefined) return result;
-      // The handler names its observation; the host supplies bytes only for that exact capture.
-      const { handle, observation } = yield* decodePreviewToolResult(result.value).pipe(
-        Effect.mapError(() => failure("internal")),
-      );
-      const frame = yield* previews
-        .agentFrame(
-          {
-            session: { ...handle, environmentId, threadId: thread.id },
-            pluginId: tool.pluginId,
-            generation: tool.generation,
-            requestId,
-            mediaId: observation.mediaId,
-          },
-          principal,
-        )
-        .pipe(Effect.mapError(() => failure("unavailable")));
-      return {
-        ...result,
-        image: {
-          bytes: frame.bytes,
-          mimeType: frame.contentType,
-          ...(frame.image.geometry === undefined ? {} : { geometry: frame.image.geometry }),
-        },
+      const request: PluginOperationInput = {
+        pluginId: tool.pluginId,
+        releaseId: tool.releaseId,
+        generation: tool.generation,
+        operationId: tool.declaration.operationId,
+        operationVersion: tool.version,
+        requestId,
+        scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
+        input: value,
       };
+      if (media === undefined || previews === undefined)
+        return yield* invoke(request, principal, input);
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const delivery = yield* previews.bindDelivery();
+          const result = yield* invoke(request, principal, input, delivery);
+          const { handle, observation } = yield* decodePreviewToolResult(result.value).pipe(
+            Effect.mapError(() => failure("internal")),
+          );
+          const frame = yield* delivery
+            .read(handle, observation.mediaId)
+            .pipe(Effect.mapError(() => failure("unavailable")));
+          if (
+            !tool.isCurrent() ||
+            principal.sessionId !== sessionId ||
+            !principal.scopes.includes(AuthOrchestrationReadScope)
+          )
+            return yield* failure("unavailable");
+          return {
+            ...result,
+            image: {
+              bytes: frame.bytes,
+              mimeType: frame.contentType,
+              ...(frame.image.geometry === undefined ? {} : { geometry: frame.image.geometry }),
+            },
+          };
+        }),
+      );
     },
   );
 

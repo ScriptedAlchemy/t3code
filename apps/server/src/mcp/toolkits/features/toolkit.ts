@@ -235,7 +235,6 @@ export const make = (
     const context = yield* Effect.context<
       McpInvocationContext.McpInvocationContext | ThreadManagement.ThreadManagementService
     >();
-    // Rechecked by the preview host after it has claimed the frame and before any adapter runs.
     const authorizeInput = Effect.gen(function* () {
       const caller = yield* readCaller();
       yield* assertLiveCaller(caller);

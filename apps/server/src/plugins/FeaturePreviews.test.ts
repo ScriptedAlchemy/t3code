@@ -6,18 +6,26 @@ import {
   AuthPreviewOperateScope,
   EnvironmentId,
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
+  PluginOperationJson,
   PluginOperationError,
   PluginCommandError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2AppThread,
+  type PluginPreviewObservation,
 } from "@t3tools/contracts";
-import type {
-  FeaturePreviewCapture,
-  FeaturePreviewImplementation,
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import {
+  FeaturePreviews as PublicFeaturePreviews,
+  type FeaturePreviewCapture,
+  type FeaturePreviewImplementation,
 } from "@t3tools/plugin-api/feature-preview";
-import { FEATURE_PLUGIN_API_VERSION } from "@t3tools/plugin-api/feature-release";
+import {
+  FEATURE_PLUGIN_API_VERSION,
+  type FeaturePluginRelease,
+} from "@t3tools/plugin-api/feature-release";
+import { implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -32,6 +40,7 @@ import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
+import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -44,11 +53,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
-import {
-  makeToolDispatch,
-  type FeatureToolBinding,
-  type ToolDispatch,
-} from "./FeatureToolDispatch.ts";
+import { compileFeatureOperations, makeFeatureDispatch } from "./FeatureRuntime.ts";
+import type { FeatureToolBinding, ToolDispatch } from "./FeatureToolDispatch.ts";
 
 const environmentId = EnvironmentId.make("environment:previews");
 const projectId = ProjectId.make("project:previews");
@@ -226,6 +232,109 @@ const previewTool = (isCurrent: () => boolean = () => true): FeatureToolBinding 
   output: Schema.Struct({}),
   isCurrent,
 });
+const previewOperation = defineFeatureOperation({
+  localId: "preview",
+  version: "1",
+  scope: "thread",
+  access: "read",
+  input: Schema.Struct({ action: Schema.Literals(["observe", "wait", "reuse"]) }),
+  output: PluginOperationJson,
+  error: Schema.String,
+});
+const previewRelease: FeaturePluginRelease = {
+  format: 29,
+  pluginId: "fixture",
+  releaseId: "v1",
+  hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+  effectVersion: effectPackageJson.version,
+  reactVersion: "19.2.4",
+  artifacts: {
+    node: {
+      entry: "https://plugins.example.test/preview/node/mf-manifest.json",
+      expose: "./feature",
+    },
+  },
+  contributions: [],
+  operations: [{ localId: "preview", version: "1", scope: "thread", access: "read" }],
+};
+const startPreviewTool = Effect.fn("test.startPreviewTool")(function* () {
+  const nextPng = Uint8Array.from(
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNwAAAAQgBBKTf07wAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  );
+  let captures = 0;
+  const receipts: string[] = [];
+  const f = yield* start(
+    ({ purpose }) =>
+      Effect.sync(() => {
+        if (purpose === "viewer") return captured;
+        const index = ++captures;
+        return { ...captured, bytes: index === 1 ? png : nextPng, receipt: "receipt-" + index };
+      }),
+    scope,
+    ({ receipt }) => Effect.sync(() => void receipts.push(receipt)),
+  );
+  const observed = yield* Deferred.make<{
+    handle: typeof f.handle;
+    observation: PluginPreviewObservation;
+  }>();
+  const returnObservation = yield* Deferred.make<void>();
+  const operations = compileFeatureOperations(
+    [
+      implementFeatureOperation(previewOperation, ({ action }) =>
+        Effect.gen(function* () {
+          if (action === "reuse") return yield* Deferred.await(observed);
+          const previews = yield* PublicFeaturePreviews;
+          const { observation } = yield* previews
+            .observe(f.handle)
+            .pipe(Effect.mapError(({ code }) => code));
+          const result = { handle: f.handle, observation };
+          if (action === "wait") {
+            yield* Deferred.succeed(observed, result);
+            yield* Deferred.await(returnObservation);
+          }
+          return result;
+        }),
+      ),
+    ],
+    previewRelease,
+  );
+  const binding = previewTool();
+  const dispatch = yield* makeFeatureDispatch(
+    new Map([
+      [
+        binding.pluginId,
+        {
+          releaseId: binding.releaseId,
+          generation: binding.generation,
+          scope: f.activation,
+          operations,
+          queryWorker: undefined,
+        },
+      ],
+    ]),
+    () => false,
+    [{ ...binding, input: previewOperation.input, output: previewOperation.output }],
+    { previews: f.registry },
+  );
+  const invoke = (
+    action: typeof previewOperation.input.Type.action,
+    principal = { sessionId: "agent-a", ...reader },
+  ) =>
+    dispatch.invokeTool(
+      {
+        name: binding.name,
+        environmentId,
+        threadId,
+        requestId: "shared-request-id",
+        input: { action },
+      },
+      principal,
+    );
+  return { ...f, invoke, observed, returnObservation, nextPng, receipts };
+});
 const unusedDispatch = (tools: ReadonlyArray<FeatureToolBinding>): ToolDispatch => ({
   tools,
   invokeTool: ({ requestId }) =>
@@ -388,29 +497,12 @@ describe("shared feature preview sessions", () => {
         const refreshed = yield* f.registry.frame(f.input, reader);
         expect(refreshed.observation).toMatchObject({ purpose: "viewer" });
         expect(refreshed.observation.mediaId).not.toBe(observation.mediaId);
-        const readAgentFrame = (mediaId: string) =>
-          f.registry.agentFrame(
-            {
-              session: f.input,
-              pluginId: "fixture",
-              generation: "generation",
-              requestId: "op",
-              mediaId,
-            },
-            reader,
-          );
-        const delivered = yield* readAgentFrame(observation.mediaId);
-        expect(delivered.observation).toEqual(observation);
-        expect(delivered.bytes).toEqual(captured.bytes);
         expect(
           (yield* Effect.flip(f.registry.click(click(refreshed.observation.mediaId), authorized)))
             .code,
         ).toBe("unavailable");
         expect((yield* Effect.flip(f.registry.click(request, operator))).code).toBe("forbidden");
         yield* f.registry.click(request, authorized);
-        expect((yield* Effect.flip(readAgentFrame(observation.mediaId))).code).toBe(
-          "invalid-scope",
-        );
         expect((yield* Effect.flip(f.registry.click(request, authorized))).code).toBe(
           "unavailable",
         );
@@ -423,17 +515,6 @@ describe("shared feature preview sessions", () => {
           (yield* Effect.flip(f.registry.click(click(expired.observation.mediaId), authorized)))
             .code,
         ).toBe("unavailable");
-        const replaced = yield* f.bound.observe(f.handle);
-        const replacement = yield* f.bound.observe(f.handle);
-        expect((yield* Effect.flip(readAgentFrame(replaced.observation.mediaId))).code).toBe(
-          "invalid-scope",
-        );
-        expect(
-          (yield* Effect.flip(f.registry.click(click(replaced.observation.mediaId), authorized)))
-            .code,
-        ).toBe("unavailable");
-        yield* f.registry.click(click(replacement.observation.mediaId), authorized);
-        expect(attempts).toBe(2);
       }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
@@ -626,90 +707,87 @@ describe("shared feature preview sessions", () => {
         }
       }).pipe(Effect.provide(layer()), Effect.scoped),
   );
-  it.effect("counts retained agent and viewer images against the shared media budget", () =>
+  it.effect("counts pending tool and viewer images until their delivery scope closes", () =>
     Effect.gen(function* () {
       const bytes = new Uint8Array(PLUGIN_PREVIEW_MAX_FRAME_BYTES);
       bytes.set(png);
       const f = yield* start(() => Effect.succeed({ ...captured, bytes }));
+      const lifetime = yield* Scope.fork(yield* Effect.scope);
+      const delivery = yield* f.registry.bindDelivery().pipe(Scope.provide(lifetime));
+      const bound = yield* f.registry.bind({
+        pluginId: "fixture",
+        generation: "generation",
+        scope,
+        operationId: "budget",
+        delivery,
+      });
       for (let index = 0; index < 8; index++) {
         const handle =
           index === 0
             ? f.handle
             : yield* f.bound.open("screen", { ...target, targetId: `screen-${index}` });
-        yield* f.bound.observe(handle);
+        yield* bound.observe(handle);
         yield* TestClock.adjust(1_001);
         yield* f.registry.frame({ ...f.input, ...handle }, reader);
       }
       const next = yield* f.bound.open("screen", { ...target, targetId: "next" });
       expect((yield* Effect.flip(f.bound.observe(next))).code).toBe("limit");
-      yield* f.bound.end(f.handle);
-      yield* f.bound.observe(next);
-      yield* TestClock.adjust(1_001);
-      yield* f.registry.frame({ ...f.input, ...next }, reader);
-      const blocked = yield* f.bound.open("screen", { ...target, targetId: "blocked" });
-      expect((yield* Effect.flip(f.bound.observe(blocked))).code).toBe("limit");
-      yield* f.registry.stopThread(threadId);
-      const fresh = yield* f.registry.bind({
-        pluginId: "fixture",
-        generation: "generation",
-        scope,
-        operationId: "fresh",
-      });
-      const reopened = yield* fresh.open("screen", target);
-      expect((yield* fresh.observe(reopened)).observation.purpose).toBe("agent");
+      yield* Scope.close(lifetime, Exit.void);
+      expect((yield* f.bound.observe(next)).observation.purpose).toBe("agent");
     }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
-  it.effect("returns exactly the agent frame a preview tool observed", () =>
-    Effect.gen(function* () {
-      const f = yield* start();
-      const projects = yield* ProjectStore.ProjectStoreV2;
-      const threads = yield* ProjectionStore.ProjectionStoreV2;
-      let forge = false;
-      const dispatch = makeToolDispatch(
-        [previewTool()],
-        environmentId,
-        projects,
-        threads,
-        (request) =>
-          Effect.gen(function* () {
-            const bound = yield* f.registry.bind({
-              pluginId: request.pluginId,
-              generation: request.generation,
-              scope,
-              operationId: request.requestId,
-            });
-            const { observation } = yield* bound.observe(f.handle);
-            return {
-              requestId: request.requestId,
-              value: {
-                handle: f.handle,
-                observation: forge ? { ...observation, mediaId: "forged" } : observation,
-              },
-            };
-          }).pipe(Effect.scoped, Effect.orDie),
-        f.registry,
-      );
-      const call = {
-        name: "fixture_preview",
-        environmentId,
-        threadId,
-        requestId: "request",
-        input: {},
-      };
-      const result = yield* dispatch.invokeTool(call, { sessionId: "agent", ...reader });
-      expect(result.image).toMatchObject({ mimeType: "image/png", geometry: captured.geometry });
-      expect(result.image?.bytes).toEqual(png);
-      forge = true;
-      expect(
-        (yield* Effect.flip(dispatch.invokeTool(call, { sessionId: "agent", ...reader }))).code,
-      ).toBe("unavailable");
-      const withoutHost = makeToolDispatch([previewTool()], environmentId, projects, threads, () =>
-        Effect.die("A preview tool needs a preview host"),
-      );
-      expect(
-        (yield* Effect.flip(withoutHost.invokeTool(call, { sessionId: "agent", ...reader }))).code,
-      ).toBe("unavailable");
-    }).pipe(Effect.provide(layer()), Effect.scoped),
+  it.effect(
+    "delivers overlapping observations to their own calls and accepts only the latest click",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* startPreviewTool();
+        const other = { sessionId: "agent-b", ...reader };
+        const click = (mediaId: string) =>
+          f.registry.click({ ...f.input, mediaId, x: 0, y: 0 }, { scopes: [AuthNativeInputScope] });
+        const first = yield* f.invoke("wait").pipe(Effect.forkChild);
+        const initial = yield* Deferred.await(f.observed);
+        const reuse = yield* Effect.result(f.invoke("reuse", other));
+        yield* TestClock.adjust(1_001);
+        expect((yield* f.registry.frame(f.input, reader)).observation.purpose).toBe("viewer");
+        const second = yield* f.invoke("observe", other);
+        expect(second.image?.bytes).toEqual(f.nextPng);
+        const latest = (yield* snapshot(f.registry)).sessions[0]?.observation;
+        expect(latest?.mediaId).not.toBe(initial.observation.mediaId);
+        expect((yield* Effect.flip(click(initial.observation.mediaId))).code).toBe("unavailable");
+        yield* click(latest!.mediaId);
+        expect(f.receipts).toEqual(["receipt-2"]);
+
+        yield* Deferred.succeed(f.returnObservation, undefined);
+        const result = yield* Fiber.join(first);
+        expect(result.value).toEqual(initial);
+        expect(result.image).toEqual({
+          bytes: png,
+          mimeType: "image/png",
+          geometry: captured.geometry,
+        });
+        expect(reuse).toMatchObject({ _tag: "Failure", failure: { code: "unavailable" } });
+      }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
+  it.effect.each(["stop", "unload", "authorization", "click"] as const)(
+    "revokes a pending tool image on %s",
+    (revocation) =>
+      Effect.gen(function* () {
+        const f = yield* startPreviewTool();
+        const principal = { sessionId: "agent-a", scopes: [...reader.scopes] };
+        const pending = yield* f.invoke("wait", principal).pipe(Effect.flip, Effect.forkChild);
+        const { observation } = yield* Deferred.await(f.observed);
+        if (revocation === "stop") yield* f.registry.stopThread(threadId);
+        if (revocation === "unload") yield* Scope.close(f.activation, Exit.void);
+        if (revocation === "authorization") principal.scopes.length = 0;
+        if (revocation === "click")
+          yield* f.registry.click(
+            { ...f.input, mediaId: observation.mediaId, x: 0, y: 0 },
+            { scopes: [AuthNativeInputScope] },
+          );
+        yield* Deferred.succeed(f.returnObservation, undefined);
+        expect((yield* Fiber.join(pending)).code).toBe("unavailable");
+      }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 });

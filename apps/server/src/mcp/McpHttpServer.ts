@@ -1663,7 +1663,7 @@ export const layerInstalledFeatures = Layer.unwrap(
     return registerFeatures(
       yield* FeatureRuntime.FeatureRuntime,
       yield* DomainCommit.DomainCommit,
-      Option.getOrUndefined(yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews)),
+      yield* FeaturePreviews.FeaturePreviews,
     );
   }),
 );
