@@ -161,7 +161,6 @@ export function migrationSchemaError(
       return badState(`Unsupported federation migration ${id}_${name}.`);
     }
   }
-  // An unrecorded entry may fill a gap only while the schema agrees it never ran.
   const recorded = new Set(federation?.map(({ id }) => id));
   for (const [id, , , required] of federationEntries) {
     const applied = recorded.has(id);

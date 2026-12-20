@@ -424,14 +424,14 @@ export const make = Effect.gen(function* () {
     A extends Pick<GitHubPullRequestCore, "state" | "headSha" | "checksRevisions">,
   >(
     pullRequest: A,
-  ): A => {
+  ): Omit<A, "checksRevisions"> & Pick<GitHubPullRequestCore, "checksRevisions"> => {
     if (
       pullRequest.state !== "open" ||
       pullRequest.checksRevisions?.targetSha === pullRequest.headSha
     )
       return pullRequest;
     const { checksRevisions: _, ...rest } = pullRequest;
-    return rest as A;
+    return rest;
   };
 
   const withWorkflowChecks = <

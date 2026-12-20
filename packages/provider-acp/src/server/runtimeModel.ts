@@ -1924,9 +1924,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
           return text === undefined || text.length === 0 ? [] : [text];
         })
         .join("\n");
-      // Compaction has its own lifecycle: ACP distinguishes cancellation from failure.
-      // Preserve that distinction through the tool-call projection so downstream evidence can
-      // report an interrupted compaction instead of claiming it failed.
       const status =
         upd.status === "completed"
           ? ("completed" as const)

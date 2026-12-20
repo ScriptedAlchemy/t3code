@@ -405,7 +405,6 @@ export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
   readonly mergeQueue?: PullRequestMergeQueueEntry;
 }
 
-/** Only a full commit id the reply names attributes checks; anything else leaves them unattributed. */
 function checksRevisionsOf(
   targetSha: string | null | undefined,
   baseSha: string | null | undefined,
