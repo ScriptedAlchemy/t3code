@@ -58,8 +58,11 @@ import {
   SidebarInput,
 } from "../ui/sidebar";
 import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
-import { useSettingsPages } from "../plugins/PluginSettingsPage";
-import { pluginSettingsPageLink, pluginSettingsPagePath } from "../plugins/pluginPageSettings";
+import {
+  pluginSettingsPageLink,
+  pluginSettingsPagePath,
+  useSettingsPages,
+} from "../plugins/pluginPageSettings";
 import { scrollToSettingsTarget } from "./settingsLayout";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
 import {

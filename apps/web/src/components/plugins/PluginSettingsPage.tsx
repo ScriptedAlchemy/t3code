@@ -6,7 +6,7 @@ import {
 import type { PluginPageSettings } from "@t3tools/plugin-api/ui";
 import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
 import { T } from "gt-react";
-import { Suspense, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { Suspense, useLayoutEffect, useRef } from "react";
 
 import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { getUiComposition, useUiComposition } from "../../federation/uiComposition";
@@ -23,12 +23,8 @@ import {
   extensionSettingKey,
   pluginSettingsPageLink,
   resolvePluginSetting,
+  useSettingsPages,
 } from "./pluginPageSettings";
-
-export function useSettingsPages() {
-  const registry = useUiComposition();
-  return useSyncExternalStore(registry.subscribe, () => registry.getSnapshot().settingsPages);
-}
 
 /** Renders a registered settings page against the one environment or project the scope selects. */
 export function PluginSettingsPage({ id }: { readonly id: string | undefined }) {

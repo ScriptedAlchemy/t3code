@@ -9,7 +9,6 @@ import {
 } from "@t3tools/plugin-api/ui";
 import type { RegisteredUiCommand } from "@t3tools/plugin-api/ui-registry";
 
-import { isMacPlatform } from "../lib/utils";
 import { hasCommandForKeyDown } from "../shortcuts/dispatcher";
 import { getUiComposition } from "./uiComposition";
 
@@ -29,19 +28,27 @@ export function registerComposerCommandTarget(controller: ComposerController) {
 /** The one composer showing this scope. Two windows on one draft leave composer commands off. */
 function composerFor(scope: PluginPageScope): ComposerController | undefined {
   if (!scope.environmentId) return undefined;
-  const matching = [...composers].filter((controller) => {
+  let matching: ComposerController | undefined;
+  for (const controller of composers) {
     const snapshot = controller.getSnapshot();
-    return (
+    if (
       snapshot.environmentId === scope.environmentId &&
       snapshot.threadId === (scope.threadId ?? null) &&
       (scope.threadId !== undefined || snapshot.projectId === (scope.projectId ?? null))
-    );
-  });
-  return matching.length === 1 ? matching[0] : undefined;
+    ) {
+      if (matching) return undefined;
+      matching = controller;
+    }
+  }
+  return matching;
 }
 
-export function isPluginCommandAvailable(command: RegisteredUiCommand, scope: PluginPageScope) {
-  return isUiCommandAvailable(command, uiCommandSnapshot(scope, composerFor(scope)));
+export function availablePluginCommands(
+  commands: ReadonlyArray<RegisteredUiCommand>,
+  scope: PluginPageScope,
+) {
+  const snapshot = uiCommandSnapshot(scope, composerFor(scope));
+  return commands.filter((command) => isUiCommandAvailable(command, snapshot));
 }
 
 /** Runs once per command and scope at a time; a second trigger joins the pending run. */
@@ -83,23 +90,26 @@ export function pluginCommandForKeyDown(
   registry: Registry,
   scope: PluginPageScope,
   event: KeyboardEvent,
+  apple: boolean,
 ): RegisteredUiCommand | undefined {
   if (
     event.defaultPrevented ||
     event.repeat ||
     event.isComposing ||
-    event.getModifierState("AltGraph") ||
-    (event.target instanceof Element && event.target.closest(SKIPPED_TARGETS)) ||
-    hasCommandForKeyDown(event)
+    event.getModifierState("AltGraph")
   )
     return undefined;
-  const apple = isMacPlatform(navigator.platform);
-  return registry
-    .getSnapshot()
-    .commands.find(
-      (command) =>
-        command.shortcut !== undefined &&
-        matchesUiCommandShortcut(command.shortcut, event, apple) &&
-        isPluginCommandAvailable(command, scope),
-    );
+  let snapshot: ReturnType<typeof uiCommandSnapshot> | undefined;
+  for (const command of registry.getSnapshot().commands) {
+    if (!command.shortcut || !matchesUiCommandShortcut(command.shortcut, event, apple)) continue;
+    if (snapshot === undefined) {
+      if (
+        (event.target instanceof Element && event.target.closest(SKIPPED_TARGETS)) ||
+        hasCommandForKeyDown(event)
+      )
+        return undefined;
+      snapshot = uiCommandSnapshot(scope, composerFor(scope));
+    }
+    if (isUiCommandAvailable(command, snapshot)) return command;
+  }
 }

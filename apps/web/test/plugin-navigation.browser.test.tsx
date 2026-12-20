@@ -41,6 +41,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isMacPlatform } from "~/lib/utils";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { environmentProjects } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { getRouter } from "~/router";
@@ -463,7 +464,33 @@ it("registers extension settings pages, palette commands and sidebar collections
     }),
   );
   const executed = vi.fn<(invocation: UiCommandInvocation) => void>();
+  const available = vi.fn(() => true);
   const presented = vi.fn<(props: PluginPageProps) => void>();
+  const select = vi.fn(({ threads }: SidebarCollectionInput) => ({
+    hiddenKeys: threads
+      .filter((thread) => thread.threadId === hidden.id)
+      .map((thread) => thread.key),
+  }));
+  const builtIn = vi.fn();
+  const unbind = registerCommands(
+    { "chat.new": builtIn },
+    {
+      keybindings: () => [
+        {
+          command: "chat.new",
+          shortcut: {
+            key: "7",
+            modKey: true,
+            shiftKey: true,
+            altKey: false,
+            ctrlKey: false,
+            metaKey: false,
+          },
+        },
+      ],
+    },
+  );
+  stack.defer(unbind);
   const registry = createComposerUiRegistry({
     format: 1,
     plugins: [{ enabled: true, release: kinds }],
@@ -480,15 +507,8 @@ it("registers extension settings pages, palette commands and sidebar collections
             return <h1>Draft preferences page</h1>;
           },
         },
-        { ...command, execute: executed },
-        {
-          ...collection,
-          select: ({ threads }: SidebarCollectionInput) => ({
-            hiddenKeys: threads
-              .filter((thread) => thread.threadId === hidden.id)
-              .map((thread) => thread.key),
-          }),
-        },
+        { ...command, available, execute: executed },
+        { ...collection, select },
       ],
     },
   });
@@ -511,21 +531,43 @@ it("registers extension settings pages, palette commands and sidebar collections
   await expect.element(screen.getByText(kept.title).first()).toBeVisible();
   await expect.element(screen.getByText(hidden.title)).not.toBeInTheDocument();
 
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(expect.objectContaining({ type: "thread.visit" })),
+  );
+  const beforeTyping = [...dispatchedCommands()];
+  select.mockClear();
+  await userEvent.keyboard("Typing without a shortcut 7");
+  await expect.element(editor).toHaveTextContent("Typing without a shortcut 7");
+  expect(available).not.toHaveBeenCalled();
+  expect(executed).not.toHaveBeenCalled();
+  expect(select).not.toHaveBeenCalled();
+  expect(dispatchedCommands()).toEqual(beforeTyping);
+  expect(patches).toEqual([]);
+
+  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  const chord = `{${mod}>}{Shift>}7{/Shift}{/${mod}}`;
+  await userEvent.keyboard(chord);
+  expect(builtIn).toHaveBeenCalledOnce();
+  expect(available).not.toHaveBeenCalled();
+  expect(executed).not.toHaveBeenCalled();
+  unbind();
+
   openCommandPalette({ query: "Check draft" });
   await page.getByRole("option", { name: /Check draft/ }).click();
   const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: kept.id };
   await vi.waitFor(() => expect(executed).toHaveBeenCalledTimes(1));
   expect(executed.mock.lastCall![0].scope).toEqual(scope);
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-  await userEvent.keyboard(`{${mod}>}{Shift>}7{/Shift}{/${mod}}`);
+  await userEvent.keyboard(chord);
   await vi.waitFor(() => expect(executed).toHaveBeenCalledTimes(2));
 
-  await act(() =>
-    router.navigate({ to: "/settings/extensions/$", params: { _splat: preferencesId } }),
-  );
+  await act(() => router.navigate({ to: "/settings" }));
+  const extensions = page.getByRole("group", { name: "Extensions" });
+  await extensions.getByRole("button", { name: "Draft preferences" }).click();
   await expect.element(page.getByRole("heading", { name: "Draft preferences page" })).toBeVisible();
-  await expect.element(page.getByRole("group", { name: "Extensions" })).toBeVisible();
+  await expect.element(extensions).toBeVisible();
   const settings = presented.mock.lastCall![0].settings!;
   expect(presented.mock.lastCall![0].scope).toEqual({ environmentId: ENVIRONMENT_ID });
   expect(settings.get("strict")).toEqual({ value: false, source: "default" });

@@ -5,7 +5,7 @@ import {
   WorkspaceBreadcrumbItem,
   WorkspaceBreadcrumbSeparator,
 } from "../WorkspaceBreadcrumb";
-import { useSettingsPages } from "../plugins/PluginSettingsPage";
+import { useSettingsPages } from "../plugins/pluginPageSettings";
 import { pluginSettingsPagePath } from "../plugins/pluginPageSettings";
 import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 

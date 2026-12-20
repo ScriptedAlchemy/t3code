@@ -9,8 +9,7 @@ import {
   SETTINGS_SECTION_LABELS,
 } from "./settings/settingsSearch";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
-import { useSettingsPages } from "./plugins/PluginSettingsPage";
-import { pluginSettingsPageLink } from "./plugins/pluginPageSettings";
+import { pluginSettingsPageLink, useSettingsPages } from "./plugins/pluginPageSettings";
 
 const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 

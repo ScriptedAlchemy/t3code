@@ -1,5 +1,10 @@
 import { isSecretReference, type ExtensionSettingValue, type ProjectId } from "@t3tools/contracts";
 import type { PluginSettingField, PluginSettingState } from "@t3tools/plugin-api/ui";
+import { useUiCompositionValue } from "../../federation/uiComposition";
+
+export function useSettingsPages() {
+  return useUiCompositionValue((snapshot) => snapshot.settingsPages);
+}
 
 /** The host owns these keys, so a plugin cannot read or overwrite another plugin's values. */
 export function extensionSettingKey(pageId: string, fieldId: string, projectId: ProjectId | null) {

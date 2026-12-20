@@ -5,9 +5,9 @@ import {
   type ComposerActionButtonProps,
   type ComposerSnapshot,
 } from "@t3tools/plugin-api/ui";
-import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 
-import { getUiComposition, hasUiComposition } from "../../federation/uiComposition";
+import { getUiComposition, useUiCompositionValue } from "../../federation/uiComposition";
 import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { registerComposerCommandTarget } from "../../federation/uiCommands";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -24,22 +24,26 @@ type ComposerExtensionEdit = (
 
 type ComposerExtensionSubmit = (origin: ComposerExtensionOrigin) => boolean;
 
-export function useHasComposerEditorExtension() {
-  const registry = getUiComposition();
-  return useSyncExternalStore(
-    registry.subscribe,
-    () => registry.getSnapshot().editor !== null,
-    () => false,
-  );
-}
-
-export function useComposerExtensionSnapshot(input: Omit<ComposerSnapshot, "revision">) {
-  // Plugins are installed before the first render. Stock clients skip the extra render per edit.
-  const [snapshot, setSnapshot] = useState<ComposerSnapshot | null>(() =>
-    hasUiComposition() ? Object.freeze({ ...input, revision: 0 }) : null,
-  );
-  if (!snapshot) return null;
+export function useComposerExtension(input: Omit<ComposerSnapshot, "revision">) {
+  // Navigation and settings plugins do not need a draft snapshot on each edit.
+  const mode = useUiCompositionValue((snapshot) => {
+    if (snapshot.editor !== null) return "editor";
+    return snapshot.replacement !== null ||
+      snapshot.toolbar.length > 0 ||
+      snapshot.decorators.length > 0 ||
+      snapshot.contextCodecs.length > 0 ||
+      snapshot.hasComposerValidators ||
+      snapshot.commands.length > 0
+      ? "enabled"
+      : "disabled";
+  });
+  const [snapshot, setSnapshot] = useState<ComposerSnapshot | null>(null);
+  if (mode === "disabled") {
+    if (snapshot !== null) setSnapshot(null);
+    return { snapshot: null, hasEditor: false };
+  }
   if (
+    snapshot === null ||
     snapshot.environmentId !== input.environmentId ||
     snapshot.projectId !== input.projectId ||
     snapshot.threadId !== input.threadId ||
@@ -54,14 +58,14 @@ export function useComposerExtensionSnapshot(input: Omit<ComposerSnapshot, "revi
     const next = Object.freeze({
       ...input,
       revision:
-        snapshot.environmentId === input.environmentId && snapshot.draftKey === input.draftKey
+        snapshot?.environmentId === input.environmentId && snapshot.draftKey === input.draftKey
           ? snapshot.revision + 1
           : 0,
     });
     setSnapshot(next);
-    return next;
+    return { snapshot: next, hasEditor: mode === "editor" };
   }
-  return snapshot;
+  return { snapshot, hasEditor: mode === "editor" };
 }
 
 function createHostComposerController(
@@ -135,6 +139,7 @@ export function ComposerExtensionSurface({
   const edit = useStableCallback(onEdit);
   const submit = useStableCallback(onSubmit);
   const [owner] = useState(() => createHostComposerController(snapshot, edit, submit));
+  const hasCommands = useUiCompositionValue((snapshot) => snapshot.commands.length > 0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the external controller subscription lifetime, including Strict Mode reconnects
   useLayoutEffect(() => {
@@ -145,8 +150,11 @@ export function ComposerExtensionSurface({
   useLayoutEffect(() => owner.publish(snapshot), [owner, snapshot]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers this draft to composer-scoped plugin commands while the footer is mounted
   useLayoutEffect(
-    () => (surface === "footer" ? registerComposerCommandTarget(owner.controller) : undefined),
-    [owner, surface],
+    () =>
+      surface === "footer" && hasCommands
+        ? registerComposerCommandTarget(owner.controller)
+        : undefined,
+    [owner, surface, hasCommands],
   );
 
   const registry = getUiComposition();

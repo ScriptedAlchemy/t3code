@@ -3,28 +3,24 @@ import type { PluginPageScope, UiCommandResult, UiCommandShortcut } from "@t3too
 import type { RegisteredUiCommand } from "@t3tools/plugin-api/ui-registry";
 import { useGT } from "gt-react";
 import { PuzzleIcon } from "lucide-react";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 
 import {
+  availablePluginCommands,
   executePluginCommand,
-  isPluginCommandAvailable,
   pluginCommandForKeyDown,
 } from "~/federation/uiCommands";
-import { useUiComposition } from "~/federation/uiComposition";
+import { getUiComposition, useUiCompositionValue } from "~/federation/uiComposition";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { formatShortcutLabel } from "~/keybindings";
+import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandShortcut } from "../ui/command";
 import { toastManager } from "../ui/toastManager";
 import { pluginPaletteScope } from "./pluginPageNavigation";
-
-function useCommands() {
-  const registry = useUiComposition();
-  const commands = useSyncExternalStore(registry.subscribe, () => registry.getSnapshot().commands);
-  return { registry, commands };
-}
 
 function shortcutLabel(shortcut: UiCommandShortcut) {
   return formatShortcutLabel({
@@ -49,35 +45,33 @@ function useReportCommandResult() {
 export function usePluginCommandItems(
   scope: PluginPageScope | undefined,
 ): ReadonlyArray<CommandPaletteActionItem> {
-  const { registry, commands } = useCommands();
+  const registry = getUiComposition();
+  const commands = useUiCompositionValue((snapshot) => snapshot.commands);
   const report = useReportCommandResult();
   if (!scope || commands.length === 0) return [];
-  return commands
-    .filter((command) => isPluginCommandAvailable(command, scope))
-    .map((command) => ({
-      kind: "action",
-      value: `plugin-command:${command.id}`,
-      title: command.title,
-      searchTerms: [command.title, ...command.searchTerms],
-      icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
-      ...(command.shortcut && {
-        titleTrailingContent: <CommandShortcut>{shortcutLabel(command.shortcut)}</CommandShortcut>,
-      }),
-      run: async () => {
-        report(command, await executePluginCommand(registry, command, scope));
-      },
-    }));
+  return availablePluginCommands(commands, scope).map((command) => ({
+    kind: "action",
+    value: `plugin-command:${command.id}`,
+    title: command.title,
+    searchTerms: [command.title, ...command.searchTerms],
+    icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
+    ...(command.shortcut && {
+      titleTrailingContent: <CommandShortcut>{shortcutLabel(command.shortcut)}</CommandShortcut>,
+    }),
+    run: async () => {
+      report(command, await executePluginCommand(registry, command, scope));
+    },
+  }));
 }
 
 /** Listens for declared plugin shortcuts only while some active command declares one. */
 export function PluginCommandShortcuts() {
-  const { commands } = useCommands();
-  return commands.some((command) => command.shortcut) ? <PluginCommandShortcutScope /> : null;
+  const hasShortcuts = useUiCompositionValue((snapshot) => snapshot.hasCommandShortcuts);
+  return hasShortcuts ? <PluginCommandShortcutScope /> : null;
 }
 
 function PluginCommandShortcutScope() {
-  const { registry } = useCommands();
-  const report = useReportCommandResult();
+  const report = useStableCallback(useReportCommandResult());
   const { activeThread, activeDraftThread, defaultProjectRef } = useHandleNewThread();
   const route = useThreadRouteTarget();
   const extensionLocation = useLocation({
@@ -97,6 +91,7 @@ function PluginCommandShortcutScope() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns one keyboard scope for the current route; re-registers when the route scope changes.
   useEffect(() => {
     if (!environmentId) return;
+    const apple = isMacPlatform(navigator.platform);
     const captured = Object.freeze({
       environmentId,
       ...(projectId && { projectId }),
@@ -105,8 +100,11 @@ function PluginCommandShortcutScope() {
     return registerCommands(
       {},
       {
+        when: (event) =>
+          apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey,
         onKeyDown: (event) => {
-          const command = pluginCommandForKeyDown(registry, captured, event);
+          const registry = getUiComposition();
+          const command = pluginCommandForKeyDown(registry, captured, event, apple);
           if (!command) return false;
           event.preventDefault();
           void executePluginCommand(registry, command, captured).then((result) =>
@@ -116,6 +114,6 @@ function PluginCommandShortcutScope() {
         },
       },
     );
-  }, [registry, report, environmentId, projectId, threadId]);
+  }, [report, environmentId, projectId, threadId]);
   return null;
 }

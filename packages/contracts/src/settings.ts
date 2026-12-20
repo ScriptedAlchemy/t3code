@@ -1504,10 +1504,18 @@ export const ExtensionSettingValue = Schema.Union([
 ]);
 export type ExtensionSettingValue = typeof ExtensionSettingValue.Type;
 const ExtensionSettingKey = TrimmedNonEmptyString.check(Schema.isMaxLength(1536));
+const ExtensionSettings = Schema.Record(ExtensionSettingKey, ExtensionSettingValue);
 
 export const ServerSettings = Schema.Struct({
-  extensionSettings: Schema.Record(ExtensionSettingKey, ExtensionSettingValue).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
+  extensionSettings: Schema.optionalKey(ExtensionSettings).pipe(
+    Schema.decodeTo(
+      ExtensionSettings,
+      SchemaTransformation.transformOptional({
+        decode: (value) => Option.some(Option.getOrElse(value, () => ({}))),
+        // Keep the sparse wire defaults digest compatible with hosts predating extensions.
+        encode: (value) => Option.filter(value, (settings) => Object.keys(settings).length > 0),
+      }),
+    ),
   ),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),

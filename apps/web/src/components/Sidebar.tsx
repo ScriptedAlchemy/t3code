@@ -174,7 +174,7 @@ import {
   orderSidebarThreadSections,
   selectSidebarThreadCollection,
 } from "../federation/sidebarCollection";
-import { useUiComposition } from "../federation/uiComposition";
+import { useUiCompositionValue } from "../federation/uiComposition";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import {
@@ -617,11 +617,7 @@ function useSidebarThreads(input: {
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
-  const composition = useUiComposition();
-  const collectionPolicies = useSyncExternalStore(
-    composition.subscribe,
-    () => composition.getSnapshot().sidebarCollections,
-  );
+  const collectionPolicies = useUiCompositionValue((snapshot) => snapshot.sidebarCollections);
   const collection = selectSidebarThreadCollection({
     threads,
     policies: collectionPolicies,

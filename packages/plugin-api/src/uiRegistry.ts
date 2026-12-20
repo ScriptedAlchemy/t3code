@@ -106,6 +106,8 @@ export interface ComposerUiRegistrySnapshot {
   readonly pages: ReadonlyArray<RegisteredPluginPage>;
   readonly settingsPages: ReadonlyArray<RegisteredSettingsPage>;
   readonly commands: ReadonlyArray<RegisteredUiCommand>;
+  readonly hasCommandShortcuts: boolean;
+  readonly hasComposerValidators: boolean;
   readonly sidebarCollections: ReadonlyArray<SidebarCollectionPolicy>;
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
   readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
@@ -204,10 +206,14 @@ const renderedKind = (kind: BrowserUiContributionDeclaration["kind"]) =>
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const allow = Object.freeze({ decision: "allow" } as const);
+const emptyContributions = Object.freeze([]);
 
 export function createComposerUiRegistry(input: BrowserUiPluginSelection): ComposerUiRegistry {
   const selection = decodeBrowserUiPluginSelection(input);
   const planned = orderContributions(selection);
+  const hasComposerValidators = planned.some(
+    ({ declaration }) => declaration.kind === "composer.intent.validate",
+  );
   const selected = new Map(
     selection.plugins
       .filter((entry) => entry.enabled)
@@ -411,9 +417,12 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
     }
     return Object.freeze({
       pages: Object.freeze(pages),
-      settingsPages: Object.freeze(settingsPages),
-      commands: Object.freeze(commands),
-      sidebarCollections: Object.freeze(sidebarCollections),
+      settingsPages: settingsPages.length === 0 ? emptyContributions : Object.freeze(settingsPages),
+      commands: commands.length === 0 ? emptyContributions : Object.freeze(commands),
+      hasCommandShortcuts: commands.some((command) => command.shortcut !== undefined),
+      hasComposerValidators: !disposed && hasComposerValidators,
+      sidebarCollections:
+        sidebarCollections.length === 0 ? emptyContributions : Object.freeze(sidebarCollections),
       workspacePanels: Object.freeze(workspacePanels),
       toolbar: Object.freeze(toolbar),
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
