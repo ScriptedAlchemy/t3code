@@ -85,6 +85,7 @@ export const federationEntries = [
     144,
     "FeatureTaskScheduling",
     () => import("./FederationMigrations/144_FeatureTaskScheduling.ts"),
+    [],
     ["plugin_task_coalescing", "plugin_task_resource_capacity"],
   ],
   [
@@ -97,6 +98,7 @@ export const federationEntries = [
     146,
     "ThreadRoutingCoordinators",
     () => import("./FederationMigrations/146_ThreadRoutingCoordinators.ts"),
+    [],
     ["orchestration_v2_routing_coordinator_child"],
   ],
   [
@@ -110,12 +112,22 @@ export const federationEntries = [
     "ThreadProjectEvidenceIndex",
     () => import("./FederationMigrations/148_ThreadProjectEvidenceIndex.ts"),
     [],
+    [
+      "idx_orchestration_events_thread_project_evidence",
+      "idx_orchestration_events_thread_pr_evidence",
+    ],
   ],
   [
     149,
     "ExecutionEvidenceIndexes",
     () => import("./FederationMigrations/149_ExecutionEvidenceIndexes.ts"),
     [],
+    [
+      "orchestration_v2_projection_runs_evidence_active_idx",
+      "orchestration_v2_projection_nodes_evidence_active_idx",
+      "orchestration_v2_projection_subagents_evidence_active_idx",
+      "orchestration_v2_projection_runtime_requests_evidence_active_idx",
+    ],
   ],
   [
     150,
@@ -128,6 +140,7 @@ export const federationEntries = [
     "ProviderThreadMetadata",
     () => import("./FederationMigrations/151_ProviderThreadMetadata.ts"),
     [],
+    ["orchestration_v2_thread_metadata_sequence_idx"],
   ],
   [
     152,
@@ -146,6 +159,7 @@ export const federationEntries = [
     "RestoreProviderMetadataRevisions",
     () => import("./FederationMigrations/155_RestoreProviderMetadataRevisions.ts"),
     [],
+    ["orchestration_v2_active_provider_selection_idx"],
   ],
 ] as const;
 
@@ -203,12 +217,18 @@ export function migrationSchemaError(
   }
   // An unrecorded entry may fill a gap only while the schema agrees it never ran.
   const recorded = new Set(federation?.map(({ id }) => id));
-  for (const [id, , , required] of federationEntries) {
+  for (const [id, , , tables, indexes = []] of federationEntries) {
     const applied = recorded.has(id);
-    const expectedType = id === 144 || id === 146 ? "index" : "table";
-    for (const table of required) {
-      if (applied ? schema.get(table) !== expectedType : schema.has(table)) {
-        return badState(`The federation migration history disagrees with the schema for ${table}.`);
+    for (const [type, names] of [
+      ["table", tables],
+      ["index", indexes],
+    ] as const) {
+      for (const name of names) {
+        if (applied ? schema.get(name) !== type : schema.has(name)) {
+          return badState(
+            `The federation migration history disagrees with the schema for ${name}.`,
+          );
+        }
       }
     }
   }

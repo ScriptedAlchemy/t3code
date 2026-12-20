@@ -136,6 +136,37 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect.each(["receipt", "index"] as const)(
+  "rejects a missing federation metadata %s before writing to the database",
+  (missing) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-federation-gap-" });
+      const dbPath = path.join(directory, "statev2.sqlite");
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        if (missing === "receipt") {
+          yield* sql`DELETE FROM federation_sql_migrations WHERE migration_id = 151`;
+        } else {
+          yield* sql`DROP INDEX orchestration_v2_thread_metadata_sequence_idx`;
+        }
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      const before = yield* fs.readFile(dbPath);
+      const opened = yield* Effect.void.pipe(
+        Effect.provide(SqlitePersistence.layerFromPath(dbPath)),
+        Effect.result,
+      );
+      assert.deepEqual(yield* fs.readFile(dbPath), before);
+      assert.equal(opened._tag, "Failure");
+      if (opened._tag === "Failure") {
+        assert.include(opened.failure.message, "orchestration_v2_thread_metadata_sequence_idx");
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 const ownT3Home = Effect.fn(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.
