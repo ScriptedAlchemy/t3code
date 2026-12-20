@@ -386,7 +386,8 @@ it.effect("writes a new owner-only file and leaves nothing behind when refused",
 
       yield* fs.writeFileString(output, "kept");
       const clobber = yield* Effect.flip(write);
-      assert.strictEqual(clobber._tag === "PlatformError" && clobber.reason._tag, "AlreadyExists");
+      assert.ok(clobber._tag === "PlatformError" && clobber.reason._tag === "AlreadyExists");
+      assert.strictEqual(clobber.reason.pathOrDescriptor, output);
       assert.strictEqual(yield* fs.readFileString(output), "kept");
       assert.deepStrictEqual(yield* listing, ["export.json"]);
     }),

@@ -19,6 +19,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { BUILD_MIGRATION_HEAD, migrationManifest } from "../../persistence/Migrations.ts";
@@ -614,7 +615,17 @@ export const writeAdoptionCapture = Effect.fn("ProjectAdoption.write")(function*
           yield* file.sync;
         }),
       );
-      yield* fs.link(staged, input.output);
+      yield* fs.link(staged, input.output).pipe(
+        Effect.mapError((error) =>
+          error.reason._tag === "AlreadyExists"
+            ? PlatformError.systemError({
+                ...error.reason,
+                pathOrDescriptor: input.output,
+                cause: error,
+              })
+            : error,
+        ),
+      );
     }),
   );
   return receipt;
