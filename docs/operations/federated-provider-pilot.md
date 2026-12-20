@@ -242,7 +242,7 @@ node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --remote-provid
 Web and desktop builds can load two optional composer fixtures independently of provider selection. They use the public `@t3tools/plugin-api/ui` interface and require only browser artifacts. Build and stage them from the same revision as the host.
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
+vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow build:federation
 node scripts/stage-composer-federation.ts
 export T3CODE_UI_PLUGINS="$(node scripts/composer-plugin-smoke-selection.ts)"
 vp run dev --home-dir /tmp/t3-composer-plugin-pilot
@@ -288,6 +288,21 @@ rm -rf "$work"
 ```
 
 Restart the server and reload the page, or quit and reopen desktop. Use **Send** to submit from the plain-text editor. Run `t3 plugins feature editor default` and restart to restore the built-in editor. A custom build's explicit `selectedEditor` takes precedence.
+
+### Follow agent work
+
+The Follow plugin adds a **Follow** panel that shows what the agent is working on now: the file it read or changed, the browser tab or device it drove, or the PR it touched. Browser tabs and devices are watched, not controlled. Scrolling, clicking or typing in the panel pauses it, **Pin** keeps the current view while the agent moves on, and **Resume** returns to the latest work. A paused view can be attached to the draft.
+
+```sh
+work=$(mktemp -d)
+vp run --filter @t3tools/plugin-follow build:federation
+node --input-type=module -e 'import { followRelease } from "./packages/plugin-follow/src/release.ts"; console.log(JSON.stringify({format: 1, plugins: [{enabled: true, release: followRelease()}]}))' > "$work/follow.json"
+pin=$(node scripts/pack-feature-plugin.ts "$work/follow.json" packages/plugin-follow/dist/federation "$work/follow")
+t3 plugins feature add "$work/follow" --lock-sha256 "$pin"
+rm -rf "$work"
+```
+
+Restart the server and reload the page, or quit and reopen desktop. Open **Follow** from the right panel's add menu or the command palette. Run `t3 plugins feature disable t3/follow` and restart to remove it. Native mobile clients do not load browser UI plugins.
 
 ## Scoped feature queries
 
@@ -358,7 +373,7 @@ Both artifacts run as trusted code. Acquire resources inside activation or invoc
 The Node check packages and installs both feature releases alongside a provider fixture. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
+vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow build:federation
 node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-federation.ts
 cd apps/web
