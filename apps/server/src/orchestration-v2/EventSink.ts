@@ -128,6 +128,8 @@ export class FeatureCommitHooks extends Context.Service<
       pluginId: string,
       sourceId: string,
     ) => Effect.Effect<void, unknown>;
+    /** Ends a thread's feature preview sessions after a committed Stop, interrupt or delete. */
+    readonly stopThread?: (threadId: ThreadId, deleted: boolean) => Effect.Effect<void>;
     /** Observes terminal runs in the same transaction as their events. */
     readonly continuations?: ThreadPolicyContinuationStore.ThreadPolicyContinuationStore["Service"];
     readonly approvals?: ThreadPolicyApprovalStore.ThreadPolicyApprovalStore["Service"];
@@ -2591,6 +2593,20 @@ const layerBase: Layer.Layer<
         }),
         (result) =>
           Effect.gen(function* () {
+            const stopThread = featureHooks?.stopThread;
+            if (
+              result.committed &&
+              stopThread !== undefined &&
+              (input.commandType === "thread.stop" ||
+                input.commandType === "run.interrupt" ||
+                input.commandType === "thread.delete")
+            ) {
+              yield* stopThread(input.threadId, input.commandType === "thread.delete");
+              for (const { event } of result.storedEvents) {
+                if (event.type === "thread.deleted" && event.threadId !== input.threadId)
+                  yield* stopThread(event.threadId, true);
+              }
+            }
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(

@@ -287,6 +287,7 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as ContextCoordinator from "./plugins/ContextCoordinator.ts";
 import * as FeatureHostLayers from "./plugins/FeatureHostLayers.ts";
+import * as FeaturePreviewHttp from "./plugins/FeaturePreviewHttp.ts";
 import * as FeatureProviders from "./textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
@@ -1140,6 +1141,7 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
+    FeaturePreviewHttp.layer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,

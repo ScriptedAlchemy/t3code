@@ -5738,6 +5738,8 @@
   "2f203d694df1d443": "Mettre à jour le serveur et contrôler les processus de l’environnement.",
   "3784848cc2c6116c": "Contrôler les aperçus",
   "51010804cdb18f40": "Ouvrir des aperçus dans le navigateur et héberger l’automatisation du navigateur.",
+  "a88ededddc0b66f2": "Contrôler les aperçus natifs",
+  "e6a947490a83a852": "Cliquer dans les fenêtres d’apps natives qu’un agent vient d’observer.",
   "ea63f60d442e9f7b": "Voir les diagnostics et l’utilisation",
   "3643c52a8a8c82e8": "Lire les diagnostics des processus, l’historique des ressources et les totaux d’utilisation.",
   "3be8820e21d6191e": "Voir les terminaux",

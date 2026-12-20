@@ -6,6 +6,7 @@ import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   type AuthGrantScope,
+  AuthNativeInputScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -55,6 +56,11 @@ export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
     scope: AuthPreviewOperateScope,
     title: msg("Control previews"),
     description: msg("Open browser previews and host browser automation."),
+  },
+  {
+    scope: AuthNativeInputScope,
+    title: msg("Control native previews"),
+    description: msg("Click inside native app windows that an agent has just observed."),
   },
   {
     scope: AuthDiagnosticsReadScope,

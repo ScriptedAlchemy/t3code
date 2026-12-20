@@ -44,6 +44,7 @@ import {
   servePeer,
 } from "../../../peer/PeerLinks.testkit.ts";
 import * as DomainCommit from "../../../plugins/DomainCommit.ts";
+import * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import * as FeatureRuntime from "../../../plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../../../plugins/FeatureStateStore.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
@@ -187,6 +188,7 @@ const runtimeFor = Effect.fn("test.pairedFeatureRuntime")(function* (
       }),
     ).pipe(
       Layer.provide(FeatureStateStore.layer),
+      Layer.provideMerge(FeaturePreviews.layer),
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(host.environmentId),
@@ -199,6 +201,7 @@ const runtimeFor = Effect.fn("test.pairedFeatureRuntime")(function* (
   expect(runtime.tools).toHaveLength(1);
   return {
     runtime,
+    previews: Context.get(activation, FeaturePreviews.FeaturePreviews),
     commits: Context.get(stores, DomainCommit.DomainCommit),
     threads: Context.get(stores, ThreadManagement.ThreadManagementService),
   };
@@ -206,6 +209,7 @@ const runtimeFor = Effect.fn("test.pairedFeatureRuntime")(function* (
 
 const registrations = (host: Effect.Success<ReturnType<typeof runtimeFor>>) =>
   McpHttpServer.layerInstalledFeatures.pipe(
+    Layer.provide(Layer.succeed(FeaturePreviews.FeaturePreviews, host.previews)),
     Layer.provide(Layer.succeed(DomainCommit.DomainCommit, host.commits)),
     Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, host.runtime)),
     Layer.provide(Layer.succeed(ThreadManagement.ThreadManagementService, host.threads)),

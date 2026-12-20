@@ -744,6 +744,40 @@ describe("thread kinds and distribution policy defaults", () => {
     expect(isHostedFeatureRelease(routed)).toBe(true);
   });
 
+  it("admits a release with both thread kinds and previews and requires both exports", () => {
+    const preview = { localId: "screen", title: "Screen", version: "1" };
+    const combined = { ...kinds, previews: [preview] } satisfies FeaturePluginRelease;
+    validateFeatureReleaseCompatibility(combined, release);
+
+    const featurePlugin = {
+      pluginId: combined.pluginId,
+      releaseId: combined.releaseId,
+      hostApiVersion: combined.hostApiVersion,
+      target: "node",
+      activate: Effect.succeed([]),
+    };
+    const threadKinds = [{ declaration: kind, config: Schema.Struct({}) }];
+    const previews = [{ declaration: preview, capture: () => Effect.die("unused") }];
+    expect(
+      validateServerFeaturePluginIdentity(
+        { featurePlugin: { ...featurePlugin, threadKinds, previews } },
+        combined,
+      ),
+    ).toMatchObject({ threadKinds, previews });
+    expect(() =>
+      validateServerFeaturePluginIdentity(
+        { featurePlugin: { ...featurePlugin, previews } },
+        combined,
+      ),
+    ).toThrow("thread kind catalog");
+    expect(() =>
+      validateServerFeaturePluginIdentity(
+        { featurePlugin: { ...featurePlugin, threadKinds } },
+        combined,
+      ),
+    ).toThrow("preview catalog");
+  });
+
   it("admits a format 2 default only for an enabled compatible kind or built-in chat", () => {
     const valid = { ...selection, configVersion: 2, config: { strict: true } };
     expect(decode(valid).defaultThreadPolicySelection).toEqual(valid);

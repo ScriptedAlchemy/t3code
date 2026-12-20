@@ -598,6 +598,13 @@ import {
   PluginOperationInput,
   PluginOperationResult,
 } from "./plugins.ts";
+import {
+  PluginPreviewClickInput,
+  PluginPreviewError,
+  PluginPreviewSessionInput,
+  PluginPreviewSnapshot,
+  PluginPreviewWatchInput,
+} from "./pluginPreview.ts";
 
 export const WS_METHODS = {
   externalHistoryQuery: "externalHistory.query",
@@ -623,6 +630,9 @@ export const WS_METHODS = {
   pluginsInvoke: "plugins.invoke",
   pluginsCommand: "plugins.command",
   pluginsSubscribe: "plugins.subscribe",
+  pluginsPreviewWatch: "plugins.preview.watch",
+  pluginsPreviewClick: "plugins.preview.click",
+  pluginsPreviewStop: "plugins.preview.stop",
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
@@ -3067,6 +3077,22 @@ export const WsRpcGroup = RpcGroup.make(
     success: PluginSubscriptionFrame,
     error: Schema.Union([PluginSubscriptionError, EnvironmentAuthorizationError]),
     stream: true,
+  }),
+  Rpc.make(WS_METHODS.pluginsPreviewWatch, {
+    payload: PluginPreviewWatchInput,
+    success: PluginPreviewSnapshot,
+    error: Schema.Union([PluginPreviewError, EnvironmentAuthorizationError]),
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.pluginsPreviewClick, {
+    payload: PluginPreviewClickInput,
+    success: Schema.Void,
+    error: Schema.Union([PluginPreviewError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.pluginsPreviewStop, {
+    payload: PluginPreviewSessionInput,
+    success: Schema.Void,
+    error: Schema.Union([PluginPreviewError, EnvironmentAuthorizationError]),
   }),
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
