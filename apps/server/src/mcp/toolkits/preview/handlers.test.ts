@@ -171,11 +171,12 @@ it.effect(
       ]);
       expect(requests[1]?.tabId).toBe(tabId);
       expect(requests[1]?.tabIdExplicit).toBe(true);
+      const input = { expression: "({ tabId: 'page-script-target' })" };
       const evaluate = yield* toolkit
-        .handle("preview_evaluate", { expression: "({ tabId: 'page-script-target' })" })
+        .handle("preview_evaluate", input)
         .pipe(Stream.unwrap, Stream.runCollect);
       expect(evaluate.at(-1)?.result).toMatchObject({ value: pageValue, activityTargets });
-      expect(compactT3McpToolOutput("preview_evaluate", evaluate.at(-1)?.result)).toEqual({
+      expect(compactT3McpToolOutput("preview_evaluate", evaluate.at(-1)?.result, input)).toEqual({
         activityTargets,
       });
       const click = yield* toolkit

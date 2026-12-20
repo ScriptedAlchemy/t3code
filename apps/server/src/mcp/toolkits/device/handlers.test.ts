@@ -30,7 +30,9 @@ describe("device tool helpers", () => {
     const session = { hostId: device.hostId, deviceId: "booted-device" };
     const result = { device: openedDeviceSummary(device, [device], session) };
     expect(result.device.id).toBe(session.deviceId);
-    expect(compactT3McpToolOutput("device_open", result)).toEqual({
+    expect(
+      compactT3McpToolOutput("device_open", result, { hostId: device.hostId, deviceId: device.id }),
+    ).toEqual({
       activityTargets: [
         { kind: "device", ...session, platform: device.platform, name: device.name },
       ],

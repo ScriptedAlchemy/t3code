@@ -376,7 +376,7 @@ export function previewRecordingIdFromToolItem(item: {
 export function compactT3McpToolOutput(
   toolName: string | null | undefined,
   value: unknown,
-  toolInput?: unknown,
+  toolInput: unknown,
 ): Record<string, unknown> | undefined {
   const resolved = resolveT3McpToolId(toolName);
   if (resolved === null) return undefined;

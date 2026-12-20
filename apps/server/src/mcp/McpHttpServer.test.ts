@@ -462,11 +462,9 @@ it.effect.each([true, false])(
         }).pipe(Effect.forkScoped);
         yield* Deferred.await(connected);
 
+        const input = { tabId: alternateTabId, save: true, includeImage };
         const snapshot = yield* server
-          .callTool({
-            name: "preview_snapshot",
-            arguments: { tabId: alternateTabId, save: true, includeImage },
-          })
+          .callTool({ name: "preview_snapshot", arguments: input })
           .pipe(
             Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
             Effect.provideService(McpSchema.McpServerClient, client),
@@ -478,7 +476,7 @@ it.effect.each([true, false])(
 
         expect(Buffer.from(saved).toString("base64")).toBe(full);
         expect(snapshot.structuredContent).not.toHaveProperty("fullScreenshot");
-        expect(compactT3McpToolOutput("preview_snapshot", snapshot)).toEqual({
+        expect(compactT3McpToolOutput("preview_snapshot", snapshot, input)).toEqual({
           activityTargets: [{ kind: "preview", tabId: alternateTabId }],
         });
         if (includeImage) {

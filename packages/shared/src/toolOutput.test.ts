@@ -60,8 +60,11 @@ describe("compactDynamicToolOutput", () => {
         { structuredContent: output, content: [{ type: "image", data: "Private pixels" }] },
         [{ type: "text", text: JSON.stringify(output) }],
       ]) {
-        const compact = compactT3McpToolOutput(toolName, envelope);
-        expect(compact).toEqual({ activityTargets: [target] });
+        const compact = compactT3McpToolOutput(toolName, envelope, {});
+        expect(compact).toEqual({
+          activityTargets: [target],
+          ...(target.kind === "pull-request" ? { activityRequestScope: {} } : {}),
+        });
         expect(compactDynamicToolOutput(compact, toolName)).toEqual(compact);
         expect(
           activityTargetsFromToolItem(
@@ -230,18 +233,26 @@ describe("compactDynamicToolOutput", () => {
     // OpenCode 2 Code Mode reports a script's nested send_to_user call as one `execute` item.
     const output = JSON.stringify({ sentMessage: "Draft", message: "Shown to the user." });
     expect(sentMessageFromToolItem({ toolName: "execute", output })).toBe("Draft");
-    expect(compactT3McpToolOutput("t3-code.send_to_user", output)).toEqual({
+    expect(compactT3McpToolOutput("t3-code.send_to_user", output, { message: "Draft" })).toEqual({
       sentMessage: "Draft",
     });
     expect(
-      compactT3McpToolOutput("t3-code.preview_recording_stop", {
-        structuredContent: { id: "thread-rec-1", path: "/tmp/rec.webm" },
-      }),
+      compactT3McpToolOutput(
+        "t3-code.preview_recording_stop",
+        { structuredContent: { id: "thread-rec-1", path: "/tmp/rec.webm" } },
+        {},
+      ),
     ).toEqual({ id: "thread-rec-1" });
     expect(
-      compactT3McpToolOutput("t3-code.preview_recording_stop", { isError: true, id: "ignored" }),
+      compactT3McpToolOutput(
+        "t3-code.preview_recording_stop",
+        { isError: true, id: "ignored" },
+        {},
+      ),
     ).toEqual({ isError: true });
-    expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
+    expect(
+      compactT3McpToolOutput("other.send_to_user", output, { message: "Draft" }),
+    ).toBeUndefined();
   });
 
   it("keeps a saved widget's id through the server's compaction and the client's", () => {
