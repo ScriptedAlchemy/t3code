@@ -308,6 +308,8 @@ Restart the server and reload the page, or quit and reopen desktop. Open **Follo
 
 The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
 
+For automatic model checks, [enable the server-only TLA-ts plugin](../../packages/plugin-tla-ts/README.md). It sends the thread’s agent a bounded result for models in the current checkout, including the actions that caused a violation.
+
 ### Install a paired release
 
 A stock self-hosted web app or bundled desktop client can load a feature from its local installation. Both halves run as trusted code. For a distribution from someone else, obtain the SHA-256 of `lock.json` independently from a publisher you trust. A digest bundled with the files only checks consistency.
@@ -370,10 +372,10 @@ To check the unavailable state, change the server selection's Node entry to `htt
 
 Both artifacts run as trusted code. Acquire resources inside activation or invocation scopes so the host can finalize them on failure, deadline or shutdown.
 
-The Node check packages and installs both feature releases alongside a provider fixture. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
+The Node check installs the server-only TLA-ts plugin and verifies a counterexample from its packaged worker. It also packages and installs both thread-context releases alongside a provider fixture. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow build:federation
+vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-tla-ts build:federation
 node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-federation.ts
 cd apps/web

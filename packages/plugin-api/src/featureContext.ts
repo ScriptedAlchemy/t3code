@@ -1,6 +1,7 @@
 import {
   MessageId,
   PluginOperationDeclaration,
+  type PluginOperationJson,
   PluginOperationScope,
   ProviderThreadId,
   RunAttemptId,
@@ -182,6 +183,12 @@ export class FeatureContextInvocation extends Context.Service<
   {
     readonly scope: PluginOperationScope;
     readonly readDomainSnapshot: FeatureInvocation["Service"]["readDomainSnapshot"];
+    /** Queries a declared project worker resource in the checkout of this context invocation. */
+    readonly queryProjectWorker?: (
+      workerId: string,
+      resourceId: string,
+      input: typeof PluginOperationJson.Type,
+    ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureContextReadError>;
     /** Host identity for this persisted provider thread; retention is never inferred from delivery. */
     readonly readNativeSession: Effect.Effect<FeatureContextNativeSession, FeatureContextReadError>;
     /**

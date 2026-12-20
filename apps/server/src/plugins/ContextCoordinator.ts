@@ -1,4 +1,4 @@
-import type { ProjectId, ThreadId } from "@t3tools/contracts";
+import { PluginOperationJson, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import {
   type FeatureContextCoverage,
   FeatureContextTransition,
@@ -6,6 +6,7 @@ import {
   FeatureContextItems,
   FeatureContextItem,
   FeatureContextRequest,
+  FeatureContextReadError,
   type FeatureContextServices,
 } from "@t3tools/plugin-api/feature-context";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
@@ -134,6 +135,7 @@ const invoke = <Args extends ReadonlyArray<unknown>, A>(
 
 const decodeItems = Schema.decodeEffect(FeatureContextItems);
 const decodeRequest = Schema.decodeEffect(FeatureContextRequest);
+const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 const isPreparationError = Schema.is(ContextPreparationError);
 const encodeItem = Schema.encodeSync(Schema.fromJsonString(FeatureContextItem));
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -188,11 +190,11 @@ export const layer = Layer.effect(
       return Object.freeze(shown ? request : { ...request, text: input.text });
     });
 
-    const call = Effect.fn("ContextCoordinator.call")(<A>(
+    const call = Effect.fn("ContextCoordinator.call")(function* <A>(
       entry: Collected | Omit<Collected, "items">,
       request: FeatureContextRequest,
       effect: Effect.Effect<A, ContextCallbackError, FeatureContextServices>,
-    ) => {
+    ) {
       const { registration, reads, inconsistent } = entry;
       const evidenceVersion = registration.evidenceVersion ?? "1";
       // The first read of a source is the revision the items came from. A later read that disagrees
@@ -215,12 +217,75 @@ export const layer = Layer.effect(
       const observe = <Value extends { readonly revision: string }, Error>(
         read: Effect.Effect<Value, Error>,
       ) => read.pipe(Effect.tap(({ revision }) => recordScope(revision)));
-      const evidence = registration.evidence?.(request.scope) ?? unavailableEvidence("undeclared");
+      const boundEvidence = registration.evidence?.(request.scope);
+      const evidence = boundEvidence ?? unavailableEvidence("undeclared");
       const { readCheckoutIdentity, readWorkspaceWithRepositories } = evidence;
+      const readWorkspace = observe(evidence.readWorkspace);
+      const { projectWorker } = registration;
+      let callback = effect;
+      let queryProjectWorker: FeatureContextInvocation["Service"]["queryProjectWorker"];
+      if (projectWorker !== undefined && boundEvidence !== undefined) {
+        const { query, checkouts } = projectWorker;
+        const hostContext = yield* Effect.context<never>();
+        let open = true;
+        const unavailable = () => new FeatureContextReadError({ reason: "unavailable" });
+        const verifyWorkspace = Effect.gen(function* () {
+          if (!open || !registration.isCurrent()) return yield* unavailable();
+          const workspace = yield* readWorkspace;
+          if (
+            !open ||
+            !registration.isCurrent() ||
+            workspace.projectArchived ||
+            workspace.threadArchived ||
+            workspace.projectDeleted ||
+            workspace.threadDeleted ||
+            canonicalJson(workspace.scope) !== canonicalJson(request.scope)
+          )
+            return yield* unavailable();
+          return workspace;
+        });
+        queryProjectWorker = Effect.fn("ContextCoordinator.queryProjectWorker")(
+          function* (workerId: string, resourceId: string, input: typeof PluginOperationJson.Type) {
+            const value = yield* decodeJson(input);
+            const workspace = yield* verifyWorkspace;
+            const checkout = yield* checkouts.capture(
+              workspace.worktreePath ?? workspace.workspaceRoot,
+            );
+            if (!open || !registration.isCurrent()) return yield* unavailable();
+            const result = yield* query(
+              request.scope.projectId,
+              workspace.worktreePath,
+              workerId,
+              resourceId,
+              value,
+            );
+            yield* checkouts.verify(checkout);
+            const latest = yield* verifyWorkspace;
+            if (
+              workspace.revision !== latest.revision ||
+              workspace.workspaceRoot !== latest.workspaceRoot ||
+              workspace.worktreePath !== latest.worktreePath ||
+              workspace.cwd !== latest.cwd
+            )
+              return yield* unavailable();
+            return yield* decodeJson(result);
+          },
+          Effect.updateContext<never, never>(() => hostContext),
+          Effect.mapError(unavailable),
+        );
+        callback = effect.pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              open = false;
+            }),
+          ),
+        );
+      }
       const invocation = registration.invocation(request);
-      return effect.pipe(
+      return yield* callback.pipe(
         Effect.provideService(FeatureContextInvocation, {
           ...invocation,
+          ...(queryProjectWorker && { queryProjectWorker }),
           readNativeSession: invocation.readNativeSession.pipe(
             Effect.tap((session) =>
               Effect.sync(() =>
@@ -268,7 +333,7 @@ export const layer = Layer.effect(
           FeatureEvidence,
           FeatureEvidence.of({
             ...evidence,
-            readWorkspace: observe(evidence.readWorkspace),
+            readWorkspace,
             ...(readWorkspaceWithRepositories === undefined
               ? {}
               : { readWorkspaceWithRepositories: observe(readWorkspaceWithRepositories) }),

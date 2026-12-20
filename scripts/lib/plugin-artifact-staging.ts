@@ -82,10 +82,14 @@ export const preparePluginArtifacts = <Release extends FeaturePluginRelease>(inp
   readonly store: string;
   readonly platforms: readonly [string];
   readonly architectures: readonly [string];
-  readonly targets: { readonly node: string; readonly web: string; readonly resources: string };
+  readonly targets: { readonly node: string; readonly web?: string; readonly resources: string };
 }) =>
   runArtifactOperation(
     Effect.gen(function* () {
+      const web = input.release.artifacts.web;
+      if ((web === undefined) !== (input.targets.web === undefined)) {
+        return yield* artifactInputError("The browser target must match the release artifacts.");
+      }
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { files, modes } = yield* collectFiles(path.resolve(input.files));
@@ -112,7 +116,6 @@ export const preparePluginArtifacts = <Release extends FeaturePluginRelease>(inp
         return yield* artifactInputError("Artifact inventory exceeds the size limit.");
       }
       const digest = artifactSha256(inventoryBytes);
-      const web = input.release.artifacts.web;
       const release =
         web === undefined
           ? input.release
