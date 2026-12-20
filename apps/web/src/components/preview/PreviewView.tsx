@@ -48,6 +48,7 @@ import { ensureLocalApi } from "~/localApi";
 import { getClientSettings } from "~/hooks/useSettings";
 import {
   previewNavStatus,
+  readThreadPreviewState,
   rememberPreviewUrl,
   updatePreviewServerSnapshot,
   useThreadPreviewState,
@@ -299,23 +300,68 @@ export function PreviewView({
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
 
-  /** Resolves to the profile of the tab that loaded the URL, or null when nothing opened. */
-  const navigateToResolvedUrl = async (resolvedUrl: string) => {
-    if (isServerTab && serverSurfaceRef.current) {
-      if (serverInputDisabled) return null;
-      serverSurfaceRef.current.navigate(resolvedUrl);
-      rememberPreviewUrl(threadRef, resolvedUrl);
-      return activeProfileId;
+  const streamedVisit = useRef<{ tab: string; url: string; thread: ScopedThreadRef } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the browser host can confirm a streamed visit for project history
+  useEffect(() => {
+    const pending = streamedVisit.current;
+    if (!pending) return;
+    const sameTab = serverOwnsRendering && pending.tab === runtimeTabId;
+    if (sameTab && navStatus._tag === "Loading") return;
+    streamedVisit.current = null;
+    if (
+      sameTab &&
+      activeProfileId !== INCOGNITO_BROWSER_PROFILE_ID &&
+      navStatus._tag === "Success" &&
+      pending.url === url
+    ) {
+      recordVisitForThread(pending.thread, url);
+    }
+  }, [activeProfileId, serverOwnsRendering, navStatus._tag, runtimeTabId, url]);
+
+  const onNavigate = (resolvedUrl: string, historyUrl = resolvedUrl) => {
+    if (isServerTab && runtimeTabId) {
+      streamedVisit.current =
+        activeProfileId === INCOGNITO_BROWSER_PROFILE_ID
+          ? null
+          : { tab: runtimeTabId, url: resolvedUrl, thread: threadRef };
+      return;
+    }
+    rememberPreviewUrl(threadRef, resolvedUrl);
+    if (activeProfileId !== INCOGNITO_BROWSER_PROFILE_ID)
+      recordVisitForThread(threadRef, historyUrl);
+  };
+
+  const navigateToResolvedUrl = async (resolvedUrl: string, historyUrl = resolvedUrl) => {
+    if (isServerTab) {
+      if (!serverInputDisabled && serverSurfaceRef.current?.navigate(resolvedUrl)) {
+        onNavigate(resolvedUrl, historyUrl);
+      }
+      return;
     }
     if (runtimeTabId && previewBridge) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
-      rememberPreviewUrl(threadRef, resolvedUrl);
+      onNavigate(resolvedUrl, historyUrl);
       focusPreviewPage(runtimeTabId);
-      return activeProfileId;
+      return;
     }
     const result = await openPreviewSession({ openPreview: open, threadRef, url: resolvedUrl });
     if (result._tag === "Success") {
-      useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+      const opened = result.value;
+      useRightPanelStore.getState().openBrowser(threadRef, opened.tabId);
+      if (opened.profileId === INCOGNITO_BROWSER_PROFILE_ID) return;
+      if (opened.runtime === "server") {
+        const live = readThreadPreviewState(threadRef);
+        const status = live.sessions[opened.tabId]?.navStatus;
+        if (status?._tag === "Loading") {
+          streamedVisit.current = {
+            tab: previewRuntimeTabId(threadRef, live.serverEpoch, opened.tabId),
+            url: resolvedUrl,
+            thread: threadRef,
+          };
+        }
+        if (status?._tag !== "Success" || status.url !== resolvedUrl) return;
+      }
+      recordVisitForThread(threadRef, historyUrl);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       if (isBrowserSettingsReadError(error)) {
@@ -326,21 +372,12 @@ export function PreviewView({
         });
       }
     }
-    return result._tag === "Success"
-      ? (result.value.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
-      : null;
   };
-
-  // Incognito visits stay out of the project's persisted history.
-  const isHistoryProfile = (profileId: string | null) =>
-    profileId !== null && profileId !== INCOGNITO_BROWSER_PROFILE_ID;
 
   const handleSubmitUrl = async (next: string) => {
     try {
       const resolved = resolveAddressBarInput(next, resolveSearchUrlTemplate(getClientSettings()));
-      if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
-        recordVisitForThread(threadRef, resolved);
-      }
+      await navigateToResolvedUrl(resolved);
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -358,9 +395,7 @@ export function PreviewView({
         isServerTab || !previewBridge
           ? normalizePreviewUrl(next)
           : resolveDiscoveredServerUrl(threadRef.environmentId, next);
-      if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
-        recordVisitForThread(threadRef, next);
-      }
+      await navigateToResolvedUrl(resolved, next);
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -1058,6 +1093,7 @@ export function PreviewView({
         extensionActions={
           snapshot && runtimeTabId ? (
             <BrowserExtensionSurface
+              onNavigate={onNavigate}
               panelContainer={extensionPanels}
               threadRef={threadRef}
               session={snapshot}

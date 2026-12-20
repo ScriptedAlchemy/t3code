@@ -3,7 +3,6 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_BROWSER_PROFILE_ID,
-  INCOGNITO_BROWSER_PROFILE_ID,
   type PreviewSessionSnapshot,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -28,7 +27,6 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
-import { recordVisitForThread } from "~/browserHistoryStore";
 import { Button } from "~/components/ui/button";
 import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { getUiComposition, useUiComposition } from "~/federation/uiComposition";
@@ -39,7 +37,6 @@ import {
   previewNavStatus,
   previewStateAtom,
   readThreadPreviewState,
-  rememberPreviewUrl,
   type DesktopPreviewOverlay,
 } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -80,13 +77,13 @@ function ExtensionActionButton(props: BrowserActionButtonProps) {
 function browserResultMessage(result: BrowserActionResult) {
   switch (result.status) {
     case "dispatched":
-      return <T>Done</T>;
+      return <T>Sent</T>;
     case "failed":
       return <T>Browser action failed</T>;
     case "refused":
       switch (result.reason) {
         case "not-controlling":
-          return <T>Another viewer is controlling this page</T>;
+          return <T>Couldn’t take control of this page</T>;
         case "permission-denied":
           return <T>You don't have permission to control this preview</T>;
         case "navigation-policy":
@@ -238,6 +235,7 @@ export function BrowserExtensionSurface(props: {
   readonly followActiveTab: boolean;
   readonly visible: boolean;
   readonly serverSurfaceRef: RefObject<ServerBrowserHandle | null>;
+  readonly onNavigate: (url: string) => void;
 }) {
   const registry = useUiComposition();
   const { browserToolbar, browserMenu, browserPanels } = useSyncExternalStore(
@@ -360,11 +358,7 @@ function SelectedBrowserExtensions(props: Parameters<typeof BrowserExtensionSurf
       : null,
     streamed: () => props.serverSurfaceRef.current,
     subscribe,
-    onNavigate: (url) => {
-      rememberPreviewUrl(threadRef, url);
-      if ((session.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== INCOGNITO_BROWSER_PROFILE_ID)
-        recordVisitForThread(threadRef, url);
-    },
+    onNavigate: props.onNavigate,
   });
   return (
     <ExtensionOwner
