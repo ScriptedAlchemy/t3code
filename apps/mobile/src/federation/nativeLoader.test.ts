@@ -7,6 +7,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { initializeNativePluginRuntime } from "./nativeLoader";
+import { resolveNativeRuntimeVersion } from "./runtimeVersion";
 
 const identity = { react: {}, reactNative: {}, effect: {} };
 const host: NativeHostCompatibility = {
@@ -43,6 +44,67 @@ const remote = () => ({
     [{ localId: "notes", Component: () => null }],
     identity,
   ),
+});
+
+describe("native runtime version resolution", () => {
+  it("uses an exact reported runtime version when one is loaded", () => {
+    expect(
+      resolveNativeRuntimeVersion({
+        reported: "fingerprint-v9",
+        configured: { policy: "appVersion" },
+        appVersion: "2.6.2",
+        isDev: false,
+      }),
+    ).toBe("fingerprint-v9");
+  });
+
+  it.each([null, undefined, "", "  "] as const)(
+    "derives the embedded app version under the appVersion policy when OTA reports %j",
+    (reported) => {
+      expect(
+        resolveNativeRuntimeVersion({
+          reported,
+          configured: { policy: "appVersion" },
+          appVersion: "2.6.2",
+          isDev: false,
+        }),
+      ).toBe("2.6.2");
+    },
+  );
+
+  it("treats the dev launcher placeholder as the app version policy value", () => {
+    expect(
+      resolveNativeRuntimeVersion({
+        reported: "1",
+        configured: { policy: "appVersion" },
+        appVersion: "2.6.2",
+        isDev: true,
+      }),
+    ).toBe("2.6.2");
+  });
+
+  it("never substitutes the app version under the fingerprint policy", () => {
+    for (const reported of [null, ""])
+      expect(
+        resolveNativeRuntimeVersion({
+          reported,
+          configured: { policy: "fingerprint" },
+          appVersion: "2.6.2",
+          isDev: false,
+        }),
+      ).toBeNull();
+  });
+
+  it("uses a literally configured runtime version for embedded builds", () => {
+    expect(
+      resolveNativeRuntimeVersion({
+        reported: null,
+        configured: "binary-v1",
+        appVersion: "2.6.2",
+        isDev: false,
+      }),
+    ).toBe("binary-v1");
+  });
 });
 
 describe("native artifact loading", () => {

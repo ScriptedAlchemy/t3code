@@ -11,12 +11,14 @@ import {
 import effectPackage from "effect/package.json";
 import * as Effect from "effect/Effect";
 import { nativeApplicationVersion } from "expo-application";
+import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 import { createElement, useSyncExternalStore, version as reactVersion } from "react";
 import { Platform, View } from "react-native";
 import reactNativePackage from "react-native/package.json";
 
 import { initializeNativePluginRuntime } from "./nativeLoader";
+import { resolveNativeRuntimeVersion } from "./runtimeVersion";
 
 const identity = { react: createElement, reactNative: View, effect: Effect.succeed };
 let registry = createNativePluginRegistry({ format: 1, plugins: [] }, identity);
@@ -33,12 +35,12 @@ const subscribe = (listener: () => void) => {
 };
 const getSnapshot = () => registry.getSnapshot();
 
-// Expo's dev launcher can report "1" before loading an update on either platform.
-// Development binaries use the appVersion policy, so use the installed app's version.
-export const nativePluginRuntimeVersion =
-  __DEV__ && Updates.runtimeVersion === "1"
-    ? nativeApplicationVersion
-    : (Updates.runtimeVersion ?? (__DEV__ ? "development" : null));
+export const nativePluginRuntimeVersion = resolveNativeRuntimeVersion({
+  reported: Updates.runtimeVersion,
+  configured: Constants.expoConfig?.runtimeVersion,
+  appVersion: nativeApplicationVersion,
+  isDev: __DEV__,
+});
 
 export const currentNativePluginRegistry = () => registry;
 export const useNativePluginPages = (): readonly NativePageEntry[] =>

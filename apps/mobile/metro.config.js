@@ -132,7 +132,11 @@ async function withNativeFederation(selection) {
   const { withExpoFederation, withUniwindFederation } = require("./metro-federation.cjs");
   const { decodeNativePluginSelection } = await import("@t3tools/plugin-api/native-release");
   decodeNativePluginSelection(JSON.parse(selection));
-  if (!["start", "bundle-mf-host"].includes(process.argv[2])) {
+  // Expo's createUpdatesResources.js (argv[2] is the platform) only harvests asset
+  // hashes through Metro; the JS bundle is written by the bundle-mf-host phases.
+  const isExpoUpdatesResources =
+    path.basename(process.argv[1] ?? "") === "createUpdatesResources.js";
+  if (!["start", "bundle-mf-host"].includes(process.argv[2]) && !isExpoUpdatesResources) {
     throw new Error(
       "Selected native extensions require the federation host bundle command. Use vp run bundle:federation or the native build plugin.",
     );

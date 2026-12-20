@@ -11,6 +11,9 @@ import { loadPreferences, savePreferencesPatch } from "../persistence/imperative
 let lastRecorded: string | undefined;
 
 export function recordNativePluginPage(state: NavigationState | undefined): void {
+  // Launching without a selection must not clear the saved page; only a dismissal
+  // in a selected build (navigating away from the page) clears it.
+  if (!process.env.EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS?.trim()) return;
   if (!state) return;
   const current = state.routes[state.index];
   if (current?.name === "NativePluginSheet") return;

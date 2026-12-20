@@ -1,4 +1,4 @@
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { NativePageHost, type NativePageController } from "@t3tools/plugin-api/native";
 import type { NativePageEntry } from "@t3tools/plugin-api/native-registry";
 import {
@@ -10,7 +10,7 @@ import {
 } from "@t3tools/plugin-api/native-release";
 import { useGT } from "gt-react-native";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import { RenderErrorBoundary } from "../components/RenderErrorBoundary";
 import { AppBar } from "../components/ui/AppBar";
@@ -42,7 +42,13 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
           (page) =>
             page.release.pluginId === target.pluginId && page.declaration.localId === target.pageId,
         );
-  const back = () => navigation.goBack();
+  const navState = navigation.getState();
+  const isSheet = navState?.routes[navState?.index ?? 0]?.name === "NativePluginSheet";
+  const back = () => {
+    // A cold deep link can be the first route; there is nothing to pop, so land on Home.
+    if (navigation.canGoBack()) navigation.goBack();
+    else navigation.dispatch(StackActions.replace("Home"));
+  };
   const subscribeClose = (listener: () => void) => navigation.addListener("beforeRemove", listener);
   const targetKey = target ? JSON.stringify(nativePageRouteParams(target)) : "invalid";
   const fallback = (
@@ -55,11 +61,8 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
     <View className="flex-1 bg-screen">
       <AppBar
         title={entry?.declaration.title ?? gt`Extensions`}
-        leading={
-          entry?.declaration.presentation === "sheet" ? (
-            <SheetCloseButton onClose={back} />
-          ) : undefined
-        }
+        {...(!isSheet && Platform.OS === "android" ? { onBack: back } : {})}
+        leading={isSheet ? <SheetCloseButton onClose={back} /> : undefined}
       />
       <View className="flex-1" style={{ marginTop: overlap }}>
         {target && entry?.status === "available" && entry.page ? (
@@ -120,7 +123,16 @@ function NativePageBody(props: {
   useEffect(() => {
     const { entry, target, back, subscribeClose } = activation;
     const registry = currentNativePluginRegistry();
-    const composer = createNativeComposerTokenInserter(target);
+    // Settings-only pages never create or acquire a draft lease, even from a thread-scoped link.
+    const composer = entry.declaration.locations.includes("composer")
+      ? createNativeComposerTokenInserter(target)
+      : {
+          canInsert: false,
+          getSnapshot: () => false,
+          subscribe: () => () => {},
+          insert: () => false,
+          dispose: () => {},
+        };
     try {
       const mounted = createNativePageSession({
         entry,

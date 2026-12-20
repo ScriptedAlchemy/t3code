@@ -41,6 +41,8 @@ export function createNativePageSession(input: {
     ...input.target,
     parameters: entry.page?.decodeParameters?.(supplied ?? {}) ?? supplied ?? {},
   }).parameters!;
+  // Only a page declared for the composer may ever hold a draft lease, however it was reached.
+  const composerAllowed = entry.declaration.locations.includes("composer");
   let disposed = false;
   Object.freeze(scope);
   const active = () => !disposed && input.isCurrent() && registry.getSnapshot().includes(entry);
@@ -62,7 +64,7 @@ export function createNativePageSession(input: {
     },
     scope,
     get canInsertComposerToken() {
-      return active() && input.composer.canInsert;
+      return composerAllowed && active() && input.composer.canInsert;
     },
     openPage(localId, parameters) {
       if (!active()) return false;
@@ -89,7 +91,7 @@ export function createNativePageSession(input: {
       return input.open(next, target);
     },
     insertComposerToken: (token) =>
-      active() && input.composer.canInsert && input.composer.insert(token),
+      composerAllowed && active() && input.composer.canInsert && input.composer.insert(token),
     back: () => {
       if (active()) {
         serverRead?.dispose();

@@ -99,7 +99,14 @@ describe("native page controllers", () => {
     "revokes retained callbacks after %s disposal",
     (kind) => {
       const host = fixture();
-      const session = createNativePageSession(host.input);
+      const noteEntry = host.input.registry
+        .getSnapshot()
+        .find((candidate) => candidate.declaration.localId === "note")!;
+      const session = createNativePageSession({
+        ...host.input,
+        entry: noteEntry,
+        target: { ...target, pageId: "note" },
+      });
       expect(session.controller.insertComposerToken({ kind: "text", text: "First" })).toBe(true);
       if (kind === "page") session.dispose();
       if (kind === "selection") host.current(false);
@@ -151,6 +158,34 @@ describe("native page controllers", () => {
     });
     bridgePage.dispose();
     bridge.input.registry.dispose();
+  });
+
+  it("never grants a draft lease to a settings-only page, even from a thread-scoped route", () => {
+    const { input } = fixture();
+    const session = createNativePageSession(input);
+    expect(session.controller.canInsertComposerToken).toBe(false);
+    expect(session.controller.insertComposerToken({ kind: "text", text: "Forged" })).toBe(false);
+    expect(input.composer.insert).not.toHaveBeenCalled();
+    session.dispose();
+    expect(input.composer.dispose).toHaveBeenCalledOnce();
+    input.registry.dispose();
+  });
+
+  it("keeps draft access for a composer page opened with a thread scope", () => {
+    const { input } = fixture();
+    const noteEntry = input.registry
+      .getSnapshot()
+      .find((candidate) => candidate.declaration.localId === "note")!;
+    const session = createNativePageSession({
+      ...input,
+      entry: noteEntry,
+      target: { ...target, pageId: "note" },
+    });
+    expect(session.controller.canInsertComposerToken).toBe(true);
+    expect(session.controller.insertComposerToken({ kind: "text", text: "First" })).toBe(true);
+    expect(input.composer.insert).toHaveBeenCalledOnce();
+    session.dispose();
+    input.registry.dispose();
   });
 
   it("rejects a route captured for another plugin or page before mounting its controller", () => {
