@@ -40,6 +40,7 @@ export const nativePluginRuntimeVersion = resolveNativeRuntimeVersion({
   configured: Constants.expoConfig?.runtimeVersion,
   appVersion: nativeApplicationVersion,
   isDev: __DEV__,
+  embedded: process.env.EXPO_PUBLIC_T3CODE_NATIVE_RUNTIME_VERSION,
 });
 
 export const currentNativePluginRegistry = () => registry;

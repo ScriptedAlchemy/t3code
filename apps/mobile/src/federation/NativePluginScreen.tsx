@@ -90,8 +90,11 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
 }
 
 type NativePageSession = ReturnType<typeof createNativePageSession> & {
-  readonly composer: ReturnType<typeof createNativeComposerTokenInserter>;
+  readonly composer: ReturnType<typeof createNativeComposerTokenInserter> | undefined;
 };
+
+const subscribeNever = () => () => {};
+const getUnavailable = () => false;
 
 function subscribeServerReadClose(
   session: ReturnType<typeof createNativePageSession>,
@@ -126,13 +129,7 @@ function NativePageBody(props: {
     // Settings-only pages never create or acquire a draft lease, even from a thread-scoped link.
     const composer = entry.declaration.locations.includes("composer")
       ? createNativeComposerTokenInserter(target)
-      : {
-          canInsert: false,
-          getSnapshot: () => false,
-          subscribe: () => () => {},
-          insert: () => false,
-          dispose: () => {},
-        };
+      : undefined;
     try {
       const mounted = createNativePageSession({
         entry,
@@ -148,7 +145,7 @@ function NativePageBody(props: {
       setSession({ ...mounted, composer });
       return subscribeServerReadClose(mounted, entry, subscribeClose);
     } catch {
-      composer.dispose();
+      composer?.dispose();
       setFailed(true);
     }
   }, [activation]);
@@ -176,9 +173,9 @@ function NativePageContent(props: {
 }) {
   const { session } = props;
   const canInsert = useSyncExternalStore(
-    session.composer.subscribe,
-    session.composer.getSnapshot,
-    session.composer.getSnapshot,
+    session.composer?.subscribe ?? subscribeNever,
+    session.composer?.getSnapshot ?? getUnavailable,
+    session.composer?.getSnapshot ?? getUnavailable,
   );
   const Component = props.entry.page!.Component;
   return (

@@ -1,4 +1,5 @@
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const { bundleFederatedHost, bundleFederatedRemote } = require("@module-federation/metro/commands");
@@ -6,6 +7,27 @@ const reactNativePath = path.dirname(require.resolve("react-native/package.json"
 const { unstable_createBundleCommandParser } = require(
   require.resolve("@react-native/community-cli-plugin", { paths: [reactNativePath] }),
 );
+
+// An embedded build with OTA disabled reports no runtime version to JS, so stamp
+// the host's resolved version (Expo's own fingerprint computation) into the bundle.
+async function stampEmbeddedRuntimeVersion(root, platform) {
+  const { createFingerprintForBuildAsync } = require(
+    require.resolve("expo-updates/utils/build/createFingerprintForBuildAsync.js", {
+      paths: [root],
+    }),
+  );
+  const destination = fs.mkdtempSync(path.join(os.tmpdir(), "t3-native-fingerprint-"));
+  try {
+    await createFingerprintForBuildAsync(platform, root, destination);
+    const fingerprint = path.join(destination, "fingerprint");
+    if (fs.existsSync(fingerprint))
+      process.env.EXPO_PUBLIC_T3CODE_NATIVE_RUNTIME_VERSION = fs
+        .readFileSync(fingerprint, "utf8")
+        .trim();
+  } finally {
+    fs.rmSync(destination, { recursive: true, force: true });
+  }
+}
 
 async function main() {
   const command = process.argv[2];
@@ -34,6 +56,7 @@ async function main() {
     );
   if (!options.bundleOutput) throw new Error("--bundle-output is required.");
   fs.mkdirSync(path.dirname(path.resolve(options.bundleOutput)), { recursive: true });
+  await stampEmbeddedRuntimeVersion(root, options.platform);
   await bundleFederatedHost([], cfg, { ...options, entryFile: path.join(root, "index.js") });
 }
 

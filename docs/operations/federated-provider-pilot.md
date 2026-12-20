@@ -397,7 +397,7 @@ node scripts/fixtures/native-federation/selection.mjs \
   INSTALLED_RUNTIME_VERSION ios > native-selection.json
 ```
 
-Serve the complete platform output from a trusted HTTPS origin (HTTP loopback works for local simulation). Set `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` to the generated JSON before starting Metro or running Expo prebuild, using the installed app's exact runtime version. A selected embedded build uses the federation host command, which the Expo config plugin wires into the iOS and Android bundle phases:
+Serve the complete platform output from a trusted HTTPS origin (HTTP loopback works for local simulation). Set `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` to the generated JSON before starting Metro or running Expo prebuild, using the installed app's exact runtime version: the app version for an `appVersion`-policy binary, or the fingerprint Expo's updates resource phase writes next to the embedded manifest for a `fingerprint`-policy binary. The selection never supplies the host's runtime identity; a mismatched one makes the release unavailable. A selected embedded build uses the federation host command, which the Expo config plugin wires into the iOS and Android bundle phases:
 
 ```sh
 cd apps/mobile
@@ -407,6 +407,8 @@ vp run bundle:federation --platform ios \
 ```
 
 `expo export` rejects a selected build because the pinned adapter disables federation there. The Metro adapter is pinned to a Module Federation Core preview until a release supports Metro 0.87; keep the Metro peer pins aligned with Expo. Native scoped services (`useNativePage().service`) are not available yet.
+
+An embedded build with OTA updates disabled reports no `runtimeVersion` to JS. The host bundle command therefore stamps the host's resolved runtime version into the JS before bundling, using Expo's own fingerprint computation, so a `fingerprint`-policy binary admits exactly the releases selected for its fingerprint on both platforms. This only happens for an explicit selection in that command: unselected builds and the plain Metro dev path do no fingerprint work, and a `fingerprint`-policy binary served by plain Metro `start` (rather than built with the host command) cannot resolve its version in JS and shows selected releases as unavailable.
 
 ## Remaining limits
 

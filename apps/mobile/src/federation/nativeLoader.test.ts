@@ -95,6 +95,33 @@ describe("native runtime version resolution", () => {
       ).toBeNull();
   });
 
+  it.each([null, "", "1"] as const)(
+    "uses the bundle-stamped fingerprint for embedded builds when OTA reports %j",
+    (reported) => {
+      expect(
+        resolveNativeRuntimeVersion({
+          reported,
+          configured: { policy: "fingerprint" },
+          appVersion: "2.6.2",
+          isDev: reported === "1",
+          embedded: "fingerprint-v9",
+        }),
+      ).toBe("fingerprint-v9");
+    },
+  );
+
+  it("keeps a loaded update's reported version over the embedded stamp", () => {
+    expect(
+      resolveNativeRuntimeVersion({
+        reported: "fingerprint-v10",
+        configured: { policy: "fingerprint" },
+        appVersion: "2.6.2",
+        isDev: false,
+        embedded: "fingerprint-v9",
+      }),
+    ).toBe("fingerprint-v10");
+  });
+
   it("uses a literally configured runtime version for embedded builds", () => {
     expect(
       resolveNativeRuntimeVersion({

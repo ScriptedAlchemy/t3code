@@ -22,7 +22,7 @@ export function createNativePageSession(input: {
   readonly isCurrent: () => boolean;
   readonly open: (entry: NativePageEntry, target: NativePageTarget) => boolean;
   readonly back: () => void;
-  readonly composer: {
+  readonly composer?: {
     readonly canInsert: boolean;
     readonly insert: (token: NativeComposerToken) => boolean;
     readonly dispose: () => void;
@@ -64,7 +64,7 @@ export function createNativePageSession(input: {
     },
     scope,
     get canInsertComposerToken() {
-      return composerAllowed && active() && input.composer.canInsert;
+      return composerAllowed && active() && (input.composer?.canInsert ?? false);
     },
     openPage(localId, parameters) {
       if (!active()) return false;
@@ -91,7 +91,10 @@ export function createNativePageSession(input: {
       return input.open(next, target);
     },
     insertComposerToken: (token) =>
-      composerAllowed && active() && input.composer.canInsert && input.composer.insert(token),
+      composerAllowed &&
+      active() &&
+      (input.composer?.canInsert ?? false) &&
+      (input.composer?.insert(token) ?? false),
     back: () => {
       if (active()) {
         serverRead?.dispose();
@@ -108,7 +111,7 @@ export function createNativePageSession(input: {
       disposed = true;
       unsubscribe?.();
       serverRead?.dispose();
-      input.composer.dispose();
+      input.composer?.dispose();
     },
   };
 }

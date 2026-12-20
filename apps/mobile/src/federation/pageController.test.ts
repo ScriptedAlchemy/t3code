@@ -171,6 +171,23 @@ describe("native page controllers", () => {
     input.registry.dispose();
   });
 
+  it("runs a composer page without a composer inserter when none was created", () => {
+    const { input } = fixture();
+    const noteEntry = input.registry
+      .getSnapshot()
+      .find((candidate) => candidate.declaration.localId === "note")!;
+    const session = createNativePageSession({
+      ...input,
+      entry: noteEntry,
+      target: { ...target, pageId: "note" },
+      composer: undefined,
+    });
+    expect(session.controller.canInsertComposerToken).toBe(false);
+    expect(session.controller.insertComposerToken({ kind: "text", text: "First" })).toBe(false);
+    session.dispose();
+    input.registry.dispose();
+  });
+
   it("keeps draft access for a composer page opened with a thread scope", () => {
     const { input } = fixture();
     const noteEntry = input.registry
