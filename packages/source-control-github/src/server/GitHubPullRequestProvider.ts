@@ -418,10 +418,32 @@ export const make = Effect.gen(function* () {
       cause: error,
     });
 
+  // An open pull request's workflow runs are read by its head, so they join the rollup's checks
+  // under one attribution only when the rollup commit is that head.
+  const withoutMixedChecksRevisions = <
+    A extends Pick<GitHubPullRequestCore, "state" | "headSha" | "checksRevisions">,
+  >(
+    pullRequest: A,
+  ): Omit<A, "checksRevisions"> & Pick<GitHubPullRequestCore, "checksRevisions"> => {
+    if (
+      pullRequest.state !== "open" ||
+      pullRequest.checksRevisions?.targetSha === pullRequest.headSha
+    )
+      return pullRequest;
+    const { checksRevisions: _, ...rest } = pullRequest;
+    return rest;
+  };
+
   const withWorkflowChecks = <
     A extends Pick<
       GitHubPullRequestCore,
-      "state" | "checks" | "headSha" | "headBranch" | "headRepositoryOwner" | "isCrossRepository"
+      | "state"
+      | "checks"
+      | "checksRevisions"
+      | "headSha"
+      | "headBranch"
+      | "headRepositoryOwner"
+      | "isCrossRepository"
     >,
   >(
     input: ProviderRepositoryRef & { readonly number: number },
@@ -475,7 +497,7 @@ export const make = Effect.gen(function* () {
             { concurrent: true },
           ),
           Effect.map(([workflowApprovals, unfinishedRuns]) => ({
-            ...pullRequest,
+            ...withoutMixedChecksRevisions(pullRequest),
             checks: withWorkflowApprovals(
               withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
               workflowApprovals.runs,
@@ -749,6 +771,7 @@ export const make = Effect.gen(function* () {
             ? {}
             : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
           ...(value.headSha == null ? {} : { headSha: value.headSha }),
+          ...(value.checksRevisions === undefined ? {} : { revisions: value.checksRevisions }),
         })),
         Effect.mapError(fail("getChangeRequestChecks")),
       ),

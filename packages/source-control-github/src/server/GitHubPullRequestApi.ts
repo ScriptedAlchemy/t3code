@@ -671,7 +671,13 @@ export class GitHubPullRequestApi extends Context.Service<
     }) => Effect.Effect<
       Pick<
         GitHubPullRequestCore,
-        "state" | "checks" | "headSha" | "headBranch" | "headRepositoryOwner" | "isCrossRepository"
+        | "state"
+        | "checks"
+        | "checksRevisions"
+        | "headSha"
+        | "headBranch"
+        | "headRepositoryOwner"
+        | "isCrossRepository"
       >,
       GitHubPullRequestApiError
     >;
@@ -1875,8 +1881,8 @@ export const make = Effect.gen(function* () {
 
   /**
    * Every check context of the head commit, a page at a time, for a rollup the detail read cut at
-   * its first hundred. Each page names the head it read, so a push mid-walk fails rather than
-   * mixing two revisions' checks.
+   * its first hundred. Each page names the head and rollup commit it read, so a push mid-walk fails
+   * rather than mixing two revisions' checks.
    */
   const readAllCheckContexts = Effect.fn("GitHubPullRequestApi.readAllCheckContexts")(function* (
     input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestDetail"]>[0],
@@ -1899,7 +1905,11 @@ export const make = Effect.gen(function* () {
         })
         .pipe(graphql(target));
       const next = toPullRequestCheckContextsPage(result);
-      if (next === null || next.headSha !== first.headSha) {
+      if (
+        next === null ||
+        next.headSha !== first.headSha ||
+        next.checksRevisions?.targetSha !== first.checksRevisions?.targetSha
+      ) {
         return yield* readError(
           input.cwd,
           operation,
@@ -1949,6 +1959,7 @@ export const make = Effect.gen(function* () {
       headRepositoryOwner: all.headRepositoryOwner,
       isCrossRepository: all.isCrossRepository,
       checks: pullRequestChecksFromContexts(all.contexts).checks,
+      ...(all.checksRevisions === undefined ? {} : { checksRevisions: all.checksRevisions }),
     };
   });
 

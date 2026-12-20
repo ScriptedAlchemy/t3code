@@ -2376,6 +2376,9 @@ const make = Effect.gen(function* () {
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
+            ...(changeRequest.checksRevisions === undefined
+              ? {}
+              : { checksRevisions: changeRequest.checksRevisions }),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,
             ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),
@@ -4087,6 +4090,9 @@ const make = Effect.gen(function* () {
                 ...(value.headSha === null ? {} : { headSha: value.headSha }),
                 state: value.state,
                 checks: value.checks,
+                ...(value.checksRevisions === undefined
+                  ? {}
+                  : { revisions: value.checksRevisions }),
                 observedAt: value.observedAt,
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}

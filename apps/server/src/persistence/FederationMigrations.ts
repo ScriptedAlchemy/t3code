@@ -130,6 +130,12 @@ export const federationEntries = [
     [],
   ],
   [
+    152,
+    "IsolateSubagentPromptAnchors",
+    () => import("./FederationMigrations/152_IsolateSubagentPromptAnchors.ts"),
+    [],
+  ],
+  [
     153,
     "FeatureProviderDispatches",
     () => import("./FederationMigrations/153_FeatureProviderDispatches.ts"),
