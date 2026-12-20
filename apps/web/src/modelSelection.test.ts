@@ -85,14 +85,18 @@ describe("instance-scoped model selection", () => {
         [instanceId]: { hiddenModels: ["vendor/GPT-6"], modelOrder: ["vendor/Next"] },
       },
     };
-    const prepares = { ...direct, preparationCatalog: { selection, endpoint: 2, modelCount: 2 } };
+    const prepares = {
+      ...direct,
+      models: direct.models.map((model) => ({ ...model, name: "Friendly Name" })),
+      preparationCatalog: { selection, endpoint: 2, modelCount: 2 },
+    };
     const [prepared] = deriveProviderInstanceEntries([prepares]);
     expect(
       getAppModelOptionsForInstance(settings, prepared!, "saved/custom").map(({ slug, name }) => [
         slug,
         name,
       ]),
-    ).toEqual([["vendor/Next", "vendor/Next"]]);
+    ).toEqual([["vendor/Next", "Friendly Name"]]);
     expect(
       resolveAppModelSelectionForInstance(instanceId, settings, [prepares], "vendor/GPT-6"),
     ).toBe("vendor/Next");

@@ -94,14 +94,28 @@ export const driver = defineSecretProviderDriver({
   read: Effect.fn("OnePasswordDriver.read")(function* ({ account }, references) {
     // One deadline covers the batch and the fallback; a reference not read by then is unreadable.
     const values: Array<string | undefined> = references.map(() => undefined);
+    const valid = references.flatMap((reference, index) =>
+      definition.isReference(reference) ? [{ reference, index }] : [],
+    );
     const outcome = yield* Effect.gen(function* () {
-      if (references.length > 1) {
-        const together = yield* recover("inject", readTogether(account, references));
-        if (together !== undefined) return together;
+      if (valid.length > 1) {
+        const together = yield* recover(
+          "inject",
+          readTogether(
+            account,
+            valid.map(({ reference }) => reference),
+          ),
+        );
+        if (together !== undefined) {
+          valid.forEach(({ index }, position) => {
+            values[index] = together[position];
+          });
+          return values;
+        }
       }
       yield* Effect.forEach(
-        references,
-        (reference, index) =>
+        valid,
+        ({ reference, index }) =>
           recover("read", readOne(account, reference)).pipe(
             Effect.map((value) => {
               values[index] = value;

@@ -32,6 +32,7 @@ import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as EnvironmentThemeService from "../environmentTheme.ts";
 import * as HomeWidgets from "../homeWidgets.ts";
 import * as GitManager from "../git/GitManager.ts";
@@ -297,6 +298,7 @@ const layerVcsStatusAndTasks = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerGitWorkflow));
 
 const layerRuntime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(SessionStore.layer),
   Layer.provideMerge(PeerLinks.layerSsh),
   Layer.provideMerge(layerVcsStatusAndTasks),
 );

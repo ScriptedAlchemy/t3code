@@ -1,4 +1,4 @@
-import type { SecretProviderKind } from "@t3tools/contracts";
+import type { SecretProviderConfigField, SecretProviderKind } from "@t3tools/contracts";
 import type * as Schema from "effect/Schema";
 
 /** What clients and the server both need to know about one kind of secret provider. */
@@ -6,6 +6,8 @@ export interface SecretProviderDefinition<Config = unknown> {
   readonly kind: SecretProviderKind;
   readonly label: string;
   readonly configSchema: Schema.Codec<Config, unknown>;
+  /** Only these public string fields may leave the server or be edited by a client. */
+  readonly configFields?: ReadonlyArray<SecretProviderConfigField>;
   /** Whether `reference` is syntax this kind can read. */
   readonly isReference: (reference: string) => boolean;
   readonly referencePlaceholder: string;

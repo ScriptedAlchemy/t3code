@@ -121,6 +121,7 @@ import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitio
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
+import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
@@ -354,6 +355,7 @@ const layerProviderEventLoggers = Layer.effect(
 const layerPtyAdapter = NodePtyAdapter.layer;
 
 const layerServerSettings = ServerSettings.layer.pipe(
+  Layer.provideMerge(SecretProviderCatalog.layer),
   Layer.provide(ServerSecretStore.layer),
   Layer.provideMerge(ManagedPolicy.layer),
   Layer.provideMerge(SqlitePersistence.layerConfig),

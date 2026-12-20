@@ -391,6 +391,57 @@ When rules are active, the server bypasses service workers for the tab and denie
 
 If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
 
+## Secret provider plugins
+
+The server loads Node secret-provider artifacts before Settings. Set
+`T3CODE_SECRET_PROVIDER_PLUGINS` to a format-1 secret-provider selection on the owning server; the
+selected release supplies the public field and reference metadata, and its Node artifact supplies
+the driver. Settings and clients use the existing transport, the resolver calls the loaded driver
+directly, and provider IDs and references keep their format. Selection changes take effect on
+restart. An unavailable or disabled release keeps its saved instances, private configuration and
+references.
+
+Build and exercise the independent vault fixture with:
+
+```sh
+vp run --filter @t3tools/secret-provider-fixture build:federation
+node apps/server/scripts/check-federated-secret-provider.ts
+```
+
+The checker uses synthetic credentials, isolated settings and the real provider instance registry
+through selected, disabled, missing, incompatible and restored artifacts.
+
+### 1Password Node artifact
+
+Build with `vp run --filter @t3tools/secret-provider-onepassword build:federation` and serve the
+contents of `packages/secret-provider-onepassword/dist/federation/node` from a trusted artifact
+host. Use the manifest URL to generate the release selection before starting the server.
+
+```sh
+export T3CODE_SECRET_PROVIDER_PLUGINS="$(node --input-type=module - 'https://artifacts.example.com/mf-manifest.json' <<'JS'
+import { onePasswordRelease } from './packages/secret-provider-onepassword/src/release.ts';
+console.log(JSON.stringify({
+  format: 1,
+  plugins: [{ enabled: true, release: onePasswordRelease(process.argv[2]) }],
+}));
+JS
+)"
+```
+
+The `t3/builtin` owner can select a replacement for `one_password` using the same local ID.
+Selections from third-party owners cannot claim that slot. Add the release to the existing `plugins`
+array if the server already selects other secret plugins. The artifact runs code on the server.
+
+The existing [1Password setup](../user/secrets.md#connect-1password) applies. The slot keeps its
+Settings form, saved provider IDs, and references. If the selection omits `one_password`, the
+bundled driver runs. If the selected release is disabled or its artifact is missing or incompatible,
+the slot is unavailable and retains its saved settings. Remove the release and restart to use the
+bundled driver again.
+
+The federation workflow runs `node apps/server/scripts/check-federated-onepassword.ts` against the
+emitted artifact using a temporary `op` executable at an absolute path. Build the secret provider fixture too to exercise
+release mismatch.
+
 ## Remaining limits
 
 Feature operations support individual thread reads. Mutations, streams, native UI composition, signatures and code isolation are outside this pilot.

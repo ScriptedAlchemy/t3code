@@ -29,7 +29,7 @@ describe("mobile model options", () => {
     const route = "example/preparation#office";
     const models = ["vendor/GPT-6", "Vendor/Next"].map((slug) => ({
       slug,
-      name: slug,
+      name: "Friendly Name",
       isCustom: false,
       capabilities: null,
     }));
@@ -60,11 +60,12 @@ describe("mobile model options", () => {
     } as unknown as ServerConfig;
     const oldSelection = { instanceId, model: "old/custom" };
     expect(
-      buildModelOptions(config, oldSelection, undefined, null).map(({ slug, label }) => [
-        slug,
-        label,
+      buildModelOptions(config, oldSelection, undefined, null).map((option) => [
+        option.selection.model,
+        option.label,
+        option.shortName,
       ]),
-    ).toEqual([["Vendor/Next", "Vendor/Next"]]);
+    ).toEqual([["Vendor/Next", "Friendly Name", "Friendly Name"]]);
     expect(
       buildModelOptions(config, oldSelection, undefined, null, true).map(({ slug, isHidden }) => [
         slug,
