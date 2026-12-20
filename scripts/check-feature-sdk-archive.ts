@@ -131,7 +131,12 @@ export const checkFeatureSdkArchive = Effect.fn("checkFeatureSdkArchive")(functi
     return yield* new ArchiveCheckError({ message: "tar extraction dropped the SDK links" });
   const modules = path.join(sdk, "node_modules");
   const effect = yield* fs.realPath(path.join(modules, "effect"));
-  for (const peer of ["@t3tools/plugin-api", "@t3tools/contracts", "@effect/platform-node"]) {
+  for (const peer of [
+    "@t3tools/plugin-api",
+    "@t3tools/contracts",
+    "@t3tools/secret-provider-core",
+    "@effect/platform-node",
+  ]) {
     const peerEffect = yield* fs.realPath(path.join(modules, peer, "node_modules", "effect"));
     if (peerEffect !== effect)
       return yield* new ArchiveCheckError({
