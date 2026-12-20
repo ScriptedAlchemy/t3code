@@ -26,7 +26,12 @@ function loadApp(): ComponentType {
   const { featureFlags } = require("react-native-screens") as typeof import("react-native-screens");
   // Enables iOS FormSheet sizing for nested native stacks in non-fitToContents sheets.
   featureFlags.experiment.synchronousScreenUpdatesEnabled = true;
-  loadedApp = (require("./src/App") as typeof import("./src/App")).default;
+  const loadModule = () => require("./src/App") as typeof import("./src/App");
+  loadedApp = process.env.EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS?.trim()
+    ? (
+        require("./src/federation/bootstrap") as typeof import("./src/federation/bootstrap")
+      ).withAsyncStartup(loadModule)()
+    : loadModule().default;
   return loadedApp;
 }
 

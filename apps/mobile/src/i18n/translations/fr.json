@@ -7497,6 +7497,7 @@
   "19dd7c79d1e9f4bd": "Visionnage",
   "92e9afbfdc86045e": "L’hôte de ce serveur bloque le bac à sable dans lequel tourne son navigateur. Exécutez ceci une fois sur l’hôte, puis réessayez :",
   "edb75d060a9d1e01": "Il manque à l’hôte de ce serveur des bibliothèques nécessaires à son navigateur. Exécutez ceci une fois sur l’hôte, puis réessayez :",
+  "496fc9e4772e4714": "La recherche de code n’est pas disponible sur ce serveur.",
   "ced6b5dc74e91b82": "Le relais a renvoyé le statut d’un autre environnement.",
   "283d4534fc9560c4": "Le relais a renvoyé le statut d’un autre point de terminaison d’environnement.",
   "5363258747067212": "Le relais a renvoyé un descripteur pour un autre environnement.",
@@ -10607,6 +10608,9 @@
     ["feature"],
     " ne sont disponibles que dans l’app de bureau."
   ],
+  "7d5e182467672d61": "Extensions",
+  "a4dc6bddfaac15ca": "Extension indisponible",
+  "bc5adc79bb8fc653": "Cette extension ne peut pas s'exécuter sur cet appareil. Votre vue enregistrée est conservée.",
   "8d312dd412580772": "Reconnectez-vous à cet environnement et réessayez.",
   "5cc512fd5cc02f57": "Le fichier local n’est pas disponible.",
   "42c2b330d1501e1d": "La pièce jointe est indisponible.",
@@ -14587,23 +14591,27 @@
   "0cd2327b7cf6998a": "Not established",
   "521c92ef83482a52": "A newer index is being built.",
   "ab6cc6a1c83887e5": "The last refresh failed, so this index is still answering.",
-  "c13dad6885476eb9": "Indexing",
+  "c13dad6885476eb9": "Indexation",
   "9f1fab830b8eb777": "Building the first index for this checkout.",
   "3d5cb9b068122034": "Index failed",
   "1252cd03e0cf0689": "Building the first index for this checkout failed. The next code query tries again.",
-  "406d82a67b42005b": "This server does not report index freshness.",
-  "89c76f4859fe07a7": ["Index generation ", ["generation"], " matches the checkout."],
-  "badcd39a1362e33d": [
-    "Index generation ",
+  "406d82a67b42005b": "Ce serveur n’indique pas la fraîcheur de l’index.",
+  "89c76f4859fe07a7": [
+    "La génération d’index ",
     ["generation"],
-    " matches the checkout at ",
+    " correspond à la copie de travail."
+  ],
+  "badcd39a1362e33d": [
+    "La génération d’index ",
+    ["generation"],
+    " correspond à la copie de travail à ",
     ["commit"],
     "."
   ],
-  "19f5400af7eb10ec": "Partial",
-  "e0a0874f6d657a14": "Some files are not indexed or references are unresolved. Results may be missing.",
-  "71ff7d1b68d17886": ["Stale @", ["commit"]],
-  "7a3ecdbd47bd6023": "Stale",
+  "19f5400af7eb10ec": "Partiel",
+  "e0a0874f6d657a14": "Certains fichiers ne sont pas indexés ou des références ne sont pas résolues. Des résultats peuvent manquer.",
+  "71ff7d1b68d17886": ["Obsolète @", ["commit"]],
+  "7a3ecdbd47bd6023": "Obsolète",
   "7f9c748b8a66b0a0": [
     [
       "count",
@@ -14615,9 +14623,9 @@
     ],
     " Code queries refresh the index, and so do agent turns while automatic indexing is on."
   ],
-  "85af5a165188d20b": "Another code query is indexing this checkout.",
-  "602895fa8be50fe2": "Not indexed",
-  "d23f60ac53510265": "This checkout has not been indexed yet. The first code query indexes it.",
+  "85af5a165188d20b": "Une autre requête de code indexe cette copie de travail.",
+  "602895fa8be50fe2": "Non indexé",
+  "d23f60ac53510265": "Cette copie de travail n’a pas encore été indexée. La première requête de code l’indexe.",
   "d104c721d225d850": "Optional knowledge recall failed; historical evidence was omitted.",
   "d3669889afb408b6": "Delivery to the provider was not confirmed.",
   "0e275ea7488176f6": "This turn was not sent to the provider.",

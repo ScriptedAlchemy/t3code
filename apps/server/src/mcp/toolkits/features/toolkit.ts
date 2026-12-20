@@ -1,4 +1,5 @@
 import {
+  AuthFilesystemReadScope,
   AuthNativeInputScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -361,6 +362,10 @@ export const make = (
         }
         const bound = linked ? undefined : yield* bindPeerReads(binding, threadId, peerTargets);
         const peer = linked ? ({ mode: "incoming" } as const) : bound?.peer;
+        const fileAccess =
+          !linked &&
+          invocation.capabilities.has("project-code") &&
+          (invocation.thread === undefined || invocation.thread.threadId === threadId);
         const read = dispatch.invokeTool(
           {
             ...(peer && { peer }),
@@ -371,7 +376,12 @@ export const make = (
             requestId: yield* random.uuidV4(),
             input: input.input,
           },
-          { sessionId, scopes: [AuthOrchestrationReadScope] },
+          {
+            sessionId,
+            scopes: fileAccess
+              ? [AuthOrchestrationReadScope, AuthFilesystemReadScope]
+              : [AuthOrchestrationReadScope],
+          },
         );
         const result = yield* Effect.result(
           bound === undefined ? read : read.pipe(Effect.ensuring(bound.close)),

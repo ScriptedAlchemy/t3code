@@ -61,6 +61,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
@@ -2468,6 +2469,8 @@ export const layerServerConfigWsRpc = (options: {
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
+      const canReadFiles = currentSession.scopes.includes(AuthFilesystemReadScope);
+      const canReadThreads = currentSession.scopes.includes(AuthOrchestrationReadScope);
       const withMcpFailures = (
         providers: ReadonlyArray<ServerProvider>,
         failures: Effect.Success<typeof mcpSessions.startupFailures>,
@@ -2554,16 +2557,24 @@ export const layerServerConfigWsRpc = (options: {
         });
 
         return {
-          environment:
-            directFileAttachments && environment.capabilities.fileAttachments !== undefined
-              ? {
-                  ...environment,
-                  capabilities: {
-                    ...environment.capabilities,
-                    fileAttachments: directFileAttachments,
-                  },
-                }
-              : environment,
+          environment: {
+            ...environment,
+            capabilities: {
+              ...environment.capabilities,
+              ...(!canReadFiles && {
+                projectCode: false,
+                projectCodeFreshness: false,
+                projectCodeTests: false,
+                projectCodeAffected: false,
+                projectCodePath: false,
+                projectCodeIndexEvents: false,
+              }),
+              ...(!canReadThreads && { projectCodeFileHistory: false }),
+              ...(directFileAttachments && environment.capabilities.fileAttachments !== undefined
+                ? { fileAttachments: directFileAttachments }
+                : {}),
+            },
+          },
           auth,
           cwd: config.cwd,
           ...(pstackSkills === undefined ? {} : { pstackSkills }),

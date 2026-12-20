@@ -14,6 +14,8 @@ import {
   ClaudeSettings,
   CodexSettings,
   DEFAULT_SERVER_SETTINGS,
+  decodeSparseServerSettings,
+  encodeSparseServerSettings,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -40,6 +42,24 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+
+describe("extension settings wire defaults", () => {
+  it("omits the empty record and round-trips saved values in full and sparse settings", () => {
+    expect(decodeServerSettings({}).extensionSettings).toEqual({});
+    expect(encodeServerSettings(DEFAULT_SERVER_SETTINGS)).not.toHaveProperty("extensionSettings");
+    expect(encodeSparseServerSettings(DEFAULT_SERVER_SETTINGS)).not.toHaveProperty(
+      "extensionSettings",
+    );
+    const extensionSettings = { '["demo/preferences","enabled",null]': true };
+    const settings = { ...DEFAULT_SERVER_SETTINGS, extensionSettings };
+    expect(decodeServerSettings(encodeServerSettings(settings)).extensionSettings).toEqual(
+      extensionSettings,
+    );
+    expect(
+      decodeSparseServerSettings(encodeSparseServerSettings(settings)).extensionSettings,
+    ).toEqual(extensionSettings);
+  });
+});
 
 describe("opt-in experimental settings", () => {
   it.each(["skillsLibraryEnabled", "enableModelEvaluations"] as const)(

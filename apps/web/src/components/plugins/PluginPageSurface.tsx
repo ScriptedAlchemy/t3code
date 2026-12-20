@@ -36,7 +36,7 @@ import { WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
 const noSession = Atom.make(AsyncResult.success(Option.none<RpcSession>()));
 const noThread = Atom.make(null);
 
-class PageBoundary extends Component<
+export class PluginPageBoundary extends Component<
   { children: ReactNode; onError: (error: unknown) => void },
   { failed: boolean }
 > {
@@ -52,7 +52,7 @@ class PageBoundary extends Component<
   }
 }
 
-function PageUnavailable() {
+export function PageUnavailable() {
   return (
     <p role="status" className="p-6 text-sm text-muted-foreground">
       <T>This extension page is unavailable.</T>
@@ -233,7 +233,7 @@ function RegisteredPage({
     />
   );
   return (
-    <PageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
+    <PluginPageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
       <Suspense>
         {scope.environmentId ? (
           <HostFeatureClientProvider
@@ -251,7 +251,7 @@ function RegisteredPage({
         )}
       </Suspense>
       <WorkspaceSourceDialog host={sourceHost} />
-    </PageBoundary>
+    </PluginPageBoundary>
   );
 }
 

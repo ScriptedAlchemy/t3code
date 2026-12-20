@@ -1,4 +1,5 @@
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   CommandId,
@@ -488,6 +489,31 @@ it.layer(
         ),
       );
       expect(Context.get(withoutTools, McpServer.McpServer).tools).toEqual([]);
+    }),
+  );
+
+  it.effect("forwards an active caller's filesystem capability only to its own local read", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture();
+      const scope = {
+        ...hereScope,
+        capabilities: new Set(["orchestration", "project-code"] as const),
+      };
+      const call = (threadId: ThreadId) =>
+        test.call(test.hostServer, scope, activityName, { threadId, input: {} });
+      expect(valueOf(yield* call(hereThread.id))).toEqual({
+        environmentId: here.environmentId,
+        threadId: hereThread.id,
+        count: 7,
+      });
+      expect(test.invocations.at(-1)?.scopes).toEqual([
+        AuthOrchestrationReadScope,
+        AuthFilesystemReadScope,
+      ]);
+      yield* call(ThreadId.make("another-thread"));
+      expect(test.invocations.at(-1)?.scopes).toEqual([AuthOrchestrationReadScope]);
+      yield* test.direct(scope);
+      expect(test.invocations.at(-1)).toEqual(remoteRead);
     }),
   );
 

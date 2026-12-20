@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -9,6 +10,8 @@ import {
   WS_METHODS,
   type AuthSessionState,
   type ProjectCodeQueryInput,
+  type ProjectFileHistoryInput,
+  type AuthEnvironmentScope,
   type ServerConfig,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -50,7 +53,7 @@ const input: ProjectCodeQueryInput = {
   projectId: ProjectId.make("project"),
   query: { operation: "symbols", filePath: "src/index.ts" },
 };
-const session = (scopes: ReadonlyArray<typeof AuthFilesystemReadScope>): AuthSessionState => ({
+const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState => ({
   authenticated: true,
   auth: {
     policy: "remote-reachable",
@@ -62,7 +65,10 @@ const session = (scopes: ReadonlyArray<typeof AuthFilesystemReadScope>): AuthSes
   permissions: [...scopes],
 });
 
-const setup = Effect.fn("TestProjectCode.setup")(function* (indexEvents = true) {
+const setup = Effect.fn("TestProjectCode.setup")(function* (
+  indexEvents = true,
+  projectCode = true,
+) {
   const subscriptions: ProjectCodeIndexTarget[] = [];
   const events = yield* PubSub.unbounded<{
     target: ProjectCodeIndexTarget;
@@ -70,9 +76,16 @@ const setup = Effect.fn("TestProjectCode.setup")(function* (indexEvents = true) 
   }>();
   const subscribed = yield* Deferred.make<void>();
   const requests: ProjectCodeQueryInput[] = [];
+  const historyRequests: ProjectFileHistoryInput[] = [];
   const rpcSession = {
     initialConfig: Effect.succeed({
-      environment: { capabilities: { projectCode: true, projectCodeIndexEvents: indexEvents } },
+      environment: {
+        capabilities: {
+          projectCode,
+          projectCodeIndexEvents: indexEvents,
+          projectCodeFileHistory: true,
+        },
+      },
     } as unknown as ServerConfig),
     client: {
       [WS_METHODS.projectCodeSubscribeIndex]: (request: ProjectCodeIndexTarget) =>
@@ -85,6 +98,11 @@ const setup = Effect.fn("TestProjectCode.setup")(function* (indexEvents = true) 
             ),
           ),
         ),
+      [WS_METHODS.projectCodeFileHistory]: (request: ProjectFileHistoryInput) =>
+        Effect.sync(() => {
+          historyRequests.push(request);
+          return { path: request.path };
+        }),
       [WS_METHODS.projectCodeQuery]: (request: ProjectCodeQueryInput) =>
         Effect.sync(() => {
           requests.push(request);
@@ -130,6 +148,7 @@ const setup = Effect.fn("TestProjectCode.setup")(function* (indexEvents = true) 
     atoms: createProjectCodeAtoms(runtime),
     registry,
     requests,
+    historyRequests,
     subscriptions,
     events,
     subscribed,
@@ -245,6 +264,33 @@ describe("project code atoms", () => {
         expect(requests).toEqual([input]);
       }),
     ),
+  );
+
+  it.effect("reads checkpoints with thread access when code queries are unavailable", () =>
+    Effect.gen(function* () {
+      const historyInput = { projectId: input.projectId, path: "src/index.ts" };
+      for (const canReadThreads of [true, false]) {
+        const { atoms, registry, historyRequests } = yield* setup(false, false);
+        registry.set(
+          sessions(target.environmentId),
+          AsyncResult.success(session(canReadThreads ? [AuthOrchestrationReadScope] : [])),
+        );
+        const history = atoms.fileHistory({
+          environmentId: target.environmentId,
+          input: historyInput,
+        });
+        const result = AtomRegistry.getResult(registry, history, { suspendOnWaiting: true });
+        if (canReadThreads) {
+          expect(yield* result).toEqual({ path: historyInput.path });
+          expect(historyRequests).toEqual([historyInput]);
+        } else {
+          expect(yield* result.pipe(Effect.flip)).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
+          });
+          expect(historyRequests).toEqual([]);
+        }
+      }
+    }).pipe(Effect.scoped),
   );
 
   it("names the indexed commit only when HEAD has moved past a stale index", () => {

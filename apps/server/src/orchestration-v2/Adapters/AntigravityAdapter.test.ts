@@ -39,6 +39,7 @@ import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
   compactDynamicToolOutput,
+  compactT3McpToolOutput,
   htmlRenderFromToolItem,
   previewRecordingIdFromToolItem,
   sentMessageFromToolItem,
@@ -1434,6 +1435,24 @@ describe("AntigravityAdapter html_render pages", () => {
               yield* upd("send-bare-fail", "failed");
               yield* upd("send-bare-fail-sibling", "completed");
 
+              const request = { environmentId: "remote", repository: "acme/app", number: 42 };
+              const result = {
+                host: "github.com",
+                repository: request.repository,
+                number: request.number,
+                url: "https://github.com/acme/app/pull/42",
+              };
+              yield* start("pr-read", "pull_request_read", request);
+              yield* mcpSessions.recordToolResult(
+                threadId,
+                "pull_request_read",
+                request,
+                compactT3McpToolOutput("pull_request_read", result, request)!,
+              );
+              yield* upd("pr-read", "completed", result);
+              yield* start("pr-unpublished", "pull_request_read", request);
+              yield* upd("pr-unpublished", "completed");
+
               yield* start("recording-stop", "preview_recording_stop", {
                 toolSummary: "Stop preview recording",
               });
@@ -1514,6 +1533,7 @@ describe("AntigravityAdapter html_render pages", () => {
           assert.strictEqual(sentMessageFromToolItem(toolOf(turn, id)!), expected, id);
         }
         assert.strictEqual(toolOf(turn1, "send-late-error-sibling")?.output, undefined);
+        assert.strictEqual(toolOf(turn1, "pr-unpublished")!.output, undefined);
         assert.strictEqual(
           previewRecordingIdFromToolItem(toolOf(turn1, "recording-stop")!),
           `${threadId}-rec-1`,

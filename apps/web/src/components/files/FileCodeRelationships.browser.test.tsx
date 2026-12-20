@@ -26,14 +26,22 @@ const state = vi.hoisted(() => ({
   searchAtoms: new Map<string, unknown>(),
   capabilities: { projectCode: true, projectKnowledge: true } as Record<string, boolean>,
   canReadThreads: true,
+  deniedEnvironment: null as EnvironmentId | null,
 }));
 vi.mock(
   import("../../state/server"),
   () =>
     ({
       serverEnvironment: {
-        configValueAtom: () =>
-          Atom.make({ environment: { capabilities: { ...state.capabilities } } }),
+        configValueAtom: (environmentId: EnvironmentId) =>
+          Atom.make({
+            environment: {
+              capabilities:
+                environmentId === state.deniedEnvironment
+                  ? { projectCode: true, projectCodeFileHistory: false }
+                  : { ...state.capabilities },
+            },
+          }),
       },
     }) as never,
 );
@@ -64,7 +72,10 @@ vi.mock(
             state.queries.push(target);
             return state.results.get("history") ?? Atom.make(AsyncResult.initial(true));
           },
-          { permissionAtom: () => Atom.make(state.canReadThreads) },
+          {
+            permissionAtom: (environmentId: EnvironmentId) =>
+              Atom.make(state.canReadThreads && environmentId !== state.deniedEnvironment),
+          },
         ),
       },
     }) as never,
@@ -182,6 +193,7 @@ function setup(outline: ProjectCodeQueryResult) {
     projectCodeAffected: true,
   };
   state.canReadThreads = true;
+  state.deniedEnvironment = null;
   state.results.clear();
   state.results.set("symbols", Atom.make(AsyncResult.success(outline)));
   state.results.set(
@@ -365,9 +377,19 @@ it("lists prior work as present at checkpoint and opens the thread", async () =>
     index: { state: "catching-up", pendingCheckpoints: 30 },
   };
   state.results.set("history", Atom.make(AsyncResult.success(history)));
-  await using screen = await renderSection(registry);
+  state.capabilities = { projectCode: false, projectCodeFileHistory: true };
+  state.deniedEnvironment = EnvironmentId.make("no-thread-read");
+  const section = (environmentId: EnvironmentId) => (
+    <RegistryContext.Provider value={registry}>
+      <FileCodeRelationships
+        environmentId={environmentId}
+        threadRef={{ ...threadRef, environmentId }}
+        relativePath="src/defs.ts"
+      />
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(section(threadRef.environmentId));
   await screen.getByRole("button", { name: "Code relationships" }).click();
-  await screen.getByRole("button", { name: "Prior work", exact: true }).click();
 
   await expect
     .element(screen.getByText(/the file changed in that thread's workspace/))
@@ -382,6 +404,11 @@ it("lists prior work as present at checkpoint and opens the thread", async () =>
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/code-browser/history-thread"),
   );
+  await screen.rerender(section(EnvironmentId.make("no-thread-read")));
+  await expect.element(row).not.toBeInTheDocument();
+  expect(state.queries.filter(({ input }) => "path" in (input as object))).toMatchObject([
+    { environmentId: threadRef.environmentId, input: { path: "src/defs.ts" } },
+  ]);
 });
 
 it("offers only the views this connection and server can answer", async () => {

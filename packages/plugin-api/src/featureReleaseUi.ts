@@ -5,6 +5,9 @@ import {
   UiContributionDeclaration,
   UiContextCodecDeclaration,
   UiViewName,
+  settingsPageFields,
+  sidebarCollectionFields,
+  uiCommandFields,
   uiContributionId,
   type BrowserUiContributionDeclaration,
 } from "./uiMetadata.ts";
@@ -23,27 +26,9 @@ const orderFields = {
   after: Schema.optionalKey(Schema.Array(ContributionId)),
 };
 
-const UiCommandShortcut = Schema.Struct({
-  code: Schema.String.check(Schema.isPattern(/^(?:Key[A-Z]|Digit[0-9])$/)),
-  shift: Schema.Boolean,
-  alt: Schema.Boolean,
-});
-
-const uiCommandFields = {
-  kind: Schema.Literal("command"),
-  title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(120)),
-  scope: Schema.Literals(["environment", "project", "thread", "composer"]),
-  searchTerms: Schema.optionalKey(
-    Schema.Array(Schema.String.check(Schema.isMaxLength(100))).check(Schema.isMaxLength(24)),
-  ),
-  shortcut: Schema.optionalKey(UiCommandShortcut),
-};
-
 const UiViewKind = Schema.Literals(["view.contribution", "view.decorator", "view.replacement"]);
 
 const ComposerIntentField = Schema.Literals(["text", "dispatchMode"]);
-const SidebarCollectionField = Schema.Literals(["visibility", "order"]);
-
 const pageTitle = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isNonEmpty(),
@@ -52,32 +37,6 @@ const pageTitle = Schema.String.check(
 const pageTerms = Schema.Array(
   Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
 ).check(Schema.isMaxLength(24));
-const commonSetting = {
-  id: LocalId,
-  label: pageTitle,
-  searchTerms: Schema.optionalKey(pageTerms),
-  scopes: Schema.NonEmptyArray(Schema.Literals(["environment", "project"])).check(
-    Schema.isUnique(),
-  ),
-};
-const PluginSettingField = Schema.Union([
-  Schema.Struct({ ...commonSetting, kind: Schema.Literal("boolean"), default: Schema.Boolean }),
-  Schema.Struct({
-    ...commonSetting,
-    kind: Schema.Literal("number"),
-    default: Schema.Number.check(Schema.isFinite()),
-  }),
-  Schema.Struct({
-    ...commonSetting,
-    kind: Schema.Literal("text"),
-    default: Schema.String.check(Schema.isMaxLength(4096)),
-  }),
-  Schema.Struct({
-    ...commonSetting,
-    kind: Schema.Literal("secret-reference"),
-    default: Schema.Null,
-  }),
-]);
 const pageFields = { ...orderFields, title: pageTitle, searchTerms: Schema.optionalKey(pageTerms) };
 const COMPOSER_LAYOUT_SLOTS = [
   "editor",
@@ -94,10 +53,7 @@ export const FeatureUiContributionDeclaration = Schema.Union([
   Schema.Struct({
     ...orderFields,
     kind: Schema.Literal("sidebar.collection"),
-    fields: Schema.NonEmptyArray(SidebarCollectionField).check(
-      Schema.isMaxLength(2),
-      Schema.isUnique(),
-    ),
+    fields: sidebarCollectionFields,
   }),
   Schema.Struct({ ...orderFields, kind: UiViewKind, surface: UiViewName }),
   Schema.Struct({ ...orderFields, ...uiCommandFields }),
@@ -116,11 +72,7 @@ export const FeatureUiContributionDeclaration = Schema.Union([
     required: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({ ...pageFields, kind: Schema.Literal("navigation.page") }),
-  Schema.Struct({
-    ...pageFields,
-    kind: Schema.Literal("settings.page"),
-    fields: Schema.optionalKey(Schema.Array(PluginSettingField).check(Schema.isMaxLength(64))),
-  }),
+  Schema.Struct({ ...orderFields, kind: Schema.Literal("settings.page"), ...settingsPageFields }),
   Schema.Struct({
     ...orderFields,
     kind: Schema.Literal("browser.navigation.deny"),
@@ -198,7 +150,7 @@ const ordering = (contribution: FeatureUiContributionDeclaration) => ({
 
 /**
  * Projects one feature declaration to the exact browser shape, or returns undefined when the web
- * host cannot register that kind. Host-only fields such as page search terms are omitted.
+ * host cannot register that kind. Host-only fields such as navigation page search terms are omitted.
  */
 export function projectBrowserUiContribution(
   contribution: FeatureUiContributionDeclaration,
@@ -230,6 +182,25 @@ export function projectBrowserUiContribution(
         kind: contribution.kind,
         schemaVersion: contribution.schemaVersion,
       };
+    case "settings.page":
+      return {
+        ...ordering(contribution),
+        kind: contribution.kind,
+        title: contribution.title,
+        ...(contribution.searchTerms !== undefined && { searchTerms: contribution.searchTerms }),
+        ...(contribution.fields !== undefined && { fields: contribution.fields }),
+      };
+    case "command":
+      return {
+        ...ordering(contribution),
+        kind: contribution.kind,
+        title: contribution.title,
+        scope: contribution.scope,
+        ...(contribution.searchTerms !== undefined && { searchTerms: contribution.searchTerms }),
+        ...(contribution.shortcut !== undefined && { shortcut: contribution.shortcut }),
+      };
+    case "sidebar.collection":
+      return { ...ordering(contribution), kind: contribution.kind, fields: contribution.fields };
     default:
       return undefined;
   }

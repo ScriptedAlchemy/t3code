@@ -290,8 +290,7 @@ import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import {
   ComposerEditorExtensionSurface,
   ComposerExtensionSurface,
-  useComposerExtensionSnapshot,
-  useHasComposerEditorExtension,
+  useComposerExtension,
   type ComposerExtensionOrigin,
 } from "./ComposerExtensionSurface";
 import { getUiComposition } from "../../federation/uiComposition";
@@ -2602,26 +2601,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (pendingUserInputs.length === 0 || Boolean(activePendingProgress?.activeQuestion)) &&
     !projectSelectionRequired;
   const canInsertComposerText = acceptsComposerText && !speechInput.freezesEditor;
-  const extensionSnapshot = useComposerExtensionSnapshot({
-    environmentId,
-    projectId: activeProjectId,
-    threadId: activeThreadId,
-    draftKey: attachmentTargetKey,
-    text: activePendingProgress?.customAnswer ?? prompt,
-    attachmentCount: composerAttachmentCount,
-    canEdit: canOperateThread && canInsertComposerText,
-    canSubmit:
-      canOperateThread &&
-      !isSendBusy &&
-      !activePendingIsResponding &&
-      !composerSendHeld &&
-      !submissionBlocked &&
-      !primaryActionEnvironmentUnavailable &&
-      (hasMessageToSend || voiceInputActive || Boolean(pendingPrimaryAction?.canAdvance)),
-    disabledReason: primaryActionSendDisabledReason,
-    isRunning: phase === "running" || phase === "connecting",
-  });
-  const hasComposerEditorExtension = useHasComposerEditorExtension();
+  const { snapshot: extensionSnapshot, hasEditor: hasComposerEditorExtension } =
+    useComposerExtension({
+      environmentId,
+      projectId: activeProjectId,
+      threadId: activeThreadId,
+      draftKey: attachmentTargetKey,
+      text: activePendingProgress?.customAnswer ?? prompt,
+      attachmentCount: composerAttachmentCount,
+      canEdit: canOperateThread && canInsertComposerText,
+      canSubmit:
+        canOperateThread &&
+        !isSendBusy &&
+        !activePendingIsResponding &&
+        !composerSendHeld &&
+        !submissionBlocked &&
+        !primaryActionEnvironmentUnavailable &&
+        (hasMessageToSend || voiceInputActive || Boolean(pendingPrimaryAction?.canAdvance)),
+      disabledReason: primaryActionSendDisabledReason,
+      isRunning: phase === "running" || phase === "connecting",
+    });
   const editorExtensionSnapshot =
     hasComposerEditorExtension &&
     pendingUserInputs.length === 0 &&

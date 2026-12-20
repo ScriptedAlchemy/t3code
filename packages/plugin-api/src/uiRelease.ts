@@ -46,6 +46,19 @@ export function validateUiPluginIdentity(
       }
       continue;
     }
+    if (declared.kind === "command") {
+      if (
+        typeof contribution.execute !== "function" ||
+        (contribution.available !== undefined && typeof contribution.available !== "function")
+      )
+        throw new Error("A UI command must export an execute function.");
+      continue;
+    }
+    if (declared.kind === "sidebar.collection") {
+      if (typeof contribution.select !== "function")
+        throw new Error("A sidebar collection must export a select function.");
+      continue;
+    }
     if (declared.kind === "search.source") {
       if (typeof contribution.search !== "function")
         throw new Error("A UI search source must export a search function.");

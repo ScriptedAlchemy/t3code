@@ -170,6 +170,11 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
+import {
+  orderSidebarThreadSections,
+  selectSidebarThreadCollection,
+} from "../federation/sidebarCollection";
+import { useUiCompositionValue } from "../federation/uiComposition";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import {
@@ -596,21 +601,6 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
-  const partition = partitionSidebarThreads({
-    threads,
-    scopedProjectKeys,
-    hidden,
-    delegatedUnderParent,
-    serverConfigs,
-    connectedEnvironmentIds,
-    optimisticDrop,
-    workingShelfEnabled,
-    sortActiveBySend: folderGroups !== null,
-    clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
-  });
-
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -627,6 +617,37 @@ function useSidebarThreads(input: {
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
+  const collectionPolicies = useUiCompositionValue((snapshot) => snapshot.sidebarCollections);
+  const collection = selectSidebarThreadCollection({
+    threads,
+    policies: collectionPolicies,
+    protectedKeys: routeRowThreadKey === null ? [] : [routeRowThreadKey],
+    hasUnloadedSettledThreads:
+      collectionPolicies.length > 0 && olderSettledShelf.unloadedCount(threads) > 0,
+  });
+  const partition = orderSidebarThreadSections(
+    partitionSidebarThreads({
+      threads: collection.threads,
+      scopedProjectKeys,
+      hidden,
+      delegatedUnderParent,
+      serverConfigs,
+      connectedEnvironmentIds,
+      optimisticDrop,
+      workingShelfEnabled,
+      sortActiveBySend: folderGroups !== null,
+      clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
+    }),
+    collection.orderedKeys,
+  );
+  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
+    partition;
+  // Rows a policy hides are still loaded, so they do not count as unloaded.
+  const unloadedSettledCount = olderSettledShelf.unloadedCount(
+    collection.hiddenKeys.size === 0
+      ? partition.visibleThreads
+      : filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent, hidden),
+  );
   const shelves = deriveThreadListShelves({
     workingThreads,
     snoozedThreads,
@@ -638,7 +659,7 @@ function useSidebarThreads(input: {
     parkedRouteThreadKey: shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
-    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+    unloadedSettledCount,
   });
   const olderSettledFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,
@@ -717,6 +738,8 @@ function useSidebarThreads(input: {
           ],
     settledVisibleCount,
     settledCount,
+    // A visibility policy has not seen unloaded threads, so a total would count rows it may hide.
+    settledCountKnown: !collection.filtersVisibility || unloadedSettledCount === 0,
     olderSettledShelf,
     olderSettledFailed,
     hiddenSettledCount,
@@ -1494,6 +1517,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     searchableThreads,
     settledVisibleCount,
     settledCount,
+    settledCountKnown,
     olderSettledShelf,
     olderSettledFailed,
     hiddenSettledCount,
@@ -4368,7 +4392,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
                               )}
                               label={gt({ context: "sidebar section" })`Settled`}
-                              count={settledCount}
+                              count={settledCountKnown ? settledCount : null}
                               dragging={from !== null}
                               isDropTarget={dragTargetSection === "settled"}
                               toggle={{
@@ -4421,18 +4445,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           ? gt`Loading`
                           : olderSettledFailed
                             ? gt`Could not load older threads. Retry`
-                            : gt`${plural(
-                                {
-                                  count: Math.min(
-                                    hiddenSettledCount,
-                                    THREAD_LIST_SETTLED_PAGE_COUNT,
-                                  ),
-                                },
-                                {
-                                  one: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                  other: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
-                                },
-                              )}`}
+                            : !settledCountKnown
+                              ? gt`Show more`
+                              : gt`${plural(
+                                  {
+                                    count: Math.min(
+                                      hiddenSettledCount,
+                                      THREAD_LIST_SETTLED_PAGE_COUNT,
+                                    ),
+                                  },
+                                  {
+                                    one: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                                    other: part`Show ${{ count: Math.min(hiddenSettledCount, THREAD_LIST_SETTLED_PAGE_COUNT) }} more`,
+                                  },
+                                )}`}
                       </button>
                     </li>
                   ) : null}
