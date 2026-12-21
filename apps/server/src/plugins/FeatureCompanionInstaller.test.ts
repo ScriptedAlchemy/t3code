@@ -198,6 +198,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(disabled.plugins.map(({ enabled }) => enabled)).toEqual([false, false]);
           expect(disabled.unavailable).toMatchObject([{ pluginId: "example/editor" }]);
           expect(yield* (yield* installer(stateDir)).status()).toEqual(disabled);
+          const repaired = yield* service.add(editor.source, editor.pin);
+          expect(repaired.selectedEditor).toBe("example/editor/write");
+          expect(repaired.plugins.map(({ enabled }) => enabled)).toEqual([true, false]);
         }).pipe(Effect.scoped),
     );
 
@@ -569,7 +572,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         const activation = path.join(stateDir, "feature-artifacts", "activation.json");
         const before = yield* fs.readFileString(activation);
         const broken = yield* writeServiceCompanion({ pluginId: first.pluginId }, "service-v2");
-        yield* restarted.enable(broken.source, broken.pin).pipe(Effect.flip);
+        const failure = yield* restarted.enable(broken.source, broken.pin).pipe(Effect.flip);
+        expect(failure.message).toContain("missing-service:service");
         yield* restarted.rollback().pipe(Effect.flip);
         expect(yield* fs.readFileString(activation)).toBe(before);
 
