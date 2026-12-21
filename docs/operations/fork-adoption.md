@@ -29,6 +29,8 @@ Treat the raw capture as sensitive. It contains saved facts, surviving history a
 
 The command compares the ordered migration IDs and names and the full non-SQLite schema against the selected build. It rejects the pilot ledger, the current federated database, partial histories, and schema changes. It never runs migrations. Do not edit receipts or try another build ID to bypass a refusal. A capture over 262,144 bytes fails as a unit. Do not truncate or split it.
 
+References to deleted threads are kept. The fork keeps a deleted thread's identity but purges its messages and tool items, so the capture still names evidence that no longer exists in the source. Expect those citations to have no canonical evidence during review. A missing message or tool item in a live thread is refused, as is a summary whose child summary is gone.
+
 If capture stops before you receive the receipt, do not approve the file. Retry against the same closed backup with a new output path. Publication never overwrites a file. A hard stop can leave a private `.fork-adoption-*` staging directory. Treat it as sensitive too.
 
 ## Review before any switch

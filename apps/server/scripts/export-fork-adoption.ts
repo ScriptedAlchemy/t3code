@@ -91,8 +91,8 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
       .get(projectId),
     "reference-mismatch",
   );
-  const thread = db.prepare(`SELECT 1 FROM orchestration_v2_projection_threads
-    WHERE project_id = ? AND thread_id = ? AND deleted_at IS NULL
+  const thread = db.prepare(`SELECT deleted_at FROM orchestration_v2_projection_threads
+    WHERE project_id = ? AND thread_id = ?
       AND json_extract(payload_json, '$.id') = thread_id AND json_extract(payload_json, '$.projectId') = project_id`);
   const message = db.prepare(`SELECT run_id FROM orchestration_v2_projection_messages
     WHERE thread_id = ? AND message_id = ? AND json_extract(payload_json, '$.id') = message_id
@@ -100,6 +100,12 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
   const tool = db.prepare(`SELECT 1 FROM orchestration_v2_projection_turn_items
     WHERE thread_id = ? AND turn_item_id = ? AND json_extract(payload_json, '$.id') = turn_item_id
       AND json_extract(payload_json, '$.threadId') = thread_id`);
+  const storedMessage = db.prepare(
+    "SELECT 1 FROM orchestration_v2_projection_messages WHERE message_id = ?",
+  );
+  const storedTool = db.prepare(
+    "SELECT 1 FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ?",
+  );
   const duplicateKey = db.prepare(
     "SELECT 1 FROM json_tree(?) GROUP BY parent, key HAVING count(*) > 1 LIMIT 1",
   );
@@ -114,10 +120,16 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
   function checkThread(threadId: unknown): asserts threadId is string {
     check(typeof threadId === "string" && thread.get(projectId, threadId), "reference-mismatch");
   }
-  function checkMessage(ref: Extract<KnowledgeFactSource, { kind: "message" }>) {
+  // The fork keeps a deleted thread's row and purges its messages and tool items. An item that
+  // is still stored must match its reference.
+  function checkPurged(threadId: string, stored: unknown) {
+    check(!stored && thread.get(projectId, threadId)?.deleted_at != null, "reference-mismatch");
+  }
+  function checkMessage(ref: { threadId: string; messageId: string; runId?: string | undefined }) {
     checkThread(ref.threadId);
     const row = message.get(ref.threadId, ref.messageId);
-    check(row && (ref.runId === undefined || ref.runId === row.run_id), "reference-mismatch");
+    if (!row) return checkPurged(ref.threadId, storedMessage.get(ref.messageId));
+    check(ref.runId === undefined || ref.runId === row.run_id, "reference-mismatch");
   }
 
   let bytes = 0;
@@ -223,10 +235,8 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
   }
   const deliveries = rows("project_knowledge_deliveries", "attempt_id, message_id", (row) => {
     checkThread(row.thread_id);
-    check(
-      typeof row.message_id === "string" && message.get(row.thread_id, row.message_id),
-      "reference-mismatch",
-    );
+    check(typeof row.message_id === "string", "reference-mismatch");
+    checkMessage({ threadId: row.thread_id, messageId: row.message_id });
     row.items_json = JSON.stringify(
       parse(items, row.items_json).map(({ text, ...item }) => {
         const { context } = item;
@@ -270,9 +280,10 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
     for (const ref of payload.sources) {
       check(ref.threadId === payload.threadId, "reference-mismatch");
       if (ref.kind === "message") checkMessage(ref);
-      else if (ref.kind === "turn_item")
-        check(tool.get(ref.threadId, ref.itemId), "reference-mismatch");
-      else check(child.get(projectId, ref.threadId, ref.summaryId), "reference-mismatch");
+      else if (ref.kind === "turn_item") {
+        if (!tool.get(ref.threadId, ref.itemId))
+          checkPurged(ref.threadId, storedTool.get(ref.itemId));
+      } else check(child.get(projectId, ref.threadId, ref.summaryId), "reference-mismatch");
     }
     const keys = new Set(payload.sources.map(conversationSummarySourceKey));
     const statements = payload.statements.map(({ citations }) => {

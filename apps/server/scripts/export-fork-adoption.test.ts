@@ -240,3 +240,54 @@ it.effect(
       }
     }).pipe(Effect.provide(services)),
 );
+
+it.effect("keeps references to a deleted thread after the fork purges its content", () =>
+  Effect.gen(function* () {
+    const { input, fs, layer } = yield* fixture();
+    const change = (statement: string) =>
+      SqlClient.SqlClient.use((sql) => sql.unsafe(statement)).pipe(Effect.provide(layer));
+    const refuse = Effect.fnUntraced(function* () {
+      const failure = yield* Effect.flip(exportForkAdoption(input));
+      assert.equal(failure._tag === "ForkExportError" && failure.reason, "reference-mismatch");
+      assert.isFalse(yield* fs.exists(input.output));
+    });
+    const threads = "UPDATE orchestration_v2_projection_threads SET";
+    const messages = "UPDATE orchestration_v2_projection_messages SET";
+
+    yield* change(`${threads} deleted_at='now'`);
+    const deleted = yield* exportForkAdoption({ ...input, output: input.output + ".deleted.json" });
+    assert.equal(deleted.sha256, reviewedCaptureSha256);
+
+    // Content that is still stored has to match, even in a deleted thread.
+    yield* change(`${messages} payload_json=json_set(payload_json, '$.threadId', 'elsewhere')`);
+    yield* refuse();
+    yield* change(`${messages} thread_id='elsewhere'`);
+    yield* refuse();
+
+    yield* change("DELETE FROM orchestration_v2_projection_messages");
+    const purged = yield* exportForkAdoption({ ...input, output: input.output + ".purged.json" });
+    assert.equal(purged.sha256, reviewedCaptureSha256);
+    yield* change(`${threads} project_id='other'`);
+    yield* refuse();
+    yield* change(`${threads} project_id='project', deleted_at=NULL`);
+    yield* refuse();
+
+    // Leave the summary's purged tool item as the only missing evidence.
+    yield* change(`${threads} deleted_at='now'`);
+    const tool = JSON.stringify({
+      kind: "turn_item",
+      threadId: "thread",
+      itemId: "tool",
+      digest: message.digest,
+    });
+    yield* change(`UPDATE conversation_summaries
+      SET payload_json=json_insert(payload_json, '$.sources[#]', json('${tool}'))`);
+    yield* change(`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+      VALUES ('tool', 'elsewhere', 0, 'command_execution', 'completed', 'now', '{}')`);
+    yield* refuse();
+    yield* change("DELETE FROM orchestration_v2_projection_turn_items");
+    yield* exportForkAdoption(input);
+    assert.include(yield* fs.readFileString(input.output), '\\"itemId\\":\\"tool\\"');
+  }).pipe(Effect.provide(services)),
+);
