@@ -28,12 +28,30 @@ import type {
 import type { WorkspaceResource } from "./activity.ts";
 import type { FeatureOperation } from "./feature.ts";
 import type { FeatureResult } from "./featureClient.ts";
+import type { BrowserSurfaceProps } from "./browser.ts";
 import type { ExtensionSettingValue } from "@t3tools/contracts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import type { SidebarCollectionContribution } from "./uiCollections.ts";
 import type { UiCommandContribution } from "./uiCommands.ts";
 import type { PluginSettingField } from "./uiMetadata.ts";
 import type { UiViewContribution } from "./uiViews.ts";
+export {
+  BrowserExtensionSurface,
+  BrowserParts,
+  createBrowserController,
+  observeBrowserTarget,
+  useBrowserController,
+  type BrowserActionButtonProps,
+  type BrowserActionRefusal,
+  type BrowserActionResult,
+  type BrowserActions,
+  type BrowserContributionScope,
+  type BrowserController,
+  type BrowserSnapshot,
+  type BrowserSurfaceProps,
+  type BrowserTarget,
+  type BrowserTargetObservation,
+} from "./browser.ts";
 export {
   isUiCommandAvailable,
   matchesUiCommandShortcut,
@@ -189,6 +207,15 @@ export type UiContribution =
       readonly kind: "navigation.page";
       readonly Component: ComponentType<PluginPageProps>;
     }
+  /** Rules are read from the release declaration; the remote only acknowledges the entry. */
+  | { readonly localId: string; readonly kind: "browser.navigation.deny" }
+  | {
+      [K in "browser.toolbar" | "browser.menu" | "browser.panel"]: {
+        readonly localId: string;
+        readonly kind: K;
+        readonly Component: ComponentType<BrowserSurfaceProps>;
+      };
+    }["browser.toolbar" | "browser.menu" | "browser.panel"]
   | {
       readonly localId: string;
       readonly kind: "workspace.panel";

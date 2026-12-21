@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { BrowserSnapshot } from "@t3tools/plugin-api/ui";
 
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -47,6 +48,7 @@ import { ensureLocalApi } from "~/localApi";
 import { getClientSettings } from "~/hooks/useSettings";
 import {
   previewNavStatus,
+  readThreadPreviewState,
   rememberPreviewUrl,
   updatePreviewServerSnapshot,
   useThreadPreviewState,
@@ -78,6 +80,7 @@ import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
+import { BrowserExtensionSurface } from "./BrowserExtensionSurface";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
@@ -202,6 +205,7 @@ export function PreviewView({
   const messages = useMessages();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
+  const [extensionPanels, setExtensionPanels] = useState<HTMLDivElement | null>(null);
   const [pickActive, setPickActive] = useState(false);
   const canSendAnnotation =
     useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
@@ -260,7 +264,12 @@ export function PreviewView({
       setServerToolbarWidth(Math.max(1, Math.round(entry?.contentRect.width ?? 0))),
     );
   }, [serverToolbarShown]);
-  const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
+  const [serverControl, setServerControl] = useState<{
+    readonly runtimeTabId: string;
+    readonly controller: BrowserSnapshot["control"];
+  } | null>(null);
+  const serverControlledTabId =
+    serverControl?.controller === "human" ? serverControl.runtimeTabId : null;
   const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);
   // A desktop page that mounted before its tab went headless leaves its stale state here.
@@ -291,23 +300,75 @@ export function PreviewView({
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
 
-  /** Resolves to the profile of the tab that loaded the URL, or null when nothing opened. */
-  const navigateToResolvedUrl = async (resolvedUrl: string) => {
-    if (isServerTab && serverSurfaceRef.current) {
-      if (serverInputDisabled) return null;
-      serverSurfaceRef.current.navigate(resolvedUrl);
-      rememberPreviewUrl(threadRef, resolvedUrl);
-      return activeProfileId;
+  const pendingVisit = useRef<{
+    tab: string;
+    url: string;
+    historyUrl: string;
+    thread: ScopedThreadRef;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the browser host can confirm a streamed or newly opened visit for project history
+  useEffect(() => {
+    const pending = pendingVisit.current;
+    if (!pending) return;
+    const sameTab = pending.tab === runtimeTabId;
+    if (sameTab && navStatus._tag === "Loading") return;
+    pendingVisit.current = null;
+    if (
+      sameTab &&
+      activeProfileId !== INCOGNITO_BROWSER_PROFILE_ID &&
+      navStatus._tag === "Success" &&
+      pending.url === url
+    ) {
+      recordVisitForThread(pending.thread, pending.historyUrl);
+    }
+  }, [activeProfileId, navStatus._tag, runtimeTabId, url]);
+
+  const onNavigate = (resolvedUrl: string, historyUrl = resolvedUrl) => {
+    if (isServerTab && runtimeTabId) {
+      pendingVisit.current =
+        activeProfileId === INCOGNITO_BROWSER_PROFILE_ID
+          ? null
+          : { tab: runtimeTabId, url: resolvedUrl, historyUrl, thread: threadRef };
+      return;
+    }
+    rememberPreviewUrl(threadRef, resolvedUrl);
+    if (activeProfileId !== INCOGNITO_BROWSER_PROFILE_ID)
+      recordVisitForThread(threadRef, historyUrl);
+  };
+
+  const navigateToResolvedUrl = async (resolvedUrl: string, historyUrl = resolvedUrl) => {
+    if (isServerTab) {
+      if (!serverInputDisabled && serverSurfaceRef.current?.navigate(resolvedUrl)) {
+        onNavigate(resolvedUrl, historyUrl);
+      }
+      return;
     }
     if (runtimeTabId && previewBridge) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
-      rememberPreviewUrl(threadRef, resolvedUrl);
+      onNavigate(resolvedUrl, historyUrl);
       focusPreviewPage(runtimeTabId);
-      return activeProfileId;
+      return;
     }
     const result = await openPreviewSession({ openPreview: open, threadRef, url: resolvedUrl });
     if (result._tag === "Success") {
-      useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId);
+      const opened = result.value;
+      useRightPanelStore.getState().openBrowser(threadRef, opened.tabId);
+      if (opened.profileId === INCOGNITO_BROWSER_PROFILE_ID) return;
+      const live = readThreadPreviewState(threadRef);
+      const status = previewNavStatus(
+        live.sessions[opened.tabId] ?? null,
+        live.desktopByTabId[opened.tabId] ?? null,
+      );
+      if (status._tag === "Loading") {
+        pendingVisit.current = {
+          tab: previewRuntimeTabId(threadRef, live.serverEpoch, opened.tabId),
+          url: resolvedUrl,
+          historyUrl,
+          thread: threadRef,
+        };
+      }
+      if (status._tag !== "Success" || status.url !== resolvedUrl) return;
+      recordVisitForThread(threadRef, historyUrl);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       if (isBrowserSettingsReadError(error)) {
@@ -318,21 +379,12 @@ export function PreviewView({
         });
       }
     }
-    return result._tag === "Success"
-      ? (result.value.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
-      : null;
   };
-
-  // Incognito visits stay out of the project's persisted history.
-  const isHistoryProfile = (profileId: string | null) =>
-    profileId !== null && profileId !== INCOGNITO_BROWSER_PROFILE_ID;
 
   const handleSubmitUrl = async (next: string) => {
     try {
       const resolved = resolveAddressBarInput(next, resolveSearchUrlTemplate(getClientSettings()));
-      if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
-        recordVisitForThread(threadRef, resolved);
-      }
+      await navigateToResolvedUrl(resolved);
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -350,9 +402,7 @@ export function PreviewView({
         isServerTab || !previewBridge
           ? normalizePreviewUrl(next)
           : resolveDiscoveredServerUrl(threadRef.environmentId, next);
-      if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
-        recordVisitForThread(threadRef, next);
-      }
+      await navigateToResolvedUrl(resolved, next);
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -1047,6 +1097,25 @@ export function PreviewView({
             </SharedTooltipTrigger>
           ) : null
         }
+        extensionActions={
+          snapshot && runtimeTabId ? (
+            <BrowserExtensionSurface
+              onNavigate={onNavigate}
+              panelContainer={extensionPanels}
+              threadRef={threadRef}
+              session={snapshot}
+              serverEpoch={previewState.serverEpoch}
+              desktopOverlay={desktopOverlay}
+              renderer={isServerTab ? "streamed" : previewBridge ? "native" : "unavailable"}
+              streamControl={
+                serverControl?.runtimeTabId === runtimeTabId ? serverControl.controller : "none"
+              }
+              followActiveTab={requestedTabId == null}
+              visible={visible}
+              serverSurfaceRef={serverSurfaceRef}
+            />
+          ) : null
+        }
         trailingActions={
           moreMenuActions ? (
             <PreviewMoreMenu
@@ -1078,6 +1147,7 @@ export function PreviewView({
         }
       />
 
+      <div ref={setExtensionPanels} className="shrink-0" />
       <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
         {runtimeTabId && snapshot && isServerTab ? (
           <>
@@ -1120,7 +1190,21 @@ export function PreviewView({
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                 onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
+                  setServerControl(
+                    control === null
+                      ? null
+                      : {
+                          runtimeTabId,
+                          controller:
+                            control.controller === "you"
+                              ? "human"
+                              : control.controller === "agent"
+                                ? "agent"
+                                : control.controller === "another-viewer"
+                                  ? "other"
+                                  : "none",
+                        },
+                  )
                 }
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.

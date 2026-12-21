@@ -393,6 +393,21 @@ The host commits the document and its migration records in one SQLite transactio
 
 Disabling a feature, removing it or losing its artifact preserves the document and namespace. An import requires an explicit mapping to a versioned snapshot. Stop the feature before using the host's cleanup service because each activation holds an immutable snapshot. Cleanup clears the document and migration records but retains ownership and the import receipt to prevent takeover or accidental reimport.
 
+## Preview browser extensions
+
+A format 29 feature release can declare `browser.toolbar`, `browser.menu` and `browser.panel` contributions. They appear in the preview's address row, its extensions menu and a panel region above the page, on web and desktop for both native and streamed tabs. Each one receives a controller scoped to the current tab lifetime. It exposes the observed state plus navigation and reload. The host rechecks the tab, connection, operate permission and control lease when an action runs, and shows every result itself. Native mobile clients do not load these contributions.
+
+A release can also declare `browser.navigation.deny` with canonical HTTP(S) origins (64 per rule, 1,024 per distribution). The rules apply as soon as the release is selected, even if its remote fails to load. Disabled releases contribute none. The rules supplement the browser host's authorization and control checks. Configure `T3CODE_FEATURE_PLUGINS` or install the feature on the environment that runs the browser.
+
+| Execution site                | Enforced behavior                                                                                                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Desktop Electron guest        | Refuses direct navigation, page and frame navigation, server redirects and popup destinations. Permission requests from a denied origin fail. Denied downloads cancel. |
+| Server-owned headless browser | Checks document navigations at each redirect. Closes popups at denied origins and cancels and deletes denied downloads.                                                |
+
+When rules are active, the server bypasses service workers for the tab and denies clipboard, location, notification, camera and microphone permissions to listed origins. The rules apply to document navigation. They do not filter every request a page makes.
+
+If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
+
 ## Secret provider plugins
 
 The server loads Node secret-provider artifacts before Settings. Set

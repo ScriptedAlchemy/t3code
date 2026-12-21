@@ -51,6 +51,12 @@ import {
   PREVIEW_TITLE_MAX_LENGTH,
   truncatePreviewTitle,
 } from "@t3tools/contracts";
+import {
+  blockedNavigationMessage,
+  browserHostOriginPolicy,
+  unavailableBrowserOriginPolicy,
+} from "@t3tools/plugin-api/browser-host-policy";
+import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -89,6 +95,7 @@ import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { FeaturePluginSelectionError, InstalledFeatures } from "../plugins/FeatureRuntime.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -777,6 +784,15 @@ const CLIPBOARD_SCRIPT = `(() => {
   };
 })();`;
 
+const DENIED_ORIGIN_PERMISSIONS = [
+  "clipboard-read",
+  "clipboard-write",
+  "geolocation",
+  "notifications",
+  "camera",
+  "microphone",
+];
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
@@ -796,6 +812,26 @@ const make = Effect.gen(function* () {
     config.baseDir,
   ]);
   const agentScope = yield* AgentScope;
+  const configuredFeatures = (yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS;
+  const installedFeatures = yield* InstalledFeatures;
+  const originPolicy = yield* Effect.gen(function* () {
+    // InstalledFeatures drops an unreadable installation; reading again tells it apart from none.
+    const installed =
+      configuredFeatures !== undefined || installedFeatures !== undefined
+        ? installedFeatures
+        : yield* readFeatureInstallation(config.stateDir, config.featureActivation);
+    return yield* Effect.try({
+      try: () => browserHostOriginPolicy(configuredFeatures, installed),
+      catch: (cause) => new FeaturePluginSelectionError({ cause }),
+    });
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logError(
+        "Cannot read browser origin rules from the feature selection; blocking preview navigation.",
+        { cause },
+      ).pipe(Effect.as(unavailableBrowserOriginPolicy)),
+    ),
+  );
   const launchersDir = NodePath.join(config.stateDir, "server-browser", "launchers");
 
   const tabs = new Map<string, ServerTab>();
@@ -1526,7 +1562,11 @@ const make = Effect.gen(function* () {
         requestAuth(tab, event.requestId, event.authChallenge),
       );
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
-    await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
+    await installPdfDocumentNavigation(cdp, {
+      handleAuthRequests: !desktop,
+      ...(!desktop && originPolicy.active ? { blocks: originPolicy.denies } : {}),
+    });
+    if (!desktop && originPolicy.active) await enforceOriginPolicy(context, cdp);
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
@@ -1678,7 +1718,12 @@ const make = Effect.gen(function* () {
         return;
       }
       tab.loading = false;
-      const { code, description } = ServerBrowserPage.parseNetError(errorText);
+      const failure = ServerBrowserPage.parseNetError(errorText);
+      const { code } = failure;
+      const description =
+        originPolicy.active && failure.description === "ERR_BLOCKED_BY_CLIENT"
+          ? blockedNavigationMessage(originPolicy)
+          : failure.description;
       const url = ServerBrowserPage.withoutDataPayload(request.url()).slice(0, 2048);
       tab.loadError = { url, code, description };
       report(tab, { _tag: "LoadFailed", url, title: "", code, description });
@@ -1815,6 +1860,11 @@ const make = Effect.gen(function* () {
   };
 
   const saveDownload = async (tab: ServerTab, download: Download) => {
+    if (originPolicy.denies(download.url())) {
+      await download.cancel().catch(constVoid);
+      await download.delete().catch(constVoid);
+      return;
+    }
     const id = NodeCrypto.randomUUID();
     const path = NodePath.join(downloadDir(tab), id);
     const navigation =
@@ -1990,11 +2040,57 @@ const make = Effect.gen(function* () {
         : Option.some({ path: download.path, fileName: download.fileName });
     });
 
-  const preparedContexts = new WeakSet<BrowserContext>();
-  const prepareContext = async (context: BrowserContext) => {
-    if (preparedContexts.has(context)) return;
-    preparedContexts.add(context);
-    await context.grantPermissions(["clipboard-write"]);
+  const contextPreparation = new WeakMap<BrowserContext, Promise<void>>();
+  const prepareContext = (context: BrowserContext) => {
+    const existing = contextPreparation.get(context);
+    if (existing) return existing;
+    const preparation = (async () => {
+      if (!originPolicy.unavailable) await context.grantPermissions(["clipboard-write"]);
+      // Catches a popup's first request, which precedes its tab's own document interception.
+      if (originPolicy.active)
+        await context.route("**/*", (route) =>
+          route.request().isNavigationRequest() && originPolicy.denies(route.request().url())
+            ? route.abort("blockedbyclient")
+            : route.fallback(),
+        );
+    })().catch((error: unknown) => {
+      contextPreparation.delete(context);
+      throw error;
+    });
+    contextPreparation.set(context, preparation);
+    return preparation;
+  };
+
+  const permissionDenials = new WeakMap<BrowserContext, Promise<void>>();
+  /** Fetch blocks the navigations; this keeps service workers from answering them and denied origins from permissions. */
+  const enforceOriginPolicy = async (context: BrowserContext, cdp: CDPSession) => {
+    // Bypassing needs the session's Network domain; it holds for every later document in the tab.
+    await cdp.send("Network.enable");
+    await cdp.send("Network.setBypassServiceWorker", { bypass: true });
+    const existing = permissionDenials.get(context);
+    if (existing) return existing;
+    const denials = (async () => {
+      const { targetInfo } = await cdp.send("Target.getTargetInfo");
+      await Promise.all(
+        originPolicy.origins.flatMap((origin) =>
+          DENIED_ORIGIN_PERMISSIONS.map((name) =>
+            cdp.send("Browser.setPermission", {
+              permission: { name },
+              setting: "denied",
+              origin,
+              ...(targetInfo.browserContextId === undefined
+                ? {}
+                : { browserContextId: targetInfo.browserContextId }),
+            }),
+          ),
+        ),
+      );
+    })().catch((error: unknown) => {
+      permissionDenials.delete(context);
+      throw error;
+    });
+    permissionDenials.set(context, denials);
+    return denials;
   };
 
   const recordCopies = async (cdp: CDPSession) => {
@@ -2064,7 +2160,7 @@ const make = Effect.gen(function* () {
   };
 
   const adoptPopup = async (opener: ServerTab, popup: Page) => {
-    if (opener.closing) {
+    if (opener.closing || originPolicy.denies(popup.url())) {
       await popup.close().catch(constVoid);
       return;
     }

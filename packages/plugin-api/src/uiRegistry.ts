@@ -1,5 +1,7 @@
 import type { ComponentType } from "react";
 
+import type { BrowserSurfaceProps } from "./browser.ts";
+
 import type {
   ComposerIntent,
   PullRequestCodeViewProps,
@@ -37,6 +39,15 @@ export interface RegisteredUiComponent {
   readonly pluginId: string;
   readonly releaseId: string;
   readonly Component: ComponentType<ComposerSurfaceProps>;
+}
+
+export interface RegisteredBrowserComponent {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly releaseId: string;
+  /** Changes on every registration, so controllers retained by an earlier load stay fenced. */
+  readonly instanceId: number;
+  readonly Component: ComponentType<BrowserSurfaceProps>;
 }
 
 export interface RegisteredPullRequestCodeView {
@@ -115,6 +126,9 @@ export interface ComposerUiRegistrySnapshot {
   readonly searchSources: ReadonlyArray<RegisteredSearchSource>;
   readonly contextCodecs: ReadonlyArray<RegisteredContextCodec>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
+  readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
+  readonly browserMenu: ReadonlyArray<RegisteredBrowserComponent>;
+  readonly browserPanels: ReadonlyArray<RegisteredBrowserComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
   readonly replacement: RegisteredUiComponent | null;
   readonly editor: RegisteredUiComponent | null;
@@ -201,6 +215,7 @@ const renderedKind = (kind: BrowserUiContributionDeclaration["kind"]) =>
   kind !== "composer.intent.validate" &&
   kind !== "search.source" &&
   kind !== "composer.context.codec" &&
+  kind !== "browser.navigation.deny" &&
   kind !== "command" &&
   kind !== "sidebar.collection";
 
@@ -252,6 +267,9 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
     const views: RegisteredUiView[] = [];
     const searchSources: RegisteredSearchSource[] = [];
     const contextCodecs: RegisteredContextCodec[] = [];
+    const browserToolbar: RegisteredBrowserComponent[] = [];
+    const browserMenu: RegisteredBrowserComponent[] = [];
+    const browserPanels: RegisteredBrowserComponent[] = [];
     const settingsPages: RegisteredSettingsPage[] = [];
     const commands: RegisteredUiCommand[] = [];
     const sidebarCollections: SidebarCollectionPolicy[] = [];
@@ -262,6 +280,7 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
       if (
         !contribution ||
         contribution.kind === "composer.intent.validate" ||
+        contribution.kind === "browser.navigation.deny" ||
         failedRenders.has(entry.id)
       )
         continue;
@@ -283,6 +302,21 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
               surface: contribution.surface,
               Component: contribution.Component,
             }) as RegisteredUiView,
+          );
+        continue;
+      }
+      if (
+        contribution.kind === "browser.toolbar" ||
+        contribution.kind === "browser.menu" ||
+        contribution.kind === "browser.panel"
+      ) {
+        if (entry.declaration.kind === contribution.kind)
+          ({
+            "browser.toolbar": browserToolbar,
+            "browser.menu": browserMenu,
+            "browser.panel": browserPanels,
+          })[contribution.kind].push(
+            Object.freeze({ ...owner, Component: contribution.Component }),
           );
         continue;
       }
@@ -425,6 +459,9 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         sidebarCollections.length === 0 ? emptyContributions : Object.freeze(sidebarCollections),
       workspacePanels: Object.freeze(workspacePanels),
       toolbar: Object.freeze(toolbar),
+      browserToolbar: Object.freeze(browserToolbar),
+      browserMenu: Object.freeze(browserMenu),
+      browserPanels: Object.freeze(browserPanels),
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
       views: Object.freeze(views),
       searchSources: Object.freeze(searchSources),

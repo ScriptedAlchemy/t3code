@@ -27,6 +27,7 @@ import type {
   PreviewForwardedShortcut,
   PreviewAutomationLoadError,
 } from "@t3tools/contracts";
+import { blockedNavigationMessage } from "@t3tools/plugin-api/browser-host-policy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
@@ -77,6 +78,7 @@ import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
+import * as PreviewOriginPolicy from "./PreviewOriginPolicy.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
@@ -135,6 +137,7 @@ const ZOOM_LEVELS: ReadonlyArray<number> = [
 ];
 
 const DEFAULT_ZOOM_FACTOR = 1.0;
+const ERR_BLOCKED_BY_CLIENT = -20;
 const ZOOM_EPSILON = 0.001;
 const RECORDING_ARM_GRACE_MS = 10_000;
 const PICTURE_IN_PICTURE_FRAME_INTERVAL_MS = Math.ceil(1_000 / 12);
@@ -588,6 +591,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const parentScope = yield* Scope.Scope;
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const browserSession = yield* BrowserSession.BrowserSession;
+  const originPolicy = yield* PreviewOriginPolicy.PreviewOriginPolicy;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
   const context = yield* Effect.context<never>();
@@ -1645,10 +1649,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         !isPreviewEditingShortcut(input, hostPlatform) || !holdsKeyboardFocus(contents),
       );
     };
+    const guardNavigation = (event: { readonly url: string; preventDefault(): void }) => {
+      if (originPolicy.denies(event.url)) event.preventDefault();
+    };
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
     const windowCreated = (window: Electron.BrowserWindow): void => {
       window.webContents.setIgnoreMenuShortcuts(true);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      if (originPolicy.active) {
+        window.webContents.on("will-frame-navigate", guardNavigation);
+        window.webContents.on("will-redirect", guardNavigation);
+      }
       window.webContents.on("before-input-event", (_event, input) => {
         syncMenuShortcuts(window.webContents, input);
       });
@@ -1754,6 +1765,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.off("audio-state-changed", audioStateChanged);
         wc.off("found-in-page", foundInPage as never);
         wc.off("did-create-window", windowCreated);
+        wc.off("will-frame-navigate", guardNavigation);
+        wc.off("will-redirect", guardNavigation);
         wc.off("before-input-event", beforeInput);
         wc.off("before-mouse-event", beforeMouse);
         wc.ipc.off(HUMAN_INPUT_CHANNEL, humanInput);
@@ -1781,7 +1794,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.on(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys = passkeys.attachGuest(wc);
+        if (originPolicy.active) {
+          wc.on("will-frame-navigate", guardNavigation);
+          wc.on("will-redirect", guardNavigation);
+        }
         wc.setWindowOpenHandler((details) => {
+          if (originPolicy.denies(details.url)) return { action: "deny" };
           const action = previewWindowOpenAction(details);
           if (action === "popup") {
             return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
@@ -2089,11 +2107,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           ...currentWithoutFavicon,
           webContentsId,
           navStatus:
-            failure && (pendingUrl === null || pendingUrl === failure.url)
-              ? { kind: "LoadFailed", title: wc.getTitle(), ...failure }
-              : pendingUrl === null
-                ? computeNavStatus(wc)
-                : current.navStatus,
+            pendingUrl !== null && originPolicy.denies(pendingUrl)
+              ? {
+                  kind: "LoadFailed",
+                  url: pendingUrl,
+                  title: "",
+                  code: ERR_BLOCKED_BY_CLIENT,
+                  description: blockedNavigationMessage(originPolicy),
+                }
+              : failure && (pendingUrl === null || pendingUrl === failure.url)
+                ? { kind: "LoadFailed", title: wc.getTitle(), ...failure }
+                : pendingUrl === null
+                  ? computeNavStatus(wc)
+                  : current.navStatus,
           canGoBack: wc.navigationHistory.canGoBack(),
           canGoForward: wc.navigationHistory.canGoForward(),
           audible: attachedAudible,
@@ -2267,6 +2293,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const url = yield* attempt({ operation: "navigate.normalizeUrl", tabId }, () =>
       normalizePreviewUrl(rawUrl),
     );
+    if (originPolicy.denies(url))
+      return yield* new PreviewNavigationBlockedError({
+        tabId,
+        reason: blockedNavigationMessage(originPolicy),
+      });
     const updatedAt = yield* currentIso;
     const pending = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
       const current = tabs.get(tabId);
@@ -4036,6 +4067,15 @@ export class PreviewRecordingCaptureUnavailableError extends Schema.TaggedError<
   }
 }
 
+export class PreviewNavigationBlockedError extends Schema.TaggedError<PreviewNavigationBlockedError>()(
+  "PreviewNavigationBlockedError",
+  { tabId: Schema.String, reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
 export class PreviewOperationError extends Schema.TaggedError<PreviewOperationError>()(
   "PreviewOperationError",
   {
@@ -4127,6 +4167,7 @@ export const PreviewManagerError = Schema.Union([
   PreviewRecordingArmConflictError,
   PreviewRecordingCaptureUnavailableError,
   PreviewOperationError,
+  PreviewNavigationBlockedError,
   PreviewArtifactPathOutsideDirectoryError,
   PreviewArtifactImageLoadError,
   PreviewArtifactUnavailableError,
@@ -4256,6 +4297,7 @@ export class PreviewManager extends Context.Service<
 /** @public */
 export const make = Effect.gen(function* PreviewManagerMake() {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const originPolicy = yield* PreviewOriginPolicy.PreviewOriginPolicy;
   const browserSession = yield* BrowserSession.BrowserSession;
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
@@ -4294,7 +4336,11 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const placeServerDownloads = (session: Electron.Session) => {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
-    session.on("will-download", (_event, item, source) => {
+    session.on("will-download", (event, item, source) => {
+      if (originPolicy.active && item.getURLChain().some(originPolicy.denies)) {
+        event.preventDefault();
+        return;
+      }
       browserHost.placeDownload(
         source,
         item,

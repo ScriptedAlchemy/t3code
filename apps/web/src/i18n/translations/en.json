@@ -21377,6 +21377,18 @@
   "484db23ee133ff4e": "This activity has no supported resource view.",
   "5f872cd2e1cd61fa": "This resource is outside the active workspace.",
   "83079e8e35f81bb8": "This workspace is disconnected.",
+  "65a048caa6108aa4": "Browser extensions",
+  "5199bc8a488fdb07": "Hide extension panels",
+  "8775ad5c9c02aa75": "Show extension panels",
+  "81498197e5bcc520": "Browser extension panels",
+  "13bf9789a6242ea3": "Sent",
+  "5cd5fa10c3d3d8a0": "Browser action failed",
+  "7d2e83cf6a262081": "Couldn’t take control of this page",
+  "606a8bd515f26288": "You don't have permission to control this preview",
+  "55da23b7e98fe30c": "A browser extension blocked this address",
+  "c5efc735d7b2cb13": "That address can't be opened",
+  "9a314783c8663efd": "This preview changed. Try again",
+  "e6fc03b77af2e41f": "Browser action unavailable",
   "c44f94c59e5d5430": [
     [
       "count",

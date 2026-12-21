@@ -46,6 +46,7 @@ export function validateUiPluginIdentity(
       }
       continue;
     }
+    if (declared.kind === "browser.navigation.deny") continue;
     if (declared.kind === "command") {
       if (
         typeof contribution.execute !== "function" ||

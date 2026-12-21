@@ -301,6 +301,29 @@ describe("feature browser projection", () => {
     expect(projectFeatureUiRelease({ ...traceDecayFeature, contributions: [] })).toBeUndefined();
   });
 
+  it("projects browser surfaces and deny-only origin rules for the web host", () => {
+    const browser = [
+      { kind: "browser.toolbar", localId: "navigate", order: 0 },
+      { kind: "browser.menu", localId: "menu", order: 0 },
+      { kind: "browser.panel", localId: "panel", order: 0 },
+      {
+        kind: "browser.navigation.deny",
+        localId: "policy",
+        order: 0,
+        origins: ["https://blocked.example"],
+      },
+    ] as const;
+    expect(
+      projectFeatureUiRelease({ ...traceDecayFeature, contributions: browser })?.contributions,
+    ).toEqual(browser);
+    expect(() =>
+      projectFeatureUiRelease({
+        ...traceDecayFeature,
+        contributions: [{ ...browser[3], origins: ["https://blocked.example/path"] }],
+      }),
+    ).toThrow("canonical");
+  });
+
   it("registers settings pages, commands and sidebar collections from a feature release", () => {
     const settings = {
       kind: "settings.page",
@@ -378,9 +401,9 @@ describe("feature browser projection", () => {
   });
 
   it.each([
-    [{ kind: "browser.panel", localId: "panel", order: 0 }],
+    [{ kind: "composer.intent.prepare", localId: "prepare", fields: ["text"], order: 0 }],
     [{ kind: "view.decorator", surface: "file.preview", localId: "decorate", order: 0 }],
-    [{ kind: "browser.toolbar", localId: "toolbar", order: 0 }],
+    [{ kind: "view.replacement", surface: "file.preview", localId: "replace", order: 0 }],
   ] as const)("refuses a release with a kind the browser cannot register: %j", (contribution) => {
     expect(() =>
       projectFeatureUiRelease({

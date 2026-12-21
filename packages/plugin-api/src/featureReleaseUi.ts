@@ -160,7 +160,12 @@ export function projectBrowserUiContribution(
     case "toolbar":
     case "decorator":
     case "search.source":
+    case "browser.toolbar":
+    case "browser.menu":
+    case "browser.panel":
       return { ...ordering(contribution), kind: contribution.kind };
+    case "browser.navigation.deny":
+      return { ...ordering(contribution), kind: contribution.kind, origins: contribution.origins };
     case "replacement":
       return { ...ordering(contribution), kind: contribution.kind, slots: contribution.slots };
     case "pull-request.code-view":

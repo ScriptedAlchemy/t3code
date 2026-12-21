@@ -9,6 +9,9 @@ import type {
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
 } from "@t3tools/contracts";
+import { unavailableBrowserOriginPolicy } from "@t3tools/plugin-api/browser-host-policy";
+import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
+import { compileBrowserOriginPolicy } from "@t3tools/plugin-api/ui-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
@@ -34,6 +37,7 @@ import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
+import * as PreviewOriginPolicy from "./PreviewOriginPolicy.ts";
 import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
 
 describe("previewWindowOpenAction", () => {
@@ -1057,6 +1061,120 @@ describe("PreviewManager", () => {
         expect(loadURL).toHaveBeenCalledOnce();
         expect(loadURL).toHaveBeenCalledWith("http://localhost:3200/");
       }),
+    ),
+  );
+
+  effectIt.effect(
+    "applies the desktop's origin rules to redirects, frames, direct navigation, popups and downloads",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          const windowOpen = vi.fn<Electron.WebContents["setWindowOpenHandler"]>();
+          Object.assign(preview.webContents, { setWindowOpenHandler: windowOpen });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("policy-tab");
+          yield* manager.registerWebview("policy-tab", 42);
+          for (const event of ["will-redirect", "will-frame-navigate"]) {
+            const preventDefault = vi.fn();
+            preview.listeners.get(event)!({
+              url: "https://blocked.example/path",
+              preventDefault,
+            } as never);
+            preview.listeners.get(event)!({
+              url: "https://allowed.example/",
+              preventDefault,
+            } as never);
+            expect(preventDefault).toHaveBeenCalledTimes(1);
+          }
+          yield* manager.getBrowserSession("policy-download");
+          const listener = previewSession.on.mock.calls.find(
+            ([event]) => event === "will-download",
+          )![1] as (event: object, item: object, source: object) => void;
+          const preventDownload = vi.fn();
+          listener(
+            { preventDefault: preventDownload },
+            { getURLChain: () => ["https://blocked.example/a", "https://allowed.example/file"] },
+            {},
+          );
+          expect(preventDownload).toHaveBeenCalledOnce();
+          const blocked = yield* Effect.exit(
+            manager.navigate("policy-tab", "https://blocked.example"),
+          );
+          expect(Exit.isFailure(blocked)).toBe(true);
+          expect(
+            windowOpen.mock.calls[0]![0]({
+              url: "https://blocked.example/popup",
+              frameName: "",
+              features: "",
+              disposition: "new-window",
+              referrer: { url: "", policy: "default" },
+            } as never),
+          ).toEqual({ action: "deny" });
+        }),
+      ).pipe(
+        Effect.provideService(
+          PreviewOriginPolicy.PreviewOriginPolicy,
+          compileBrowserOriginPolicy([
+            {
+              enabled: true,
+              release: {
+                contributions: [
+                  { kind: "browser.navigation.deny", origins: ["https://blocked.example"] },
+                ],
+              },
+            },
+          ]),
+        ),
+      ),
+  );
+
+  effectIt.effect("fails closed only when a configured feature selection cannot be read", () =>
+    Effect.gen(function* () {
+      const policyFor = (
+        environment: NodeJS.ProcessEnv,
+        featureActivation: DesktopEnvironment.DesktopEnvironment["Service"]["featureActivation"],
+      ) =>
+        Effect.service(PreviewOriginPolicy.PreviewOriginPolicy).pipe(
+          Effect.provide(PreviewOriginPolicy.layer),
+          Effect.provideService(
+            DesktopEnvironment.DesktopEnvironment,
+            DesktopEnvironment.DesktopEnvironment.of({
+              isDevelopment: false,
+              stateDir: "/tmp/t3/state",
+              featureActivation,
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          ),
+          Effect.provideService(HostProcess.Environment, environment),
+          Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+      const unreadable = Effect.fail(new ProviderInstallationError({ problem: "corrupt pin" }));
+      const none = yield* policyFor({}, Effect.succeed("none"));
+      expect(none.denies("https://allowed.example/")).toBe(false);
+      const corruptPin = yield* policyFor({}, unreadable);
+      expect(corruptPin.unavailable).toBe(true);
+      expect(corruptPin.denies("https://allowed.example/")).toBe(true);
+      const invalidSelection = yield* policyFor({ T3CODE_FEATURE_PLUGINS: "{" }, unreadable);
+      expect(invalidSelection.denies("https://allowed.example/")).toBe(true);
+    }),
+  );
+
+  effectIt.effect("tells the user why navigation is refused when the rules are unreadable", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        yield* manager.createTab("unreadable-policy-tab");
+        const exit = yield* Effect.exit(
+          manager.navigate("unreadable-policy-tab", "https://allowed.example"),
+        );
+        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
+          message: expect.stringContaining("feature selection could not be read"),
+        });
+      }),
+    ).pipe(
+      Effect.provideService(
+        PreviewOriginPolicy.PreviewOriginPolicy,
+        unavailableBrowserOriginPolicy,
+      ),
     ),
   );
 

@@ -19,6 +19,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
+import * as PreviewOriginPolicy from "./PreviewOriginPolicy.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
 
 const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
@@ -359,6 +360,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+  const originPolicy = yield* PreviewOriginPolicy.PreviewOriginPolicy;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   // One prompt at a time, so a page cannot stack dialogs by looping a deep link.
   let permissionPromptOpen = false;
@@ -874,6 +876,10 @@ ${{ url: truncateForPrompt(url) }}`),
           };
           browserSession.setPermissionRequestHandler(
             (webContents, permission, callback, details) => {
+              if (originPolicy.denies(details?.requestingUrl)) {
+                callback(false);
+                return;
+              }
               if (permission === "openExternal") {
                 confirmOpenExternal(
                   webContents,
@@ -906,6 +912,7 @@ ${{ url: truncateForPrompt(url) }}`),
           );
           browserSession.setPermissionCheckHandler(
             (_webContents, permission, requestingOrigin, details) => {
+              if (originPolicy.denies(requestingOrigin)) return false;
               if (permission === "clipboard-read" || permission === "geolocation") {
                 return (
                   permissionDecisions[permission].get(permissionOrigin(requestingOrigin) ?? "") ===

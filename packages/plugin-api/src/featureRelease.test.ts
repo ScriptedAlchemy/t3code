@@ -131,7 +131,7 @@ describe("format 29 feature declarations", () => {
       ...declaresWorker,
       contributions: [
         ...declaresWorker.contributions,
-        { kind: "browser.toolbar" as const, localId: "editor", order: 1 },
+        { kind: "view.decorator", localId: "editor", surface: "file.preview", order: 1 } as const,
       ],
     };
     expect(decode(unavailable)).toEqual(selection(unavailable));
