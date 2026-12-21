@@ -397,6 +397,28 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
 
+### Check a thread continuation after restart
+
+Run the Node fixture from the repository root. It serves only the emitted
+`thread-continuation-node` artifact on a temporary loopback port. The check
+uses a temporary SQLite database and leaves provider workers off.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:thread-continuation
+node apps/server/scripts/check-thread-continuation-runtime.ts
+```
+
+The check records two terminal runs, then reopens the database without the
+plugin. Expect an unavailable-plugin warning. The worker parks both observations
+without spending an attempt. Stop cancels one thread. When the plugin returns,
+the other thread gets one planned follow-up. Its completion updates the domain
+without routing the message again. The check closes the listener and removes
+the database on exit.
+
+If a follow-up is missing, check the observation status and the selected thread
+kind. A lower continuation limit stays with the chain even after a later release
+raises it. A new user run starts a new chain.
+
 ### Feature state and recovery
 
 Use release format 2 for a stateful feature and format 1 for a stateless feature. The selection itself stays at format 1. Each enabled stateful feature reserves a namespace for its plugin ID on the connected environment. The host stores one JSON document of up to 256 KiB per namespace. The thread-context example saves its project label in version 1 and adds a thread label in version 2.

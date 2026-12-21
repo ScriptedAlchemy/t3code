@@ -28,7 +28,7 @@ const parkReason = (
 };
 
 /** The worker only drives durable observations; provider I/O remains in the ordinary outbox. */
-const processOnce = Effect.fn("ThreadPolicyContinuationWorker.processOnce")(function* (
+export const processOnce = Effect.fn("ThreadPolicyContinuationWorker.processOnce")(function* (
   workerId = `thread-policy-continuation:${process.pid}`,
 ) {
   const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
