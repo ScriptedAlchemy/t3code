@@ -1,11 +1,16 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { WS_METHODS } from "@t3tools/contracts";
+import {
+  WS_METHODS,
+  type PluginOperationInput,
+  type ServerFeaturePlugin,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type { PluginPageProps, PluginPageScope, PluginSearch } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import { threadContextPagesRelease } from "@t3tools/plugin-thread-context/release";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -15,6 +20,7 @@ import "~/components/ChatView";
 
 import { AppRoot } from "~/AppRoot";
 import { openCommandPalette } from "~/commandPaletteBus";
+import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { installUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -28,6 +34,7 @@ import {
   publishFeaturePlugins,
   threadWithHistory,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 import { useCommandPaletteSettingsItems } from "~/components/CommandPaletteSettingsItems";
 import { usePluginPaletteItems } from "~/components/plugins/usePluginPaletteItems";
@@ -127,14 +134,11 @@ const tuningHits: PluginSearch = async () => ({
   ],
 });
 
-/** Mounts the whole app on a thread with independently registered releases. */
-async function mountApp(options: { readonly guideScope?: PluginPageScope | false } = {}) {
-  await using stack = new AsyncDisposableStack();
-  stack.use(
-    installFakeEnvironment([thread], {
-      featurePlugins: [guideRelease, otherRelease, settingsOnlyRelease].map(featurePlugin),
-    }),
-  );
+async function mountHost(
+  stack: AsyncDisposableStack,
+  featurePlugins: readonly ServerFeaturePlugin[],
+) {
+  stack.use(installFakeEnvironment([thread], { featurePlugins }));
   const patches: ServerSettingsPatch[] = [];
   stack.use(
     answerRpc(WS_METHODS.serverUpdateSettings, ({ patch }: { patch: ServerSettingsPatch }) => {
@@ -149,6 +153,25 @@ async function mountApp(options: { readonly guideScope?: PluginPageScope | false
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  await page.viewport(1360, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  const screen = stack.use(
+    await render(<AppRoot router={router} />, {
+      container: Object.assign(document.createElement("div"), { id: "root" }),
+      // AppRoot owns the application router.
+      router: false,
+    }),
+  );
+  await expect.element(screen.getByText(thread.title).first()).toBeVisible();
+  const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: thread.id };
+  return { router, patches, scope };
+}
+
+async function mountApp(options: { readonly guideScope?: PluginPageScope | false } = {}) {
+  await using stack = new AsyncDisposableStack();
   const guideProps = vi.fn<(props: PluginPageProps) => void>();
   const preferencesProps = vi.fn<(props: PluginPageProps) => void>();
   const tuningProps = vi.fn<(props: PluginPageProps) => void>();
@@ -208,20 +231,10 @@ async function mountApp(options: { readonly guideScope?: PluginPageScope | false
     },
   });
   stack.defer(installUiComposition(registry));
-  await page.viewport(1360, 900);
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  const { router, patches, scope } = await mountHost(
+    stack,
+    [guideRelease, otherRelease, settingsOnlyRelease].map(featurePlugin),
   );
-  await router.load();
-  const screen = stack.use(
-    await render(<AppRoot router={router} />, {
-      container: Object.assign(document.createElement("div"), { id: "root" }),
-      // AppRoot owns the application router.
-      router: false,
-    }),
-  );
-  await expect.element(screen.getByText(thread.title).first()).toBeVisible();
-  const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: thread.id };
   const guideScope = options.guideScope ?? scope;
   if (guideScope !== false) {
     await act(() => router.navigate(pluginPageLink({ id: guideId }, guideScope)));
@@ -567,5 +580,107 @@ it("uses only the active environment catalog for navigation keywords and revokes
     await vi.waitFor(() => expect(row()).toBeUndefined());
     await act(() => publishFeaturePlugins([active]));
     await vi.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title, "tutorial"]));
+  }
+});
+
+async function mountEmittedPages(stack: AsyncDisposableStack) {
+  createTestFederationHost();
+  const release = threadContextPagesRelease("http://127.0.0.1:3103/mf-manifest.json");
+  const installed = await initializeFederatedFeaturePlugins(undefined, {
+    format: 1,
+    plugins: [{ enabled: true, release }],
+  });
+  stack.defer(installed.dispose);
+  const guideId = `${release.pluginId}/guide`;
+  const preferencesId = `${release.pluginId}/preferences`;
+  const snapshot = installed.registry.getSnapshot();
+  expect(snapshot.pages.map((page) => page.id)).toEqual([guideId]);
+  expect(snapshot.settingsPages.map((page) => page.id)).toEqual([preferencesId]);
+  expect(snapshot.searchSources.map((source) => source.id)).toEqual([`${release.pluginId}/find`]);
+  const host = await mountHost(stack, [
+    {
+      ...featurePlugin(release),
+      operations: release.operations,
+      navigationPageSearchTerms: { [guideId]: release.contributions[0].searchTerms },
+    },
+  ]);
+  return { ...host, registry: installed.registry, release, guideId, preferencesId };
+}
+
+it("opens the emitted guide by keyword, keeps its scope in Preferences and revokes both pages", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { router, registry, release, guideId, preferencesId, scope, patches } =
+    await mountEmittedPages(stack);
+  const guide = page.getByRole("option", { name: /^Context guide/ });
+  openCommandPalette({ query: "tutorial" });
+  await guide.click();
+  const open = page.getByRole("button", { name: "Open preferences" });
+  await expect.element(open).toBeVisible();
+  expect(router.state.location.search).toEqual(scope);
+  await open.click();
+  const toggle = page.getByRole("checkbox", { name: "Show context labels" });
+  await expect.element(toggle).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/settings/extensions/${preferencesId}`);
+  await expect
+    .element(page.getByText(`${ENVIRONMENT_ID} / ${PROJECT_ID} / ${thread.id}`))
+    .toBeVisible();
+  await toggle.click();
+  await vi.waitFor(() =>
+    expect(patches).toEqual([
+      { extensionSettings: { [JSON.stringify([preferencesId, "labels", PROJECT_ID])]: true } },
+    ]),
+  );
+  await page.getByRole("button", { name: "Back to guide" }).click();
+  await expect.element(open).toBeVisible();
+  expect(router.state.location.search).toEqual(scope);
+
+  const origin = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+  await act(() => router.navigate(pluginPageLink({ id: guideId }, origin)));
+  await open.click();
+  await expect.element(page.getByText(`${ENVIRONMENT_ID} / ${thread.id}`)).toBeVisible();
+  expect(router.state.location.search).toEqual({ machine: ENVIRONMENT_ID, threadId: thread.id });
+  await act(() => registry.markUnavailable(release.pluginId, new Error("unloaded")));
+  await expect.element(page.getByText("This extension page is unavailable.")).toBeVisible();
+  await expect.element(toggle).not.toBeInTheDocument();
+  await act(() => router.history.push(`/${ENVIRONMENT_ID}/${thread.id}`));
+  openCommandPalette({ query: "tutorial" });
+  await expect.element(page.getByRole("combobox")).toHaveValue("tutorial");
+  await expect.element(guide).not.toBeInTheDocument();
+  expect(registry.getSnapshot().searchSources).toHaveLength(0);
+});
+
+it("opens two paginated results from the emitted search source on the same project settings page", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { router, preferencesId, scope, release } = await mountEmittedPages(stack);
+  const reads: PluginOperationInput[] = [];
+  using _reads = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) => {
+    reads.push(input);
+    return Effect.succeed({
+      requestId: input.requestId,
+      value: { ...scope, projectTitle: "Garden", threadTitle: "Seedlings" },
+    });
+  });
+  for (const [title, key] of [
+    ["Garden", "project"],
+    ["Seedlings", "thread"],
+  ] as const) {
+    await act(() => router.history.push(`/${ENVIRONMENT_ID}/${thread.id}`));
+    openCommandPalette({ query: "lookup" });
+    await page.getByRole("option", { name: `Lookup ${title}` }).click();
+    await expect.element(page.getByText(`Selected labels:${key}`)).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/settings/extensions/${preferencesId}`);
+    await expect
+      .element(page.getByText(`${ENVIRONMENT_ID} / ${PROJECT_ID} / ${thread.id}`))
+      .toBeVisible();
+  }
+  expect(reads.length).toBeGreaterThanOrEqual(3);
+  for (const read of reads) {
+    expect(read).toMatchObject({
+      scope,
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      generation: "active",
+      operationId: "thread-context",
+    });
   }
 });
