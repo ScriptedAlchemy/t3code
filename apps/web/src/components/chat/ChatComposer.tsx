@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "~/state/server";
 import {
   captureComposerPreparation,
+  type ComposerPreparation,
   composerReleaseGeneration,
   validateComposerInEnvironment,
 } from "./composerPreparation";
@@ -655,6 +656,7 @@ export interface ChatComposerProps {
     detachedOverride?: {
       readonly prompt: string;
       readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
+      readonly preparation: ComposerPreparation;
     },
   ) => void;
   onResume: () => void;
@@ -3107,12 +3109,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         canSteer,
       });
     const registry = getUiComposition();
-    const prepareAtDispatch =
-      submissionTarget === "provider-turn" &&
-      !isEditingQueuedMessage &&
-      captureComposerPreparation(environmentId, composerTargetKey(composerDraftTarget)) !== null;
+    const preparation =
+      submissionTarget === "provider-turn" && !isEditingQueuedMessage
+        ? captureComposerPreparation(environmentId, composerDraftTargetKey)
+        : null;
     const extension =
-      extensionSnapshot && !prepareAtDispatch
+      extensionSnapshot && preparation === null
         ? {
             registry: {
               validate: (intent: ComposerIntent) =>
@@ -3152,6 +3154,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
+          if (preparation && !preparation.isCurrent()) {
+            toastManager.add({
+              type: "error",
+              title: m(
+                msg("Draft changed while preparing this message. Review it and send again."),
+              ),
+            });
+            return;
+          }
           submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
           return;
         }
@@ -3174,13 +3185,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           extension,
-          validateAtDispatch: prepareAtDispatch,
+          validateAtDispatch: preparation !== null,
           readAttachmentCount: () =>
             latestDraft
               ? latestDraft.images.length + latestDraft.files.length
               : capturedSendContext.images.length + capturedSendContext.files.length,
           onSend: (sendEvent) => {
             capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
+              preparation,
               prompt: transcribedText,
               sendContext: {
                 ...capturedSendContext,
@@ -3265,7 +3277,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submissionTarget,
       event,
       extension,
-      validateAtDispatch: prepareAtDispatch,
+      validateAtDispatch: preparation !== null,
       readAttachmentCount: () => {
         const draft = useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget);
         submittedAttachmentCount =

@@ -235,6 +235,7 @@ function run(
 
 export interface FakeThread {
   /** Makes this a side chat of that thread. */
+  readonly projectId?: ProjectId;
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
   readonly providerSubagentOf?: ThreadId;
@@ -295,7 +296,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const modelSelection = thread.modelSelection ?? MODEL;
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
@@ -443,6 +444,10 @@ const publishSnapshots = () => {
     Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
   }
 };
+export function publishFakeThreads(fixtures: ReadonlyArray<FakeThread>) {
+  threads = fixtures;
+  publishSnapshots();
+}
 const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
 const subscribeConfig = () =>
   subscribe([configSnapshot()], (queue) => {
@@ -638,6 +643,7 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
+    readonly voiceTranscription?: boolean;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
   },
@@ -654,6 +660,16 @@ export function installFakeEnvironment(
     ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
   };
   dispatched = [];
+  if (options?.voiceTranscription) {
+    const { environment } = baseServerConfig;
+    baseServerConfig = {
+      ...baseServerConfig,
+      environment: {
+        ...environment,
+        capabilities: { ...environment.capabilities, voiceTranscription: true },
+      },
+    };
+  }
   acceptCommands = options?.acceptCommands === true;
   projects = [
     project,

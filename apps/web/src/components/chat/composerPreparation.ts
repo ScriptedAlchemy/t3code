@@ -75,3 +75,5 @@ export function captureComposerPreparation(environmentId: EnvironmentId, draftKe
       validateComposerInEnvironment(registry, environmentId, intent),
   };
 }
+
+export type ComposerPreparation = ReturnType<typeof captureComposerPreparation>;
