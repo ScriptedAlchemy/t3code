@@ -1,5 +1,6 @@
 import type {
   PullRequestCodePosition,
+  PullRequestCodeRevealResult,
   PullRequestRead,
   PullRequestCodeViewProps,
   PullRequestRevisionFile,
@@ -471,7 +472,7 @@ async function sourceDigest(text: string): Promise<string | undefined> {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function codeSourcePosition(
+async function codeSourcePosition(
   result: CodeResult,
   node: CodeNode,
   file: PullRequestRevisionFile,
@@ -495,4 +496,29 @@ export async function codeSourcePosition(
   if (!source) return undefined;
   const actual = await sourceDigest(file.text);
   return actual === source.digest ? { side: "right", line: node.startLine } : undefined;
+}
+
+export interface CodeSelection {
+  readonly provider: CodeProvider;
+  readonly baseline: CodeReadReady;
+}
+
+export async function inspectCodeSource(
+  selection: CodeSelection,
+  node: CodeNode,
+  file: PullRequestRevisionFile,
+  options: {
+    readonly signal: AbortSignal;
+    readonly reveal?: (position?: PullRequestCodePosition) => Promise<PullRequestCodeRevealResult>;
+  },
+) {
+  const { signal, reveal } = options;
+  const position = await codeSourcePosition(selection.baseline.result, node, file);
+  if (signal.aborted) return { status: "cancelled" } as const;
+  let revealed = await reveal?.(position);
+  if (position && revealed?.status === "invalid-line" && !signal.aborted) {
+    revealed = await reveal?.();
+  }
+  if (signal.aborted) return { status: "cancelled" } as const;
+  return { status: "ready", position, revealed } as const;
 }

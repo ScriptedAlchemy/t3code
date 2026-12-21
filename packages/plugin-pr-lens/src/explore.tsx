@@ -7,8 +7,8 @@ import type {
 import {
   codeNeighborhood,
   codeRevision,
-  codeSourcePosition,
   findCodeProvider,
+  inspectCodeSource,
   readSelectedCode,
   type CodeClient,
   type CodeNode,
@@ -16,6 +16,7 @@ import {
   type CodeQuery,
   type CodeReadResult,
   type CodeResult,
+  type CodeSelection,
 } from "./code.ts";
 import styles from "./explore.module.css";
 
@@ -184,7 +185,11 @@ function Explorer(
   }
 
   const isCurrent = response.key === queryKey && response.client === currentClient;
-  const result = response.state.status === "ready" && isCurrent ? response.state.result : undefined;
+  const selection =
+    response.state.status === "ready" && isCurrent && props.reader
+      ? { provider: props.reader, baseline: response.state }
+      : undefined;
+  const result = selection?.baseline.result;
   const displayedState =
     props.unavailable ?? (props.reader && query && !isCurrent ? "loading" : response.state.status);
   const revision = result ? codeRevision(result, props.commitOid ?? props.headOid) : undefined;
@@ -431,7 +436,7 @@ function Explorer(
           key={`${targetKey(target)}:${result?.index.generation ?? "none"}`}
           {...props}
           target={target}
-          result={result}
+          selection={selection}
           select={select}
           onRelation={setRelation}
         />
@@ -765,12 +770,13 @@ function NeighborhoodMap({
 function Inspector(
   props: Props & {
     readonly target: Target | undefined;
-    readonly result: CodeResult | undefined;
+    readonly selection: CodeSelection | undefined;
     readonly select: (target: Target) => void;
     readonly onRelation: (relation: Relation) => void;
   },
 ) {
-  const { target, result } = props;
+  const { target, selection } = props;
+  const result = selection?.baseline.result;
   const [tab, setTab] = useState<"details" | "source">("details");
   const [source, setSource] = useState<PullRequestRevisionFile | undefined>(undefined);
   const [sourceBusy, setSourceBusy] = useState(false);
@@ -817,20 +823,29 @@ function Inspector(
         setSourceBusy(false);
         return;
       }
-      setSource(file);
-      const position =
-        result && target.node ? await codeSourcePosition(result, target.node, file) : undefined;
+      if (!target.node || !selection) {
+        setSource(file);
+        setSourceBusy(false);
+        return;
+      }
+      const checked = await inspectCodeSource(selection, target.node, file, {
+        signal: controller.signal,
+        ...(openDiff && {
+          reveal: (position) => props.revealLocation(target.path, position, { pathSide }),
+        }),
+      });
       if (controller.signal.aborted) return;
+      if (checked.status !== "ready") {
+        setSourceBusy(false);
+        return;
+      }
+      const { position, revealed } = checked;
+      setSource(file);
       setVerified(position !== undefined);
-      if (openDiff && typeof props.revealLocation === "function") {
-        let revealed = await props.revealLocation(target.path, position, { pathSide });
-        if (position && revealed.status === "invalid-line" && !controller.signal.aborted) {
-          revealed = await props.revealLocation(target.path, undefined, { pathSide });
-        }
-        if (controller.signal.aborted) return;
+      if (revealed) {
         if (revealed.status === "accepted") {
           setNotice(
-            target.node && !position
+            !position
               ? "Opened the file. Its indexed lines could not be verified against this review."
               : "Opened in the review diff.",
           );

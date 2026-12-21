@@ -3,9 +3,9 @@ import { expect, it } from "vite-plus/test";
 import {
   codeNeighborhood,
   codeRevision,
-  codeSourcePosition,
   decodeCodeResult,
   findCodeProvider,
+  inspectCodeSource,
   readCode,
   readSelectedCode,
   type CodeClient,
@@ -284,36 +284,80 @@ it("invalidates stale and unindexed reads and discards a response cancelled in f
   ).toBe("invalid");
 });
 
-it("requires matching source bytes before jumping to an exact PR line even at the same commit", async () => {
-  const text = "export function a() {\n}\n";
+async function digest(text: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  const digest = Array.from(new Uint8Array(bytes), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  const graph = { ...result(), sourceDigests: [{ path: "src/a.ts", digest, verified: true }] };
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function sourceReview() {
+  const text = "export function a() {\n}\n";
+  const graph = {
+    ...result(),
+    sourceDigests: [{ path: "src/a.ts", digest: await digest(text), verified: true }],
+  };
+  const reader = provider();
+  const selected = { status: "ready", result: graph, providerKey: reader.key } as const;
+  const file = { status: "ok" as const, revision: commit, text };
+  const controller = new AbortController();
+  const lines: Array<number | undefined> = [];
+  const inspect = (read: CodeClient, source = file) =>
+    inspectCodeSource(
+      { provider: { ...reader, client: read }, baseline: selected },
+      node("a"),
+      source,
+      {
+        signal: controller.signal,
+        reveal: async (position) => {
+          lines.push(position?.line);
+          return { status: "accepted" };
+        },
+      },
+    );
+  return { graph, file, controller, lines, inspect };
+}
+
+it("requires matching source bytes before jumping to an exact PR line even at the same commit", async () => {
+  const { graph, file, lines, inspect } = await sourceReview();
+  const current = client(() => result("freshness"));
   expect(codeRevision(graph, commit)).toBe("same-commit");
-  expect(
-    await codeSourcePosition(graph, node("a"), { status: "ok", revision: commit, text }),
-  ).toEqual({ side: "right", line: 1 });
-  expect(
-    await codeSourcePosition(graph, node("a"), {
-      status: "ok",
-      revision: commit,
-      text: "// an uncommitted edit\n" + text,
-    }),
-  ).toBeUndefined();
+  expect(await inspect(current)).toMatchObject({ position: { side: "right", line: 1 } });
+  await inspect(current, { ...file, text: "// an uncommitted edit\n" + file.text });
+  expect(lines).toEqual([1, undefined]);
   expect(codeRevision(graph, "b".repeat(40))).toBe("different-commit");
   expect(codeRevision(graph, null)).toBe("unknown");
+});
+
+it("withholds the entire reveal when a previously verified selection becomes stale at the same HEAD", async () => {
+  const { graph, lines, inspect } = await sourceReview();
+  const current = result("freshness");
+  expect((await inspect(client(() => current))).status).toBe("ready");
+  for (const index of [
+    { ...graph.index, state: "stale", changedFiles: 1, changedPaths: ["src/a.ts"] },
+    { ...graph.index, generation: graph.index.generation + 1 },
+  ]) {
+    const checked = await inspect(client(() => ({ ...current, index })));
+    expect(checked.status).toBe("stale");
+  }
+  expect(lines).toEqual([1]);
+});
+
+it("does not reveal when the inspector leaves during a freshness read", async () => {
+  const { controller, inspect, lines } = await sourceReview();
+  let pending: AbortSignal | undefined;
+  const checked = await inspect(async (_query, signal) => {
+    pending = signal;
+    controller.abort();
+    return { ok: true, value: result("freshness") };
+  });
+  expect(pending?.aborted).toBe(true);
+  expect(checked.status).toBe("cancelled");
+  expect(lines).toEqual([]);
 });
 
 it("applies review line ranges only to matching workspace bytes, including same-HEAD dirty edits", async () => {
   const path = "src/change.ts";
   const reviewed = "export function changed() { return 2; }\n";
   const dirty = "export function unrelated() {}\n" + reviewed;
-  async function digest(text: string) {
-    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-    return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  }
   const reviewedDigest = await digest(reviewed);
   const dirtyDigest = await digest(dirty);
   const changed = { ...node("changed"), path, endLine: 1 };
