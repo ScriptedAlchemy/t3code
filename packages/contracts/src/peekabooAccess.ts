@@ -10,6 +10,8 @@ export type PeekabooAccessLevel = typeof PeekabooAccessLevel.Type;
 /** Digest of the execution Mac and OS user that holds a grant. Never the raw hardware ID. */
 export const PeekabooExecutionHostId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 
+const GrantId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(64));
+
 export const PeekabooAccessInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("status") }),
   // Names the Mac the user saw, so a stale dialog cannot grant a different host.
@@ -18,7 +20,14 @@ export const PeekabooAccessInput = Schema.Union([
     environmentId: EnvironmentId,
     executionHost: PeekabooExecutionHostId,
   }),
-  Schema.Struct({ action: Schema.Literal("set-level"), level: PeekabooAccessLevel }),
+  Schema.Struct({ action: Schema.Literal("set-level"), level: Schema.Literal("observe") }),
+  Schema.Struct({
+    action: Schema.Literal("set-level"),
+    level: Schema.Literal("full"),
+    environmentId: EnvironmentId,
+    executionHost: PeekabooExecutionHostId,
+    grantId: GrantId,
+  }),
   Schema.Struct({ action: Schema.Literal("revoke") }),
 ]);
 export type PeekabooAccessInput = typeof PeekabooAccessInput.Type;
@@ -32,8 +41,11 @@ export const PeekabooAccessStatus = Schema.Struct({
       name: Schema.String,
     }),
   ),
-  companion: Schema.Literals(["installed", "unavailable", "absent"]),
-  access: Schema.NullOr(Schema.Struct({ level: PeekabooAccessLevel, grantedAt: IsoDateTime })),
+  companion: Schema.Literals(["installed", "unavailable", "absent", "disabled"]),
+  pendingRestriction: Schema.optionalKey(Schema.Literals(["observe", "revoke"])),
+  access: Schema.NullOr(
+    Schema.Struct({ id: GrantId, level: PeekabooAccessLevel, grantedAt: IsoDateTime }),
+  ),
   os: Schema.Union([
     Schema.Struct({ state: Schema.Literal("ready") }),
     Schema.Struct({

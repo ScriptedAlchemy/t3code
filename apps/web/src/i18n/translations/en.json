@@ -17876,6 +17876,7 @@
     " sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again."
   ],
   "8e73b883d41d4102": "Off",
+  "6de12f9d8301bb17": "This connection needs native input permission to grant full access.",
   "1a9d3c6271ed7d83": "Observe windows and click in them.",
   "f6b65f2108be5341": "Capture windows without clicking.",
   "a4f847d60080d0a0": "Turn off Peekaboo access",
@@ -17896,9 +17897,12 @@
       "v": "v"
     }
   ],
+  "38a1e3c26121346b": "Enable the Peekaboo companion and restart this environment to use it again.",
   "3062ba73099a1109": "The Peekaboo companion is not active on this environment. Access applies once it is enabled.",
   "076351dc26d6c490": "macOS permissions",
   "4f0b69908bd4d2a5": "Recheck",
+  "02241e8f7740186a": "The restriction is active, but could not be saved. Retry before restarting T3 Code.",
+  "17b0142941b6fd5d": "Retry save",
   "e7746e184245437f": "Peekaboo has the macOS permissions it needs.",
   "a2a0d72a207764af": [
     "On ",
@@ -19613,7 +19617,13 @@
   ],
   "66881324576af3d4": "Agents use Peekaboo through T3 Code on the Mac that runs their threads. You choose access once for that Mac and your macOS user.",
   "cd3d5bf5ff721ea0": "Peekaboo needs this environment to run on a Mac with a signed-in user.",
-  "f0578e109081ffe8": "Access",
+  "bfa8f0eeacf43196": [
+    "Access on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5574c20e473ddb5b": "Full access",
   "599e33741a7214f1": "Observe only",
   "aa1b8a90a7b8453e": "Capture the window you're using.",
@@ -20580,6 +20590,7 @@
   "101fae6e491fcc9e": "Appended to the prompt for new and regenerated thread titles.",
   "c8d5543577ecec87": "Reset thread title instructions to default",
   "4a1a459e284d0d3e": "Keep titles to a few words. Lead with the main subject.",
+  "4721b2266154e6e8": "Choose an environment with access to these tools.",
   "66029954dc3532cb": "MCP servers",
   "1ed037385c0ab77b": "This project's servers",
   "c05d6d0dace18dc4": "Only agents working in this project get these.",
@@ -21173,6 +21184,8 @@
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
+  "89afc1f641c1d9c9": "plugins install enable disable roll back host releases",
+  "f66824287d59f629": "computer use full access observe windows click screen recording accessibility",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
   "9218dce2812c9f0d": "allow disable enable open drive preview tools sessions project override",

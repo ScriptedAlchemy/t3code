@@ -651,7 +651,16 @@ describe("shared feature preview sessions", () => {
         });
 
         // Revocation between native preflight and dispatch stops the click.
-        yield* PeekabooAccess.manage({ action: "set-level", level: "full" }, services);
+        yield* PeekabooAccess.manage(
+          {
+            action: "set-level",
+            level: "full",
+            environmentId,
+            executionHost: "0".repeat(64),
+            grantId: restricted.access!.id,
+          },
+          services,
+        );
         const pending = yield* observe();
         during = PeekabooAccess.manage({ action: "revoke" }, services).pipe(
           Effect.asVoid,
@@ -666,6 +675,28 @@ describe("shared feature preview sessions", () => {
         yield* enable;
         yield* Effect.flip(registry.click(pending, principal));
         yield* registry.click(yield* observe(), principal);
+        expect(clicks).toBe(2);
+
+        const outstanding = yield* observe();
+        yield* PeekabooAccess.manageCompanions(
+          { action: "disable", pluginId: PEEKABOO_PLUGIN_ID },
+          {
+            ...services,
+            installer: {
+              manageCompanions: () =>
+                Effect.succeed({
+                  companions: [],
+                  releases: [],
+                  canRollback: true,
+                  overridden: false,
+                }),
+            },
+          },
+        );
+        expect(registry.peekabooRequests(threadId)?.size ?? 0).toBe(0);
+        expect((yield* Effect.flip(registry.frame(outstanding, reader))).code).toBe("ended");
+        yield* Effect.flip(registry.click(outstanding, principal));
+        expect(yield* Effect.flip(observe())).toMatchObject({ reason: "access-off" });
         expect(clicks).toBe(2);
       }).pipe(Effect.provide(layer()), Effect.scoped),
   );

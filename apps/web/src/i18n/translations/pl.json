@@ -19540,12 +19540,16 @@
     " własnymi poleceniami. Działają one na maszynie tego środowiska z Twoimi uprawnieniami i wyłącznie po zatwierdzeniu tutaj: polecenie, którego tekst się zmieni, wymaga ponownego zatwierdzenia."
   ],
   "8e73b883d41d4102": "Wył.",
+  "6de12f9d8301bb17": "Aby przyznać pełny dostęp, to połączenie wymaga uprawnień do natywnego sterowania.",
   "1a9d3c6271ed7d83": "Obserwowanie okien i klikanie w nich.",
   "f6b65f2108be5341": "Przechwytywanie okien bez klikania.",
   "a4f847d60080d0a0": "Wyłącz dostęp Peekaboo",
   "b0544cdc136fcdbd": [
     "Pełny dostęp pozwala agentom wyświetlać aplikacje i okna na ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     ", przechwytywać wybrane okno i klikać w nim."
   ],
   "bdf69edbe1e8cdba": "Obejmuje wszystkie wątki na tym Macu dla Twojego użytkownika macOS i obowiązuje, dopóki go tu nie zmienisz. T3 Code nie zapyta ponownie.",
@@ -19557,9 +19561,12 @@
       "v": "v"
     }
   ],
+  "38a1e3c26121346b": "Włącz dodatek Peekaboo i uruchom ponownie to środowisko, aby znów z niego korzystać.",
   "3062ba73099a1109": "Rozszerzenie Peekaboo nie jest aktywne w tym środowisku. Dostęp zacznie obowiązywać po jego włączeniu.",
   "076351dc26d6c490": "Uprawnienia macOS",
   "4f0b69908bd4d2a5": "Sprawdź ponownie",
+  "02241e8f7740186a": "Ograniczenie działa, ale nie udało się go zapisać. Spróbuj ponownie przed ponownym uruchomieniem T3 Code.",
+  "17b0142941b6fd5d": "Ponów zapis",
   "e7746e184245437f": "Peekaboo ma potrzebne uprawnienia macOS.",
   "a2a0d72a207764af": [
     "Na ",
@@ -21311,7 +21318,13 @@
   ],
   "66881324576af3d4": "Agenci używają Peekaboo przez T3 Code na Macu, który uruchamia ich wątki. Dostęp wybierasz raz dla tego Maca i Twojego użytkownika macOS.",
   "cd3d5bf5ff721ea0": "Peekaboo wymaga, aby to środowisko działało na Macu z zalogowanym użytkownikiem.",
-  "f0578e109081ffe8": "Dostęp",
+  "bfa8f0eeacf43196": [
+    "Dostęp na ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5574c20e473ddb5b": "Pełny dostęp",
   "599e33741a7214f1": "Tylko obserwacja",
   "aa1b8a90a7b8453e": "Przechwytuj okno, z którego korzystasz.",
@@ -22347,6 +22360,7 @@
   "101fae6e491fcc9e": "Dołączane do promptu przy nowych i ponownie generowanych tytułach wątków.",
   "c8d5543577ecec87": "Zresetuj instrukcje tytułów wątków do domyślnych",
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
+  "4721b2266154e6e8": "Wybierz środowisko z dostępem do tych narzędzi.",
   "66029954dc3532cb": "Serwery MCP",
   "1ed037385c0ab77b": "Serwery tego projektu",
   "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
@@ -22969,6 +22983,8 @@
   "4789486105d5b4aa": "model api klucz api openai openrouter anthropic ollama lm studio własny punkt końcowy bazowy url tytuły wątków komunikaty commitów",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
+  "89afc1f641c1d9c9": "wtyczki instalacja włączanie wyłączanie przywracanie wersje hosta",
+  "f66824287d59f629": "obsługa komputera pełny dostęp obserwacja okna kliknięcie nagrywanie ekranu dostępność",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
   "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",

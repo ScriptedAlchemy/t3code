@@ -18169,12 +18169,16 @@
     " dieses Projekts richtet Worktree-Threads mit eigenen Befehlen ein. Sie laufen auf dem Rechner dieser Umgebung mit deinen Berechtigungen und nur so, wie sie hier genehmigt wurden: Ändert sich der Text eines Befehls, muss er erneut genehmigt werden."
   ],
   "8e73b883d41d4102": "Aus",
+  "6de12f9d8301bb17": "Diese Verbindung benötigt die Berechtigung für native Eingaben, um Vollzugriff zu gewähren.",
   "1a9d3c6271ed7d83": "Fenster beobachten und darin klicken.",
   "f6b65f2108be5341": "Fenster erfassen, ohne zu klicken.",
   "a4f847d60080d0a0": "Peekaboo-Zugriff deaktivieren",
   "b0544cdc136fcdbd": [
     "Vollzugriff erlaubt Agents, auf ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     ", Apps und Fenster aufzulisten, das gewählte Fenster zu erfassen und darin zu klicken."
   ],
   "bdf69edbe1e8cdba": "Er gilt für alle Threads auf diesem Mac für Ihren macOS-Benutzer, bis Sie ihn hier ändern. T3 Code fragt nicht erneut.",
@@ -18187,9 +18191,12 @@
     },
     " aktivieren"
   ],
+  "38a1e3c26121346b": "Aktiviere die Peekaboo-Begleitkomponente und starte diese Umgebung neu, um sie wieder zu verwenden.",
   "3062ba73099a1109": "Die Peekaboo-Erweiterung ist in dieser Umgebung nicht aktiv. Der Zugriff gilt, sobald sie aktiviert ist.",
   "076351dc26d6c490": "macOS-Berechtigungen",
   "4f0b69908bd4d2a5": "Erneut prüfen",
+  "02241e8f7740186a": "Die Einschränkung ist aktiv, konnte aber nicht gespeichert werden. Versuche es vor dem Neustart von T3 Code erneut.",
+  "17b0142941b6fd5d": "Erneut speichern",
   "e7746e184245437f": "Peekaboo hat die benötigten macOS-Berechtigungen.",
   "a2a0d72a207764af": [
     "Öffnen Sie auf ",
@@ -19897,7 +19904,13 @@
   ],
   "66881324576af3d4": "Agents nutzen Peekaboo über T3 Code auf dem Mac, auf dem ihre Threads laufen. Sie legen den Zugriff einmal für diesen Mac und Ihren macOS-Benutzer fest.",
   "cd3d5bf5ff721ea0": "Peekaboo benötigt eine Umgebung, die auf einem Mac mit angemeldetem Benutzer läuft.",
-  "f0578e109081ffe8": "Zugriff",
+  "bfa8f0eeacf43196": [
+    "Zugriff auf ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5574c20e473ddb5b": "Vollzugriff",
   "599e33741a7214f1": "Nur beobachten",
   "aa1b8a90a7b8453e": "Das Fenster aufnehmen, das du gerade verwendest.",
@@ -20888,6 +20901,7 @@
   "101fae6e491fcc9e": "Wird an den Prompt für neue und neu generierte Thread-Titel angehängt.",
   "c8d5543577ecec87": "Anweisungen für Thread-Titel auf Standard zurücksetzen",
   "4a1a459e284d0d3e": "Titel auf wenige Wörter beschränken. Mit dem Hauptthema beginnen.",
+  "4721b2266154e6e8": "Wähle eine Umgebung mit Zugriff auf diese Werkzeuge.",
   "66029954dc3532cb": "MCP-Server",
   "1ed037385c0ab77b": "Server dieses Projekts",
   "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
@@ -21502,6 +21516,8 @@
   "4789486105d5b4aa": "modell api api-schlüssel openai openrouter anthropic ollama lm studio eigener endpunkt basis-url thread-titel commit-nachrichten",
   "ba742ef27be1950e": "Intervall der Zustandsprüfung",
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
+  "89afc1f641c1d9c9": "Plugins installieren aktivieren deaktivieren zurücksetzen Host Versionen",
+  "f66824287d59f629": "Computer bedienen Vollzugriff beobachten Fenster klicken Bildschirmaufnahme Bedienungshilfen",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
   "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration",
   "9218dce2812c9f0d": "erlauben deaktivieren aktivieren öffnen steuern vorschau tools sitzungen projekt überschreiben",

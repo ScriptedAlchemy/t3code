@@ -28,14 +28,18 @@ function Host({ requests }: { readonly requests: Array<PeekabooAccessInput> }) {
   });
   return (
     <PeekabooAccessDetails
+      canGrant
       status={status}
       busy={false}
       onRun={(input) => {
         requests.push(input);
         if (input.action === "enable")
-          setStatus({ ...status, access: { level: "full", grantedAt: "2026-12-20T00:00:00Z" } });
+          setStatus({
+            ...status,
+            access: { id: "initial", level: "full", grantedAt: "2026-12-20T00:00:00Z" },
+          });
         if (input.action === "set-level" && status.access)
-          setStatus({ ...status, access: { ...status.access, level: input.level } });
+          setStatus({ ...status, access: { ...status.access, id: "updated", level: input.level } });
         if (input.action === "revoke") setStatus({ ...status, access: null });
       }}
     />
@@ -69,10 +73,60 @@ it("turns on full access once for the named Mac, then restricts and revokes it",
   expect(requests.at(-1)).toEqual({ action: "set-level", level: "observe" });
   await expect.element(page.getByRole("radio", { name: /Observe only/ })).toBeChecked();
 
+  await page.getByRole("radio", { name: /Full access/ }).click();
+  expect(requests.at(-1)).toEqual({
+    action: "set-level",
+    level: "full",
+    executionHost: executionHost.id,
+    environmentId: executionHost.environmentId,
+    grantId: "updated",
+  });
   await page.getByRole("button", { name: "Recheck" }).click();
   expect(requests.at(-1)).toEqual({ action: "status" });
 
   await page.getByRole("button", { name: "Turn off Peekaboo access" }).click();
   expect(requests.at(-1)).toEqual({ action: "revoke" });
   await expect.element(enable).toBeVisible();
+});
+
+it("allows a settings-only connection to restrict, revoke and retry without offering full access", async () => {
+  const requests: PeekabooAccessInput[] = [];
+  const grant = { id: "grant", level: "full", grantedAt: "2026-12-20T00:00:00Z" } as const;
+  const details = (
+    access: PeekabooAccessStatus["access"],
+    pendingRestriction?: PeekabooAccessStatus["pendingRestriction"],
+  ) => (
+    <PeekabooAccessDetails
+      status={{
+        executionHost,
+        companion: "installed",
+        os: { state: "ready" },
+        access,
+        ...(pendingRestriction && { pendingRestriction }),
+      }}
+      canGrant={false}
+      busy={false}
+      onRun={(input) => requests.push(input)}
+    />
+  );
+  await using screen = await render(details(grant));
+  await expect.element(page.getByText(/needs native input permission/)).toBeVisible();
+  await page.getByRole("button", { name: "Observe only" }).click();
+  await screen.rerender(details({ ...grant, level: "observe" }, "observe"));
+  await expect.element(page.getByRole("radio", { name: /Full access/ })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "Retry save" }).click();
+  await page.getByRole("button", { name: "Turn off Peekaboo access" }).click();
+  await screen.rerender(details(null, "revoke"));
+  await page.getByRole("button", { name: "Retry save" }).click();
+  await screen.rerender(details(null));
+  await expect
+    .element(page.getByRole("button", { name: /Turn on full access/ }))
+    .not.toBeInTheDocument();
+  expect(requests).toEqual([
+    { action: "set-level", level: "observe" },
+    { action: "set-level", level: "observe" },
+    { action: "revoke" },
+    { action: "revoke" },
+  ]);
 });

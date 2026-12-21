@@ -736,7 +736,32 @@ const check = Effect.gen(function* () {
     // Any access change ends the current request. The next user message continues normally.
     NodeAssert.ok((yield* call("peekaboo_apps", { input: {} })).isError);
     yield* dispatch();
-    yield* observe();
+    const beforeDisable = yield* observe();
+    NodeAssert.equal(clicks, 2);
+    const companions = { installer, access, previews };
+    yield* PeekabooAccess.manageCompanions(
+      { action: "disable", pluginId: "t3/peekaboo" },
+      companions,
+    );
+    NodeAssert.equal(peekabooSelection(yield* readFeatureInstallation(root)), undefined);
+    NodeAssert.equal(access.current(), undefined);
+    yield* Effect.flip(
+      previews.frame(
+        { ...beforeDisable.handle, threadId, environmentId },
+        { scopes: [AuthOrchestrationReadScope] },
+      ),
+    );
+    NodeAssert.ok(
+      (yield* call("t3_feature_preview_click", {
+        ...beforeDisable.handle,
+        mediaId: beforeDisable.observation.mediaId,
+        x: 0,
+        y: 0,
+      })).isError,
+    );
+    yield* PeekabooAccess.manageCompanions({ action: "rollback" }, companions);
+    NodeAssert.equal(peekabooSelection(yield* readFeatureInstallation(root)), "installed");
+    NodeAssert.equal(access.current(), undefined);
     NodeAssert.equal(clicks, 2);
     yield* registry.revokeThread(threadId);
     yield* Effect.flip(
@@ -747,10 +772,6 @@ const check = Effect.gen(function* () {
     );
     NodeAssert.equal((yield* call("peekaboo_apps", { input: {} })).isError, true);
   }).pipe(Effect.provide(runtimeLayer), Effect.scoped);
-  yield* installer.disable("t3/peekaboo");
-  NodeAssert.equal(peekabooSelection(yield* readFeatureInstallation(root)), undefined);
-  yield* installer.rollback();
-  NodeAssert.equal(peekabooSelection(yield* readFeatureInstallation(root)), "installed");
   yield* Console.log(
     "Verified Peekaboo " + pin + " through installed MCP with an isolated CLI fixture.",
   );

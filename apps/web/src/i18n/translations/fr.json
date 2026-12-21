@@ -18176,12 +18176,16 @@
     " de ce projet prépare les fils en worktree avec ses propres commandes. Elles s’exécutent sur la machine de cet environnement avec vos autorisations, et uniquement telles qu’approuvées ici : une commande dont le texte change doit être approuvée de nouveau."
   ],
   "8e73b883d41d4102": "Désactivé",
+  "6de12f9d8301bb17": "Cette connexion doit avoir l’autorisation de saisie native pour accorder un accès complet.",
   "1a9d3c6271ed7d83": "Observer les fenêtres et y cliquer.",
   "f6b65f2108be5341": "Capturer les fenêtres sans cliquer.",
   "a4f847d60080d0a0": "Désactiver l’accès de Peekaboo",
   "b0544cdc136fcdbd": [
     "L’accès complet permet aux agents de lister les apps et fenêtres sur ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     ", de capturer la fenêtre choisie et d’y cliquer."
   ],
   "bdf69edbe1e8cdba": "Il couvre tous les fils sur ce Mac pour votre utilisateur macOS et reste actif jusqu’à ce que vous le modifiiez ici. T3 Code ne redemande pas.",
@@ -18193,9 +18197,12 @@
       "v": "v"
     }
   ],
+  "38a1e3c26121346b": "Activez le compagnon Peekaboo et redémarrez cet environnement pour le réutiliser.",
   "3062ba73099a1109": "Le compagnon Peekaboo n’est pas actif dans cet environnement. L’accès s’appliquera une fois qu’il sera activé.",
   "076351dc26d6c490": "Autorisations macOS",
   "4f0b69908bd4d2a5": "Revérifier",
+  "02241e8f7740186a": "La restriction est active, mais n’a pas pu être enregistrée. Réessayez avant de redémarrer T3 Code.",
+  "17b0142941b6fd5d": "Réessayer d’enregistrer",
   "e7746e184245437f": "Peekaboo dispose des autorisations macOS nécessaires.",
   "a2a0d72a207764af": [
     "Sur ",
@@ -19937,7 +19944,13 @@
   ],
   "66881324576af3d4": "Les agents utilisent Peekaboo via T3 Code sur le Mac qui exécute leurs fils. Vous choisissez l’accès une seule fois pour ce Mac et votre utilisateur macOS.",
   "cd3d5bf5ff721ea0": "Peekaboo nécessite que cet environnement s’exécute sur un Mac avec un utilisateur connecté.",
-  "f0578e109081ffe8": "Accès",
+  "bfa8f0eeacf43196": [
+    "Accès sur ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5574c20e473ddb5b": "Accès complet",
   "599e33741a7214f1": "Observation seule",
   "aa1b8a90a7b8453e": "Capturez la fenêtre que vous utilisez.",
@@ -20937,6 +20950,7 @@
   "101fae6e491fcc9e": "Ajouté au prompt pour les titres de fil nouveaux ou régénérés.",
   "c8d5543577ecec87": "Réinitialiser les instructions de titre des fils à la valeur par défaut",
   "4a1a459e284d0d3e": "Limiter les titres à quelques mots. Commencer par le sujet principal.",
+  "4721b2266154e6e8": "Choisissez un environnement ayant accès à ces outils.",
   "66029954dc3532cb": "Serveurs MCP",
   "1ed037385c0ab77b": "Serveurs de ce projet",
   "c05d6d0dace18dc4": "Seuls les agents qui travaillent dans ce projet les reçoivent.",
@@ -21553,6 +21567,8 @@
   "4789486105d5b4aa": "modèle api clé d’api openai openrouter anthropic ollama lm studio point de terminaison personnalisé url de base titres de fils messages de commit",
   "ba742ef27be1950e": "Intervalle de vérification de l’état",
   "17705d2a5c2f4986": "actualiser disponibilité versions état d’authentification modèles sondes en arrière-plan secondes désactivé",
+  "89afc1f641c1d9c9": "extensions installer activer désactiver restaurer versions hôte",
+  "f66824287d59f629": "utilisation de l’ordinateur accès complet observer fenêtres cliquer enregistrement de l’écran accessibilité",
   "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
   "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration",
   "9218dce2812c9f0d": "autoriser désactiver activer ouvrir piloter aperçu outils sessions remplacement par projet",

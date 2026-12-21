@@ -99,6 +99,8 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&
+    // Tools offers only the machines that support the requested section.
+    pathname !== "/settings/tools" &&
     !isSettingsSearchScopeAvailable(searchTarget.scope, scope.kind)
   ) {
     const target =

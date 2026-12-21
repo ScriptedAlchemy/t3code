@@ -1,9 +1,11 @@
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
 
 import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
+  getToolsSettingsEnvironments,
   isSettingsSearchScopeAvailable,
   searchSettings,
   settingsNavGroups,
@@ -82,24 +84,78 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
-    for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
-      const searchPaths = searchSettings(
-        "mcp",
-        filterAvailableSettingsSearchItems({
-          hasCloudPublicConfig: false,
-          hasEnvironment: true,
-          hasProviderSettingsEnvironment: true,
-          canManageLocalBackend: false,
-          isWslSettingsRowVisible: false,
-          hasThreadAutoSettlement: false,
-          hasMcpGatewayEnvironment: enabled,
-        }),
-      ).map((item) => item.to);
-      expect(navPaths.includes("/settings/tools")).toBe(enabled);
-      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
-    }
+  it("makes only the Tools sections this connection can use discoverable", () => {
+    const mac = EnvironmentId.make("mac");
+    const other = EnvironmentId.make("other");
+    const host = (
+      environmentId: EnvironmentId,
+      peekabooAccess: boolean,
+      featureCompanionManagement: boolean,
+      mcpGatewayEnabled = false,
+    ) => ({
+      environmentId,
+      connection: { phase: "connected" as const },
+      serverConfig: {
+        environment: { capabilities: { peekabooAccess, featureCompanionManagement } },
+        settings: { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled },
+      },
+    });
+    const sections = (tools: ReturnType<typeof getToolsSettingsEnvironments>) => {
+      const items = filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+        tools,
+      });
+      const nav = settingsNavGroups(false, items).flatMap((group) => group.paths);
+      const ids = searchSettings("tools", items)
+        .filter((item) => item.to === "/settings/tools")
+        .map((item) => item.id);
+      expect(nav.includes("/settings/tools")).toBe(ids.length > 0);
+      for (const id of ids) {
+        const scope = getSettingsSearchTargetScope(id)!.scope;
+        expect(isSettingsSearchScopeAvailable(scope, "environment")).toBe(true);
+        expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(false);
+        expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(false);
+      }
+      return ids.sort();
+    };
+    const writable = new Set([mac]);
+    const both = host(mac, true, true);
+    const forMac = (environment: ReturnType<typeof host>) =>
+      sections(getToolsSettingsEnvironments([environment], writable, []));
+    expect(forMac(both)).toEqual(["feature-companions", "peekaboo-access"]);
+    expect(forMac(host(mac, true, false))).toEqual(["peekaboo-access"]);
+    expect(forMac(host(mac, false, true))).toEqual(["feature-companions"]);
+    expect(forMac(host(mac, false, false, true))).toEqual(["mcp-servers"]);
+    const plain = host(mac, false, false);
+    expect(forMac(plain)).toEqual([]);
+    expect(
+      forMac({
+        ...plain,
+        serverConfig: {
+          ...plain.serverConfig,
+          settings: { ...plain.serverConfig.settings, disabledAgentMcpServers: ["agent"] },
+        },
+      }),
+    ).toEqual(["mcp-servers"]);
+    expect(sections(getToolsSettingsEnvironments([both], new Set(), []))).toEqual([]);
+    expect(
+      sections(
+        getToolsSettingsEnvironments([{ ...both, connection: { phase: "offline" } }], writable, []),
+      ),
+    ).toEqual([]);
+    const mixed = getToolsSettingsEnvironments(
+      [host(other, true, true), host(mac, false, true)],
+      writable,
+      [{ environmentId: other }],
+    );
+    expect(sections(mixed)).toEqual(["feature-companions", "mcp-servers"]);
+    expect(mixed.get("feature-companions")).toEqual([mac]);
+    expect(mixed.get("mcp-servers")).toEqual([other]);
   });
 
   it("finds settings by the section heading they sit under", () => {
@@ -185,7 +241,6 @@ describe("searchSettings", () => {
       hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
       hasSecretProvidersEnvironment: true,
-      hasMcpGatewayEnvironment: true,
     }).filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems

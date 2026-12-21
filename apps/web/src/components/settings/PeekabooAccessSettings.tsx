@@ -1,17 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthNativeInputScope,
   PeekabooAccessError,
   type EnvironmentId,
   type NativePreviewPermission,
   type PeekabooAccessInput,
-  type PeekabooAccessLevel,
   type PeekabooAccessStatus,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
+import { useEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -40,6 +41,7 @@ export function PeekabooAccessSettings({
   const gt = useGT();
   const command = serverEnvironment.managePeekabooAccess;
   const canManage = useAtomValue(command.permissionAtom(environmentId));
+  const canGrant = useEnvironmentScope(environmentId, AuthNativeInputScope);
   const manage = useAtomCommand(command, { reportFailure: false });
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<PeekabooAccessStatus>();
@@ -51,17 +53,20 @@ export function PeekabooAccessSettings({
   const run = async (input: PeekabooAccessInput) => {
     if (pending) return;
     setPending(input.action);
-    setError(undefined);
     const result = await manage({ environmentId, input });
-    setPending(undefined);
     if (result._tag === "Failure") {
       const cause = squashAtomCommandFailure(result);
       setError(isAccessError(cause) ? cause.message : gt`Could not update Peekaboo access.`);
-      // The server may have narrowed access before a failed save. Show what it enforces now.
-      if (input.action !== "status") void run({ action: "status" });
-      return;
+      // Refresh the enforced level without clearing the failed mutation's warning.
+      if (input.action !== "status") {
+        const refresh = await manage({ environmentId, input: { action: "status" } });
+        setStatus(refresh._tag === "Success" ? refresh.value : undefined);
+      }
+    } else {
+      setStatus(result.value);
+      setError(undefined);
     }
-    setStatus(result.value);
+    setPending(undefined);
   };
 
   const busy = pending !== undefined;
@@ -102,10 +107,15 @@ export function PeekabooAccessSettings({
           </DialogHeader>
           <DialogPanel>
             <div className="grid gap-4 text-sm">
-              {error && (
+              {error && !status?.pendingRestriction && (
                 <p role="alert" className="text-destructive">
                   {error}
                 </p>
+              )}
+              {error && !status && !busy && (
+                <Button variant="outline" onClick={() => void run({ action: "status" })}>
+                  <T>Recheck</T>
+                </Button>
               )}
               {pending === "status" && !status && (
                 <p role="status">
@@ -114,6 +124,7 @@ export function PeekabooAccessSettings({
               )}
               {status && (
                 <PeekabooAccessDetails
+                  canGrant={canGrant}
                   status={status}
                   busy={busy}
                   onRun={(input) => void run(input)}
@@ -139,10 +150,12 @@ export function PeekabooAccessSettings({
 
 /** The access and macOS sections, for one status the server reported. */
 export function PeekabooAccessDetails({
+  canGrant,
   status,
   busy,
   onRun,
 }: {
+  readonly canGrant: boolean;
   readonly status: PeekabooAccessStatus;
   readonly busy: boolean;
   readonly onRun: (input: PeekabooAccessInput) => void;
@@ -170,8 +183,32 @@ export function PeekabooAccessDetails({
   };
 
   const host = status.executionHost;
+  const access = status.access;
+  const canWiden = canGrant && !status.pendingRestriction && status.companion !== "disabled";
   return (
     <>
+      {status.pendingRestriction && (
+        <div className="grid gap-2" role="alert">
+          <p className="text-destructive">
+            <T>
+              The restriction is active, but could not be saved. Retry before restarting T3 Code.
+            </T>
+          </p>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              onRun(
+                status.pendingRestriction === "observe"
+                  ? { action: "set-level", level: "observe" }
+                  : { action: "revoke" },
+              )
+            }
+          >
+            <T>Retry save</T>
+          </Button>
+        </div>
+      )}
       {!host && (
         <p className="text-muted-foreground">
           <T>Peekaboo needs this environment to run on a Mac with a signed-in user.</T>
@@ -182,7 +219,9 @@ export function PeekabooAccessDetails({
           <section className="grid gap-2" aria-labelledby="peekaboo-access-level">
             <div className="flex items-center justify-between gap-3">
               <h3 id="peekaboo-access-level" className="font-medium">
-                <T>Access</T>
+                <T>
+                  Access on <Var>{host.name}</Var>
+                </T>
               </h3>
               <Badge variant={status.access ? "success" : "outline"}>
                 {status.access?.level === "full" ? (
@@ -194,39 +233,64 @@ export function PeekabooAccessDetails({
                 )}
               </Badge>
             </div>
-            {status.access ? (
+            {!canGrant && (
+              <p className="text-muted-foreground">
+                <T>This connection needs native input permission to grant full access.</T>
+              </p>
+            )}
+            {access ? (
               <>
-                <RadioGroup
-                  aria-label={gt`Peekaboo access level`}
-                  disabled={busy}
-                  value={status.access.level}
-                  onValueChange={(level) =>
-                    onRun({ action: "set-level", level: level as PeekabooAccessLevel })
-                  }
-                >
-                  <label className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5">
-                    <Radio value="full" className="mt-0.5" />
-                    <span>
-                      <span className="block font-medium">
-                        <T>Full access</T>
+                {canWiden ? (
+                  <RadioGroup
+                    aria-label={gt`Peekaboo access level`}
+                    disabled={busy}
+                    value={access.level}
+                    onValueChange={(level) =>
+                      onRun(
+                        level === "full"
+                          ? {
+                              action: "set-level",
+                              level,
+                              environmentId: host.environmentId,
+                              executionHost: host.id,
+                              grantId: access.id,
+                            }
+                          : { action: "set-level", level: "observe" },
+                      )
+                    }
+                  >
+                    <label className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5">
+                      <Radio value="full" className="mt-0.5" />
+                      <span>
+                        <span className="block font-medium">
+                          <T>Full access</T>
+                        </span>
+                        <span className="text-muted-foreground">
+                          <T>Observe windows and click in them.</T>
+                        </span>
                       </span>
-                      <span className="text-muted-foreground">
-                        <T>Observe windows and click in them.</T>
+                    </label>
+                    <label className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5">
+                      <Radio value="observe" className="mt-0.5" />
+                      <span>
+                        <span className="block font-medium">
+                          <T>Observe only</T>
+                        </span>
+                        <span className="text-muted-foreground">
+                          <T>Capture windows without clicking.</T>
+                        </span>
                       </span>
-                    </span>
-                  </label>
-                  <label className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5">
-                    <Radio value="observe" className="mt-0.5" />
-                    <span>
-                      <span className="block font-medium">
-                        <T>Observe only</T>
-                      </span>
-                      <span className="text-muted-foreground">
-                        <T>Capture windows without clicking.</T>
-                      </span>
-                    </span>
-                  </label>
-                </RadioGroup>
+                    </label>
+                  </RadioGroup>
+                ) : access.level === "full" ? (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => onRun({ action: "set-level", level: "observe" })}
+                  >
+                    <T>Observe only</T>
+                  </Button>
+                ) : null}
                 <div>
                   <Button
                     size="xs"
@@ -238,7 +302,7 @@ export function PeekabooAccessDetails({
                   </Button>
                 </div>
               </>
-            ) : (
+            ) : canWiden ? (
               <>
                 <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
                   <li>
@@ -278,14 +342,20 @@ export function PeekabooAccessDetails({
                   </Button>
                 </div>
               </>
-            )}
-            {status.companion !== "installed" && (
+            ) : null}
+            {status.companion === "disabled" ? (
               <p className="text-muted-foreground">
-                <T>
-                  The Peekaboo companion is not active on this environment. Access applies once it
-                  is enabled.
-                </T>
+                <T>Enable the Peekaboo companion and restart this environment to use it again.</T>
               </p>
+            ) : (
+              status.companion !== "installed" && (
+                <p className="text-muted-foreground">
+                  <T>
+                    The Peekaboo companion is not active on this environment. Access applies once it
+                    is enabled.
+                  </T>
+                </p>
+              )
             )}
           </section>
           <section className="grid gap-2" aria-labelledby="peekaboo-macos-permissions">

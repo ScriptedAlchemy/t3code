@@ -4,6 +4,8 @@ import {
   PeekabooAccessError,
   PeekabooAccessLevel,
   PeekabooExecutionHostId,
+  type FeatureCompanionManagementInput,
+  type FeatureCompanionManagementResult,
   type PeekabooAccessInput,
   type PeekabooAccessStatus,
 } from "@t3tools/contracts";
@@ -24,6 +26,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import type * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
 import { PEEKABOO_PLUGIN_ID, peekabooSelection } from "./Peekaboo.ts";
 
@@ -36,6 +39,7 @@ export interface PeekabooGrant {
   readonly grantedAt: string;
 }
 
+type LevelChange = Extract<PeekabooAccessInput, { action: "set-level" }>;
 type ExecutionHost = NonNullable<PeekabooAccessStatus["executionHost"]>;
 
 const SavedGrant = Schema.fromJsonString(
@@ -61,9 +65,10 @@ export class PeekabooAccess extends Context.Service<
     readonly enable: (
       confirmed: Pick<ExecutionHost, "environmentId" | "id">,
     ) => Effect.Effect<PeekabooGrant, PeekabooAccessError>;
-    readonly setLevel: (
-      level: PeekabooAccessLevel,
-    ) => Effect.Effect<PeekabooGrant, PeekabooAccessError>;
+    readonly pendingRestriction: () => PeekabooAccessStatus["pendingRestriction"];
+    readonly companionDisabled: () => boolean;
+    readonly disableCompanion: Effect.Effect<void, PeekabooAccessError>;
+    readonly setLevel: (input: LevelChange) => Effect.Effect<PeekabooGrant, PeekabooAccessError>;
     readonly revoke: Effect.Effect<void, PeekabooAccessError>;
   }
 >()("t3/plugins/PeekabooAccess") {}
@@ -83,6 +88,7 @@ const make = Effect.gen(function* () {
   const userId = yield* HostProcess.UserId;
   const hostname = yield* HostProcess.Hostname;
   const file = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+  const pendingFile = file + ".pending";
   const serial = yield* Semaphore.make(1);
 
   // The hardware UUID keeps a copied or migrated profile from carrying consent to another Mac.
@@ -131,6 +137,14 @@ const make = Effect.gen(function* () {
   );
 
   let grant: PeekabooGrant | undefined;
+  let disabled = false;
+  // Write the restriction first. A crash or failed replacement must never reload the old full grant.
+  let pending = yield* fs.readFileString(pendingFile).pipe(
+    Effect.match({
+      onFailure: (error) => (error.reason._tag === "NotFound" ? undefined : ("revoke" as const)),
+      onSuccess: (value) => (value === "observe" ? ("observe" as const) : ("revoke" as const)),
+    }),
+  );
   const saved = yield* fs.readFileString(file).pipe(Effect.flatMap(decodeSaved), Effect.option);
   if (Option.isSome(saved)) {
     const host = yield* executionHost;
@@ -142,6 +156,12 @@ const make = Effect.gen(function* () {
     } = saved.value;
     if (host !== null && savedEnvironment === environmentId && savedHost === host.id) grant = rest;
     else yield* Effect.logInfo("Ignoring Peekaboo access saved for another Mac or user.");
+  }
+
+  if (pending === "observe" && grant) grant = { ...grant, level: "observe" };
+  else if (pending) {
+    pending = "revoke";
+    grant = undefined;
   }
 
   const requireHost = Effect.gen(function* () {
@@ -159,6 +179,9 @@ const make = Effect.gen(function* () {
     const host = yield* requireHost;
     if (confirmed.environmentId !== host.environmentId || confirmed.id !== host.id)
       return yield* failure("The execution Mac changed. Review it in Settings again.");
+    if (disabled)
+      return yield* failure("The Peekaboo companion is disabled. Enable it and restart first.");
+    if (pending) return yield* failure("Save the pending Peekaboo restriction first.");
     // Enabling again keeps a restriction the user chose.
     if (grant !== undefined) return grant;
     const next = yield* issue("full", DateTime.formatIso(yield* DateTime.now));
@@ -166,40 +189,71 @@ const make = Effect.gen(function* () {
     grant = next;
     return next;
   }, serial.withPermits(1));
-  const setLevel = Effect.fn("PeekabooAccess.setLevel")(function* (level: PeekabooAccessLevel) {
-    const host = yield* requireHost;
-    const previous = grant;
-    if (previous === undefined) return yield* failure("Peekaboo access is off.");
-    if (previous.level === level) return previous;
-    const next = yield* issue(level, previous.grantedAt);
-    // A restriction applies before it is saved. Widening waits for the saved record.
-    if (level === "observe") grant = next;
-    yield* save(next, host).pipe(
+  const restrict = Effect.fn("PeekabooAccess.restrict")(function* (
+    next: { grant: PeekabooGrant; host: ExecutionHost } | undefined,
+  ) {
+    grant = next?.grant;
+    pending = next ? "observe" : "revoke";
+    // If the directory cannot accept a new file, still try to remove or replace the old grant.
+    yield* fs
+      .writeFileString(pendingFile, pending, { mode: 0o600 })
+      .pipe(Effect.catch(() => fs.truncate(file).pipe(Effect.ignore)));
+    const persist = next ? save(next.grant, next.host) : fs.remove(file, { force: true });
+    yield* persist.pipe(
+      Effect.andThen(fs.remove(pendingFile, { force: true })),
       Effect.mapError(() =>
         failure(
-          level === "observe"
+          next
             ? "Peekaboo is limited to observation now, but the change could not be saved."
-            : "Could not save Peekaboo access.",
+            : "Peekaboo access is off now, but the change could not be saved.",
         ),
       ),
     );
-    grant = next;
+    pending = undefined;
+  }, Effect.uninterruptible);
+
+  const setLevel = Effect.fn("PeekabooAccess.setLevel")(function* (input: LevelChange) {
+    const host = yield* requireHost;
+    const previous = grant;
+    if (previous === undefined) return yield* failure("Peekaboo access is off.");
+    if (input.level === "full") {
+      if (
+        host.environmentId !== input.environmentId ||
+        host.id !== input.executionHost ||
+        previous.id !== input.grantId ||
+        pending
+      )
+        return yield* failure("The execution Mac or access changed. Review it in Settings again.");
+      if (previous.level === "full") return previous;
+      const next = yield* issue("full", previous.grantedAt);
+      yield* save(next, host).pipe(
+        Effect.mapError(() => failure("Could not save Peekaboo access.")),
+      );
+      grant = next;
+      return next;
+    }
+    if (previous.level === "observe" && !pending) return previous;
+    const next = yield* issue("observe", previous.grantedAt);
+    yield* restrict({ grant: next, host });
     return next;
   }, serial.withPermits(1));
   const revoke = Effect.gen(function* () {
-    if (grant === undefined) return;
-    // Deny before saving, so a slow or failed write cannot delay revocation.
-    grant = undefined;
-    yield* fs
-      .remove(file, { force: true })
-      .pipe(
-        Effect.mapError(() =>
-          failure("Peekaboo access is off now, but the change could not be saved."),
-        ),
-      );
+    if (grant || pending) yield* restrict(undefined);
   }).pipe(serial.withPermits(1));
 
-  return PeekabooAccess.of({ current: () => grant, executionHost, enable, setLevel, revoke });
+  return PeekabooAccess.of({
+    current: () => (disabled ? undefined : grant),
+    pendingRestriction: () => pending,
+    companionDisabled: () => disabled,
+    disableCompanion: Effect.gen(function* () {
+      disabled = true;
+      yield* revoke;
+    }),
+    executionHost,
+    enable,
+    setLevel,
+    revoke,
+  });
 });
 
 export const layer = Layer.effect(PeekabooAccess, make);
@@ -214,16 +268,25 @@ export const layerTest = (level: PeekabooAccessLevel | undefined) =>
       grantedAt: "2026-01-01T00:00:00.000Z",
     });
     let grant = level && issue(level);
+    let disabled = false;
     const set = (next: PeekabooAccessLevel) =>
       Effect.sync(() => (grant?.level === next ? grant : (grant = issue(next))));
     return PeekabooAccess.of({
       current: () => grant,
+      pendingRestriction: () => undefined,
+      companionDisabled: () => disabled,
+      disableCompanion: Effect.sync(() => {
+        disabled = true;
+        grant = undefined;
+      }),
       executionHost: Effect.succeed(null),
       enable: Effect.fn("PeekabooAccess.enable")(function* () {
+        if (disabled)
+          return yield* new PeekabooAccessError({ message: "The Peekaboo companion is disabled." });
         return yield* set(grant?.level ?? "full");
       }),
-      setLevel: Effect.fn("PeekabooAccess.setLevel")(function* (next: PeekabooAccessLevel) {
-        return yield* set(next);
+      setLevel: Effect.fn("PeekabooAccess.setLevel")(function* (input: LevelChange) {
+        return yield* set(input.level);
       }),
       revoke: Effect.sync(() => {
         grant = undefined;
@@ -249,7 +312,7 @@ export const manage = Effect.fn("PeekabooAccess.manage")(function* (
     input.action === "enable"
       ? access.enable({ environmentId: input.environmentId, id: input.executionHost })
       : input.action === "set-level"
-        ? access.setLevel(input.level)
+        ? access.setLevel(input)
         : input.action === "revoke"
           ? access.revoke
           : Effect.void;
@@ -261,7 +324,6 @@ export const manage = Effect.fn("PeekabooAccess.manage")(function* (
       ),
     ),
   );
-  const grant = access.current();
   const os = yield* previews.readiness(PEEKABOO_PLUGIN_ID).pipe(
     Effect.map((grants): PeekabooAccessStatus["os"] => {
       const permissions = grants.flatMap((entry) => (entry.granted ? [] : [entry.permission]));
@@ -274,10 +336,49 @@ export const manage = Effect.fn("PeekabooAccess.manage")(function* (
       }),
     ),
   );
+  const executionHost = yield* access.executionHost;
+  const pendingRestriction = access.pendingRestriction();
   return {
-    executionHost: yield* access.executionHost,
-    companion: peekabooSelection(services.installed) ?? "absent",
-    access: grant === undefined ? null : { level: grant.level, grantedAt: grant.grantedAt },
+    executionHost,
+    companion: access.companionDisabled()
+      ? "disabled"
+      : (peekabooSelection(services.installed) ?? "absent"),
+    ...(pendingRestriction && { pendingRestriction }),
+    access: access.current() ?? null,
     os,
   } satisfies PeekabooAccessStatus;
+});
+
+const peekabooEnabled = (result: FeatureCompanionManagementResult) =>
+  result.companions.some(
+    ({ pluginId, enabled, unavailable }) =>
+      pluginId === PEEKABOO_PLUGIN_ID && enabled && !unavailable,
+  );
+
+/** Selection changes take effect on restart, but the old native runtime must stop now. */
+export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(function* (
+  input: FeatureCompanionManagementInput,
+  services: {
+    readonly installer: Pick<
+      FeaturePluginInstaller.FeaturePluginInstaller["Service"],
+      "manageCompanions"
+    >;
+    readonly access: PeekabooAccess["Service"];
+    readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endPlugin">;
+  },
+) {
+  const { installer, access, previews } = services;
+  const disabling = input.action === "disable" && input.pluginId === PEEKABOO_PLUGIN_ID;
+  const rollingBack =
+    input.action === "rollback" &&
+    peekabooEnabled(yield* installer.manageCompanions({ action: "status" }));
+  if (!disabling && !rollingBack) return yield* installer.manageCompanions(input);
+  return yield* installer.manageCompanions(input).pipe(
+    Effect.tap((result) =>
+      disabling || !peekabooEnabled(result)
+        ? access.disableCompanion.pipe(Effect.ensuring(previews.endPlugin(PEEKABOO_PLUGIN_ID)))
+        : Effect.void,
+    ),
+    Effect.uninterruptible,
+  );
 });

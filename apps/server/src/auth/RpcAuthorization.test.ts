@@ -1082,7 +1082,10 @@ it.effect("requires native input as well as settings to grant Peekaboo input", (
       executionHost: "a".repeat(64),
     } as const;
     const settings = yield* clientWith(AuthSettingsWriteScope);
-    for (const input of [enable, { action: "set-level", level: "full" } as const])
+    for (const input of [
+      enable,
+      { ...enable, action: "set-level", level: "full", grantId: "prior" } as const,
+    ])
       expect(yield* settings[method](input).pipe(Effect.flip)).toMatchObject({
         requiredPermission: AuthNativeInputScope,
       });

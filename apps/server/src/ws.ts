@@ -4729,13 +4729,18 @@ const layerWsRpc = (
           [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
           [WS_METHODS.serverManageFeatureCompanions]: (input) =>
-            featureInstaller
-              .manageCompanions(input)
-              .pipe(
-                Effect.mapError(
-                  ({ problem }) => new FeatureCompanionManagementError({ message: problem }),
-                ),
+            PeekabooAccess.manageCompanions(input, {
+              installer: featureInstaller,
+              access: peekabooAccess,
+              previews: featurePreviews,
+            }).pipe(
+              Effect.mapError(
+                (error) =>
+                  new FeatureCompanionManagementError({
+                    message: error._tag === "PeekabooAccessError" ? error.message : error.problem,
+                  }),
               ),
+            ),
           [WS_METHODS.serverManagePeekabooAccess]: (input) =>
             PeekabooAccess.manage(input, {
               access: peekabooAccess,

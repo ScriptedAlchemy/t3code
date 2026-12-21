@@ -2,7 +2,11 @@ import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ExecutionEnvironmentCapabilities,
+  ServerSettings,
+} from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   sourceControlClients,
@@ -63,8 +67,6 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
-  /** Shown when Tools is available on a connected environment. */
-  readonly mcpGatewayOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -97,7 +99,7 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
-  readonly hasMcpGatewayEnvironment?: boolean;
+  readonly tools?: ReadonlyMap<string, readonly EnvironmentId[]>;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -183,15 +185,14 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools when an environment has MCP servers to manage or the Labs gateway on.
+ * Tools when at least one section is available.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
-  hasMcpGatewayEnvironment: boolean,
+  items: ReadonlyArray<SettingsSearchItem>,
 ) {
-  return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
-  ]!;
+  const hasTools = items.some((item) => item.to === "/settings/tools");
+  return NAV_GROUPS_BY_AVAILABILITY[`${hasSecretProvidersEnvironment ? 1 : 0}${hasTools ? 1 : 0}`]!;
 }
 
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
@@ -1411,11 +1412,27 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "feature-companions",
+    title: msg("Feature companions"),
+    to: "/settings/tools",
+    scope: "environment",
+    searchTerms: [msg("plugins install enable disable roll back host releases")],
+  },
+  {
+    id: "peekaboo-access",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- Product name.
+    title: "Peekaboo",
+    to: "/settings/tools",
+    scope: "environment",
+    searchTerms: [
+      msg("computer use full access observe windows click screen recording accessibility"),
+    ],
+  },
+  {
     id: "mcp-servers",
     title: msg("MCP servers"),
     to: "/settings/tools",
     scope: "environment",
-    mcpGatewayOnly: true,
     // One entry: Found in your agents is hidden from connections that can't add servers.
     searchTerms: [
       msg("tools mcp server add edit remove sign in sign out oauth gateway connector token revoke"),
@@ -1931,6 +1948,55 @@ export function getSettingsSearchTargetScope(targetId: string) {
     : null;
 }
 
+interface ToolsEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
+  readonly serverConfig: {
+    readonly environment: {
+      readonly capabilities: Pick<
+        ExecutionEnvironmentCapabilities,
+        "featureCompanionManagement" | "peekabooAccess"
+      >;
+    };
+    readonly settings: ServerSettings;
+  } | null;
+}
+
+export function getToolsSettingsEnvironments(
+  environments: readonly ToolsEnvironment[],
+  writable: ReadonlySet<EnvironmentId>,
+  failures: readonly { readonly environmentId: EnvironmentId }[],
+) {
+  const companions: EnvironmentId[] = [];
+  const peekaboo: EnvironmentId[] = [];
+  const mcp: EnvironmentId[] = [];
+  for (const { environmentId, connection, serverConfig } of environments) {
+    if (connection.phase !== "connected" || !serverConfig) continue;
+    const {
+      environment: { capabilities },
+      settings,
+    } = serverConfig;
+    if (writable.has(environmentId)) {
+      if (capabilities.featureCompanionManagement) companions.push(environmentId);
+      if (capabilities.peekabooAccess) peekaboo.push(environmentId);
+    }
+    // A removed agent server still needs a way back in.
+    if (
+      settings.mcpGatewayEnabled ||
+      settings.disabledAgentMcpServers.length > 0 ||
+      Object.keys(settings.mcpServers).length > 0 ||
+      failures.some((entry) => entry.environmentId === environmentId)
+    ) {
+      mcp.push(environmentId);
+    }
+  }
+  return new Map([
+    ["feature-companions", companions],
+    ["peekaboo-access", peekaboo],
+    ["mcp-servers", mcp],
+  ]);
+}
+
 interface AutoSettlementSearchEnvironment {
   readonly environmentId: EnvironmentId;
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
@@ -2022,7 +2088,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (item.to !== "/settings/tools" || (availability.tools?.get(item.id)?.length ?? 0) > 0),
   );
 }
 
