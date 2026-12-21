@@ -144,7 +144,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               });
             }
             const request = effect.request;
-            const fence = { effectId: effect.id, workerId, attemptCount: effect.attemptCount };
+            const fence = EffectOutbox.claimFence(effect, workerId);
             const registered = find(effect);
             if (registered === undefined) {
               yield* outbox.deferFenced(fence);

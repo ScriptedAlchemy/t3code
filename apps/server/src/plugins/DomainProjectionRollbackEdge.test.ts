@@ -11,6 +11,7 @@ import {
   EventId,
   ProjectId,
   ProviderInstanceId,
+  ProviderSessionId,
   ThreadId,
   type OrchestrationV2AppThread,
   type PluginCommandInput,
@@ -32,10 +33,12 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -99,12 +102,12 @@ const domain: FeatureDomainImplementation = {
       input: Schema.Struct({}),
       output: Counter,
       error: Schema.Never,
-      decide: () =>
+      decide: ({ snapshot }) =>
         Result.succeed({
           state: { count: 1 },
           events: [{ localId: "recorded", version: 1, payload: { count: 1 } }],
           intents: [],
-          jobs: [job("initial")],
+          jobs: [job(`initial-v${snapshot.stateVersion}`)],
           result: { count: 1 },
         }),
     }),
@@ -196,10 +199,11 @@ const seedThreads = Effect.gen(function* () {
   });
 });
 
-function testLayer(filename: string, publishedNotices: Array<string>) {
-  const database = SqlitePersistence.layerFromPath(filename).pipe(
-    Layer.provide(NodeServices.layer),
-  );
+function testLayer(publishedNotices: Array<string> = [], filename?: string) {
+  const database =
+    filename === undefined
+      ? SqlitePersistence.layerMemory
+      : SqlitePersistence.layerFromPath(filename).pipe(Layer.provide(NodeServices.layer));
   const eventStore = Layer.effect(
     EventStore.EventStoreV2,
     Effect.map(EventStore.EventStoreV2, (store) => ({
@@ -359,6 +363,177 @@ it.effect("preserves a claimed task on projection failure and completes that cla
       expect(yield* commits.readCommitted(identity)).toEqual(settledObservations);
       expect(yield* readRows).toEqual(settled);
       expect(publishedNotices).toEqual([notice]);
-    }).pipe(Effect.provide(testLayer(path.join(root, "state.sqlite"), publishedNotices)));
+    }).pipe(Effect.provide(testLayer(publishedNotices, path.join(root, "state.sqlite"))));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "rejects a pruned run's completion when its task key, worker and attempt are reused",
+  () => {
+    const notices: Array<string> = [];
+    return Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const domains = yield* DomainRegistry.DomainRegistry;
+      const tasks = yield* TaskRegistry.TaskRegistry;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* tasks.register(yield* domains.register({ pluginId, releaseId, generation, domain }));
+      yield* seedThreads;
+      const prepare = Effect.fn("prepare")(function* (name: string) {
+        yield* commits.execute({ ...command, commandId: CommandId.make(name) }, principal);
+        const initial = yield* claimTask;
+        const { allocatedIds } = yield* commits.prepareTask(initial);
+        expect(
+          yield* outbox.retry({
+            ...EffectOutbox.taskClaimFence(initial),
+            error: "Retry the same run",
+            delayMs: 0,
+          }),
+        ).toBe(true);
+        const claim = yield* claimTask;
+        const preparation = yield* commits.prepareTask(claim);
+        expect(claim.attempt).toBe(initial.attempt + 1);
+        expect(preparation.allocatedIds).toEqual(allocatedIds);
+        return {
+          ...preparation,
+          claim,
+          plan: { ...completionPlan(preparation.snapshot, name), jobs: [job(allocatedIds[0]!)] },
+        };
+      });
+      const first = yield* prepare("first");
+      expect(yield* commits.completeTask(first)).toBe(true);
+      yield* TestClock.adjust("1 day");
+      const child = yield* claimTask;
+      expect(yield* outbox.succeedFenced(EffectOutbox.taskClaimFence(child))).toBe(true);
+      yield* TestClock.adjust("145 hours");
+      expect(yield* outbox.pruneSettled).toBe(1);
+      expect(yield* outbox.get(first.claim.taskId)).toEqual(Option.none());
+      expect(Option.getOrThrow(yield* outbox.get(child.taskId)).status).toBe("succeeded");
+
+      const second = yield* prepare("second");
+      expect(second.claim).toEqual({ ...first.claim, commandId: "second" });
+      const stale = EffectOutbox.taskClaimFence(first.claim);
+      const running = yield* outbox.get(second.claim.taskId);
+      expect(yield* commits.completeTask(first)).toBe(false);
+      expect(yield* outbox.isClaimCurrent(stale)).toBe(false);
+      expect(yield* outbox.succeedFenced(stale)).toBe(false);
+      expect(yield* outbox.succeed(stale)).toBe(false);
+      expect(yield* outbox.cancelFenced(stale)).toBe(false);
+      expect(yield* outbox.deferFenced(stale)).toBe(false);
+      expect(yield* outbox.retry({ ...stale, error: "late retry", delayMs: 0 })).toBe(false);
+      expect(yield* outbox.fail({ ...stale, error: "late failure" })).toBe(false);
+      expect(yield* outbox.get(second.claim.taskId)).toEqual(running);
+      expect((yield* commits.snapshot(identity)).revision).toBe(3);
+      expect(yield* commits.completeTask(second)).toBe(true);
+      expect(yield* commits.completeTask(second)).toBe(false);
+      expect((yield* commits.snapshot(identity)).revision).toBe(4);
+      expect(notices).toEqual(["first", "second"]);
+      expect((yield* claimTask).taskId).not.toBe(child.taskId);
+    }).pipe(Effect.provide(testLayer(notices)), Effect.scoped);
+  },
+);
+
+it.effect(
+  "parks a turn task after a domain rollback without blocking work or scheduling a wake",
+  () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const domains = yield* DomainRegistry.DomainRegistry;
+      const tasks = yield* TaskRegistry.TaskRegistry;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const turn = { ...task, lane: "turn" as const };
+      const v1 = {
+        ...domain,
+        declaration: { ...domain.declaration, tasks: [turn] },
+        tasks: [{ ...domain.tasks[0]!, ...turn }],
+      };
+      const upgraded = { releaseId: "counter-v2", generation: "generation-v2" };
+      const register = Effect.fn("register")(function* (
+        implementation: FeatureDomainImplementation,
+        release = { releaseId, generation },
+      ) {
+        yield* tasks.register(
+          yield* domains.register({ pluginId, ...release, domain: implementation }),
+        );
+      });
+      yield* seedThreads;
+      yield* Effect.scoped(register(v1).pipe(Effect.andThen(commits.execute(command, principal))));
+      const [queued] = yield* outbox.listByCommandId(command.commandId);
+      if (queued?.request.type !== "plugin.task") return yield* Effect.die("Expected a task");
+
+      const migration = {
+        id: "counter-v2",
+        checksum: "a".repeat(64),
+        fromVersion: 1,
+        toVersion: 2,
+      };
+      const v2 = { ...v1, declaration: { ...v1.declaration, stateVersion: 2 } };
+      yield* outbox.enqueue([
+        {
+          id: "upgrade",
+          commandId: CommandId.make("upgrade"),
+          threadId,
+          request: {
+            ...queued.request,
+            releaseId: upgraded.releaseId,
+            stateVersion: 2,
+            task: job("upgrade"),
+          },
+        },
+      ]);
+      yield* Effect.gen(function* () {
+        yield* register(v2, upgraded);
+        expect(yield* worker.nextClaimableAt()).toEqual(Option.none());
+      }).pipe(Effect.scoped);
+      yield* Effect.gen(function* () {
+        yield* register(
+          {
+            ...v2,
+            declaration: { ...v2.declaration, migrations: [migration] },
+            migrations: [{ ...migration, migrate: Result.succeed }],
+          },
+          upgraded,
+        );
+        const upgrade = yield* claimTask;
+        expect(upgrade.taskId).toBe("upgrade");
+        expect(yield* outbox.deferFenced(EffectOutbox.taskClaimFence(upgrade))).toBe(true);
+        yield* commits.execute(
+          { ...command, ...upgraded, commandId: CommandId.make("migrate") },
+          principal,
+        );
+        expect((yield* commits.snapshot(identity)).stateVersion).toBe(2);
+      }).pipe(Effect.scoped);
+
+      yield* register(v1);
+      yield* outbox.enqueue([
+        {
+          id: "ordinary",
+          commandId: CommandId.make("ordinary"),
+          threadId,
+          request: {
+            type: "provider-session.detach",
+            providerSessionId: ProviderSessionId.make("session"),
+          },
+        },
+      ]);
+      expect(yield* worker.drain(3)).toBe(1);
+      expect(Option.getOrThrow(yield* outbox.get("ordinary")).status).toBe("succeeded");
+      expect(Option.getOrThrow(yield* outbox.get(queued.id))).toMatchObject({
+        status: "pending",
+        attemptCount: 0,
+      });
+      expect(yield* worker.nextClaimableAt()).toEqual(Option.none());
+    }).pipe(
+      Effect.provide(
+        EffectWorker.layerWithTasksAndOptions().pipe(
+          Layer.provide(
+            Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+              execute: () => Effect.void,
+            }),
+          ),
+          Layer.provideMerge(testLayer()),
+        ),
+      ),
+      Effect.scoped,
+    ),
 );
