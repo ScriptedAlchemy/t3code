@@ -227,9 +227,14 @@
     },
     "examples/plugin-thread-context": {
       "includeEntryExports": true,
-      "entry": ["src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}!"],
+      "entry": [
+        "resources/index.mjs!",
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,indexClient,indexServer}.{ts,tsx}!",
+      ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}": ["exports"],
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,indexClient,indexServer}.{ts,tsx}": [
+          "exports",
+        ],
       },
     },
     "packages/plugin-follow": {

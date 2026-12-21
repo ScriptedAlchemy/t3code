@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./index-metadata": {
+      "types": "./src/indexMetadata.ts",
+      "import": "./src/indexMetadata.ts"
+    },
     "./release": {
       "types": "./src/release.ts",
       "import": "./src/release.ts"
@@ -23,6 +27,7 @@
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
+    "build:index": "rslib build --config rslib.index-node.config.ts && rslib build --config rslib.index-web.config.ts && node scripts/build-index-companion.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

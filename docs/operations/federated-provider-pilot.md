@@ -397,6 +397,24 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
 
+### Run the index progress example
+
+Build both releases and load the emitted artifacts together in a temporary installation.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:federation
+vp run --filter @t3tools/plugin-thread-context build:index
+node apps/server/scripts/check-feature-index-runtime.ts
+node scripts/stage-feature-federation.ts --index
+(cd apps/web && vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx)
+```
+
+The build prints a SHA-256 pin for `examples/plugin-thread-context/dist/index-companion`. Use the [companion installer](#install-a-paired-release) with `plugins feature enable <directory> --manifest-sha256 <pin>` in a disposable home. Restart the host and select **Index fixture** in a thread. The example counts seven symbols in three fixed snippets. It never scans the project. Disable it with `plugins feature disable t3/index-progress` and restart.
+
+Leaving the thread closes the observer. **Cancel index** commits cancellation. A host Stop interrupts work and preserves the last committed count. Confirm an uncertain command with the same receipt ID before starting again.
+
+Helpers are trusted plugin code. A format 29 companion declares Node scripts in its release inventory. The host runs a private copy with bounded JSON input, output and a deadline. A feature selection supplied through the environment has no verified resource directory. The Linux smoke build copies the companion outside ASAR with `T3CODE_DESKTOP_INDEX_FIXTURE=true`. The packaged CLI still requires the original manifest pin.
+
 ### Feature state and recovery
 
 Use release format 2 for a stateful feature and format 1 for a stateless feature. The selection itself stays at format 1. Each enabled stateful feature reserves a namespace for its plugin ID on the connected environment. The host stores one JSON document of up to 256 KiB per namespace. The thread-context example saves its project label in version 1 and adds a thread label in version 2.

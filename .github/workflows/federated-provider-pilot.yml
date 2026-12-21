@@ -34,6 +34,9 @@ on:
       - apps/server/src/http.ts
       - apps/server/src/http.test.ts
       - apps/server/scripts/check-feature-federation.ts
+      - apps/server/scripts/check-feature-index-runtime.ts
+      - apps/server/src/processRunner*
+      - apps/server/src/orchestration-v2/PluginTaskExecution.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -96,6 +99,7 @@ on:
       - packages/client-runtime/src/state/server.ts
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
+      - packages/client-runtime/src/rpc/featureSubscriptions*
       - packages/client-runtime/src/state/environmentServers.ts
       - packages/client-runtime/stories/RpcSession.story.ts
       - packages/provider-cursor/**
@@ -187,7 +191,9 @@ jobs:
         run: node scripts/stage-composer-federation.ts
 
       - name: Stage feature UI artifacts
-        run: node scripts/stage-feature-federation.ts
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:index
+          node scripts/stage-feature-federation.ts --index
 
       - name: Test plugin release compatibility and ownership
         run: vp run --filter @t3tools/plugin-api test
@@ -215,6 +221,11 @@ jobs:
           src/feedback/FeedbackReport.test.ts
           src/http.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureRuntime.subscriptions.test.ts
+          src/plugins/FeatureSubscriptions.test.ts
+          src/plugins/FeatureTaskResources.test.ts
+          src/plugins/DomainStore.test.ts
+          src/processRunner.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/nodeArtifact.test.ts
           src/ws.test.ts
@@ -230,6 +241,7 @@ jobs:
           src/providerPlugins.test.ts
           src/secretRequest.test.ts
           src/rpc/featureOperations.test.ts
+          src/rpc/featureSubscriptions.test.ts
           stories/RpcSession.story.ts
 
       - name: Test workspace ownership and third-party notices
@@ -294,6 +306,10 @@ jobs:
         run: |
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
+
+      - name: Resume a packaged index task in a fresh Node process
+        run: node apps/server/scripts/check-feature-index-runtime.ts
 
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
@@ -406,7 +422,12 @@ jobs:
 
       - name: Build the fixture artifacts
         if: matrix.variant == 'stock'
-        run: vp run --filter @t3tools/provider-fixture build:federation
+        run: |
+          vp run --filter @t3tools/provider-fixture build:federation
+          vp run --filter @t3tools/plugin-thread-context build:index
+          companion="$PWD/examples/plugin-thread-context/dist/index-companion"
+          echo 'T3CODE_DESKTOP_INDEX_FIXTURE=true' >> "$GITHUB_ENV"
+          printf 'INDEX_PIN=%s\n' "$(sha256sum "$companion/federation-artifacts.json" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
 
       - name: Build and stage the federation artifacts
         if: matrix.variant == 'packaged'
@@ -506,7 +527,8 @@ jobs:
         run: |
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --installed-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/installed"
+              --installed-provider-fixture --index-companion-sha256 "$INDEX_PIN" \
+              --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/installed"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --remote-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/remote"
