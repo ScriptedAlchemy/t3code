@@ -91,7 +91,9 @@ vp run --filter @t3tools/provider-fixture build:federation
 node scripts/pack-provider-plugin.ts examples/provider-fixture/dist/federation ./store
 ```
 
-The command verifies both targets and prints the SHA-256 digest of `lock.json`. Send the whole output directory to the operator. Share the digest through a separate trusted channel.
+The packer checks the files and manifests for both targets and prints the SHA-256 digest of `lock.json`. It does not run the plugin. Install the package in a test environment and confirm that the server and browser load the declared exports. An `enabled` status alone only confirms selection.
+
+Send the whole output directory to the operator. Share the digest through a separate trusted channel.
 
 ## Install a local distribution
 
