@@ -71,6 +71,12 @@ const MAX_PIXELS = 33_554_432;
 const identifier = /^[1-9][0-9]{0,9}$/;
 const point = /^(0|[1-9][0-9]{0,4}),(0|[1-9][0-9]{0,4})$/;
 
+export function peekabooPoint(at: string) {
+  const match = point.exec(at);
+  if (match === null) throw new PeekabooWindowError({ reason: "invalid-point" });
+  return { x: Number(match[1]), y: Number(match[2]) };
+}
+
 /**
  * Selects the window all at once or not at all. Absent input means "not configured"; any partial
  * or malformed input fails closed instead of falling back to the synthetic default.
@@ -101,6 +107,16 @@ export function peekabooWindow(input: {
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
 const finite = Schema.Finite;
 const pair = Schema.Tuple([finite, finite]);
+const snapshotId = Schema.String.check(Schema.isPattern(/^ps1_[0-9a-f]{32}$/));
+export const PeekabooClickReceipt = Schema.fromJsonString(
+  Schema.Struct({
+    snapshotId,
+    logicalSize: Schema.Struct({
+      width: finite.check(Schema.isGreaterThan(0)),
+      height: finite.check(Schema.isGreaterThan(0)),
+    }),
+  }),
+);
 const envelope = <S extends Schema.Struct.Fields>(data: Schema.Struct<S>) =>
   Schema.fromJsonString(
     Schema.Struct({
@@ -125,7 +141,7 @@ const seeOutput = envelope(
         mime_type: Schema.Literal("image/png"),
       }),
     ]),
-    snapshot_id: Schema.String.check(Schema.isPattern(/^ps1_[0-9a-f]{32}$/)),
+    snapshot_id: snapshotId,
     observations: Schema.Tuple([
       Schema.Struct({
         coordinates: Schema.Struct({
@@ -402,25 +418,15 @@ export async function capturePeekabooWindow(
   }
 }
 
-/**
- * The operator authorizes exactly one click in a disposable test window by supplying a
- * window-local point. The point is checked against the observed bounds before the CLI is asked to
- * click, and the click counts only when the CLI confirms the same window and the same point. A
- * failed or unconfirmed command is never retried.
- */
-export async function clickPeekabooWindow(
-  input: PeekabooWindow,
-  at: string,
+export async function clickObservedPeekabooWindow(
+  selected: PeekabooWindow,
+  observation: typeof PeekabooClickReceipt.Type,
+  { x, y }: ReturnType<typeof peekabooPoint>,
   options: PeekabooOptions = {},
 ) {
-  const match = point.exec(at);
-  if (match === null) throw new PeekabooWindowError({ reason: "invalid-point" });
-  const [x, y] = [Number(match[1]), Number(match[2])];
-  const before = await capturePeekabooWindow(input, options);
-  const { width, height } = before.geometry.logicalSize;
-  if (x >= width || y >= height) throw new PeekabooWindowError({ reason: "invalid-point" });
-
-  const selected = peekabooWindow(input)!;
+  const { width, height } = observation.logicalSize;
+  if (!point.test(`${x},${y}`) || x >= width || y >= height)
+    throw new PeekabooWindowError({ reason: "invalid-point" });
   try {
     const { data } = decode(
       clickOutput,
@@ -433,7 +439,7 @@ export async function clickPeekabooWindow(
           "--window-id",
           selected.windowId,
           "--snapshot",
-          before.snapshotId,
+          observation.snapshotId,
           "--at",
           `${x},${y}`,
         ],
@@ -450,6 +456,21 @@ export async function clickPeekabooWindow(
   } catch {
     throw new PeekabooWindowError({ reason: "input-uncertain" });
   }
+}
+
+export async function clickPeekabooWindow(
+  input: PeekabooWindow,
+  at: string,
+  options: PeekabooOptions = {},
+) {
+  const point = peekabooPoint(at);
+  const before = await capturePeekabooWindow(input, options);
+  await clickObservedPeekabooWindow(
+    input,
+    { snapshotId: before.snapshotId, logicalSize: before.geometry.logicalSize },
+    point,
+    options,
+  );
   try {
     return { before, after: await capturePeekabooWindow(input, options) };
   } catch {

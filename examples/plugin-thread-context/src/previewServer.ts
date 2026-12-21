@@ -12,6 +12,10 @@ import * as Deferred from "effect/Deferred";
 import * as Schema from "effect/Schema";
 import {
   capturePeekabooWindow,
+  clickObservedPeekabooWindow,
+  PeekabooClickReceipt,
+  type PeekabooOptions,
+  type peekabooPoint,
   peekabooWindow as selectPeekabooWindow,
   type PeekabooWindow,
 } from "./peekabooWindow.ts";
@@ -23,50 +27,52 @@ const image = Uint8Array.from(
     "base64",
   ),
 );
-class PeekabooCaptureError extends Schema.TaggedError<PeekabooCaptureError>()(
-  "PeekabooCaptureError",
-  { cause: Schema.Defect() },
-) {}
+class PeekabooProofError extends Schema.TaggedError<PeekabooProofError>()("PeekabooProofError", {
+  cause: Schema.Defect(),
+}) {}
+
+const encodeClickReceipt = Schema.encodeEffect(PeekabooClickReceipt);
+const decodeClickReceipt = Schema.decodeEffect(PeekabooClickReceipt);
 
 let captures = 0;
+type Click = Parameters<NonNullable<FeaturePreviewImplementation["click"]>>[0];
+const syntheticClicks: Array<Pick<Click, "receipt" | "x" | "y">> = [];
+let nativeClickDispatched = false;
 let blockedCapture:
   | { readonly blocked: Deferred.Deferred<void>; readonly cleaned: Deferred.Deferred<void> }
   | undefined;
 let lateOpen: () => ReturnType<FeaturePreviews["Service"]["open"]> = () =>
   Effect.die("No invocation yet");
-let peekabooProof: { readonly window: PeekabooWindow; readonly platform?: string } | undefined;
+type PeekabooProofOptions = Omit<PeekabooOptions, "signal"> & {
+  readonly clickAt?: ReturnType<typeof peekabooPoint>;
+};
+let peekabooProof: (PeekabooProofOptions & { readonly window: PeekabooWindow }) | undefined;
 
 /**
  * Opt-in: the isolated proof host fixes one PID and window before activation. Nothing else
  * enables native capture, so the synthetic image stays the default for every other check.
  */
-export function configurePeekabooProof(
-  window: PeekabooWindow,
-  options: { readonly platform?: string } = {},
-) {
+export function configurePeekabooProof(window: PeekabooWindow, options: PeekabooProofOptions = {}) {
   const selected = selectPeekabooWindow(window);
   if (selected === undefined || peekabooProof !== undefined || captures !== 0)
     throw new Error("Configure the proof window once, before capture.");
-  peekabooProof = { window: selected, ...options };
+  const { platform, clickAt } = options;
+  peekabooProof = {
+    window: selected,
+    ...(platform !== undefined && { platform }),
+    ...(clickAt && { clickAt: { ...clickAt } }),
+  };
 }
 
-// Interruption aborts the child and waits for it to exit, so a stopped capture leaves no process
-// and no temporary frame behind.
-const capturePeekaboo = (proof: NonNullable<typeof peekabooProof>, targetId: string) =>
+// The child must exit before Stop can release the adapter's scope.
+const runPeekaboo = <A>(start: (signal: AbortSignal) => Promise<A>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
       const controller = new AbortController();
-      const run =
-        targetId === proof.window.windowId
-          ? capturePeekabooWindow(proof.window, {
-              signal: controller.signal,
-              ...(proof.platform !== undefined && { platform: proof.platform }),
-            })
-          : Promise.reject(new Error("The preview target is not the proof window."));
-      return { controller, run };
+      return { controller, run: start(controller.signal) };
     }),
     ({ run }) =>
-      Effect.tryPromise({ try: () => run, catch: (cause) => new PeekabooCaptureError({ cause }) }),
+      Effect.tryPromise({ try: () => run, catch: (cause) => new PeekabooProofError({ cause }) }),
     ({ controller, run }) =>
       Effect.promise(() => {
         controller.abort();
@@ -79,8 +85,8 @@ const capturePeekaboo = (proof: NonNullable<typeof peekabooProof>, targetId: str
 
 const preview = {
   declaration: previewDeclaration,
-  capture: Effect.fn("previewFixture.capture")(function* ({ target }) {
-    captures++;
+  capture: Effect.fn("previewFixture.capture")(function* ({ target, purpose }) {
+    const captureNumber = ++captures;
     if (blockedCapture) {
       const { blocked, cleaned } = blockedCapture;
       blockedCapture = undefined;
@@ -89,11 +95,25 @@ const preview = {
       return yield* Effect.never;
     }
     if (peekabooProof !== undefined) {
-      const { snapshotId: _snapshotId, ...capture } = yield* capturePeekaboo(
-        peekabooProof,
-        target.targetId,
+      const { window, platform, clickAt } = peekabooProof;
+      if (target.targetId !== window.windowId)
+        return yield* new PeekabooProofError({
+          cause: "The preview target is not the proof window.",
+        });
+      const { snapshotId, ...capture } = yield* runPeekaboo((signal) =>
+        capturePeekabooWindow(window, { signal, ...(platform !== undefined && { platform }) }),
       );
-      return { ...capture, capturedAt: DateTime.formatIso(yield* DateTime.now) };
+      return {
+        ...capture,
+        capturedAt: DateTime.formatIso(yield* DateTime.now),
+        ...(purpose === "agent" &&
+          clickAt && {
+            receipt: yield* encodeClickReceipt({
+              snapshotId,
+              logicalSize: capture.geometry.logicalSize,
+            }),
+          }),
+      };
     }
     return {
       bytes: image.slice(),
@@ -101,7 +121,7 @@ const preview = {
       width: 1,
       height: 1,
       capturedAt: DateTime.formatIso(yield* DateTime.now),
-      receipt: "fixture-observation:" + captures,
+      ...(purpose === "agent" && { receipt: "fixture-observation:" + captureNumber }),
       geometry: {
         coordinateSystem: "viewport" as const,
         origin: { x: 0, y: 0 },
@@ -110,6 +130,35 @@ const preview = {
         rotation: 0 as const,
       },
     };
+  }),
+  click: Effect.fn("previewFixture.click")(function* ({ target, receipt, x, y }) {
+    if (peekabooProof === undefined) {
+      if (target.executionHostId !== "fixture-host" || target.targetId !== "fixture-screen")
+        return yield* new PeekabooProofError({ cause: "The preview target is not synthetic." });
+      syntheticClicks.push({ receipt, x, y });
+      return;
+    }
+    const { window, platform, clickAt } = peekabooProof;
+    if (
+      target.executionHostId !== "peekaboo-proof-host" ||
+      target.targetId !== window.windowId ||
+      clickAt === undefined ||
+      clickAt.x !== x ||
+      clickAt.y !== y
+    )
+      return yield* new PeekabooProofError({
+        cause: "The requested window or point is not enabled.",
+      });
+    const observation = yield* decodeClickReceipt(receipt);
+    if (nativeClickDispatched)
+      return yield* new PeekabooProofError({ cause: "The one proof click already dispatched." });
+    nativeClickDispatched = true;
+    yield* runPeekaboo((signal) =>
+      clickObservedPeekabooWindow(window, observation, clickAt, {
+        signal,
+        ...(platform !== undefined && { platform }),
+      }),
+    );
   }),
 } satisfies FeaturePreviewImplementation;
 export const featurePlugin = {
@@ -140,6 +189,7 @@ export const runtimeIdentity = {
   FeaturePreviews,
   effectGen: Effect.gen,
   captures: () => captures,
+  syntheticClicks: () => syntheticClicks.slice(),
   lateOpen: () => lateOpen(),
   blockNextCapture: (control: NonNullable<typeof blockedCapture>) => {
     blockedCapture = control;

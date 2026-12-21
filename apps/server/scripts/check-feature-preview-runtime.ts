@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthNativeInputScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   EnvironmentId,
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import { FeaturePreviews as PublicFeaturePreviews } from "@t3tools/plugin-api/feature-preview";
 import { openPreview, previewRelease } from "@t3tools/plugin-thread-context/preview-metadata";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -37,12 +39,16 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { acquirePreviewArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
 import {
   createFakePeekaboo,
+  fakeClickReply,
   fakeSeeReply,
   fakeWindowList,
   syntheticPng,
   type FakeScript,
 } from "../../../examples/plugin-thread-context/src/peekabooFake.ts";
-import { peekabooWindow } from "../../../examples/plugin-thread-context/src/peekabooWindow.ts";
+import {
+  peekabooPoint,
+  peekabooWindow,
+} from "../../../examples/plugin-thread-context/src/peekabooWindow.ts";
 import { HttpRouter } from "effect/http";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -65,6 +71,7 @@ import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import { checkPairedViewer } from "./paired-preview-proof.ts";
 
 const environmentId = EnvironmentId.make("preview-proof-environment");
 const projectId = ProjectId.make("preview-proof-project");
@@ -114,6 +121,7 @@ const proofConfiguration = Effect.gen(function* () {
   const pid = env.T3_PEEKABOO_PROOF_PID;
   const windowId = env.T3_PEEKABOO_PROOF_WINDOW_ID;
   const fake = env.T3_PEEKABOO_PROOF_FAKE_CLI;
+  const click = env.T3_PEEKABOO_PROOF_CLICK_AT;
   const fakeRequested = fake !== undefined;
   const selection = yield* Effect.try({
     try: () => peekabooWindow({ executable, pid, windowId }),
@@ -125,7 +133,19 @@ const proofConfiguration = Effect.gen(function* () {
       cause: "T3_PEEKABOO_PROOF_FAKE_CLI must be 1 and cannot be combined with a real window.",
     });
   }
-  return { selection, fakeRequested };
+  if (click !== undefined && selection === undefined && !fakeRequested)
+    return yield* new PreviewProofError({
+      stage: "peekaboo-config",
+      cause: "An explicit click point requires an exact proof window or the disposable fake CLI.",
+    });
+  const clickAt =
+    click === undefined
+      ? undefined
+      : yield* Effect.try({
+          try: () => peekabooPoint(click),
+          catch: (cause) => new PreviewProofError({ stage: "peekaboo-click-point", cause }),
+        });
+  return { selection, fakeRequested, clickAt };
 });
 
 const checkFeaturePreviewRuntime = Effect.gen(function* () {
@@ -148,9 +168,12 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
           pid: String(fakeProof.pid),
           windowId: String(fakeProof.windowId),
         },
-        options: { platform: "darwin" },
+        options: { platform: "darwin", ...(proof.clickAt && { clickAt: proof.clickAt }) },
       }
-    : proof.selection && { window: proof.selection, options: {} };
+    : proof.selection && {
+        window: proof.selection,
+        options: proof.clickAt ? { clickAt: proof.clickAt } : {},
+      };
   let remote:
     | typeof import("../../../examples/plugin-thread-context/src/previewServer.ts")
     | undefined;
@@ -170,7 +193,15 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       getEnvironmentId: Effect.succeed(environmentId),
     }),
   );
-  const previews = FeaturePreviews.layer.pipe(Layer.provideMerge(infrastructure));
+  const liveClock = yield* Clock.Clock;
+  let previewTime = liveClock.currentTimeMillisUnsafe();
+  const previewClock = proof.selection
+    ? liveClock
+    : { ...liveClock, currentTimeMillisUnsafe: () => previewTime };
+  const previews = FeaturePreviews.layer.pipe(
+    Layer.provide(Layer.succeed(Clock.Clock, previewClock)),
+    Layer.provideMerge(infrastructure),
+  );
   const runtime = FeatureRuntime.layerFromSelection(
     { format: 1, plugins: [{ enabled: true, release }] },
     async (selected) => {
@@ -306,7 +337,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     const input = { ...opened.handle, environmentId, threadId };
     const authLayer = EnvironmentAuth.layer.pipe(
       Layer.provide(ManagedPolicy.layerTest()),
-      Layer.provide(ServerSecretStore.layer),
+      Layer.provideMerge(ServerSecretStore.layer),
       Layer.provide(ServerConfig.layerTest(directory, directory)),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
@@ -385,6 +416,14 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(JSON.stringify(snapshot).includes("bytes"), false);
       NodeAssert.equal(events[0]?.count, 0);
     });
+    if (peekabooConfiguration === undefined) {
+      yield* checkPairedViewer(input, frame, opened.observation.mediaId, viewer.sessionId).pipe(
+        Effect.provide(Layer.merge(Layer.succeedContext(auth), NodeCrypto.layerDigest)),
+      );
+      yield* Console.log(
+        "A separate read-only paired viewer matched the source image over loopback and rejected a wrong thread, stale incarnation and expired media ticket.",
+      );
+    }
     const readOnlyStop = yield* Effect.flip(registry.stop(input, principal));
     const endedFacade = yield* fixture.runtimeIdentity.lateOpen().pipe(Effect.flip);
     yield* sessionStore.revoke(viewer.sessionId);
@@ -550,6 +589,136 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
           true,
         );
       });
+    }
+
+    const point = peekabooConfiguration === undefined ? { x: 0, y: 0 } : proof.clickAt;
+    if (point) {
+      const source = "preview-input-source";
+      const originalSnapshot = `ps1_${"a".repeat(32)}`;
+      const viewerSnapshot = `ps1_${"b".repeat(32)}`;
+      const seeWithSnapshot = (snapshotId: string) => ({
+        ...goodSee,
+        stdout: fakeSeeReply({ ...fakeProof, snapshotId }),
+      });
+      if (fake) {
+        yield* Effect.promise(() =>
+          fake.script({
+            ...fakeScript(5),
+            see: [
+              goodSee,
+              seeWithSnapshot(originalSnapshot),
+              seeWithSnapshot(viewerSnapshot),
+              goodSee,
+              goodSee,
+            ],
+            click: [{ stdout: fakeClickReply({ windowId: fakeProof.windowId, ...point }) }],
+          }),
+        );
+      }
+      const observe = Effect.gen(function* () {
+        const result = yield* callPreview(source);
+        const [text, image] = result.content;
+        if (text?.type !== "text" || image?.type !== "image" || result.isError)
+          return yield* new PreviewProofError({
+            stage: "input-observation",
+            cause: "No agent image.",
+          });
+        const { value } = yield* decodeOpenedPreview(text.text);
+        yield* assert("private-input-receipt", () => {
+          NodeAssert.equal(text.text.includes(originalSnapshot), false);
+          NodeAssert.equal(text.text.includes("receipt"), false);
+        });
+        return value;
+      });
+      const operator = yield* sessionStore.issue({
+        subject: "preview-input-operator",
+        scopes: [AuthNativeInputScope],
+      });
+      const authorized = yield* sessionStore.verify(operator.token);
+      const stale = yield* observe;
+      const latest = yield* observe;
+      const expectedSyntheticReceipt = "fixture-observation:" + fixture.runtimeIdentity.captures();
+      const target = { ...latest.handle, environmentId, threadId };
+      const request = { ...target, mediaId: latest.observation.mediaId, ...point };
+      const denied = yield* Effect.flip(registry.click(request, principal));
+      const superseded = yield* Effect.flip(
+        registry.click({ ...request, mediaId: stale.observation.mediaId }, authorized),
+      );
+      if (proof.selection === undefined) {
+        previewTime += 1_001;
+        const refreshed = yield* registry.frame(target, principal);
+        const viewerInput = yield* Effect.flip(
+          registry.click({ ...request, mediaId: refreshed.observation.mediaId }, authorized),
+        );
+        yield* assert("viewer-refresh", () => {
+          NodeAssert.equal(refreshed.observation.purpose, "viewer");
+          NodeAssert.notEqual(refreshed.observation.mediaId, latest.observation.mediaId);
+          NodeAssert.equal(viewerInput.code, "unavailable");
+        });
+      }
+      yield* registry.click(request, authorized);
+      const replay = yield* Effect.flip(registry.click(request, authorized));
+      const after = yield* registry.frame(target, principal);
+      const fresh = yield* observe;
+      yield* assert("input-one-use-and-reobservation", () => {
+        NodeAssert.equal(denied.code, "forbidden");
+        NodeAssert.equal(superseded.code, "unavailable");
+        NodeAssert.equal(replay.code, "unavailable");
+        NodeAssert.equal(after.observation.purpose, "viewer");
+        NodeAssert.notEqual(after.observation.mediaId, latest.observation.mediaId);
+        NodeAssert.equal(fresh.observation.purpose, "agent");
+        NodeAssert.notEqual(fresh.observation.mediaId, latest.observation.mediaId);
+        if (peekabooConfiguration === undefined)
+          NodeAssert.deepStrictEqual(fixture.runtimeIdentity.syntheticClicks(), [
+            { receipt: expectedSyntheticReceipt, ...point },
+          ]);
+      });
+      if (proof.selection === undefined) {
+        previewTime += 10_001;
+        const expired = yield* Effect.flip(
+          registry.click({ ...request, mediaId: fresh.observation.mediaId }, authorized),
+        );
+        yield* assert("expired-input-receipt", () => NodeAssert.equal(expired.code, "unavailable"));
+      }
+      yield* sessionStore.revoke(operator.sessionId);
+      if (fake) {
+        const calls = yield* Effect.promise(() => fake.calls());
+        yield* assert("fake-cli-original-snapshot-and-one-click", () => {
+          NodeAssert.deepStrictEqual(
+            calls.map(({ args }) => args[0]),
+            [
+              "window",
+              "see",
+              "window",
+              "see",
+              "window",
+              "see",
+              "click",
+              "window",
+              "see",
+              "window",
+              "see",
+            ],
+          );
+          NodeAssert.deepStrictEqual(calls[6]?.args, [
+            "click",
+            "--pid",
+            String(fakeProof.pid),
+            "--window-id",
+            String(fakeProof.windowId),
+            "--snapshot",
+            originalSnapshot,
+            "--at",
+            `${point.x},${point.y}`,
+            "--json",
+          ]);
+        });
+      }
+      yield* Console.log(
+        proof.selection
+          ? "Scoped input passed denial, stale observation, single dispatch, replay rejection and fresh observation."
+          : "Scoped input passed denial, stale and expired observations, single dispatch after a 1001 ms viewer refresh, replay rejection and fresh observation.",
+      );
     }
   }).pipe(Effect.provide(runtime), Effect.scoped);
   yield* Console.log(
