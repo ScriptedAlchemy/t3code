@@ -1504,8 +1504,8 @@ const layerBase: Layer.Layer<
           );
         if (!records) continue;
         if (next.threadId !== rootThreadId) {
-          // Ordinary children own their Stop event. Until their outbox walk runs,
-          // refuse late delegation without changing the child's activity or history.
+          // Ordinary children own their Stop event. The pending scope closes
+          // delegation while the outbox walk is in flight.
           if (runIds === undefined) {
             for (const run of records.runs) pendingChildSources.add(run.id);
             const executed = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
@@ -1515,6 +1515,17 @@ const layerBase: Layer.Layer<
             for (const run of executed.runs) pendingChildSources.add(run.id);
             const sourceId = (yield* projectionStore.getThreadShell(next.threadId))?.latestRunId;
             if (sourceId != null) pendingChildSources.add(sourceId);
+            if (
+              records.subagents.some(
+                (task) => task.origin === "app_owned" && task.remoteChild !== undefined,
+              )
+            ) {
+              // A remote follow-up may use the last executed run even after it
+              // completes and later queued work makes the cleanup walk skip the child.
+              for (const run of [...records.runs, ...executed.runs]) {
+                if (run.status !== "queued") stopSources.set(run.id, run);
+              }
+            }
           } else {
             const owned = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
               runIds,
@@ -1647,6 +1658,7 @@ const layerBase: Layer.Layer<
           runId: run.id,
           ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
           providerInstanceId: run.providerInstanceId,
+          ...(run.policyWork === undefined ? { cleanup: true as const } : {}),
           occurredAt: input.acceptedAt,
           payload: {
             id: idAllocator.derive.runSignalTurnItem({

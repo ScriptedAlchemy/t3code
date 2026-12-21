@@ -217,6 +217,10 @@ vp test run --config test/federation.vite.config.ts
 
 Ordinary web tests do not require a federation build. The explicit configuration checks both real producers after staging their artifacts.
 
+### Delegated Stop and recovery
+
+The federation workflow exercises the server's Stop and recovery suites with controlled providers. The Stop cases verify that cleanup preserves later child work, that a legacy Stop without a saved scope cannot interrupt the current child, and that a stopped source cannot create a remote follow-up after cleanup finishes. The replacement cases exercise exact child interruption after the routing plugin unloads and owned execution recovery after SQLite reopens. These cases run inside the host test harness and use no live provider calls.
+
 ### Packaged desktop evidence
 
 The packaged workflow builds both the pilot and stock Linux app. The pilot selects both provider releases and the composer UI fixtures at build time. It uses the actual application archive and native dependencies, and runs four isolated launches:

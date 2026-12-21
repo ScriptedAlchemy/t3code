@@ -36,6 +36,17 @@ on:
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
+      - apps/server/src/orchestration-v2/EffectOutbox*
+      - apps/server/src/orchestration-v2/EffectWorker*
+      - apps/server/src/orchestration-v2/EventSink.ts
+      - apps/server/src/orchestration-v2/Orchestrator.ts
+      - apps/server/src/orchestration-v2/PolicyWorkStop.ts
+      - apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService*
+      - apps/server/src/orchestration-v2/ProviderStartEvidence.ts
+      - apps/server/src/orchestration-v2/ProviderTurnControlService.ts
+      - apps/server/src/orchestration-v2/ThreadManagementService.ts
+      - apps/server/src/orchestration-v2/ThreadPolicyReplacement.integration.test.ts
+      - apps/server/src/orchestration-v2/ThreadStop.test.ts
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
@@ -221,6 +232,16 @@ jobs:
           src/provider/ProviderInstanceRegistryHydration.test.ts
           src/provider/providerInstallation.test.ts
           src/usage/UsageService.test.ts
+
+      - name: Test delegated Stop and provider recovery
+        working-directory: apps/server
+        run: >-
+          vp test run --maxWorkers=1
+          src/orchestration-v2/EffectOutbox.test.ts
+          src/orchestration-v2/EffectWorker.test.ts
+          src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts
+          src/orchestration-v2/ThreadPolicyReplacement.integration.test.ts
+          src/orchestration-v2/ThreadStop.test.ts
 
       - name: Test the shared client catalog
         working-directory: packages/client-runtime
