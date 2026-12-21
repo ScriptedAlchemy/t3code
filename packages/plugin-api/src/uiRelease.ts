@@ -55,6 +55,12 @@ export function validateUiPluginIdentity(
       }
       continue;
     }
+    if (declared.kind === "composer.intent.prepare") {
+      if (typeof contribution.prepare !== "function") {
+        throw new Error("A composer preparation must export a prepare function.");
+      }
+      continue;
+    }
     if (declared.kind === "browser.navigation.deny") continue;
     if (declared.kind === "command") {
       if (

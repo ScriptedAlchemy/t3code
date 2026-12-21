@@ -1,3 +1,7 @@
+import { COMPOSER_LAYOUT_SLOTS, type ComposerLayoutSlot } from "./uiMetadata.ts";
+import type { ComposerPrepareContribution } from "./uiIntent.ts";
+export type { ComposerIntentPatch, ComposerPrepareContribution } from "./uiIntent.ts";
+export type { ComposerIntentField, ComposerLayoutSlot } from "./uiMetadata.ts";
 import type { PullRequestCodeViewPlugin } from "@t3tools/pr-review-plugin-api";
 export type {
   PullRequestCodePathOptions,
@@ -18,6 +22,8 @@ import {
   useLayoutEffect,
   useMemo,
   useSyncExternalStore,
+  useLayoutEffect as useComposerLayoutEffect,
+  useState,
   type ComponentType,
   type ReactNode,
 } from "react";
@@ -175,6 +181,12 @@ export interface ComposerSurfaceProps {
 }
 
 export type UiContribution =
+  | ComposerPrepareContribution
+  | {
+      readonly kind: "composer.layout";
+      readonly localId: string;
+      readonly Component: ComponentType<ComposerSurfaceProps>;
+    }
   | PullRequestCodeViewPlugin["contributions"][number]
   | UiViewContribution
   | UiCommandContribution
@@ -437,7 +449,9 @@ function EmptyOriginal() {
 }
 
 function ComposerToolbar() {
+  const layout = useContext(ComposerLayoutContext);
   const frame = useComposerFrame();
+  if (layout) return createElement(ComposerLayoutPart, { name: "toolbar" });
   if (frame.editor) return null;
   return createElement(
     Fragment,
@@ -457,7 +471,56 @@ function ComposerToolbar() {
   );
 }
 
+export type ComposerHostParts = Readonly<Record<ComposerLayoutSlot, ReactNode>>;
+
+function createLayoutTracker() {
+  const counts = new Map<ComposerLayoutSlot, number>();
+  const listeners = new Set<() => void>();
+  let queued = false;
+  function change(name: ComposerLayoutSlot, delta: number) {
+    counts.set(name, (counts.get(name) ?? 0) + delta);
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      for (const listener of listeners) listener();
+    });
+  }
+  return {
+    mount(name: ComposerLayoutSlot) {
+      change(name, 1);
+      return () => change(name, -1);
+    },
+    invalid: () => COMPOSER_LAYOUT_SLOTS.filter((name) => counts.get(name) !== 1),
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+const ComposerLayoutContext = createContext<{
+  readonly parts: ComposerHostParts;
+  readonly tracker: ReturnType<typeof createLayoutTracker>;
+} | null>(null);
+
+function ComposerLayoutPart({ name }: { readonly name: ComposerLayoutSlot }) {
+  const layout = useContext(ComposerLayoutContext);
+  if (layout === null) throw new Error("This part requires a composer layout.");
+  const { parts, tracker } = layout;
+  useComposerLayoutEffect(() => tracker.mount(name), [tracker, name]);
+  return createElement(ComposerLayoutContext, { value: null }, parts[name]);
+}
+
 export const ComposerParts = Object.freeze({
+  Editor: () => createElement(ComposerLayoutPart, { name: "editor" }),
+  Attachments: () => createElement(ComposerLayoutPart, { name: "attachments" }),
+  ContextItems: () => createElement(ComposerLayoutPart, { name: "context-items" }),
+  ModelControls: () => createElement(ComposerLayoutPart, { name: "model-controls" }),
+  SubmitControls: () => createElement(ComposerLayoutPart, { name: "submit-controls" }),
+  Footer: () => createElement(ComposerLayoutPart, { name: "footer" }),
   Controls: ComposerHostControls,
   Toolbar: ComposerToolbar,
   ActionButton: ComposerActionButton,
@@ -627,5 +690,92 @@ export function ComposerExtensionSurface(props: {
     ComposerControllerProvider,
     { controller: props.controller },
     createElement(ComposerStep, { frame }),
+  );
+}
+
+function OriginalComposerLayout() {
+  return createElement(
+    Fragment,
+    null,
+    createElement(ComposerParts.ContextItems),
+    createElement(ComposerParts.Attachments),
+    createElement(ComposerParts.Editor),
+    createElement(ComposerParts.ModelControls),
+    createElement(ComposerParts.Toolbar),
+    createElement(ComposerParts.SubmitControls),
+    createElement(ComposerParts.Footer),
+  );
+}
+
+function CheckComposerLayout(props: {
+  readonly tracker: ReturnType<typeof createLayoutTracker>;
+  readonly report: (error: Error) => void;
+}) {
+  const { tracker, report } = props;
+  useComposerLayoutEffect(() => {
+    const check = () => {
+      const invalid = tracker.invalid();
+      if (invalid.length > 0)
+        report(new Error(`Composer layout must mount each host part once: ${invalid.join(", ")}.`));
+    };
+    const unsubscribe = tracker.subscribe(check);
+    check();
+    return unsubscribe;
+  }, [tracker, report]);
+  return null;
+}
+
+export function ComposerLayoutSurface(props: {
+  readonly registry: ComposerUiRegistry;
+  readonly controller: ComposerController;
+  readonly parts: ComposerHostParts;
+  readonly ActionButton: ComponentType<ComposerActionButtonProps>;
+  readonly children?: ReactNode;
+  readonly onError?: (error: unknown, contributionId: string) => void;
+}) {
+  const snapshot = useSyncExternalStore(
+    props.registry.subscribe,
+    props.registry.getSnapshot,
+    props.registry.getSnapshot,
+  );
+  const [tracker] = useState(createLayoutTracker);
+  const entry = snapshot.layout;
+  if (!entry) return props.children;
+  const frame = {
+    registry: props.registry,
+    controller: props.controller,
+    snapshot,
+    steps: [],
+    index: 0,
+    controls: null,
+    editor: false,
+    ActionButton: props.ActionButton,
+    onError: props.onError,
+  } satisfies ComposerFrame & { readonly controller: ComposerController };
+  const report = (error: Error) => {
+    if (props.registry.getSnapshot().layout?.instanceId !== entry.instanceId) return;
+    props.registry.reportRenderFailure(entry.id, error);
+    props.onError?.(error, entry.id);
+  };
+  return createElement(
+    ComposerContributionBoundary,
+    { key: `${entry.id}:${entry.instanceId}`, entry, frame, fallback: props.children },
+    createElement(
+      ComposerControllerProvider,
+      { controller: props.controller },
+      createElement(
+        ComposerFrameContext,
+        { value: frame },
+        createElement(
+          ComposerLayoutContext,
+          { value: { parts: props.parts, tracker } },
+          createElement(entry.Component, {
+            Original: OriginalComposerLayout,
+            parts: ComposerParts,
+          }),
+          createElement(CheckComposerLayout, { tracker, report }),
+        ),
+      ),
+    ),
   );
 }
