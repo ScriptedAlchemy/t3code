@@ -159,6 +159,10 @@ export function createCdpRelayConnection(
   const extraRuntimeEnabled = new Set<string>();
   // Chromium sends a binding's calls only to the session that added it; the shared debugger sends them to all.
   const bindingsBySession = new Map<string, Set<string>>();
+  // Counts each owner's removals per name, so an add that was still pending then does not claim it.
+  const bindingReleases = new Map<string, number>();
+  const bindingRevision = (sessionId: string, name: string) =>
+    bindingReleases.get(`${sessionId}\0${name}`) ?? 0;
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -280,10 +284,24 @@ export function createCdpRelayConnection(
     if (child === undefined && typeof binding === "string") {
       const sessionId = command.sessionId!;
       if (command.method === "Runtime.addBinding") {
-        const names = bindingsBySession.get(sessionId) ?? new Set();
-        bindingsBySession.set(sessionId, names.add(binding));
-      } else if (command.method === "Runtime.removeBinding") {
+        // Record ownership only once the tab accepted it, and not if the owner let go meanwhile.
+        const attempt = bindingRevision(sessionId, binding);
+        return target
+          .send(command.method, command.params ?? {}, undefined, owner)
+          .then((result) => {
+            if (sessions.has(sessionId) && bindingRevision(sessionId, binding) === attempt) {
+              const names = bindingsBySession.get(sessionId) ?? new Set<string>();
+              bindingsBySession.set(sessionId, names.add(binding));
+            }
+            return result;
+          });
+      }
+      if (command.method === "Runtime.removeBinding") {
         bindingsBySession.get(sessionId)?.delete(binding);
+        bindingReleases.set(`${sessionId}\0${binding}`, bindingRevision(sessionId, binding) + 1);
+        // The tab holds one binding per name for every session, so it keeps the name while another owns it.
+        for (const names of bindingsBySession.values())
+          if (names.has(binding)) return Promise.resolve({});
       }
     }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.

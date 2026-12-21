@@ -118,6 +118,180 @@ describe("CDP relay", () => {
     ]);
   });
 
+  describe("binding lifetime", () => {
+    const attachedSession = (written: Array<Record<string, unknown>>) => {
+      const reply = written.find((item) => item["id"] === 2);
+      return (reply?.["result"] as { sessionId: string } | undefined)?.sessionId ?? "";
+    };
+
+    const bindingTarget = (fail: (name: string) => boolean = () => false) => {
+      const calls: Array<[string, string]> = [];
+      const send = vi.fn(async (method: string, params: Record<string, unknown>) => {
+        const name = String(params["name"]);
+        if (method === "Runtime.addBinding" || method === "Runtime.removeBinding")
+          calls.push([method, name]);
+        if (method === "Runtime.addBinding" && fail(name)) throw new Error("add refused");
+        return {};
+      });
+      return { calls, send };
+    };
+
+    const setup = async (target: ReturnType<typeof bindingTarget>) => {
+      const written: Array<Record<string, unknown>> = [];
+      const relay = makeRelay(makeTarget(target.send as CdpRelayTarget["send"]), (raw) =>
+        written.push(JSON.parse(raw)),
+      );
+      let nextId = 1;
+      const command = async (
+        method: string,
+        params: Record<string, unknown>,
+        sessionId?: string,
+      ) => {
+        relay.receive(
+          JSON.stringify({ id: nextId++, method, params, ...(sessionId ? { sessionId } : {}) }),
+        );
+        await settle();
+      };
+      await command("Target.setAutoAttach", {});
+      await command("Target.attachToTarget", { targetId: "GUEST-TARGET" });
+      const extra = attachedSession(written);
+      const routed = (name: string) => {
+        written.length = 0;
+        relay.event("Runtime.bindingCalled", { name }, undefined);
+        return written.map((message) => message["sessionId"]);
+      };
+      return { command, extra, routed, written };
+    };
+
+    it("does not route a binding the tab refused to add", async () => {
+      const target = bindingTarget((name) => name === "denied");
+      const { command, routed, written } = await setup(target);
+      await command("Runtime.addBinding", { name: "denied" }, "t3-preview-page");
+      expect(written.at(-1)).toEqual(
+        expect.objectContaining({ error: expect.objectContaining({ message: "add refused" }) }),
+      );
+      expect(routed("denied")).toEqual([]);
+      await command("Runtime.addBinding", { name: "allowed" }, "t3-preview-page");
+      expect(routed("allowed")).toEqual(["t3-preview-page"]);
+    });
+
+    it("keeps a refused re-registration from dropping an existing owner", async () => {
+      let refuse = false;
+      const target = bindingTarget(() => refuse);
+      const { command, routed } = await setup(target);
+      await command("Runtime.addBinding", { name: "field" }, "t3-preview-page");
+      refuse = true;
+      await command("Runtime.addBinding", { name: "field" }, "t3-preview-page");
+      expect(routed("field")).toEqual(["t3-preview-page"]);
+    });
+
+    it("removes a shared name from the tab only when the last owner releases it", async () => {
+      const target = bindingTarget();
+      const { command, extra, routed } = await setup(target);
+      await command("Runtime.addBinding", { name: "shared" }, "t3-preview-page");
+      await command("Runtime.addBinding", { name: "shared" }, extra);
+      target.calls.length = 0;
+      await command("Runtime.removeBinding", { name: "shared" }, extra);
+      expect(target.calls).toEqual([]);
+      expect(routed("shared")).toEqual(["t3-preview-page"]);
+      await command("Runtime.removeBinding", { name: "shared" }, "t3-preview-page");
+      expect(target.calls).toEqual([["Runtime.removeBinding", "shared"]]);
+      expect(routed("shared")).toEqual([]);
+    });
+
+    it("counts a repeated registration by one owner once", async () => {
+      const target = bindingTarget();
+      const { command, routed } = await setup(target);
+      await command("Runtime.addBinding", { name: "again" }, "t3-preview-page");
+      await command("Runtime.addBinding", { name: "again" }, "t3-preview-page");
+      target.calls.length = 0;
+      await command("Runtime.removeBinding", { name: "again" }, "t3-preview-page");
+      expect(target.calls).toEqual([["Runtime.removeBinding", "again"]]);
+      expect(routed("again")).toEqual([]);
+    });
+
+    it("keeps a name for the remaining owner after the other session detaches", async () => {
+      const target = bindingTarget();
+      const { command, extra, routed } = await setup(target);
+      await command("Runtime.addBinding", { name: "shared" }, "t3-preview-page");
+      await command("Runtime.addBinding", { name: "shared" }, extra);
+      await command("Target.detachFromTarget", { sessionId: extra });
+      expect(routed("shared")).toEqual(["t3-preview-page"]);
+      target.calls.length = 0;
+      await command("Runtime.removeBinding", { name: "shared" }, "t3-preview-page");
+      expect(target.calls).toEqual([["Runtime.removeBinding", "shared"]]);
+    });
+
+    it("does not record an add that detach or a removal overtook", async () => {
+      const releases: Array<() => void> = [];
+      const send = vi.fn(
+        (method: string) =>
+          new Promise<unknown>((resolve) => {
+            if (method === "Runtime.addBinding") releases.push(() => resolve({}));
+            else resolve({});
+          }),
+      );
+      const written: Array<Record<string, unknown>> = [];
+      const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+      relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach" }));
+      relay.receive(
+        JSON.stringify({
+          id: 2,
+          method: "Target.attachToTarget",
+          params: { targetId: "GUEST-TARGET" },
+        }),
+      );
+      await settle();
+      const extra = attachedSession(written);
+      relay.receive(
+        JSON.stringify({
+          id: 3,
+          method: "Runtime.addBinding",
+          params: { name: "late" },
+          sessionId: extra,
+        }),
+      );
+      relay.receive(
+        JSON.stringify({ id: 4, method: "Target.detachFromTarget", params: { sessionId: extra } }),
+      );
+      relay.receive(
+        JSON.stringify({
+          id: 5,
+          method: "Runtime.addBinding",
+          params: { name: "undone" },
+          sessionId: "t3-preview-page",
+        }),
+      );
+      relay.receive(
+        JSON.stringify({
+          id: 6,
+          method: "Runtime.removeBinding",
+          params: { name: "undone" },
+          sessionId: "t3-preview-page",
+        }),
+      );
+      await settle();
+      for (const release of releases) release();
+      await settle();
+      written.length = 0;
+      relay.event("Runtime.bindingCalled", { name: "late" }, undefined);
+      relay.event("Runtime.bindingCalled", { name: "undone" }, undefined);
+      expect(written).toEqual([]);
+    });
+
+    it("keeps names owned separately apart", async () => {
+      const target = bindingTarget();
+      const { command, extra, routed } = await setup(target);
+      await command("Runtime.addBinding", { name: "host" }, "t3-preview-page");
+      await command("Runtime.addBinding", { name: "field" }, extra);
+      target.calls.length = 0;
+      await command("Runtime.removeBinding", { name: "field" }, extra);
+      expect(target.calls).toEqual([["Runtime.removeBinding", "field"]]);
+      expect(routed("field")).toEqual([]);
+      expect(routed("host")).toEqual(["t3-preview-page"]);
+    });
+  });
+
   it("delivers page events after the frame-tree snapshot only once Playwright has its reply", async () => {
     let answerFrameTree = () => {};
     let relay: CdpRelayConnection | undefined;
