@@ -353,6 +353,9 @@ export interface BrowserContributionScope {
 
 interface BrowserContributionProviderProps {
   readonly scope: BrowserContributionScope;
+  /** False once this registration is withdrawn, before React unmounts the contribution. */
+  readonly isCurrent: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
   readonly children?: ReactNode;
 }
 
@@ -380,13 +383,21 @@ function BrowserContribution(props: {
           }),
     [controller, onResult, entry.id],
   );
+  const isCurrent = useMemo(
+    () => () => isCurrentBrowserContribution(registry, entry.id, entry.instanceId),
+    [registry, entry.id, entry.instanceId],
+  );
   const contents = createElement(
     BrowserControllerContext,
     { value: reported },
     createElement(entry.Component, { parts: BrowserParts, locale: props.locale }),
   );
   return props.Provider && props.clientScope
-    ? createElement(props.Provider, { scope: props.clientScope }, contents)
+    ? createElement(
+        props.Provider,
+        { scope: props.clientScope, isCurrent, subscribe: registry.subscribe },
+        contents,
+      )
     : contents;
 }
 

@@ -256,7 +256,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           yield* requireDirectory(store);
           const variants = path.join(store, "installed");
           yield* requireDirectory(variants);
-          return yield* verifyCompanionArtifact(path.join(variants, digest), variant);
+          return yield* verifyCompanionArtifact(
+            path.join(variants, digest),
+            variant,
+            "distribution",
+          );
         })
       : acquireCompanionArtifact(variant, (file, limit, exactSize) =>
           readRemoteCompanionFile(
@@ -271,7 +275,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         lockBytes,
         artifacts: [{ ...artifact, release: variant, digest }],
       },
-      verifyCompanionArtifact,
+      (directory, variant) => verifyCompanionArtifact(directory, variant),
     );
     return variant;
   });
