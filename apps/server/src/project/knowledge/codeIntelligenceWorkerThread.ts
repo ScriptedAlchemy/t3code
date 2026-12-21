@@ -20,14 +20,15 @@ if (port !== null) {
       let found = false;
       const remaining: string[] = [];
       for (const path of command.paths) {
-        if (!hasLegacyIndexFiles(path)) continue;
-        found = true;
         try {
+          if (!hasLegacyIndexFiles(path)) continue;
+          found = true;
           removeLegacyIndexFromCheckout(path);
+          if (hasLegacyIndexFiles(path)) remaining.push(path);
         } catch {
-          // Reported below, as is a removal another build's lock deferred.
+          // Leave unreadable checkouts for a later attempt and continue the sweep.
+          remaining.push(path);
         }
-        if (hasLegacyIndexFiles(path)) remaining.push(path);
       }
       port.postMessage({ legacy: { found, remaining } });
       port.close();

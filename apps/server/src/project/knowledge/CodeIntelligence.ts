@@ -449,6 +449,8 @@ const removeUnlessRead = (indexRoot: string, generation: number) =>
 export interface CodeIntelligenceOptions {
   /** Runs once a build's analysis process has started, before it receives the build. */
   readonly beforeBuildCommand?: (analysisPid: number) => Effect.Effect<void>;
+  /** Holds a legacy sweep after its process starts, before it reads the checkout. */
+  readonly beforeLegacyCommand?: (analysisPid: number) => Effect.Effect<void>;
 }
 
 const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntelligenceOptions) {
@@ -470,9 +472,11 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
   const removeLegacyFolders = Effect.fn("CodeIntelligence.removeLegacyFolders")(
     function* (paths: ReadonlyArray<string>) {
       if (paths.length === 0) return { found: false, cleared: true };
-      const reply = yield* runInAnalysisProcess(launch, { type: "legacy", paths }).pipe(
-        Effect.timeout("10 seconds"),
-      );
+      const reply = yield* runInAnalysisProcess(
+        launch,
+        { type: "legacy", paths },
+        options.beforeLegacyCommand,
+      ).pipe(Effect.timeout("10 seconds"));
       if (!("legacy" in reply))
         return yield* new CodeIntelligenceWorkerError({ reason: "invalid-result" });
       for (const checkoutPath of reply.legacy.remaining) {
@@ -923,13 +927,16 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
     const path = yield* workspacePaths
       .normalizeWorkspaceRoot(checkoutPath)
       .pipe(Effect.orElseSucceed(() => NodePath.resolve(checkoutPath)));
-    const state = checkouts.get(checkoutPathKey(path));
+    const key = checkoutPathKey(path);
+    const state = checkouts.get(key);
     const hadBuild = state?.fiber != null && state.running !== null;
     // The interrupt returns only after the build process is killed and its lock released.
     if (state?.fiber != null) yield* Fiber.interrupt(state.fiber);
-    checkouts.delete(checkoutPathKey(path));
+    checkouts.delete(key);
+    legacyCleared.delete(key);
+    // A refresh can publish a new index while the legacy child is reading the checkout.
+    // Finish removing the old index before giving that refresh a turn.
     const hadFiles = listGenerations(indexRootOf(path)).length > 0;
-    const { found: hadLegacy } = yield* removeLegacyFolders([path]);
     const removal = yield* Effect.exit(Effect.sync(() => removeIndexRoot(indexRootOf(path))));
     if (Exit.isFailure(removal)) {
       yield* Effect.logWarning("failed to remove a checkout's code index", {
@@ -938,7 +945,9 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
       });
     }
     // A mounted badge reads again on any event; without one it would keep showing Ready.
-    if (hadFiles || hadLegacy || hadBuild) yield* publishReRead(path);
+    if (hadFiles || hadBuild) yield* publishReRead(path);
+    const { found: hadLegacy } = yield* removeLegacyFolders([path]);
+    if (hadLegacy && !hadFiles && !hadBuild) yield* publishReRead(path);
   });
 
   const removeLegacyIndexes: CodeIntelligence["Service"]["removeLegacyIndexes"] = Effect.fn(
@@ -980,13 +989,16 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
           return;
         }
         // Off the event loop, like the legacy scan: a permission dialog must not block it.
-        const exists = Effect.promise(() =>
-          NodeFSP.access(owner).then(
-            () => true,
-            () => false,
-          ),
-        );
-        if (isKnown(owner) && (yield* exists)) return;
+        if (isKnown(owner)) {
+          // Only a missing path warrants deletion. The checkout may be temporarily unreadable.
+          const missing = yield* Effect.promise(() =>
+            NodeFSP.access(owner).then(
+              () => false,
+              (error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR",
+            ),
+          );
+          if (!missing) return;
+        }
         yield* removeCheckoutIndex(owner);
       }).pipe(
         Effect.catchCause((cause) =>
