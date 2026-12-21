@@ -1,5 +1,14 @@
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
+  PullRequestCodePosition,
   PullRequestCodeViewProps,
   PullRequestRevisionFile,
 } from "@t3tools/pr-review-plugin-api";
@@ -7,8 +16,8 @@ import type {
 import {
   codeNeighborhood,
   codeRevision,
-  codeSourcePosition,
   findCodeProvider,
+  inspectCodeSource,
   readSelectedCode,
   type CodeClient,
   type CodeNode,
@@ -16,10 +25,14 @@ import {
   type CodeQuery,
   type CodeReadResult,
   type CodeResult,
+  type CodeSelection,
 } from "./code.ts";
 import styles from "./explore.module.css";
 
-type Props = PullRequestCodeViewProps & { readonly onNarrative: () => void };
+type Props = PullRequestCodeViewProps & {
+  readonly onOpened: (path: string, trigger: HTMLButtonElement) => void;
+  readonly onNarrative: () => void;
+};
 type Target = { readonly path: string; readonly node?: CodeNode };
 type Relation = "symbols" | "incoming" | "outgoing" | "impact" | "tests";
 type ResultState = CodeReadResult | { readonly status: "idle" | "loading" };
@@ -184,7 +197,11 @@ function Explorer(
   }
 
   const isCurrent = response.key === queryKey && response.client === currentClient;
-  const result = response.state.status === "ready" && isCurrent ? response.state.result : undefined;
+  const selection =
+    response.state.status === "ready" && isCurrent && props.reader
+      ? { provider: props.reader, baseline: response.state }
+      : undefined;
+  const result = selection?.baseline.result;
   const displayedState =
     props.unavailable ?? (props.reader && query && !isCurrent ? "loading" : response.state.status);
   const revision = result ? codeRevision(result, props.commitOid ?? props.headOid) : undefined;
@@ -431,7 +448,10 @@ function Explorer(
           key={`${targetKey(target)}:${result?.index.generation ?? "none"}`}
           {...props}
           target={target}
-          result={result}
+          selection={selection}
+          onInvalidated={(state) => {
+            setResponse((current) => (current === response ? { ...current, state } : current));
+          }}
           select={select}
           onRelation={setRelation}
         />
@@ -765,12 +785,14 @@ function NeighborhoodMap({
 function Inspector(
   props: Props & {
     readonly target: Target | undefined;
-    readonly result: CodeResult | undefined;
+    readonly selection: CodeSelection | undefined;
+    readonly onInvalidated: (state: Exclude<CodeReadResult, { status: "ready" }>) => void;
     readonly select: (target: Target) => void;
     readonly onRelation: (relation: Relation) => void;
   },
 ) {
-  const { target, result } = props;
+  const { target, selection } = props;
+  const result = selection?.baseline.result;
   const [tab, setTab] = useState<"details" | "source">("details");
   const [source, setSource] = useState<PullRequestRevisionFile | undefined>(undefined);
   const [sourceBusy, setSourceBusy] = useState(false);
@@ -779,9 +801,9 @@ function Inspector(
   const request = useRef<AbortController | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancels source reads and reveal responses when the selected source changes or unmounts.
-  useEffect(() => () => request.current?.abort(), []);
+  useLayoutEffect(() => () => request.current?.abort(), []);
 
-  async function loadSource(openDiff = false) {
+  async function loadSource(trigger?: HTMLButtonElement) {
     if (!target) return;
     request.current?.abort();
     const controller = new AbortController();
@@ -792,13 +814,18 @@ function Inspector(
       const pathSide = target.node
         ? "right"
         : (props.files.find((file) => file.path === target.path)?.pathSide ?? "right");
-      if (openDiff && !target.node) {
-        const revealed = await props.revealLocation(target.path, undefined, { pathSide });
-        if (!controller.signal.aborted) {
-          if (revealed.status !== "accepted")
-            setNotice("This file is unavailable in the review diff.");
-          setSourceBusy(false);
-        }
+      const reveal = trigger
+        ? async (position?: PullRequestCodePosition) => {
+            const response = await props.revealLocation(target.path, position, { pathSide });
+            if (!controller.signal.aborted && response.status === "accepted")
+              props.onOpened(target.path, trigger);
+            return response;
+          }
+        : undefined;
+      if (reveal && !target.node) {
+        const revealed = await reveal();
+        if (!controller.signal.aborted && revealed.status !== "accepted")
+          setNotice("This file is unavailable in the review diff.");
         return;
       }
       const file =
@@ -814,23 +841,28 @@ function Inspector(
       ) {
         setSource({ status: "inactive" });
         setNotice("The review revision changed before this source could be read.");
-        setSourceBusy(false);
         return;
       }
-      setSource(file);
-      const position =
-        result && target.node ? await codeSourcePosition(result, target.node, file) : undefined;
+      if (!target.node || !selection) {
+        setSource(file);
+        return;
+      }
+      const checked = await inspectCodeSource(selection, target.node, file, {
+        signal: controller.signal,
+        ...(reveal && { reveal }),
+      });
       if (controller.signal.aborted) return;
+      if (checked.status !== "ready") {
+        props.onInvalidated(checked);
+        return;
+      }
+      const { position, revealed } = checked;
+      setSource(file);
       setVerified(position !== undefined);
-      if (openDiff && typeof props.revealLocation === "function") {
-        let revealed = await props.revealLocation(target.path, position, { pathSide });
-        if (position && revealed.status === "invalid-line" && !controller.signal.aborted) {
-          revealed = await props.revealLocation(target.path, undefined, { pathSide });
-        }
-        if (controller.signal.aborted) return;
+      if (revealed) {
         if (revealed.status === "accepted") {
           setNotice(
-            target.node && !position
+            !position
               ? "Opened the file. Its indexed lines could not be verified against this review."
               : "Opened in the review diff.",
           );
@@ -844,8 +876,9 @@ function Inspector(
       }
     } catch {
       if (!controller.signal.aborted) setNotice("The review source could not be read.");
+    } finally {
+      if (!controller.signal.aborted) setSourceBusy(false);
     }
-    if (!controller.signal.aborted) setSourceBusy(false);
   }
 
   const incoming =
@@ -889,8 +922,12 @@ function Inspector(
             <button
               className={styles.button}
               type="button"
-              disabled={sourceBusy || typeof props.revealLocation !== "function"}
-              onClick={() => void loadSource(true)}
+              disabled={
+                sourceBusy ||
+                (!!target.node && !selection) ||
+                typeof props.revealLocation !== "function"
+              }
+              onClick={(event) => void loadSource(event.currentTarget)}
             >
               Open diff
             </button>
@@ -917,6 +954,7 @@ function Inspector(
               type="button"
               role="tab"
               aria-selected={tab === "source"}
+              disabled={!!target.node && !selection}
               onClick={() => {
                 setTab("source");
                 void loadSource();
@@ -927,12 +965,11 @@ function Inspector(
           </div>
           {tab === "source" ? (
             <>
-              {sourceBusy && (
+              {sourceBusy ? (
                 <p className={styles.note} role="status">
                   Reading review source…
                 </p>
-              )}
-              {source?.status === "ok" ? (
+              ) : source?.status === "ok" ? (
                 <>
                   <p className={styles.note}>
                     {verified
