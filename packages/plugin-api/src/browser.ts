@@ -259,6 +259,10 @@ export function observeBrowserTarget(
     unwatch();
     observerCounts.set(controller, (observerCounts.get(controller) ?? 1) - 1);
   };
+  const settle = () => {
+    delivering = false;
+    if (active && controller.getSnapshot() !== previous) schedule();
+  };
   const deliver = () => {
     scheduled = false;
     if (!active) return;
@@ -274,17 +278,14 @@ export function observeBrowserTarget(
     )
       return;
     previous = next;
+    // Set before the call so a change the listener itself causes waits for this delivery.
+    delivering = true;
     try {
       const result = listener(
         Object.freeze({ renderer, control, loading, canNavigate, canReload }),
       );
-      if (result !== undefined) {
-        delivering = true;
-        void result.then(() => {
-          delivering = false;
-          if (active && controller.getSnapshot() !== previous) schedule();
-        }, stop);
-      }
+      if (result === undefined) settle();
+      else void result.then(settle, stop);
     } catch {
       stop();
     }
@@ -300,29 +301,55 @@ export function observeBrowserTarget(
 }
 
 /**
+ * Whether a result still describes the preview its action started on. The viewer's own
+ * takeover and the loading it starts belong to the action. A retired contribution or
+ * target, another renderer, changed availability or another party's control do not.
+ */
+function describesCurrentPreview(start: BrowserSnapshot, end: BrowserSnapshot) {
+  return (
+    end.disabledReason !== "inactive" &&
+    end.renderer === start.renderer &&
+    end.disabledReason === start.disabledReason &&
+    (end.control === start.control || (end.control !== "agent" && end.control !== "other"))
+  );
+}
+
+/**
  * Lets the host show the result of every toolbar action itself, so no plugin has to.
  * The plugin still receives its exact result; a thrown action is reported as a failure
- * and still rejects for the plugin.
+ * and still rejects for the plugin. The host hears a result only if the contribution's
+ * preview kept describing the action from dispatch to settlement.
  */
 export function reportBrowserActions(
-  actions: BrowserActions,
+  controller: BrowserController,
   onResult: (result: BrowserActionResult, contributionId: string) => void,
   contributionId: string,
 ): BrowserActions {
   const report = async <A extends BrowserActionResult>(run: () => Promise<A>) => {
+    const start = controller.getSnapshot();
+    let current = true;
+    const check = () => {
+      current &&= describesCurrentPreview(start, controller.getSnapshot());
+    };
+    const unwatch = controller.subscribe(check);
+    const publish = (result: BrowserActionResult) => {
+      unwatch();
+      check();
+      if (current) onResult(result, contributionId);
+    };
     let result: A;
     try {
       result = await run();
     } catch (error) {
-      onResult({ status: "failed" }, contributionId);
+      publish(failed);
       throw error;
     }
-    onResult(result, contributionId);
+    publish(result);
     return result;
   };
   return Object.freeze({
-    navigate: (url: string) => report(() => actions.navigate(url)),
-    reload: () => report(() => actions.reload()),
+    navigate: (url: string) => report(() => controller.actions.navigate(url)),
+    reload: () => report(() => controller.actions.reload()),
   });
 }
 
@@ -407,7 +434,7 @@ function BrowserContribution(props: {
         ? controller
         : Object.freeze({
             ...controller,
-            actions: reportBrowserActions(controller.actions, onResult, entry.id),
+            actions: reportBrowserActions(controller, onResult, entry.id),
           }),
     [controller, onResult, entry.id],
   );

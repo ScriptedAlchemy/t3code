@@ -1,11 +1,13 @@
 import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
 import {
+  BrowserParts,
   useBrowserController,
   type BrowserController,
+  type BrowserSnapshot,
   type UiPlugin,
 } from "@t3tools/plugin-api/ui";
-import { useRef } from "react";
+import { StrictMode, useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -58,6 +60,7 @@ function Chrome({
   visible,
   loading,
   stream,
+  streamControl = "agent",
   onStop,
   onFloat,
   onSubmit,
@@ -65,6 +68,7 @@ function Chrome({
   visible: boolean;
   loading: boolean;
   stream: ServerBrowserHandle;
+  streamControl?: BrowserSnapshot["control"];
   onStop: () => void;
   onFloat: () => void;
   onSubmit: (url: string) => void;
@@ -111,7 +115,7 @@ function Chrome({
             serverEpoch={state.serverEpoch}
             desktopOverlay={state.desktopByTabId[session.tabId] ?? null}
             renderer={streamed ? "streamed" : "native"}
-            streamControl="agent"
+            streamControl={streamControl}
             followActiveTab
             visible={visible}
             serverSurfaceRef={streamRef}
@@ -370,4 +374,219 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   expect(await oldContribution.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
   await expect.element(screen.getByText("Other extension")).toBeVisible();
   await expect.element(reload).not.toBeInTheDocument();
+});
+
+const actingSibling = {
+  ...browserActionRelease,
+  pluginId: "t3/browser-feedback-sibling",
+  contributions: [{ localId: "reload", kind: "browser.toolbar", order: 20 }],
+} as const;
+
+const actingSiblingModule = {
+  uiPlugin: {
+    pluginId: actingSibling.pluginId,
+    releaseId: actingSibling.releaseId,
+    hostApiVersion: actingSibling.hostApiVersion,
+    target: "web",
+    contributions: [
+      {
+        localId: "reload",
+        kind: "browser.toolbar",
+        Component: () => {
+          const { actions } = useBrowserController();
+          return (
+            <BrowserParts.ActionButton onClick={() => void actions.reload()}>
+              Sibling reload
+            </BrowserParts.ActionButton>
+          );
+        },
+      },
+    ],
+  } satisfies UiPlugin,
+};
+
+it("shows action feedback only while it describes the contribution's current preview", async () => {
+  if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
+  const native = {
+    navigate: vi.mocked(previewBridge.navigate),
+    refresh: vi.mocked(previewBridge.refresh),
+  };
+  createTestFederationHost();
+  using _environment = installFakeEnvironment([]);
+  await act(() =>
+    reconcilePreviewServerSessions(threadRef, {
+      serverEpoch: "feedback",
+      revision: 1,
+      sessions: [desktop],
+    }),
+  );
+  const overlay: Parameters<typeof applyPreviewDesktopState>[2] = {
+    viewerSize: null,
+    hasWebContents: true,
+    navStatus: desktop.navStatus,
+    canGoBack: true,
+    canGoForward: false,
+    loading: false,
+    zoomFactor: 1,
+    pictureInPicture: false,
+    colorScheme: "system",
+    audioMuted: false,
+    audible: false,
+    controller: "human",
+    favicon: null,
+  };
+  const setOverlay = (patch: Partial<typeof overlay>) =>
+    act(() => applyPreviewDesktopState(threadRef, desktop.tabId, { ...overlay, ...patch }));
+  await setOverlay({});
+  let grant = Promise.withResolvers<boolean>();
+  const stream = {
+    navigate: vi.fn((_url: string) => true),
+    reload: vi.fn(() => true),
+    withControl: vi.fn<ServerBrowserHandle["withControl"]>(async () => grant.promise),
+    history: () => {},
+    stopLoading: () => {},
+    viewport: () => {},
+    canvas: () => null,
+  } satisfies ServerBrowserHandle;
+  const view = (streamControl: BrowserSnapshot["control"] = "agent") => (
+    <StrictMode>
+      <AppAtomRegistryProvider>
+        <Chrome
+          visible
+          loading={false}
+          stream={stream}
+          streamControl={streamControl}
+          onStop={noop}
+          onFloat={noop}
+          onSubmit={noop}
+        />
+      </AppAtomRegistryProvider>
+    </StrictMode>
+  );
+  await using screen = await render(view());
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  using _console = { [Symbol.dispose]: () => consoleError.mockRestore() };
+  const fixture = await loadHostRemote<{ readRetainedController(): BrowserController | null }>({
+    ...browserActionRelease.artifacts.web,
+  });
+  const retained = () => fixture.readRetainedController()!;
+  const installs: Array<{ dispose(): void }> = [];
+  using _plugins = { [Symbol.dispose]: () => installs.forEach((install) => install.dispose()) };
+  const install = async () => {
+    const next = await act(() =>
+      composeUiPlugins(
+        {
+          format: 1,
+          plugins: [browserActionRelease, actingSibling].map((release) => ({
+            release,
+            enabled: true,
+          })),
+        },
+        (release) =>
+          release.pluginId === actingSibling.pluginId
+            ? Promise.resolve(actingSiblingModule)
+            : loadHostRemote(release.artifacts.web),
+      ),
+    );
+    installs.push(next);
+    return next.registry;
+  };
+  let registry = await install();
+  const open = screen.getByRole("button", { name: "Open test page" });
+  const siblingReload = screen.getByRole("button", { name: "Sibling reload" });
+  const status = screen.getByRole("status");
+  const sent = async () => {
+    await open.click();
+    await expect.element(status).toHaveTextContent("Sent");
+  };
+  const siblingFails = async () => {
+    native.refresh.mockRejectedValueOnce(new Error("Renderer crashed"));
+    await siblingReload.click();
+    await expect.element(status).toHaveTextContent("Browser action failed");
+  };
+  const held = () => {
+    const navigation = Promise.withResolvers<void>();
+    native.navigate.mockImplementationOnce(() => navigation.promise);
+    return navigation;
+  };
+
+  // A new title or address is not a new context; control, loading and availability are.
+  await sent();
+  await setOverlay({ navStatus: { _tag: "Success", url: address, title: "Federated" } });
+  await expect.element(status).toHaveTextContent("Sent");
+  await setOverlay({ controller: "agent" });
+  await expect.element(status).not.toBeInTheDocument();
+  await setOverlay({});
+  await sent();
+  await setOverlay({ loading: true });
+  await expect.element(status).not.toBeInTheDocument();
+  await setOverlay({});
+
+  // An action that outlived another party's control cannot replace newer feedback.
+  let navigation = held();
+  let pending = retained().actions.navigate(address);
+  await setOverlay({ controller: "agent" });
+  await setOverlay({});
+  await siblingFails();
+  navigation.resolve();
+  expect(await act(() => pending)).toEqual({ status: "dispatched" });
+  await expect.element(status).toHaveTextContent("Browser action failed");
+
+  // A replacement installation reuses instance numbers but not the old feedback.
+  const instances = (snapshot = registry.getSnapshot()) =>
+    snapshot.browserToolbar.map((entry) => entry.instanceId);
+  const previous = instances();
+  navigation = held();
+  pending = retained().actions.navigate(address);
+  registry = await install();
+  expect(instances()).toEqual(previous);
+  await expect.element(open).toBeEnabled();
+  await expect.element(status).not.toBeInTheDocument();
+  navigation.resolve();
+  expect(await act(() => pending)).toEqual({ status: "dispatched" });
+  await expect.element(status).not.toBeInTheDocument();
+
+  // Withdrawing one contribution keeps a sibling's feedback, and its retained actions stay silent.
+  await siblingFails();
+  const withdrawn = retained();
+  await act(() =>
+    registry.markUnavailable(browserActionRelease.pluginId, new Error("Fixture removed")),
+  );
+  await expect.element(open).not.toBeInTheDocument();
+  await expect.element(status).toHaveTextContent("Browser action failed");
+  expect(await act(() => withdrawn.actions.reload())).toEqual({
+    status: "refused",
+    reason: "inactive",
+  });
+  await expect.element(status).toHaveTextContent("Browser action failed");
+
+  // Feedback leaves with the contribution that produced it.
+  registry = await install();
+  await siblingFails();
+  await act(() => registry.markUnavailable(actingSibling.pluginId, new Error("Sibling removed")));
+  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(open).toBeEnabled();
+
+  // A new tab lifetime starts clean, and a refusal that outlived its control is not shown.
+  await sent();
+  await act(() =>
+    reconcilePreviewServerSessions(threadRef, {
+      serverEpoch: "feedback-stream",
+      revision: 1,
+      sessions: [{ ...desktop, runtime: "server", headless: true }],
+    }),
+  );
+  await expect.element(open).toBeEnabled();
+  await expect.element(status).not.toBeInTheDocument();
+  const refused = retained().actions.reload();
+  expect(stream.withControl).toHaveBeenCalledTimes(1);
+  await screen.rerender(view("other"));
+  grant.resolve(false);
+  expect(await act(() => refused)).toEqual({ status: "refused", reason: "not-controlling" });
+  await expect.element(status).not.toBeInTheDocument();
+  grant = Promise.withResolvers<boolean>();
+  const shown = retained().actions.reload();
+  grant.resolve(false);
+  expect(await act(() => shown)).toEqual({ status: "refused", reason: "not-controlling" });
+  await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
 });
