@@ -530,20 +530,29 @@ const make = Effect.gen(function* () {
     return yield* next(0);
   });
 
-  const writeSecretFile = (dir: string, file: string, value: string) => {
+  const writeSecretFile = (
+    dir: string,
+    file: string,
+    value: string,
+    validate?: Effect.Effect<void, SecretRequestError>,
+  ) => {
     const partial = `${file}.partial`;
+    // `wx` never follows or replaces an existing path.
+    const write = fileSystem.writeFile(partial, new TextEncoder().encode(value), {
+      flag: "wx",
+      mode: 0o600,
+    });
+    const publish = fileSystem.rename(partial, file);
     return fileSystem.makeDirectory(dir, { recursive: true, mode: 0o700 }).pipe(
       Effect.andThen(fileSystem.chmod(dir, 0o700)),
       Effect.andThen(fileSystem.remove(partial, { force: true })),
-      // `wx` never follows or replaces an existing path.
-      Effect.andThen(
-        fileSystem.writeFile(partial, new TextEncoder().encode(value), {
-          flag: "wx",
-          mode: 0o600,
-        }),
-      ),
-      Effect.andThen(fileSystem.rename(partial, file)),
-      Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+      // Wait for native I/O to settle before cancellation can clean up either path.
+      Effect.andThen(validate === undefined ? write : Effect.uninterruptible(write)),
+      Effect.andThen(validate ?? Effect.void),
+      Effect.andThen(validate === undefined ? publish : Effect.uninterruptible(publish)),
+      Effect.catchTags({
+        PlatformError: (cause) => new SecretRequestError({ reason: "store_failed", cause }),
+      }),
     );
   };
 
@@ -603,7 +612,7 @@ const make = Effect.gen(function* () {
                 Effect.gen(function* () {
                   yield* validate;
                   attempted = true;
-                  yield* writeSecretFile(filesDir, file, value);
+                  yield* writeSecretFile(filesDir, file, value, validate);
                   return file;
                 }),
               ),
@@ -611,11 +620,14 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.onError(() =>
               attempted
-                ? Effect.forEach(
-                    [file, file + ".partial"],
-                    (target) => fileSystem.remove(target, { force: true }),
-                    { discard: true },
-                  ).pipe(Effect.ignore)
+                ? executor.withLock(
+                    input.threadId,
+                    Effect.forEach(
+                      [file, file + ".partial"],
+                      (target) => fileSystem.remove(target, { force: true }),
+                      { discard: true },
+                    ).pipe(Effect.ignore),
+                  )
                 : Effect.void,
             ),
           );
