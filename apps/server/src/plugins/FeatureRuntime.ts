@@ -400,6 +400,18 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     }
     const advertised = {
       ...releaseIdentity,
+      ...(release.threadKinds && {
+        threadKinds: Object.freeze(
+          release.threadKinds.map((kind) =>
+            Object.freeze({
+              ...kind,
+              routing: Object.freeze({ ...kind.routing }),
+              continuation: Object.freeze({ ...kind.continuation }),
+              ...(kind.delegation && { delegation: Object.freeze({ ...kind.delegation }) }),
+            }),
+          ),
+        ),
+      }),
       operations: Object.freeze(
         release.operations.map((operation) => Object.freeze({ ...operation })),
       ),

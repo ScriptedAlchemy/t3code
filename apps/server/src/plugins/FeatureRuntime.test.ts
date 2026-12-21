@@ -5,6 +5,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   PLUGIN_OPERATION_MAX_BYTES,
+  ServerFeaturePlugin,
   ProjectId,
   EventId,
   ThreadId,
@@ -292,6 +293,7 @@ describe("feature activation and operations", () => {
           }),
         );
         expect(runtime.catalog[0]?.available).toBe(false);
+        expect(runtime.catalog[0]).not.toHaveProperty("threadKinds");
         expect(loaded).toBe(false);
         expect(yield* stateStore.inspect(namespace)).toBeNull();
       }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
@@ -314,6 +316,7 @@ describe("feature activation and operations", () => {
             configVersion: 1,
             routing: builtin,
             continuation: builtin,
+            delegation: { type: "plugin" },
           },
         ],
       } satisfies FeaturePluginRelease;
@@ -328,6 +331,7 @@ describe("feature activation and operations", () => {
               target: "node",
               threadKinds: kinds.threadKinds.map((declaration) => ({
                 declaration,
+                delegation: () => ({ type: "allow" }),
                 config: Schema.Struct({ label: Schema.String }),
               })),
               activate: Effect.succeed([]),
@@ -345,11 +349,36 @@ describe("feature activation and operations", () => {
         revision: 1,
       };
       expect(runtime.catalog[0]?.available).toBe(true);
+      const advertised = {
+        pluginId: kinds.pluginId,
+        releaseId: kinds.releaseId,
+        hostApiVersion: kinds.hostApiVersion,
+        operations: [],
+        threadKinds: kinds.threadKinds,
+      };
+      const codec = Schema.fromJsonString(ServerFeaturePlugin);
+      const entry = runtime.catalog[0]!;
+      const wire = yield* Schema.encodeEffect(codec)(entry);
+      expect(yield* Schema.decodeEffect(codec)(wire)).toEqual({
+        ...advertised,
+        available: true,
+        generation: entry.generation,
+      });
+      expect(Object.isFrozen(entry.threadKinds?.[0]?.delegation)).toBe(true);
       const pin = yield* registry.resolve(binding);
       expect(pin.generation).toBe(runtime.catalog[0]?.generation);
       yield* Scope.close(scope, Exit.void);
       expect(pin.isCurrent()).toBe(false);
       expect((yield* registry.resolve(binding).pipe(Effect.flip)).reason).toBe("unavailable");
+      for (const enabled of [false, true]) {
+        const unavailable = yield* build(
+          fixture({
+            selected: { format: 1, plugins: [{ enabled, release: kinds }] },
+            load: () => Promise.reject(new Error("private loader diagnostic")),
+          }).pipe(Layer.provide(ThreadPolicyRegistry.layer)),
+        );
+        expect(unavailable.catalog).toEqual([{ ...advertised, available: false }]);
+      }
     }).pipe(Effect.scoped),
   );
 
