@@ -1,14 +1,13 @@
 /// <reference types="node" />
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-fetch -- Disposable loopback proof child.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-fetch -- Standalone authenticated preview check.
 import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
 import {
   AuthBrowserSessionResult,
   AuthOrchestrationReadScope,
   AuthWebSocketTicketResult,
+  ExecutionEnvironmentDescriptor,
   PLUGIN_PREVIEW_MEDIA_PATH,
   PluginPreviewSessionInput,
-  ThreadId,
 } from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -17,26 +16,18 @@ import {
   type PluginPreviewImageFrame,
 } from "../src/preview/pluginPreviewImage.ts";
 
-const decodeInput = Schema.decodeSync(Schema.fromJsonString(PluginPreviewSessionInput));
-const decodeCredentials = Schema.decodeSync(
-  Schema.fromJsonString(Schema.Struct({ credential: Schema.String, expiredTicket: Schema.String })),
-);
+const decodeInput = Schema.decodeUnknownSync(PluginPreviewSessionInput);
+const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
 const decodeSession = Schema.decodeUnknownSync(Schema.toCodecJson(AuthBrowserSessionResult));
 const decodeTicket = Schema.decodeUnknownSync(Schema.toCodecJson(AuthWebSocketTicketResult));
 let stage = "configuration";
 
-async function check() {
-  const [origin, request, mediaId, digest] = process.argv.slice(2);
-  if (!origin || !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(origin) || !request || !mediaId || !digest)
-    throw new Error();
-  const input = decodeInput(request);
-  const { credential, expiredTicket } = decodeCredentials(NodeFS.readFileSync(0, "utf8"));
-  const httpBase = origin + PLUGIN_PREVIEW_MEDIA_PATH;
-  const fetchFixture = (url: string, init: RequestInit = {}) =>
-    fetch(url, { ...init, redirect: "error", signal: init.signal ?? AbortSignal.timeout(5_000) });
+const fetchPreview = (url: string, init: RequestInit = {}) =>
+  fetch(url, { ...init, redirect: "error", signal: init.signal ?? AbortSignal.timeout(10_000) });
 
+async function pair(root: string, credential: string) {
   stage = "pairing";
-  const session = await fetchFixture(origin + "/api/auth/browser-session", {
+  const session = await fetchPreview(root + "/api/auth/browser-session", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ credential }),
@@ -48,32 +39,61 @@ async function check() {
   if (!session.ok || !cookie) throw new Error();
   const paired = decodeSession(await session.json());
   const scopes = paired.permissions ?? paired.scopes;
-  if (scopes.length !== 1 || scopes[0] !== AuthOrchestrationReadScope) throw new Error();
+  if (
+    !scopes.includes(AuthOrchestrationReadScope) ||
+    scopes.some((scope) => !scope.endsWith(":read"))
+  )
+    throw new Error();
 
   stage = "media-ticket";
-  const ticketResponse = await fetchFixture(origin + "/api/auth/websocket-ticket/media", {
+  const ticketResponse = await fetchPreview(root + "/api/auth/websocket-ticket/media", {
     method: "POST",
     headers: { cookie },
   });
   if (!ticketResponse.ok) throw new Error();
   const { ticket } = decodeTicket(await ticketResponse.json());
-  const token = Redacted.value(ticket);
-  const expectStatus = async (selected: typeof input, wsTicket: string, status: number) => {
-    const query = new URLSearchParams({ ...selected, wsTicket });
-    const response = await fetchFixture(httpBase + "/frame?" + query);
-    await response.body?.cancel();
-    if (response.status !== status) throw new Error();
-  };
+  return Redacted.value(ticket);
+}
 
-  stage = "wrong-thread";
-  await expectStatus({ ...input, threadId: ThreadId.make("other-paired-thread") }, token, 404);
-  stage = "stale-incarnation";
-  await expectStatus({ ...input, incarnation: "stale-incarnation" }, token, 404);
-  stage = "expired-ticket";
-  await expectStatus(input, expiredTicket, 401);
-
+async function check() {
+  const [base, environmentId, threadId, sessionId, incarnation, digest, ...extra] =
+    process.argv.slice(2);
+  const { T3_PREVIEW_PAIRING_CREDENTIAL: credential, T3_PREVIEW_MEDIA_TICKET: mediaTicket } =
+    process.env;
+  const supplied = credential || mediaTicket;
+  if (
+    !base ||
+    !digest ||
+    !/^[a-f0-9]{64}$/.test(digest) ||
+    !supplied ||
+    (credential && mediaTicket) ||
+    extra.length !== 0
+  )
+    throw new Error();
+  const url = new URL(base);
+  const loopback = url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port !== "";
+  if (
+    (url.protocol !== "https:" && !loopback) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !url.pathname.endsWith(PLUGIN_PREVIEW_MEDIA_PATH)
+  )
+    throw new Error();
+  const input = decodeInput({ environmentId, threadId, sessionId, incarnation });
+  const httpBase = url.href;
+  const root = httpBase.slice(0, -PLUGIN_PREVIEW_MEDIA_PATH.length);
+  stage = "environment-identity";
+  const descriptor = await fetchPreview(root + "/.well-known/t3/environment");
+  if (
+    !descriptor.ok ||
+    decodeDescriptor(await descriptor.json()).environmentId !== input.environmentId
+  )
+    throw new Error();
+  const token = credential ? await pair(root, credential) : supplied;
   stage = "source-frame";
-  const deadline = AbortSignal.timeout(5_000);
+  const deadline = AbortSignal.timeout(20_000);
   let client: ReturnType<typeof createPluginPreviewImageClient> | undefined;
   try {
     const frame = await new Promise<PluginPreviewImageFrame>((resolve, reject) => {
@@ -81,12 +101,12 @@ async function check() {
       client = createPluginPreviewImageClient({
         access: {
           httpBase,
-          wsBase: httpBase.replace(/^http:/, "ws:"),
+          wsBase: httpBase.replace(/^http/, "ws"),
           query: { wsTicket: token },
           credentials: false,
         },
         input,
-        fetchFrame: fetchFixture,
+        fetchFrame: fetchPreview,
         onFrame: resolve,
         onStatus: (status) => {
           if (status !== "connecting" && status !== "live") reject(new Error());
@@ -94,8 +114,18 @@ async function check() {
         onUnauthorized: () => reject(new Error()),
       });
     });
+    stage = "source-digest";
     const actual = NodeCrypto.createHash("sha256").update(frame.bytes).digest("hex");
-    if (actual !== digest || frame.observation.mediaId !== mediaId) throw new Error();
+    if (actual !== digest) throw new Error();
+    console.log(
+      JSON.stringify({
+        result: "matched",
+        mediaId: frame.observation.mediaId,
+        width: frame.observation.width,
+        height: frame.observation.height,
+        sha256: actual,
+      }),
+    );
   } finally {
     client?.stop();
   }
@@ -103,5 +133,9 @@ async function check() {
 
 await check().catch(() => {
   console.error("Viewer proof failed at " + stage + ".");
+  if (stage === "configuration")
+    console.error(
+      "Set T3_PREVIEW_PAIRING_CREDENTIAL or T3_PREVIEW_MEDIA_TICKET and pass <https-media-base> <environment-id> <thread-id> <session-id> <incarnation> <expected-image-sha256>.",
+    );
   process.exitCode = 1;
 });

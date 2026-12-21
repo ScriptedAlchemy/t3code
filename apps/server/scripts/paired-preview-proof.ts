@@ -4,8 +4,10 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
-  PluginPreviewSessionInput,
+  PLUGIN_PREVIEW_MEDIA_PATH,
+  ThreadId,
   type AuthSessionId,
+  type PluginPreviewSessionInput,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
@@ -15,6 +17,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Digest from "effect/crypto/Digest";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -24,20 +28,45 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Auth from "../src/auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../src/auth/http.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
+import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as FeaturePreviewHttp from "../src/plugins/FeaturePreviewHttp.ts";
 
-class PairingApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
+class PairingApi extends HttpApi.make("environment")
+  .add(EnvironmentHttpApi.groups.auth)
+  .add(EnvironmentHttpApi.groups.metadata) {}
 class PairingProofError extends Schema.TaggedError<PairingProofError>()("PairingProofError", {
   stage: Schema.String,
 }) {}
 
-const encodeInput = Schema.encodeEffect(Schema.fromJsonString(PluginPreviewSessionInput));
-const encodeCredentials = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Struct({ credential: Schema.String, expiredTicket: Schema.String })),
+const decodeMatch = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      result: Schema.Literal("matched"),
+      mediaId: Schema.String,
+      sha256: Schema.String,
+    }),
+  ),
 );
 
+const metadata = HttpApiBuilder.group(
+  EnvironmentHttpApi,
+  "metadata",
+  Effect.fnUntraced(function* (handlers) {
+    const { getEnvironmentId } = yield* ServerEnvironment.ServerEnvironmentIdentity;
+    return handlers.handle("descriptor", () =>
+      Effect.map(getEnvironmentId, (environmentId) => ({
+        environmentId,
+        label: "Preview proof",
+        serverVersion: "0.0.0",
+        platform: { os: "unknown" as const, arch: "other" as const },
+        capabilities: { repositoryIdentity: false },
+      })),
+    );
+  }),
+);
 const routes = Layer.mergeAll(
   HttpApiBuilder.layer(PairingApi).pipe(
+    Layer.provide(metadata),
     Layer.provide(AuthHttp.layer),
     Layer.provide(AuthHttp.layerAuthenticatedAuth),
   ),
@@ -52,7 +81,7 @@ export const checkPairedViewer = Effect.fn("checkPairedViewer")(
     input: PluginPreviewSessionInput,
     bytes: Uint8Array,
     mediaId: string,
-    viewerSessionId: AuthSessionId,
+    viewer: { readonly sessionId: AuthSessionId; readonly mediaTicket: string },
   ) {
     const address = (yield* HttpServer.HttpServer).address;
     if (address._tag === "UnixPathAddress")
@@ -70,35 +99,77 @@ export const checkPairedViewer = Effect.fn("checkPairedViewer")(
     const { credential } = yield* auth.issuePairingCredential({
       scopes: [AuthOrchestrationReadScope],
     });
-    const { token: expiredTicket } = yield* sessions.issueWebSocketToken(viewerSessionId, {
+    const { token: expiredTicket } = yield* sessions.issueWebSocketToken(viewer.sessionId, {
       audience: "media",
       ttl: Duration.zero,
     });
-    const selected = yield* encodeInput(input);
-    const credentials = yield* encodeCredentials({ credential, expiredTicket });
-    const child = yield* spawner.spawn(
-      ChildProcess.make(
-        executable,
-        [script, "http://127.0.0.1:" + address.port, selected, mediaId, digest],
-        {
+    const mediaBase = "http://127.0.0.1:" + address.port + PLUGIN_PREVIEW_MEDIA_PATH;
+    const args = [
+      script,
+      mediaBase,
+      input.environmentId,
+      input.threadId,
+      input.sessionId,
+      input.incarnation,
+      digest,
+    ];
+    const run = Effect.fnUntraced(function* (env: Record<string, string>) {
+      const child = yield* spawner.spawn(
+        ChildProcess.make(executable, args, {
           detached: false,
           extendEnv: false,
-          stdin: Stream.make(new TextEncoder().encode(credentials)),
-          stdout: "ignore",
+          env,
+          stdin: "ignore",
+          stdout: "pipe",
           stderr: "pipe",
           forceKillAfter: "2 seconds",
-        },
-      ),
+        }),
+      );
+      const [code, output, diagnostic] = yield* Effect.all(
+        [
+          child.exitCode,
+          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+          child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+        ],
+        { concurrency: 3 },
+      );
+      if (code !== 0) {
+        const stage = diagnostic.match(/^Viewer proof failed at ([a-z-]+)\.$/m)?.[1];
+        return yield* new PairingProofError({ stage: stage ?? "viewer-process" });
+      }
+      const match = yield* decodeMatch(output).pipe(Effect.result);
+      if (match._tag === "Failure") return yield* new PairingProofError({ stage: "viewer-result" });
+      if (match.success.mediaId !== mediaId || match.success.sha256 !== digest)
+        return yield* new PairingProofError({ stage: "viewer-image" });
+    }, Effect.scoped);
+    yield* run({ T3_PREVIEW_PAIRING_CREDENTIAL: credential });
+    yield* run({ T3_PREVIEW_MEDIA_TICKET: viewer.mediaTicket });
+    const expectDenied = Effect.fnUntraced(function* (
+      selected: PluginPreviewSessionInput,
+      wsTicket: string,
+      status: number,
+      stage: string,
+    ) {
+      const response = yield* HttpClient.get(mediaBase + "/frame", {
+        urlParams: { ...selected, wsTicket },
+      }).pipe(Effect.result);
+      if (response._tag === "Failure" || response.success.status !== status)
+        return yield* new PairingProofError({ stage });
+    });
+    yield* expectDenied(
+      { ...input, threadId: ThreadId.make("other-paired-thread") },
+      viewer.mediaTicket,
+      404,
+      "wrong-thread",
     );
-    const [code, diagnostic] = yield* Effect.all(
-      [child.exitCode, child.stderr.pipe(Stream.decodeText(), Stream.mkString)],
-      { concurrency: 2 },
+    yield* expectDenied(
+      { ...input, incarnation: "stale-incarnation" },
+      viewer.mediaTicket,
+      404,
+      "stale-incarnation",
     );
-    if (code !== 0) {
-      const stage = diagnostic.match(/^Viewer proof failed at ([a-z-]+)\.$/m)?.[1];
-      return yield* new PairingProofError({ stage: stage ?? "viewer-process" });
-    }
+    yield* expectDenied(input, expiredTicket, 401, "expired-ticket");
   },
-  Effect.provide(server),
+  Effect.provide(Layer.merge(server, FetchHttpClient.layer)),
   Effect.scoped,
 );

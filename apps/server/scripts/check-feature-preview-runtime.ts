@@ -417,11 +417,12 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(events[0]?.count, 0);
     });
     if (peekabooConfiguration === undefined) {
-      yield* checkPairedViewer(input, frame, opened.observation.mediaId, viewer.sessionId).pipe(
-        Effect.provide(Layer.merge(Layer.succeedContext(auth), NodeCrypto.layerDigest)),
-      );
+      yield* checkPairedViewer(input, frame, opened.observation.mediaId, {
+        sessionId: viewer.sessionId,
+        mediaTicket: token,
+      }).pipe(Effect.provide(Layer.merge(Layer.succeedContext(auth), NodeCrypto.layerDigest)));
       yield* Console.log(
-        "A separate read-only paired viewer matched the source image over loopback and rejected a wrong thread, stale incarnation and expired media ticket.",
+        "The separate viewer CLI matched the source image over loopback with both a read-only pairing credential and a media ticket. The fixture rejected a wrong thread, stale incarnation and expired ticket.",
       );
     }
     const readOnlyStop = yield* Effect.flip(registry.stop(input, principal));
