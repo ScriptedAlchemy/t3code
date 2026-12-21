@@ -11,6 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
+import "~/components/ChatView";
 
 import { AppRoot } from "~/AppRoot";
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -24,10 +25,12 @@ import {
   PROJECT_ID,
   answerRpc,
   installFakeEnvironment,
+  publishFeaturePlugins,
   threadWithHistory,
 } from "./fakeEnvironment";
 import { act, render } from "./render";
 import { useCommandPaletteSettingsItems } from "~/components/CommandPaletteSettingsItems";
+import { usePluginPaletteItems } from "~/components/plugins/usePluginPaletteItems";
 import { pluginPageLink } from "~/components/plugins/pluginPageNavigation";
 
 const guide = {
@@ -526,4 +529,43 @@ it("does not navigate from a retained plugin Settings row after its release unlo
   );
   await retained.run!();
   expect(navigate).toHaveBeenCalledTimes(1);
+});
+
+it("uses only the active environment catalog for navigation keywords and revokes old rows", async () => {
+  const { app, scope, unload, registerGuide } = await mountApp({ guideScope: false });
+  await using _app = app;
+  const rows = vi.fn<(items: ReturnType<typeof usePluginPaletteItems>["pageItems"]) => void>();
+  function Probe() {
+    rows(usePluginPaletteItems("", scope).pageItems);
+    return null;
+  }
+  await using screen = await render(<Probe />, { router: "/" });
+  const row = () => rows.mock.lastCall![0].find((item) => item.value === `plugin-page:${guideId}`);
+  await vi.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title]));
+  const active = {
+    ...featurePlugin(guideRelease),
+    navigationPageSearchTerms: { [guideId]: ["tutorial"], [otherId]: ["foreign"] },
+  };
+  await act(() => publishFeaturePlugins([active, featurePlugin(otherRelease)]));
+  await vi.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title, "tutorial"]));
+  expect(
+    rows.mock.lastCall![0].find((item) => item.value === `plugin-page:${otherId}`)?.searchTerms,
+  ).toEqual([other.title]);
+  const retained = row()!;
+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  await act(() => {
+    unload();
+    registerGuide();
+  });
+  await retained.run!();
+  expect(navigate).not.toHaveBeenCalled();
+  for (const stale of [
+    { ...active, releaseId: "other" },
+    { ...active, available: false },
+  ]) {
+    await act(() => publishFeaturePlugins([stale]));
+    await vi.waitFor(() => expect(row()).toBeUndefined());
+    await act(() => publishFeaturePlugins([active]));
+    await vi.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title, "tutorial"]));
+  }
 });

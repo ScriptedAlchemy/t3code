@@ -578,6 +578,51 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
   );
 
+  it.effect("advertises only the active release's declared navigation keywords", () =>
+    Effect.gen(function* () {
+      const pages = {
+        ...release,
+        format: 29,
+        contributions: [
+          {
+            kind: "navigation.page",
+            localId: "guide",
+            title: "Guide",
+            order: 1,
+            searchTerms: ["tutorial"],
+          },
+          { kind: "navigation.page", localId: "index", title: "Index", order: 2 },
+          {
+            kind: "settings.page",
+            localId: "prefs",
+            title: "Preferences",
+            order: 3,
+            searchTerms: ["options"],
+          },
+        ],
+      };
+      const runtime = yield* build(
+        fixture({
+          selected: {
+            format: 1,
+            plugins: [
+              { enabled: true, release: pages },
+              { enabled: false, release: { ...pages, pluginId: "example/disabled" } },
+              { enabled: true, release: { ...pages, pluginId: "example/mismatched" } },
+            ],
+          },
+        }),
+      );
+      const [active, disabled, failed] = runtime.catalog;
+      expect(active?.available).toBe(true);
+      expect(active?.navigationPageSearchTerms).toEqual({ "example/context/guide": ["tutorial"] });
+      for (const plugin of [disabled, failed]) {
+        expect(plugin?.available).toBe(false);
+        expect(plugin).not.toHaveProperty("navigationPageSearchTerms");
+      }
+    }),
+  );
+
   it.effect("pins an admitted release and derives the actor and thread context on the host", () =>
     Effect.gen(function* () {
       const runtime = yield* build(fixture());

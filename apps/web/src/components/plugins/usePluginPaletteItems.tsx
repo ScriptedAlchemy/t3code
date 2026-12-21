@@ -325,7 +325,11 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
     kind: "action",
     value: `plugin-page:${page.id}`,
     title: page.title,
-    searchTerms: [page.title],
+    searchTerms: [
+      page.title,
+      ...(owner.config?.featurePlugins?.find((plugin) => plugin.pluginId === page.pluginId)
+        ?.navigationPageSearchTerms?.[page.id] ?? []),
+    ],
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: openPage({ kind: "pages", entry: page }),
   }));
