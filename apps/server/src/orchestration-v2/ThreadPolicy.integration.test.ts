@@ -763,3 +763,64 @@ it.effect.each([
       );
     }),
 );
+
+it.effect.each(["reactivate", "thread.stop", "thread.delete"] as const)(
+  "handles %s after parking a fresh steer without replaying accepted sends",
+  (action) =>
+    Effect.gen(function* () {
+      const steers: MessageId[] = [];
+      const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        onSteer: ({ message }) => Effect.sync(() => void steers.push(message.messageId)),
+      });
+      yield* Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const active = yield* activate();
+        yield* createProject(projectId);
+        const command = create("policy-steer", selection);
+        const { threadId } = command;
+        yield* api.dispatch(command);
+        yield* api.dispatch(send(threadId, "start", { type: "start_immediately" }));
+        yield* worker.drain();
+        const run = (yield* api.getThreadProjection(threadId)).runs[0]!;
+        yield* awaitProviderTurn(threadId, run.id);
+        const steer = {
+          ...send(threadId, "steer", { type: "start_immediately" }),
+          dispatchMode: { type: "steer_active" as const, targetRunId: run.id },
+        };
+        yield* api.dispatch(steer);
+        yield* Scope.close(active, Exit.void);
+        yield* worker.drain();
+        const effect = outbox
+          .listByCommandId(steer.commandId)
+          .pipe(
+            Effect.map((rows) => rows.find((row) => row.request.type === "provider-turn.steer")!),
+          );
+        assert.deepInclude(yield* effect, { status: "pending", attemptCount: 0 });
+        assert.isEmpty(steers);
+        yield* TestClock.adjust("31 seconds");
+        if (action !== "reactivate") {
+          const stop = { type: action, commandId: CommandId.make(action), threadId };
+          yield* api.dispatch(stop);
+          assert.equal((yield* effect).status, "cancelled");
+          assert.isTrue((yield* api.dispatch(stop)).replayed);
+          yield* activate();
+          yield* worker.drain();
+          assert.isEmpty(steers);
+          return;
+        }
+        yield* activate();
+        yield* worker.drain();
+        assert.deepInclude(yield* effect, { status: "succeeded", attemptCount: 1 });
+        assert.isTrue((yield* api.dispatch(steer)).replayed);
+        yield* worker.drain();
+        assert.deepEqual(steers, [steer.messageId]);
+        yield* provider.finish(run.id, "completed");
+        yield* awaitRunStatus(threadId, run.id, "completed", 0);
+      }).pipe(
+        Effect.provide(layerRuntime("policy-steer", undefined, provider.layer)),
+        Effect.scoped,
+      );
+    }),
+);

@@ -16533,6 +16533,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return;
   });
 
+  // A fresh or in-flight steer still needs to record its delivery outcome.
+  const cancelDeferredSteers = (runId: RunId) =>
+    ({
+      effectTypes: ["provider-turn.steer"],
+      deferredOnly: true,
+      reason: `Run ${runId} was stopped.`,
+    }) as const;
+
   const dispatchRunInterrupt = Effect.fn("Orchestrator.dispatchRunInterrupt")(function* (
     command: RunInterruptCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -16891,7 +16899,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ]),
       ]);
       return {
-        effectTypes: ["provider-turn.start", "provider-turn.restart"],
+        effectTypes: ["provider-turn.start", "provider-turn.restart", "provider-turn.steer"],
         reason: `Run ${run.id} was interrupted before its provider turn started.`,
       } satisfies {
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -16970,7 +16978,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
       yield* Ref.update(effects, (existing) => [...existing, ...otherProviderInterrupts]);
-      return cancellation;
+      return cancellation ?? cancelDeferredSteers(run.id);
     }
     if (providerThread.providerSessionId === null) {
       return yield* new OrchestratorDispatchError({
@@ -17014,7 +17022,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies PendingOrchestrationEffectV2,
       ...otherProviderInterrupts,
     ]);
-    return undefined;
+    return cancelDeferredSteers(run.id);
   });
 
   /** Writes a parent's app-owned task, and sets its node and turn items to the task's status. */
@@ -19467,6 +19475,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly domainPlan?: ThreadPolicyRouting.PreparedRouting;
       readonly cancelUnsettledEffects?: {
         readonly threadIds?: ReadonlyArray<ThreadId>;
+        readonly deferredOnly?: true;
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
       };
@@ -19485,6 +19494,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let cancelUnsettledEffects:
       | {
           readonly threadIds?: ReadonlyArray<ThreadId>;
+          readonly deferredOnly?: true;
           readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
           readonly reason: string;
         }
@@ -19754,6 +19764,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               "thread-title.generate",
               "provider-turn.start",
               "provider-turn.restart",
+              "provider-turn.steer",
               "provider-thread.rollback",
             ],
             reason: "Thread deleted.",
