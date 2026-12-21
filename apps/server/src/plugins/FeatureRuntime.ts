@@ -607,6 +607,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       continue;
     }
     if (Exit.isSuccess(result)) {
+      const executionWorkers = release.projectWorkers?.filter(
+        ({ evidence }) => evidence?.version === "2",
+      );
       activations.set(release.pluginId, result.value);
       tools.push(...result.value.bindingsForTools);
       yield* Deferred.succeed(ready, undefined);
@@ -621,6 +624,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             subscriptions: Object.freeze(
               release.subscriptions.map((subscription) => Object.freeze({ ...subscription })),
             ),
+          }),
+          ...(executionWorkers?.length && {
+            projectExecutionEvidence: Object.freeze({
+              includeArchived: executionWorkers.some((worker) => worker.includeArchived === true),
+            }),
           }),
         }),
       );

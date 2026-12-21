@@ -17,6 +17,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ScopedThreadRef,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import {
   createActivityController,
@@ -74,7 +75,9 @@ import {
   focusRuntimeRequest,
   readRuntimeRequestSession,
   requestDestination,
+  revealProjectRuntimeRequest,
   workspaceRuntimeRequestGeneration,
+  type LiveRuntimeRequest,
   type RuntimeRequestResource,
 } from "./workspaceRuntimeRequests";
 
@@ -94,7 +97,7 @@ function startRuntimeRequestNavigation(key: string) {
     if (runtimeRequestNavigations.get(key) === controller) runtimeRequestNavigations.delete(key);
   };
   controller.signal.addEventListener("abort", finish, { once: true });
-  return { signal: controller.signal, finish };
+  return { controller, finish };
 }
 
 function WorkspaceActionButton(props: WorkspaceActionButtonProps) {
@@ -138,6 +141,7 @@ function WorkspacePanelInstance(props: {
   const [owner] = useState(() => createActivityController(activity));
   const [captures] = useState(() => createWorkspaceObservationOwner(props.scope));
   const navigation = useRef<AbortController | null>(null);
+  const requestLookup = useRef<AbortController | null>(null);
   const canOperate = useEnvironmentScope(
     props.threadRef.environmentId,
     AuthOrchestrationOperateScope,
@@ -154,16 +158,16 @@ function WorkspacePanelInstance(props: {
   const connection = props.connection;
   const scope = props.scope;
   const { environmentId } = props.threadRef;
-  const featureGeneration = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => workspaceRuntimeRequestGeneration(config, scope, props.entry),
+  const configAtom = serverEnvironment.configValueAtom(environmentId);
+  const featureGeneration = useAtomValue(configAtom, (config) =>
+    workspaceRuntimeRequestGeneration(config, scope, props.entry),
   );
   const readFeatureGeneration = () =>
-    workspaceRuntimeRequestGeneration(
-      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
-      scope,
-      props.entry,
-    );
+    workspaceRuntimeRequestGeneration(appAtomRegistry.get(configAtom), scope, props.entry);
+  const projectEvidence = (config: ServerConfig | null) =>
+    config?.featurePlugins?.find((plugin) => plugin.pluginId === props.entry.pluginId)
+      ?.projectExecutionEvidence;
+  const projectRequestEvidence = useAtomValue(configAtom, projectEvidence);
   const operatorPresence = useOperatorPresenceSnapshot(
     view,
     props.threadRef,
@@ -178,10 +182,11 @@ function WorkspacePanelInstance(props: {
     captures.resume();
     return () => {
       navigation.current?.abort();
+      requestLookup.current?.abort();
       captures.dispose();
       owner.dispose();
     };
-  }, [owner, captures, navigation]);
+  }, [owner, captures, navigation, requestLookup]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the canonical atom snapshot to the plugin's external-store subscription
   useLayoutEffect(() => {
     owner.resume();
@@ -206,27 +211,24 @@ function WorkspacePanelInstance(props: {
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null;
   const readThreadStatus = (ref: ScopedThreadRef) =>
     appAtomRegistry.get(environmentThreadDetails.statusAtom(ref));
-  const resolveRequest = (
-    resource: RuntimeRequestResource,
-    sourceThreadIds = activitySources(),
-  ) => {
+  const resolveRequest = (resource: RuntimeRequestResource) => {
     const source = scopeThreadRef(environmentId, resource.threadId as ThreadId);
     return resolveWorkspaceRuntimeRequest({
       scope,
       resource,
-      sourceThreadIds,
+      sourceThreadIds: activitySources(),
       root: readThread(props.threadRef),
       rootStatus: readThreadStatus(props.threadRef),
       owner: readThread(source),
       ownerStatus: readThreadStatus(source),
     });
   };
-  const projectRootIsLive = () => {
+  const projectRootIsLive = (includeArchived = false) => {
     const root = readThread(props.threadRef)?.thread;
     const project = readProject(scopeProjectRef(environmentId, props.projectId));
     return (
       project !== null &&
-      project.archivedAt == null &&
+      (project.archivedAt == null || includeArchived) &&
       readThreadStatus(props.threadRef) === "live" &&
       root?.id === scope.threadId &&
       root.projectId === scope.projectId &&
@@ -282,7 +284,9 @@ function WorkspacePanelInstance(props: {
   const navigationKey = `${props.entry.instanceId}:${scopedThreadKey(props.threadRef)}`;
   const revealRequest = (
     target: ScopedThreadRef,
-    request: NonNullable<ReturnType<typeof resolveWorkspaceRuntimeRequest>>,
+    request: LiveRuntimeRequest,
+    signal: AbortSignal,
+    stillPending: () => boolean,
   ): Promise<WorkspaceActionResult> => {
     const panels = useRightPanelStore.getState();
     const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
@@ -297,13 +301,12 @@ function WorkspacePanelInstance(props: {
     const ownsPanel = () =>
       router.history.location === location &&
       panels.getUserActionRevision(props.threadRef) === panelRevision;
-    const navigation = startRuntimeRequestNavigation(navigationKey);
     return focusRuntimeRequest({
       target,
       request,
       destination,
       focus: focusPort,
-      signal: navigation.signal,
+      signal,
       // The panel may unmount on purpose (its own thread closes it), so currency follows
       // the host registration and connection, not this component.
       isCurrent: () => hostIsCurrent() && readRuntimeRequestSession(environmentId) === session,
@@ -323,13 +326,13 @@ function WorkspacePanelInstance(props: {
         readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
         readFeatureGeneration() === generation &&
         (!(ownThread || destination.inPanel) || ownsPanel()) &&
-        resolveRequest({ kind: "runtime-request", ...target, requestId: request.id }) !== null,
+        stillPending(),
       onUnavailable: () => {
         if (origin && (ownThread || destination.inPanel) && ownsPanel())
           panels.activateSurface(props.threadRef, origin.id);
         toastManager.add({ type: "error", title: gt`Unavailable` });
       },
-    }).finally(navigation.finish);
+    });
   };
   const openRuntimeRequest = (
     resource: RuntimeRequestResource,
@@ -341,13 +344,86 @@ function WorkspacePanelInstance(props: {
       return { status: "refused", reason: "permission-denied" };
     if (!isThreadId(threadId) || !isRuntimeRequestId(requestId))
       return { status: "refused", reason: "unavailable" };
-    if (!activitySources().includes(threadId))
-      return { status: "refused", reason: "scope-mismatch" };
     const target = scopeThreadRef(environmentId, threadId);
-    const request = resolveRequest({ kind: "runtime-request", ...target, requestId });
-    // A resolved, superseded or retired request changes nothing.
-    if (request === null) return { status: "refused", reason: "unavailable" };
-    return { status: "pending", result: revealRequest(target, request) };
+    const inActivity = activitySources().includes(threadId);
+    const resolveActivityRequest = () =>
+      resolveRequest({ kind: "runtime-request", ...target, requestId });
+    const request = inActivity ? resolveActivityRequest() : null;
+    if (request !== null) {
+      const { controller, finish } = startRuntimeRequestNavigation(navigationKey);
+      return {
+        status: "pending",
+        result: revealRequest(
+          target,
+          request,
+          controller.signal,
+          () => resolveActivityRequest() !== null,
+        ).finally(finish),
+      };
+    }
+    const evidence = projectEvidence(appAtomRegistry.get(configAtom));
+    if (!evidence)
+      return { status: "refused", reason: inActivity ? "unavailable" : "scope-mismatch" };
+    const status = readThreadStatus(target);
+    if (status === "deleted" || (inActivity && status === "live"))
+      return { status: "refused", reason: "unavailable" };
+    const generation = readFeatureGeneration();
+    const session = readRuntimeRequestSession(environmentId);
+    if (generation === null || session === null || !projectRootIsLive(evidence.includeArchived))
+      return { status: "refused", reason: "unavailable" };
+
+    const panels = useRightPanelStore.getState();
+    const location = router.history.location;
+    const revision = panels.getUserActionRevision(props.threadRef);
+    const { controller, finish } = startRuntimeRequestNavigation(navigationKey);
+    requestLookup.current = controller;
+    const projectIsCurrent = () =>
+      readRuntimeRequestSession(environmentId) === session &&
+      readFeatureGeneration() === generation &&
+      projectEvidence(appAtomRegistry.get(configAtom))?.includeArchived ===
+        evidence.includeArchived &&
+      projectRootIsLive(evidence.includeArchived);
+    const lookupIsCurrent = () =>
+      isCurrent() &&
+      readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
+      projectIsCurrent() &&
+      router.history.location === location &&
+      panels.getUserActionRevision(props.threadRef) === revision;
+    const clearLookup = () => {
+      if (requestLookup.current === controller) requestLookup.current = null;
+    };
+    const result = revealProjectRuntimeRequest({
+      projectId: props.projectId,
+      target,
+      requestId,
+      entry: props.entry,
+      sourceThreadId: props.threadRef.threadId,
+      session,
+      generation,
+      isCurrent: lookupIsCurrent,
+      signal: controller.signal,
+      reveal: (request, ownerStillPending) => {
+        clearLookup();
+        return revealRequest(
+          target,
+          request,
+          controller.signal,
+          () => projectIsCurrent() && ownerStillPending(),
+        );
+      },
+    })
+      .then((exit): WorkspaceActionResult => {
+        if (exit._tag === "Success" && exit.value !== null) return exit.value;
+        if (controller.signal.aborted || !lookupIsCurrent())
+          return { status: "refused", reason: "inactive" };
+        toastManager.add({ type: "error", title: gt`Unavailable` });
+        return { status: "refused", reason: "unavailable" };
+      })
+      .finally(() => {
+        clearLookup();
+        finish();
+      });
+    return { status: "pending", result };
   };
   const attachObservation = useStableCallback(
     (observation: WorkspaceObservation): WorkspaceActionResult => {
@@ -439,7 +515,16 @@ function WorkspacePanelInstance(props: {
         !isRuntimeRequestId(requestId)
       )
         return false;
-      return activitySources().includes(threadId) && resolveRequest(resource) !== null;
+      const inActivity = activitySources().includes(threadId);
+      if (inActivity && resolveRequest(resource) !== null) return true;
+      if (
+        featureGeneration === null ||
+        !projectRequestEvidence ||
+        !projectRootIsLive(projectRequestEvidence.includeArchived)
+      )
+        return false;
+      const status = readThreadStatus(scopeThreadRef(environmentId, threadId));
+      return status !== "deleted" && (!inActivity || status !== "live");
     }
     if (!connection || !resourceAllowed(resource)) return false;
     switch (resource.kind) {
