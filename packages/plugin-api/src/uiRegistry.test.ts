@@ -1,3 +1,4 @@
+import { projectFeatureUiRelease } from "./featureReleaseUi.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { projectBrowserFeatures } from "./browserSelection.ts";
@@ -700,4 +701,87 @@ describe("feature browser contribution registration", () => {
     ]);
     registry.dispose();
   });
+});
+
+it("restricts composer preparation to admitted, ordered, field-owned implementations", () => {
+  const candidate = release();
+  const selected = projectFeatureUiRelease({
+    ...candidate,
+    contributions: [
+      {
+        kind: "composer.intent.prepare",
+        localId: "mode",
+        fields: ["dispatchMode"],
+        order: 0,
+        after: ["example/action/text"],
+      },
+      {
+        kind: "composer.intent.prepare",
+        localId: "text",
+        fields: ["text"],
+        order: 1,
+        required: true,
+      },
+    ],
+  });
+  if (!selected) throw new Error("Missing composer release");
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release: selected }],
+  });
+  const source = intent();
+  expect(registry.prepare(source)).toMatchObject({
+    decision: "reject",
+    contributionId: "example/action/text",
+  });
+  expect(registry.prepare(source, () => false)).toMatchObject({
+    decision: "allow",
+    intent: source,
+  });
+  const start = (prepare: (value: ComposerIntent) => unknown) =>
+    registry.register(selected, {
+      uiPlugin: {
+        ...selected,
+        target: "web",
+        contributions: [
+          {
+            kind: "composer.intent.prepare",
+            localId: "text",
+            prepare: () => ({ text: "Changed" }),
+          },
+          { kind: "composer.intent.prepare", localId: "mode", prepare },
+        ],
+      },
+    });
+  const remove = start((value) => {
+    expect(value.snapshot.text).toBe("Changed");
+    expect(Object.isFrozen(value.snapshot)).toBe(true);
+    return { dispatchMode: "steer" };
+  });
+  const prepared = registry.prepare(source);
+  expect(prepared).toMatchObject({
+    decision: "allow",
+    intent: { snapshot: { text: "Changed", attachmentCount: 1 }, dispatchMode: "steer" },
+  });
+  expect(source.snapshot.text).toBe("Draft text");
+  remove();
+  if (prepared.decision !== "allow") throw new Error(prepared.message);
+  expect(prepared.isCurrent()).toBe(false);
+
+  const removeUndeclared = start(() => ({ text: "undeclared" }));
+  expect(registry.prepare(source)).toMatchObject({
+    decision: "reject",
+    contributionId: "example/action/mode",
+  });
+  const pending = { ...source, submissionTarget: "pending-user-input" as const };
+  expect(registry.prepare(pending)).toMatchObject({ decision: "allow", intent: pending });
+  removeUndeclared();
+
+  const removeAsync = start(() => Promise.reject(new Error("asynchronous patch")));
+  expect(registry.prepare(source)).toMatchObject({
+    decision: "reject",
+    contributionId: "example/action/mode",
+  });
+  removeAsync();
+  registry.dispose();
 });
