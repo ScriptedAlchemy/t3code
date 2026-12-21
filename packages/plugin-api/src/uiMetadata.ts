@@ -123,6 +123,13 @@ export const UiViewName = Schema.Literals([
 ]);
 export type UiViewName = typeof UiViewName.Type;
 
+export const UiViewKind = Schema.Literals([
+  "view.contribution",
+  "view.decorator",
+  "view.replacement",
+]);
+export type UiViewKind = typeof UiViewKind.Type;
+
 export const UiContextCodecDeclaration = Schema.Struct({
   ...orderFields,
   kind: Schema.Literal("composer.context.codec"),
@@ -135,7 +142,7 @@ export const UiContextCodecDeclaration = Schema.Struct({
  */
 export const BrowserUiContributionDeclaration = Schema.Union([
   ...UiContributionDeclaration.members,
-  Schema.Struct({ ...orderFields, kind: Schema.Literal("view.contribution"), surface: UiViewName }),
+  Schema.Struct({ ...orderFields, kind: UiViewKind, surface: UiViewName }),
   Schema.Struct({
     ...orderFields,
     kind: Schema.Literals(["search.source", "browser.toolbar", "browser.menu", "browser.panel"]),
@@ -167,7 +174,7 @@ export const BROWSER_UI_CONTRIBUTION_KINDS: ReadonlySet<string> = new Set([
   "composer.intent.validate",
   "navigation.page",
   "workspace.panel",
-  "view.contribution",
+  ...UiViewKind.literals,
   "search.source",
   "composer.context.codec",
   "browser.toolbar",
@@ -201,6 +208,7 @@ export const UiPluginSelection = Schema.Struct({
   plugins: Schema.Array(Schema.Struct({ enabled: Schema.Boolean, release: UiPluginRelease })),
   selectedReplacement: Schema.optionalKey(ContributionId),
   selectedEditor: Schema.optionalKey(ContributionId),
+  selectedViews: Schema.optionalKey(Schema.Record(UiViewName, Schema.optionalKey(ContributionId))),
 });
 export type UiPluginSelection = typeof UiPluginSelection.Type;
 
@@ -223,7 +231,25 @@ export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
 
 /** Decodes the merged browser selection after feature releases were projected by the server. */
 export function decodeBrowserUiPluginSelection(input: unknown): BrowserUiPluginSelection {
-  return validateSelection(decodeBrowserSelection(input));
+  const selection = validateSelection(decodeBrowserSelection(input));
+  const { selectedViews, ...rest } = selection;
+  if (selectedViews === undefined) return selection;
+  const declarations = new Map(
+    selection.plugins.flatMap(({ enabled, release }) =>
+      enabled
+        ? release.contributions.map(
+            (entry) => [uiContributionId(release.pluginId, entry.localId), entry] as const,
+          )
+        : [],
+    ),
+  );
+  const validViews = Object.fromEntries(
+    Object.entries(selectedViews).filter(([surface, id]) => {
+      const entry = id === undefined ? undefined : declarations.get(id);
+      return entry?.kind === "view.replacement" && entry.surface === surface;
+    }),
+  );
+  return { ...rest, selectedViews: validViews };
 }
 
 function validateSelection<Selection extends BrowserUiPluginSelection>(

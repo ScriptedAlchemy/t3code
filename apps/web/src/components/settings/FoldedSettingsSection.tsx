@@ -4,7 +4,11 @@ import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { useSettingsSearchTarget, useSettingsSearchTargetId } from "./settingsLayout";
+import {
+  SettingsSectionViews,
+  useSettingsSearchTarget,
+  useSettingsSearchTargetId,
+} from "./settingsLayout";
 
 export function FoldedSettingsSection({
   id,
@@ -58,7 +62,9 @@ export function FoldedSettingsSection({
               {control}
             </div>
             <CollapsiblePanel>
-              <SettingsGroup>{children}</SettingsGroup>
+              <SettingsGroup>
+                <SettingsSectionViews sectionId={id}>{children}</SettingsSectionViews>
+              </SettingsGroup>
             </CollapsiblePanel>
           </div>
         </Collapsible>
@@ -93,7 +99,7 @@ export function FoldedSettingsSection({
         ) : null}
         <CollapsiblePanel>
           <div className="border-t border-border/50 *:not-first:border-t *:not-first:border-border/50">
-            {children}
+            <SettingsSectionViews sectionId={id}>{children}</SettingsSectionViews>
           </div>
         </CollapsiblePanel>
       </Collapsible>

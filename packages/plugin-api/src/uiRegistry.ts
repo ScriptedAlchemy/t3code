@@ -22,7 +22,6 @@ import {
   type BrowserUiPluginRelease,
   type BrowserUiPluginSelection,
   type PluginSettingField,
-  type UiViewName,
 } from "./uiRelease.ts";
 import type { UiViewContribution } from "./uiViews.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
@@ -87,10 +86,8 @@ interface RegisteredFeatureContribution {
 }
 
 export type RegisteredUiView = RegisteredFeatureContribution & {
-  readonly kind: "view.contribution";
-  readonly surface: UiViewName;
-  readonly Component: UiViewContribution["Component"];
-};
+  readonly selected: boolean;
+} & Pick<UiViewContribution, "kind" | "surface" | "Component">;
 
 export interface RegisteredSearchSource extends RegisteredFeatureContribution {
   readonly search: PluginSearch;
@@ -291,15 +288,23 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         releaseId: entry.release.releaseId,
         instanceId: registrations.get(entry.release.pluginId)!.instanceId,
       };
-      if (contribution.kind === "view.contribution") {
+      if (
+        contribution.kind === "view.contribution" ||
+        contribution.kind === "view.decorator" ||
+        contribution.kind === "view.replacement"
+      ) {
         if (
           entry.declaration.kind === contribution.kind &&
+          "surface" in entry.declaration &&
           entry.declaration.surface === contribution.surface
         )
           views.push(
             Object.freeze({
               ...owner,
               kind: contribution.kind,
+              selected:
+                contribution.kind === "view.replacement" &&
+                selection.selectedViews?.[contribution.surface] === entry.id,
               surface: contribution.surface,
               Component: contribution.Component,
             }) as RegisteredUiView,

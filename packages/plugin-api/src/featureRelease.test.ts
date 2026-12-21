@@ -128,13 +128,7 @@ describe("format 29 feature declarations", () => {
         declaresWorker.contributions[1],
       ],
     });
-    const unavailable = {
-      ...declaresWorker,
-      contributions: [
-        ...declaresWorker.contributions,
-        { kind: "view.decorator", localId: "editor", surface: "file.preview", order: 1 } as const,
-      ],
-    };
+    const unavailable = { ...release, format: 28 as const };
     expect(decode(unavailable)).toEqual(selection(unavailable));
     expect(() => validateFeatureReleaseCompatibility(unavailable, release)).toThrow("unsupported");
     expect(() => toFeatureUiRelease(unavailable)).toThrow("unsupported");

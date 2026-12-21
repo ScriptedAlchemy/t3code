@@ -84,6 +84,7 @@ export {
 } from "./uiComposerContext.ts";
 export {
   UiViewSurface,
+  type UiViewCompositionProps,
   type UiViewContribution,
   type UiViewData,
   type UiViewIdentity,
