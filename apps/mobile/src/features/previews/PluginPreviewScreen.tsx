@@ -3,7 +3,6 @@ import { EnvironmentId, ThreadId, type PluginPreviewSession } from "@t3tools/con
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { Image } from "expo-image";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -20,6 +19,7 @@ import {
   usePluginPreviewSessions,
 } from "../../state/pluginPreviews";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PluginPreviewFrame } from "./PluginPreviewFrame";
 
 type PluginPreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
@@ -168,13 +168,10 @@ function PluginPreviewCard(props: {
       </View>
       {image !== null && !failed ? (
         <View className="aspect-video w-full overflow-hidden rounded-lg bg-subtle">
-          <Image
-            accessibilityLabel={session.target.title}
-            source={{ uri: image.image }}
-            className="size-full"
-            contentFit="contain"
-            cachePolicy="none"
-            recyclingKey={image.observation.mediaId}
+          <PluginPreviewFrame
+            title={session.target.title}
+            uri={image.image}
+            mediaId={image.observation.mediaId}
             onError={() => setFailedMediaId(image.observation.mediaId)}
           />
         </View>
