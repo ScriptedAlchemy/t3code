@@ -413,8 +413,12 @@ export function createHostFeatureClient(
 
 export function HostFeatureClientProvider(props: {
   readonly scope: HostFeatureScope;
+  /** A contribution's registration. Withdrawing it revokes the client before React unmounts it. */
+  readonly isCurrent?: (() => boolean) | undefined;
+  readonly subscribe?: ((listener: () => void) => () => void) | undefined;
   readonly children?: ReactNode;
 }) {
+  const { isCurrent, subscribe } = props;
   const m = useMessages();
   const locale = useLocale();
   const projectId = props.scope.projectId ?? null;
@@ -439,6 +443,7 @@ export function HostFeatureClientProvider(props: {
     // Downgrades and disconnects revoke this client before the replacement render commits.
     const lifetime = createFeatureClientLifetime(
       () =>
+        isCurrent?.() !== false &&
         connectedSession(readConnection(environmentId)) === session &&
         (!canRead || readEnvironmentScope(environmentId, pluginsInvokeScope)) &&
         (!canOperate || readEnvironmentScope(environmentId, pluginsCommandScope)) &&
@@ -457,6 +462,8 @@ export function HostFeatureClientProvider(props: {
     return {
       lifetime,
       featureClient,
+      isCurrent,
+      subscribe,
       projectSearchLocale,
       environmentId,
       projectId,
@@ -471,6 +478,8 @@ export function HostFeatureClientProvider(props: {
   };
   const [binding, setBinding] = useState(bind);
   if (
+    binding.isCurrent !== isCurrent ||
+    binding.subscribe !== subscribe ||
     binding.projectSearchLocale !== projectSearchLocale ||
     binding.environmentId !== environmentId ||
     binding.projectId !== projectId ||
@@ -483,7 +492,7 @@ export function HostFeatureClientProvider(props: {
     binding.plugins !== config?.featurePlugins
   )
     setBinding(bind());
-  const { featureClient, lifetime } = binding;
+  const { featureClient, lifetime, subscribe: watchRegistration } = binding;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke the previous client's requests before replacement consumers run layout effects
   useInsertionEffect(() => lifetime.dispose, [lifetime]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- own cancellation through Strict Mode disconnect and reconnect, and on paired-session loss
@@ -498,12 +507,13 @@ export function HostFeatureClientProvider(props: {
         revoke,
       ),
       appAtomRegistry.subscribe(environmentSession.sessionStateAtom(binding.environmentId), revoke),
+      watchRegistration?.(revoke),
     ];
     revoke();
     return () => {
-      for (const stop of stops) stop();
+      for (const stop of stops) stop?.();
       lifetime.dispose();
     };
-  }, [lifetime, binding.environmentId]);
+  }, [lifetime, binding.environmentId, watchRegistration]);
   return <FeatureClientProvider client={featureClient}>{props.children}</FeatureClientProvider>;
 }
