@@ -21,10 +21,16 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import * as Effect from "effect/Effect";
-import { ENVIRONMENT_ID, answerRpc, installFakeEnvironment } from "./fakeEnvironment";
+import {
+  ENVIRONMENT_ID,
+  answerRpc,
+  installFakeEnvironment,
+  makeServerConfig,
+} from "./fakeEnvironment";
 import { render } from "./render";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { useEnvironmentScope } from "~/state/session";
+import { ReadAloudKeyDialog } from "../src/components/settings/ReadAloudKeyDialog";
 import { SecretProviderDialog } from "../src/components/settings/SecretProviderDialog";
 import { SecretSourceInput } from "../src/components/settings/SecretSourceInput";
 
@@ -68,6 +74,65 @@ function SettingsFlow(props: {
     </div>
   );
 }
+
+it("keeps a saved read-aloud reference until its vault returns", async () => {
+  using _environment = installFakeEnvironment([], {
+    cloudSpeechKeys: { openai: false, xai: true },
+  });
+  const config = makeServerConfig([], false, {
+    cloudSpeechCredentials: { xai: { provider: "work", reference: "fixture://speech" } },
+    secretProviders: {
+      work: { kind: descriptor.kind, label: "Work vault", config: { account: "work" } },
+      personal: { kind: "one_password", label: "Personal", config: { account: "personal" } },
+    },
+  });
+  const dialog = (available: boolean) => (
+    <AppAtomRegistryProvider>
+      <ReadAloudKeyDialog
+        environment={{
+          environmentId: ENVIRONMENT_ID,
+          label: "Remote vault host",
+          serverConfig: {
+            ...config,
+            featureFlags: { secretProviders: true },
+            secretReferences: true,
+            secretProviderCatalog: [{ ...descriptor, available }],
+          },
+        }}
+        provider="xai"
+        active
+        onEnable={() => {}}
+        close={() => {}}
+      />
+    </AppAtomRegistryProvider>
+  );
+  await using screen = await render(dialog(false));
+  const picker = page.getByRole("combobox", { name: "xAI API key source" });
+  const input = page.getByRole("textbox", { name: "xAI API key reference" });
+  const save = page.getByRole("button", { name: "Save key" });
+  await picker.click();
+  await expect
+    .element(page.getByRole("option", { name: "Work vault (unavailable)" }))
+    .toBeDisabled();
+  await expect.element(page.getByRole("option", { name: "Personal (unavailable)" })).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(input).toHaveValue("fixture://speech");
+  await expect.element(input).toBeDisabled();
+  await expect.element(save).toBeDisabled();
+  await screen.rerender(dialog(true));
+  await expect.element(input).toHaveValue("fixture://speech");
+  await expect.element(save).toBeEnabled();
+  await picker.click();
+  await page.getByRole("option", { name: "Value", exact: true }).click();
+  await picker.click();
+  await page.getByRole("option", { name: "Work vault", exact: true }).click();
+  await expect.element(input).toHaveAttribute("placeholder", "fixture://api-token");
+  await input.fill("fixture://new-speech");
+  await expect.element(save).toBeEnabled();
+  await screen.rerender(dialog(false));
+  await expect.element(input).toHaveValue("fixture://new-speech");
+  await expect.element(save).toBeDisabled();
+});
 
 it("configures an independent vault, retains a failed save and preserves its reference when unavailable", async () => {
   using _environment = installFakeEnvironment([]);

@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { canonicalArtifactJson } from "@t3tools/plugin-api/artifacts";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -85,12 +86,16 @@ const makeArtifacts = Effect.fn("test.makeArtifacts")(function* (childEntry: str
   };
 });
 
-it.live("stages the companion inventory and web bytes after verifying a nested remote", () =>
+it.live("stages verified remotes for the target CPU and rechecks cached web files", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const { root, input } = yield* makeArtifacts("./nested/mf-manifest.json");
-    const prepared = yield* Effect.promise(() => preparePluginArtifacts(input));
+    const host = yield* HostProcess.Architecture;
+    const target = host === "arm64" ? "x64" : "arm64";
+    const prepared = yield* Effect.promise(() =>
+      preparePluginArtifacts({ ...input, architectures: [target] }),
+    );
     const lock = prepared.lock.plugins[0]!;
     expect(prepared.release.artifacts.node.entry).toBe(release.artifacts.node.entry);
     expect(prepared.release.artifacts.web.entry).toBe(
@@ -106,27 +111,52 @@ it.live("stages the companion inventory and web bytes after verifying a nested r
     };
     const staged = path.join(root, "plugin-artifacts");
     const publicRoot = path.join(root, "public");
-    yield* Effect.promise(() => stageInstalledPluginStore(staged, environment, "darwin", "arm64"));
+    yield* Effect.promise(() => stageInstalledPluginStore(staged, environment, "darwin", target));
     yield* Effect.promise(() =>
-      stageInstalledPluginWebArtifacts(publicRoot, environment, "darwin", "arm64"),
+      stageInstalledPluginWebArtifacts(publicRoot, environment, "darwin", target),
     );
-    const artifacts = new ArtifactFiles(staged, prepared.lock, "darwin", "arm64");
+    yield* Effect.promise(() =>
+      expect(
+        stageInstalledPluginWebArtifacts(publicRoot, environment, "darwin", host),
+      ).rejects.toThrow("Invalid feature inventory"),
+    );
+    const directory = path.join(publicRoot, "federation", "installed", lock.inventorySha256);
+    const entry = path.join(directory, "web", "entry.js");
+    const artifacts = new ArtifactFiles(staged, prepared.lock, "darwin", target);
     try {
       const { inventory } = yield* Effect.promise(() => artifacts.acquire(prepared.release));
       expect(inventory.files.map(({ path }) => path)).toContain("node/nested/entry.js");
       expect(
         yield* fs.readFileString(path.join(artifacts.resourceRoot(prepared.release), "engine.mjs")),
       ).toBe("engine");
-      expect(
-        yield* fs.readFileString(
-          path.join(publicRoot, "federation", "installed", lock.inventorySha256, "web", "entry.js"),
-        ),
-      ).toBe("web");
-      expect(
-        yield* fs.exists(
-          path.join(publicRoot, "federation", "installed", lock.inventorySha256, "node"),
-        ),
-      ).toBe(false);
+      expect(yield* fs.readFileString(entry)).toBe("web");
+      expect(yield* fs.exists(path.join(directory, "node"))).toBe(false);
+      if (!(yield* HostProcess.isWindows)) {
+        const installed = path.join(
+          staged,
+          "installed",
+          lock.inventorySha256,
+          "files",
+          "node",
+          "entry.js",
+        );
+        for (const mode of [0o755, 0o644, 0o4555, 0o666, 0o4444]) {
+          yield* fs.chmod(installed, mode);
+          yield* Effect.promise(() =>
+            expect(artifacts.acquire(prepared.release)).rejects.toThrow(
+              "Artifact file mode differs from inventory.",
+            ),
+          );
+        }
+        yield* fs.chmod(installed, 0o444);
+        yield* Effect.promise(() => artifacts.acquire(prepared.release));
+      }
+      yield* fs.chmod(entry, 0o644);
+      yield* Effect.promise(() =>
+        expect(
+          stageInstalledPluginWebArtifacts(publicRoot, environment, "darwin", target),
+        ).rejects.toThrow("Artifact file mode differs from inventory."),
+      );
     } finally {
       yield* Effect.promise(() => artifacts.close());
     }

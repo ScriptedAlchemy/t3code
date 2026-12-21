@@ -47,6 +47,26 @@ interface CdpCommand {
   readonly sessionId?: string;
 }
 
+interface BindingClaim {
+  confirmed: boolean;
+  pending: number;
+}
+
+interface Binding {
+  readonly owners: Map<string, BindingClaim>;
+  /** Whether the tab accepted an add for the name since the relay last released it. */
+  accepted: boolean;
+}
+
+interface Removal {
+  /** Claims to give back if the tab keeps the name, so their owners can retry. */
+  readonly claims: Map<string, BindingClaim>;
+  /** Whether the tab may keep the name with no owner, so the relay removes it once more. */
+  retry: boolean;
+  /** When it was sent, among the tab's binding commands; only a later removal can undo an add. */
+  readonly sequence: number;
+}
+
 const isCommand = (value: unknown): value is CdpCommand =>
   typeof value === "object" &&
   value !== null &&
@@ -158,7 +178,80 @@ export function createCdpRelayConnection(
   const extraNetworkEnabled = new Set<string>();
   const extraRuntimeEnabled = new Set<string>();
   // Chromium sends a binding's calls only to the session that added it; the shared debugger sends them to all.
-  const bindingsBySession = new Map<string, Set<string>>();
+  // The tab holds one binding per name for every session, so each name tracks the sessions that
+  // claim it and whether the tab accepted it. A release drops an owner's claim, so an add still
+  // pending then cannot revive it.
+  const bindings = new Map<string, Binding>();
+  const bindingFor = (name: string) => {
+    const entry = bindings.get(name) ?? { owners: new Map(), accepted: false };
+    bindings.set(name, entry);
+    return entry;
+  };
+  // A name's removals in flight, oldest first. The tab applies them in order, so a refused one
+  // decides nothing while a newer one is in flight, and an applied one settles every older one.
+  const removals = new Map<string, Array<Removal>>();
+  let bindingSequence = 0;
+  // A release the relay acknowledges itself, or a detach, is final for that owner.
+  const releaseClaim = (name: string, sessionId: string) => {
+    for (const removal of removals.get(name) ?? []) removal.claims.delete(sessionId);
+  };
+  const keepRefused = (name: string, removal: Removal): Promise<unknown> => {
+    const inFlight = removals.get(name) ?? [];
+    const index = inFlight.indexOf(removal);
+    if (index < 0) return Promise.resolve(undefined);
+    inFlight.splice(index, 1);
+    if (inFlight.length === 0) removals.delete(name);
+    const newer = inFlight[index];
+    if (newer !== undefined) {
+      for (const [sessionId, claim] of removal.claims) {
+        const later = newer.claims.get(sessionId);
+        if (later === undefined) newer.claims.set(sessionId, claim);
+        else later.confirmed ||= claim.confirmed;
+      }
+      newer.retry ||= removal.retry;
+      return Promise.resolve(undefined);
+    }
+    // An owner whose add succeeded or is pending keeps the name and can retry.
+    for (const [sessionId, claim] of removal.claims) {
+      if (!(claim.confirmed || claim.pending > 0)) continue;
+      const restored = bindingFor(name);
+      const replacement = restored.owners.get(sessionId);
+      if (replacement === undefined) restored.owners.set(sessionId, claim);
+      else replacement.confirmed ||= claim.confirmed;
+    }
+    // A newer registration takes over the tab's binding; otherwise the relay retries once.
+    const current = bindings.get(name);
+    if (current !== undefined) current.accepted ||= removal.retry;
+    else if (removal.retry) return releaseBinding(name, false);
+    return Promise.resolve(undefined);
+  };
+  const removeFromTab = (
+    name: string,
+    removal: Removal,
+    params: Record<string, unknown>,
+    owner: string | undefined,
+    refused: (cleanup: Promise<unknown>, cause: unknown) => unknown,
+  ): Promise<unknown> => {
+    const inFlight = removals.get(name) ?? [];
+    inFlight.push(removal);
+    removals.set(name, inFlight);
+    return target.send("Runtime.removeBinding", params, undefined, owner).then(
+      (result) => {
+        inFlight.splice(0, inFlight.indexOf(removal) + 1);
+        if (inFlight.length === 0 && removals.get(name) === inFlight) removals.delete(name);
+        return result;
+      },
+      (cause: unknown) => refused(keepRefused(name, removal), cause),
+    );
+  };
+  const releaseBinding = (name: string, retry = true): Promise<unknown> =>
+    removeFromTab(
+      name,
+      { claims: new Map(), retry, sequence: ++bindingSequence },
+      { name },
+      undefined,
+      (cleanup) => cleanup,
+    );
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -242,11 +335,19 @@ export function createCdpRelayConnection(
           sessions.delete(sessionId);
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
-          bindingsBySession.delete(sessionId);
+          const released: Array<Promise<unknown>> = [];
+          for (const name of removals.keys()) releaseClaim(name, sessionId);
+          for (const [name, binding] of bindings) {
+            if (!binding.owners.delete(sessionId) || binding.owners.size > 0) continue;
+            // The session was the name's last owner, so a later session must not inherit it.
+            bindings.delete(name);
+            released.push(releaseBinding(name));
+          }
           unackedFrames.delete(sessionId);
           skippedFrames.delete(sessionId);
           releaseHeldFramesWithoutHolders();
           target.sessionDetached?.(sessionId);
+          await Promise.all(released);
         }
         return {};
       }
@@ -280,10 +381,66 @@ export function createCdpRelayConnection(
     if (child === undefined && typeof binding === "string") {
       const sessionId = command.sessionId!;
       if (command.method === "Runtime.addBinding") {
-        const names = bindingsBySession.get(sessionId) ?? new Set();
-        bindingsBySession.set(sessionId, names.add(binding));
-      } else if (command.method === "Runtime.removeBinding") {
-        bindingsBySession.get(sessionId)?.delete(binding);
+        const entry = bindingFor(binding);
+        const claim = entry.owners.get(sessionId) ?? { confirmed: false, pending: 0 };
+        entry.owners.set(sessionId, claim);
+        claim.pending += 1;
+        const sequence = ++bindingSequence;
+        // Calls route to an owner only once the tab accepted its add, and not if it let go meanwhile.
+        return target.send(command.method, command.params ?? {}, undefined, owner).then(
+          (result) => {
+            claim.pending -= 1;
+            // A released claim stays out of routing, but keeps this success in case its removal fails.
+            claim.confirmed = true;
+            entry.accepted = true;
+            const latest = bindings.get(binding);
+            if (latest !== undefined) latest.accepted = true;
+            else {
+              // Every owner let go while this add was pending, so a removal sent after it must clear it.
+              const newest = removals.get(binding)?.at(-1);
+              if (newest !== undefined && newest.sequence > sequence) newest.retry = true;
+              else void releaseBinding(binding);
+            }
+            return result;
+          },
+          (cause: unknown) => {
+            claim.pending -= 1;
+            const latest = bindings.get(binding);
+            if (
+              latest !== undefined &&
+              latest.owners.get(sessionId) === claim &&
+              !claim.confirmed &&
+              claim.pending === 0
+            ) {
+              latest.owners.delete(sessionId);
+              if (latest.owners.size === 0) {
+                bindings.delete(binding);
+                // An owner that let go while this add was pending left the tab's binding to it.
+                if (latest.accepted) void releaseBinding(binding);
+              }
+            }
+            throw cause;
+          },
+        );
+      }
+      if (command.method === "Runtime.removeBinding") {
+        const entry = bindings.get(binding);
+        const claim = entry?.owners.get(sessionId);
+        entry?.owners.delete(sessionId);
+        // Only the last owner, confirmed or still awaiting its add, takes the tab's binding with it.
+        if (entry !== undefined && claim !== undefined && entry.owners.size === 0) {
+          bindings.delete(binding);
+          const removal = {
+            claims: new Map([[sessionId, claim]]),
+            retry: entry.accepted,
+            sequence: ++bindingSequence,
+          };
+          return removeFromTab(binding, removal, command.params ?? {}, owner, (_, cause) => {
+            throw cause;
+          });
+        }
+        releaseClaim(binding, sessionId);
+        return Promise.resolve({});
       }
     }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.
@@ -454,7 +611,7 @@ export function createCdpRelayConnection(
           : undefined;
       for (const [id, kind] of sessions) {
         if (kind !== "page") continue;
-        if (binding !== undefined && !bindingsBySession.get(id)?.has(binding)) continue;
+        if (binding !== undefined && !bindings.get(binding)?.owners.get(id)?.confirmed) continue;
         if (id !== PAGE_SESSION_ID) {
           if (EXTRA_PAGE_NETWORK_EVENTS.has(method) && !extraNetworkEnabled.has(id)) continue;
           if (EXTRA_PAGE_RUNTIME_EVENTS.has(method) && !extraRuntimeEnabled.has(id)) continue;

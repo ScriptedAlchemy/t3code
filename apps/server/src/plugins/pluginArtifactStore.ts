@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { writeArtifactFiles } from "./artifactFiles.ts";
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 
 interface Distribution<Release> {
@@ -17,7 +18,7 @@ interface Distribution<Release> {
     readonly digest: string;
     readonly inventoryBytes: Uint8Array;
     readonly files: ReadonlyMap<string, Uint8Array>;
-    readonly modes?: ReadonlyMap<string, number>;
+    readonly modes: ReadonlyMap<string, number>;
   }>;
 }
 
@@ -114,11 +115,7 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
           yield* fs.writeFile(path.join(stage, "inventory.json"), artifact.inventoryBytes, {
             mode: 0o444,
           });
-          for (const [relative, bytes] of artifact.files) {
-            const file = path.join(stage, "files", relative);
-            yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-            yield* fs.writeFile(file, bytes, { mode: artifact.modes?.get(relative) ?? 0o444 });
-          }
+          yield* writeArtifactFiles(path.join(stage, "files"), artifact.files, artifact.modes);
           yield* verifyArtifact(stage, artifact.release, artifact.digest);
           if (exists) {
             const quarantine = yield* fs.makeTempDirectory({
