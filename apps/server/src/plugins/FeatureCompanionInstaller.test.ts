@@ -167,6 +167,32 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
     );
 
+    it.effect("reuses the verified lock when repeating a healthy local install or add", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const source = yield* fs.makeTempDirectoryScoped();
+        const { artifact } = yield* writeCompanion(source, { hosted: true });
+        const editor = yield* packageEditor(artifact);
+        const service = yield* installer(stateDir);
+        const initial = yield* service.install(editor.source, editor.pin);
+        const root = path.join(stateDir, "feature-artifacts");
+        const activation = path.join(root, "activation.json");
+        const saved = yield* fs.readFileString(activation);
+        const lock = path.join(root, "locks", editor.pin + ".json");
+        yield* fs.utimes(lock, 1, 1);
+        const { mtime } = yield* fs.stat(lock);
+        for (const repeat of [service.install, service.add]) {
+          expect(yield* repeat(editor.source, editor.pin)).toEqual(initial);
+          expect((yield* fs.stat(lock)).mtime).toEqual(mtime);
+          expect(yield* fs.readFileString(activation)).toBe(saved);
+        }
+        yield* service.disable("example/editor");
+        expect((yield* service.add(editor.source, editor.pin)).plugins[0]?.enabled).toBe(true);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect(
       "does not expose a damaged editor or restore it from a previous mixed selection",
       () =>
