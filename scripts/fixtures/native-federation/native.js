@@ -4,14 +4,13 @@ import * as Schema from "effect/Schema";
 import { createElement, useEffect, useState } from "react";
 import { Pressable, Text, View, useColorScheme } from "react-native";
 
-// Answered by the Node release with this plugin's identity; `selection.mjs --server-read` grants it.
-const readProjectNote = {
-  localId: "project-note",
+const readThreadContext = {
+  localId: "thread-context",
   version: "1",
-  scope: "project",
+  scope: "thread",
   access: "read",
   input: Schema.Struct({}),
-  output: Schema.NullOr(Schema.String),
+  output: Schema.Struct({ projectTitle: Schema.String, threadTitle: Schema.String }),
   error: Schema.Never,
 };
 
@@ -32,11 +31,11 @@ function NoteButton({ title, onPress, disabled = false }) {
   );
 }
 
-function Notes({ parameters }) {
+function Notes({ parameters, serverRead }) {
   const page = useNativePage();
   const foreground = useColorScheme() === "dark" ? "#f5f5f5" : "#1a1a1a";
   const [label, setLabel] = useState("");
-  const [projectNote, setProjectNote] = useState("");
+  const [serverContext, setServerContext] = useState("");
   useEffect(() => {
     let mounted = true;
     void import("./label").then((module) => {
@@ -53,16 +52,21 @@ function Notes({ parameters }) {
       <Text style={{ color: foreground }}>
         {page.scope.threadId ?? "Open this page from a thread to insert context."}
       </Text>
-      <NoteButton
-        title="Read project note"
-        disabled={!page.scope.projectId}
-        onPress={async () => {
-          const result = await page.readServer(readProjectNote, {});
-          if (result.ok) setProjectNote(result.value ?? "No project note");
-          else if (result.code !== "cancelled") setProjectNote(`Project read: ${result.code}`);
-        }}
-      />
-      {projectNote ? <Text style={{ color: foreground }}>{projectNote}</Text> : null}
+      {serverRead ? (
+        <>
+          <NoteButton
+            title="Read server thread context"
+            disabled={!page.scope.threadId}
+            onPress={async () => {
+              const result = await page.readServer(readThreadContext, {});
+              if (result.ok)
+                setServerContext(`${result.value.projectTitle} / ${result.value.threadTitle}`);
+              else if (result.code !== "cancelled") setServerContext(`Server read: ${result.code}`);
+            }}
+          />
+          {serverContext ? <Text style={{ color: foreground }}>{serverContext}</Text> : null}
+        </>
+      ) : null}
       <NoteButton
         title="Open note sheet"
         onPress={() => page.openPage("note", { note: "Keep this native route" })}
@@ -94,19 +98,31 @@ function Note({ parameters }) {
   );
 }
 
-export const nativePlugin = defineNativePlugin(
-  {
-    pluginId: "example/native-notes",
-    releaseId: process.env.EXPO_PUBLIC_T3_NATIVE_FIXTURE_RELEASE_ID ?? "v1",
-    hostApiVersion: "1",
-  },
-  [
-    { localId: "notes", Component: Notes },
+/** The `serverRead` build pairs with the Thread Context example's Node release, which answers its read. */
+export function createNativeNotesPlugin(serverRead) {
+  return defineNativePlugin(
     {
-      localId: "note",
-      Component: Note,
-      decodeParameters: (input) => ({ note: input.note ?? "Native note" }),
+      pluginId: serverRead ? "t3/thread-context" : "example/native-notes",
+      releaseId: serverRead
+        ? "thread-context-state-v2"
+        : (process.env.EXPO_PUBLIC_T3_NATIVE_FIXTURE_RELEASE_ID ?? "v1"),
+      hostApiVersion: "1",
     },
-  ],
-  { react: createElement, reactNative: View, effect: Effect.succeed },
+    [
+      {
+        localId: "notes",
+        Component: ({ parameters }) => <Notes parameters={parameters} serverRead={serverRead} />,
+      },
+      {
+        localId: "note",
+        Component: Note,
+        decodeParameters: (input) => ({ note: input.note ?? "Native note" }),
+      },
+    ],
+    { react: createElement, reactNative: View, effect: Effect.succeed },
+  );
+}
+
+export const nativePlugin = createNativeNotesPlugin(
+  process.env.EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ === "1",
 );

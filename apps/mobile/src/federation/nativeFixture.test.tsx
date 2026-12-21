@@ -17,7 +17,8 @@ import { createRoot } from "react-dom/client";
 import { View } from "react-native";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import { nativePlugin } from "../../../../scripts/fixtures/native-federation/native.js";
+import { threadContextRelease } from "../../../../examples/plugin-thread-context/src/release.ts";
+import { createNativeNotesPlugin } from "../../../../scripts/fixtures/native-federation/native.js";
 import { createNativePageSession } from "./pageController";
 import { createNativeServerReadSession } from "./serverReadSession";
 
@@ -45,8 +46,15 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+type NativeFixturePlugin = ReturnType<typeof createNativeNotesPlugin>;
+const unpairedPlugin = createNativeNotesPlugin(false);
+const pairedPlugin = createNativeNotesPlugin(true);
+const threadContext = threadContextRelease(
+  "https://plugins.example/thread-context/mf-manifest.json",
+);
+
 /** The fixture's own selection, admitted by this binary's installed capabilities. */
-function selectFixture(...variant: string[]) {
+function selectFixture(nativePlugin: NativeFixturePlugin, ...variant: string[]) {
   const output = NodeChildProcess.execFileSync(process.execPath, [
     selectionScript,
     "https://plugins.example/native-contract/ios/mf-manifest.json",
@@ -66,22 +74,22 @@ function selectFixture(...variant: string[]) {
   const registry = createNativePluginRegistry(selection, runtime);
   registry.register(release, { nativePlugin });
   const entry = registry.getSnapshot().find((page) => page.declaration.localId === "notes")!;
-  return { registry, entry };
+  return { nativePlugin, registry, entry };
 }
 
-/** Pairs the page with a Node release of the same identity that answers its project read. */
-function pairedServer() {
+/** The server catalog entry for the Thread Context example's Node release, as the host projects it. */
+function threadContextServer() {
   const session = {} as RpcSession;
   const config = {
     environment: { environmentId },
     featurePlugins: [
       {
-        pluginId: nativePlugin.pluginId,
-        releaseId: nativePlugin.releaseId,
-        hostApiVersion: nativePlugin.hostApiVersion,
+        pluginId: threadContext.pluginId,
+        releaseId: threadContext.releaseId,
+        hostApiVersion: threadContext.hostApiVersion,
         generation: "generation-a",
         available: true,
-        operations: [{ localId: "project-note", version: "1", scope: "project", access: "read" }],
+        operations: threadContext.operations,
       },
     ],
   } as unknown as ServerConfig;
@@ -97,21 +105,23 @@ function pairedServer() {
         subscribe: () => () => {},
         invoke: async (_identity, _operation, _input, binding) => {
           scopes.push(binding.scope);
-          return { ok: true, value: "Ship the project index" as never };
+          return { ok: true, value: { projectTitle: "Acme", threadTitle: "Triage" } as never };
         },
       }),
   );
   return { bind, scopes };
 }
 
+const readButtonTitle = "Read server thread context";
+
 function open(
   fixture: ReturnType<typeof selectFixture>,
   target: Omit<NativePageTarget, "pluginId" | "pageId">,
-  bind?: ReturnType<typeof pairedServer>["bind"],
+  bind?: ReturnType<typeof threadContextServer>["bind"],
 ) {
   const session = createNativePageSession({
     entry: fixture.entry,
-    target: { pluginId: nativePlugin.pluginId, pageId: "notes", ...target },
+    target: { pluginId: fixture.nativePlugin.pluginId, pageId: "notes", ...target },
     registry: fixture.registry,
     ...(bind && { bindServerRead: bind }),
     isCurrent: () => true,
@@ -130,36 +140,41 @@ function open(
     ),
   );
   const button = [...container.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent === "Read project note",
-  )!;
+    (candidate) => candidate.textContent === readButtonTitle,
+  );
   return { session, container, button };
 }
 
-it("reads its project note through the paired release, narrowed from a thread page", async () => {
-  const server = pairedServer();
-  const page = open(selectFixture("--server-read"), thread, server.bind);
-  await act(async () => page.button.click());
-  expect(page.container.textContent).toContain("Ship the project index");
-  expect(server.scopes).toEqual([{ type: "project", environmentId, projectId: thread.projectId }]);
+it("offers no server read in the default build", () => {
+  const server = threadContextServer();
+  const page = open(selectFixture(unpairedPlugin), thread, server.bind);
+  expect(page.container.textContent).toContain("Open note sheet");
+  expect(page.button).toBeUndefined();
+  expect(server.bind).not.toHaveBeenCalled();
+});
+
+it("reads the paired Thread Context release with the thread page's scope", async () => {
+  const server = threadContextServer();
+  const page = open(selectFixture(pairedPlugin, "--server-read"), thread, server.bind);
+  await act(async () => page.button!.click());
+  expect(page.container.textContent).toContain("Acme / Triage");
+  expect(server.scopes).toEqual([thread]);
   page.session.dispose();
-  await act(async () => page.button.click());
+  await act(async () => page.button!.click());
   expect(server.scopes).toHaveLength(1);
 });
 
-it("refuses the read without server.read.v1 and from a Settings page with no project", async () => {
-  const server = pairedServer();
-  const ungranted = open(selectFixture(), thread, server.bind);
-  await act(async () => ungranted.button.click());
-  expect(ungranted.container.textContent).toContain("Project read: unavailable");
-  expect(server.bind).not.toHaveBeenCalled();
-
-  const settings = open(selectFixture("--server-read"), { environmentId }, server.bind);
-  expect(settings.button.disabled).toBe(true);
-  await expect(
-    settings.session.controller.readServer(
-      { localId: "project-note", version: "1", scope: "project", access: "read" } as never,
-      {},
-    ),
-  ).resolves.toMatchObject({ ok: false, code: "invalid-scope" });
+it("refuses the paired read from a Settings or project page without a thread", async () => {
+  const server = threadContextServer();
+  for (const target of [{ environmentId }, { environmentId, projectId: thread.projectId }]) {
+    const page = open(selectFixture(pairedPlugin, "--server-read"), target, server.bind);
+    expect(page.button!.disabled).toBe(true);
+    await expect(
+      page.session.controller.readServer(threadContext.operations[0] as never, {}),
+    ).resolves.toMatchObject({
+      ok: false,
+      code: "invalid-scope",
+    });
+  }
   expect(server.scopes).toEqual([]);
 });
