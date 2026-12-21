@@ -441,6 +441,58 @@ it.effect(
     }).pipe(Effect.provide(layerRuntime("reconnect-approval")), Effect.scoped),
 );
 
+it.effect("returns busy for a settled policy execution while its child task remains open", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const domains = yield* DomainStore.DomainStore;
+    yield* activate(undefined, undefined, 10);
+    yield* createProject();
+    const parent = create("settled-queued-policy-work");
+    yield* orchestrator.dispatch(parent);
+    const [task] = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents;
+    if (task?.childThreadId == null || task.runId === null || task.policyOwnership === undefined)
+      return yield* Effect.die("Expected an owned child");
+    const childId = task.childThreadId;
+    const user = send(childId, "settled-queued-policy-work:user", "Keep this user request");
+    yield* orchestrator.dispatch(user);
+    const enqueue = send(parent.threadId, "settled-queued-policy-work:enqueue", "enqueue");
+    const queued = yield* orchestrator.dispatch(enqueue);
+    const before = yield* orchestrator.getThreadProjection(childId);
+    const execution = before.runs.find((run) => run.policyWork?.key === "follow-up");
+    assert.strictEqual(execution?.status, "queued");
+    if (execution === undefined) return yield* Effect.die("Expected a queued policy execution");
+    assert.deepEqual(execution.policyWork, {
+      parentThreadId: parent.threadId,
+      parentRunId: task.runId,
+      taskId: task.id,
+      owner: task.policyOwnership,
+      key: "follow-up",
+      commandId: enqueue.commandId,
+      queuedOrdinal: execution.ordinal,
+    });
+    assert.strictEqual((yield* orchestrator.dispatch(enqueue)).sequence, queued.sequence);
+
+    const cancel = send(parent.threadId, "settled-queued-policy-work:cancel", "cancel");
+    const cancelled = yield* orchestrator.dispatch(cancel);
+    const after = yield* orchestrator.getThreadProjection(childId);
+    assert.strictEqual(after.runs.find((run) => run.id === execution.id)?.status, "cancelled");
+    assert.deepEqual(
+      after.runs.filter((run) => run.id !== execution.id),
+      before.runs.filter((run) => run.id !== execution.id),
+    );
+    assert.strictEqual((yield* orchestrator.dispatch(cancel)).sequence, cancelled.sequence);
+
+    const next = send(parent.threadId, "settled-queued-policy-work:cancel-again", "cancel");
+    const refusal = yield* orchestrator.dispatch(next).pipe(Effect.flip);
+    assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
+    if (refusal._tag === "ThreadPolicyRefusal") assert.strictEqual(refusal.reason, "busy");
+    assert.deepEqual(yield* orchestrator.getThreadProjection(childId), after);
+    assert.deepEqual((yield* domains.inspect(identity(parent.threadId)))?.state, { count: 3 });
+    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(next.commandId)));
+  }).pipe(Effect.provide(layerRuntime("settled-queued-policy-work")), Effect.scoped),
+);
+
 it.effect("Stop interrupts only the captured child after its routing plugin disappears", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
