@@ -543,6 +543,67 @@ describe("CDP relay", () => {
       expect(routed("held")).toEqual([]);
     });
 
+    it.each(["hold-accept", "hold-refuse"] as const)(
+      "keeps a release acknowledged beside another owner final after an older removal (%s)",
+      async (older) => {
+        const target = orderedTarget(["accept", older, "accept", "accept"]);
+        const { command, extra, reply, routed, submit } = await setup(target);
+        await command("Runtime.addBinding", { name: "final" }, "t3-preview-page");
+        submit("Runtime.removeBinding", { name: "final" }, "t3-preview-page");
+        submit("Runtime.addBinding", { name: "final" }, "t3-preview-page");
+        submit("Runtime.addBinding", { name: "final" }, extra);
+        const released = submit("Runtime.removeBinding", { name: "final" }, "t3-preview-page");
+        await target.answer();
+        expect(reply(released)?.["result"]).toEqual({});
+        expect(target.holds.has("final")).toBe(true);
+        expect(routed("final")).toEqual([extra]);
+        await command("Runtime.removeBinding", { name: "final" }, extra);
+        expect(target.calls.map(([method]) => method)).toEqual([
+          "Runtime.addBinding",
+          "Runtime.removeBinding",
+          "Runtime.addBinding",
+          "Runtime.addBinding",
+          "Runtime.removeBinding",
+        ]);
+        expect(target.holds.has("final")).toBe(false);
+        expect(routed("final")).toEqual([]);
+      },
+    );
+
+    it("keeps a repeated release final when the tab refuses the first one", async () => {
+      const target = orderedTarget(["accept", "hold-refuse", "accept"]);
+      const { command, reply, routed, submit } = await setup(target);
+      await command("Runtime.addBinding", { name: "twice" }, "t3-preview-page");
+      const first = submit("Runtime.removeBinding", { name: "twice" }, "t3-preview-page");
+      const second = submit("Runtime.removeBinding", { name: "twice" }, "t3-preview-page");
+      await target.answer();
+      expect(reply(first)?.["error"]).toMatchObject({ message: "Runtime.removeBinding refused" });
+      expect(reply(second)?.["result"]).toEqual({});
+      expect(routed("twice")).toEqual([]);
+      expect(target.calls).toHaveLength(3);
+      expect(target.holds.has("twice")).toBe(false);
+    });
+
+    it.each([
+      { outcomes: ["hold-refuse", "accept", "accept"], lastRelease: "extra" },
+      { outcomes: ["hold-accept", "refuse", "refuse", "accept"], lastRelease: "page" },
+    ] as const)(
+      "removes a name whose late add lands after every owner let go ($lastRelease released first)",
+      async ({ outcomes, lastRelease }) => {
+        const target = orderedTarget([...outcomes]);
+        const { extra, routed, submit } = await setup(target);
+        const first = lastRelease === "extra" ? extra : "t3-preview-page";
+        submit("Runtime.addBinding", { name: "late" }, "t3-preview-page");
+        submit("Runtime.addBinding", { name: "late" }, extra);
+        submit("Runtime.removeBinding", { name: "late" }, first);
+        if (lastRelease === "page") submit("Runtime.removeBinding", { name: "late" }, extra);
+        await target.answer();
+        expect(target.calls.at(-1)).toEqual(["Runtime.removeBinding", "late"]);
+        expect(target.holds.has("late")).toBe(false);
+        expect(routed("late")).toEqual([]);
+      },
+    );
+
     it("retries a detached owner's refused cleanup only once", async () => {
       const target = orderedTarget(["accept", "refuse", "refuse"]);
       const { command, extra, routed } = await setup(target);

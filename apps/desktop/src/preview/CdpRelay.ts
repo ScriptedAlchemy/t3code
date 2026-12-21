@@ -63,8 +63,6 @@ interface Removal {
   readonly claims: Map<string, BindingClaim>;
   /** Whether the tab may keep the name with no owner, so the relay removes it once more. */
   retry: boolean;
-  next?: Removal;
-  outcome?: "removed" | "refused";
 }
 
 const isCommand = (value: unknown): value is CdpCommand =>
@@ -187,13 +185,20 @@ export function createCdpRelayConnection(
     bindings.set(name, entry);
     return entry;
   };
-  // The tab applies a name's removals in order, so a refused one decides nothing while a newer
-  // removal is in flight: that one learns the tab kept the name and settles it.
-  const removals = new Map<string, Removal>();
+  // A name's removals in flight, oldest first. The tab applies them in order, so a refused one
+  // decides nothing while a newer one is in flight, and an applied one settles every older one.
+  const removals = new Map<string, Array<Removal>>();
+  // A release the relay acknowledges itself, or a detach, is final for that owner.
+  const releaseClaim = (name: string, sessionId: string) => {
+    for (const removal of removals.get(name) ?? []) removal.claims.delete(sessionId);
+  };
   const keepRefused = (name: string, removal: Removal): Promise<unknown> => {
-    let newer = removal.next;
-    while (newer?.outcome === "refused") newer = newer.next;
-    if (newer?.outcome === "removed") return Promise.resolve(undefined);
+    const inFlight = removals.get(name) ?? [];
+    const index = inFlight.indexOf(removal);
+    if (index < 0) return Promise.resolve(undefined);
+    inFlight.splice(index, 1);
+    if (inFlight.length === 0) removals.delete(name);
+    const newer = inFlight[index];
     if (newer !== undefined) {
       for (const [sessionId, claim] of removal.claims) {
         const later = newer.claims.get(sessionId);
@@ -203,9 +208,9 @@ export function createCdpRelayConnection(
       newer.retry ||= removal.retry;
       return Promise.resolve(undefined);
     }
-    // An attached owner whose add succeeded or is pending keeps the name and can retry.
+    // An owner whose add succeeded or is pending keeps the name and can retry.
     for (const [sessionId, claim] of removal.claims) {
-      if (!(claim.confirmed || claim.pending > 0) || !sessions.has(sessionId)) continue;
+      if (!(claim.confirmed || claim.pending > 0)) continue;
       const restored = bindingFor(name);
       const replacement = restored.owners.get(sessionId);
       if (replacement === undefined) restored.owners.set(sessionId, claim);
@@ -224,22 +229,16 @@ export function createCdpRelayConnection(
     owner: string | undefined,
     refused: (cleanup: Promise<unknown>, cause: unknown) => unknown,
   ): Promise<unknown> => {
-    const previous = removals.get(name);
-    if (previous !== undefined) previous.next = removal;
-    removals.set(name, removal);
-    const settle = (outcome: "removed" | "refused") => {
-      removal.outcome = outcome;
-      if (removals.get(name) === removal) removals.delete(name);
-    };
+    const inFlight = removals.get(name) ?? [];
+    inFlight.push(removal);
+    removals.set(name, inFlight);
     return target.send("Runtime.removeBinding", params, undefined, owner).then(
       (result) => {
-        settle("removed");
+        inFlight.splice(0, inFlight.indexOf(removal) + 1);
+        if (inFlight.length === 0 && removals.get(name) === inFlight) removals.delete(name);
         return result;
       },
-      (cause: unknown) => {
-        settle("refused");
-        return refused(keepRefused(name, removal), cause);
-      },
+      (cause: unknown) => refused(keepRefused(name, removal), cause),
     );
   };
   const releaseBinding = (name: string, retry = true): Promise<unknown> =>
@@ -328,6 +327,7 @@ export function createCdpRelayConnection(
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
           const released: Array<Promise<unknown>> = [];
+          for (const name of removals.keys()) releaseClaim(name, sessionId);
           for (const [name, binding] of bindings) {
             if (!binding.owners.delete(sessionId) || binding.owners.size > 0) continue;
             // The session was the name's last owner, so a later session must not inherit it.
@@ -385,6 +385,12 @@ export function createCdpRelayConnection(
             entry.accepted = true;
             const latest = bindings.get(binding);
             if (latest !== undefined) latest.accepted = true;
+            else {
+              // Every owner let go while this add was pending, so the latest removal must clear it.
+              const newest = removals.get(binding)?.at(-1);
+              if (newest !== undefined) newest.retry = true;
+              else void releaseBinding(binding);
+            }
             return result;
           },
           (cause: unknown) => {
@@ -410,16 +416,17 @@ export function createCdpRelayConnection(
       if (command.method === "Runtime.removeBinding") {
         const entry = bindings.get(binding);
         const claim = entry?.owners.get(sessionId);
-        // The tab's binding is not this session's to remove unless it holds or awaits it.
-        if (entry === undefined || claim === undefined) return Promise.resolve({});
-        entry.owners.delete(sessionId);
-        // Another owner, confirmed or still awaiting its add, keeps the tab's binding.
-        if (entry.owners.size > 0) return Promise.resolve({});
-        bindings.delete(binding);
-        const removal = { claims: new Map([[sessionId, claim]]), retry: entry.accepted };
-        return removeFromTab(binding, removal, command.params ?? {}, owner, (_, cause) => {
-          throw cause;
-        });
+        entry?.owners.delete(sessionId);
+        // Only the last owner, confirmed or still awaiting its add, takes the tab's binding with it.
+        if (entry !== undefined && claim !== undefined && entry.owners.size === 0) {
+          bindings.delete(binding);
+          const removal = { claims: new Map([[sessionId, claim]]), retry: entry.accepted };
+          return removeFromTab(binding, removal, command.params ?? {}, owner, (_, cause) => {
+            throw cause;
+          });
+        }
+        releaseClaim(binding, sessionId);
+        return Promise.resolve({});
       }
     }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.
