@@ -311,6 +311,38 @@ jobs:
         timeout-minutes: 3
         run: node apps/server/scripts/check-provider-federation.ts
 
+      - name: Upgrade and roll back an installed provider across hosts
+        timeout-minutes: 6
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          revision=5e524a4df2036435abd7d3d37e82e636361a876d
+          scratch="$(mktemp -d "$RUNNER_TEMP/provider-matrix.XXXXXX")"
+          trap 'rm -rf "$scratch"' EXIT
+          previous="$scratch/previous"
+          account="$scratch/account"
+          mkdir "$previous" "$account"
+          git fetch --no-tags --depth=1 origin "$revision"
+          git archive "$revision" -- . ':(exclude).repos' ':(exclude)apps/mobile/modules/t3-terminal/Vendor/**/*.a' | tar -x -C "$previous"
+          (
+            cd "$previous"
+            vp install --frozen-lockfile --filter=t3... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts...
+            vp run --filter @t3tools/provider-fixture build:federation
+          )
+          checker=apps/server/scripts/check-provider-federation.ts
+          cp "$checker" "$previous/$checker"
+          node_bin="$(command -v node)"
+          phase() {
+            (cd "$1" && env -i HOME="$account" T3CODE_HOME="$account" "$node_bin" "$checker" matrix "$account" "$2")
+          }
+          phase "$previous" create
+          phase "$PWD" reopen-v1
+          phase "$PWD" upgrade
+          phase "$previous" reopen-v2
+          phase "$previous" rollback
+
       - name: Load the selected Grok Node release and verify host service identity
         timeout-minutes: 3
         shell: bash
