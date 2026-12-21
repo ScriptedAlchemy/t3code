@@ -43,10 +43,12 @@ on:
       - apps/server/src/persistence/Migrations.ts
       - apps/server/src/persistence/FederationMigrations.ts
       - apps/server/src/persistence/FederationMigrations/**
+      - apps/server/src/persistence/OrchestrationEventStore*
       - apps/server/src/persistence/Sqlite.ts
       - apps/server/src/persistence/databaseMigrationHead.ts
       - apps/server/src/cloud/servicePreflight.ts
       - apps/server/src/provider/**
+      - apps/server/src/pullRequest/PullRequestService.ts
       - apps/server/src/usage/**
       - apps/server/src/server.ts
       - apps/server/src/ws.ts
@@ -220,6 +222,10 @@ jobs:
           src/feedback/FeedbackReport.test.ts
           src/http.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureEvidenceHost.test.ts
+          src/plugins/FeatureLinkedPullRequestEvidence.test.ts
+          src/plugins/FeatureProjectWorkers.lifecycle.test.ts
+          src/persistence/OrchestrationEventStore.projectChanges.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/nodeArtifact.test.ts
           src/ws.test.ts
