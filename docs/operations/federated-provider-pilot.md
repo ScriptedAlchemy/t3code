@@ -304,11 +304,23 @@ rm -rf "$work"
 
 Restart the server and reload the page, or quit and reopen desktop. Open **Follow** from the right panel's add menu or the command palette. Run `t3 plugins feature disable t3/follow` and restart to remove it. Native mobile clients do not load browser UI plugins.
 
+A `workspace.panel` contribution on web or desktop can reveal a pending approval or question with `actions.openResource({ kind: "runtime-request", environmentId, threadId, requestId })`. Pass the request's canonical owning thread. A provider-native child's request can belong to the root thread even when the execution node points to the child. [Workspace resource contract](../../packages/plugin-api/src/activity.ts)
+
+`actions.canOpenResource` reports current availability. Opening rechecks the panel's live session, `orchestration:read` and the pending request in the owner's live thread. The owner must be the panel's root thread or a descendant in its current project and activity scope. Only user-facing approvals and questions have this handoff. The host reveals its existing controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
+
 ## Scoped feature queries
 
 The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
 
 For automatic model checks, [enable the server-only TLA-ts plugin](../../packages/plugin-tla-ts/README.md). It sends the thread’s agent a bounded result for models in the current checkout, including the actions that caused a violation.
+
+### Read canonical execution evidence
+
+Set the feature release manifest to `format: 29` and declare `evidence: { version: "3" }` to read `node`, `subagent`, `runtime-request` and `provider-thread` records from the admitted thread. Keep the kind and filters fixed when following a query cursor. Read record chunks at the returned revision, follow `nextOffset` and restart the read if it goes stale. Earlier evidence versions keep their existing reads. [Evidence API](../../packages/plugin-api/src/featureEvidence.ts)
+
+Use recorded identities and relationships to count actors. An execution node and a subagent record can describe the same actor, and provider background work can include commands and monitors. `activeOnly` uses a predicate for each record kind, including provider threads with pending background tasks. A completed root run can still have active descendants or pending background work. A provider thread belongs to its explicit app thread when present, or to its owner node's thread otherwise.
+
+For the same reads in a project worker, declare `evidence: { version: "2" }` on the worker in the format 29 release. Treat execution changes as coalesced hints to refresh affected owners, including previous owners after a move and owners changed by another thread's stream. Pass the returned project cursor back intact so paging preserves ties between owners at the same sequence. Changes beyond the fixed watermark arrive in the next window. On `resync-required`, such as when a cursor predates complete execution coverage, rebuild from current state before persisting the replacement cursor.
 
 ### Install a paired release
 
@@ -420,6 +432,12 @@ When rules are active, the server bypasses service workers for the tab and denie
 
 If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
 
+Browser credential fill and submit are outside the pilot on both the native and streamed paths.
+A browser credential pilot needs a synthetic vault and checks on both execution hosts for changes
+to the target or control during approval, one-use delivery, lost replies, separate submission,
+and redacted observations.
+See the [browser and secret provider boundary](../internals/01_architecture.md#browser-and-secret-provider-extensions).
+
 ## Secret provider plugins
 
 The server loads Node secret-provider artifacts before Settings. Set
@@ -471,6 +489,13 @@ The federation workflow runs `node apps/server/scripts/check-federated-onepasswo
 emitted artifact using a temporary `op` executable at an absolute path. Build the secret provider fixture too to exercise
 release mismatch.
 
+The fixture and 1Password checks cover read-only vault drivers. The approved-delivery broker
+currently supports MCP servers, scheduled tasks, and private files. Keep writable credentials in
+the current store. External vault writes and rotation would require an explicit provider
+capability and separate verification.
+LastPass and Chrome extension compatibility are outside the pilot. Verify compatibility against
+the exact packaged browser and extension before claiming support.
+
 ## Native mobile UI releases
 
 The React Native app (`apps/mobile`) accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` selection at build or Metro startup. Without it, the app keeps its normal Expo entry and bundling path. The Nitro client (`apps/mobile-nitro`) has no compatible federation runtime and ignores native releases.
@@ -479,7 +504,7 @@ Selected releases use `@t3tools/plugin-api/native`, which has no DOM imports. Be
 
 Selected pages appear in Settings and, when declared, in the thread composer's Extensions menu. The host owns page and sheet navigation, Back, deep links (`extensions/<plugin>/<page>`), bounded route parameters and restoring the last page on launch. A missing or incompatible release shows an unavailable view and keeps the saved route. A page can insert text or a relative workspace-file token into the draft of the thread it was opened from. It cannot send a turn. Draft edits, scope changes, release removal and closing the page revoke that ability; new-thread and queued-edit drafts do not offer the menu.
 
-The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project cannot read, and a thread page can only narrow to its own project. Closing the route cancels reads; a connection or server generation change discards outstanding replies.
+The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project cannot read, and a thread page can only narrow to its own project. Closing the route cancels reads; a connection or server generation change discards outstanding replies. The fixture shows no server read by default. To exercise the bridge, build its remote with `EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ=1` and add `--server-read` to its selection command. That variant takes the Thread Context example's identity and gains a **Read server thread context** action, so run the server with that example's Node release from [Install a paired release](#install-a-paired-release). Opened from a thread's composer, the action shows the project and thread titles. Settings and project pages without a thread cannot read.
 
 Build the fixture remote and a selection from the repository root:
 
