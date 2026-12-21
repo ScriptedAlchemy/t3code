@@ -14,12 +14,14 @@ import {
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -129,6 +131,66 @@ const readState = (projectId: ProjectId) =>
     }>`SELECT cursor, next_due_at AS "nextDue", status, reason, reviewed, changed, skipped
     FROM project_knowledge_curation_state WHERE project_id = ${projectId}`)[0]!;
   });
+
+it.effect("curation planning can withhold facts but cannot promote protected context", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const entry = path.join(yield* fs.makeTempDirectoryScoped(), "remoteEntry.cjs");
+    yield* fs.writeFileString(
+      entry,
+      `
+      exports.init = () => {};
+      exports.get = () => () => ({ planMemory({ operation, candidates }) {
+        const assert = require("node:assert/strict");
+        assert.equal(operation, "curation");
+        for (const row of candidates)
+          assert.deepEqual(Object.keys(row).sort(),
+            ["citedSources", "helpful", "irrelevant", "protected", "unhelpful", "verifiedSources"]);
+        return candidates.map((row, index) => ({
+          index, eligible: candidates.length === 2 ? index === 1 : false,
+        })).reverse();
+      } });
+    `,
+    );
+    const calls: Array<Parameters<Generate>[0]> = [];
+    const generate: Generate = (input) => {
+      calls.push(input);
+      return Effect.succeed({ decisions: [] });
+    };
+    yield* Effect.gen(function* () {
+      const curator = yield* MemoryCuration.MemoryCuration;
+      for (const name of ["selected", "withheld", "promoted"]) {
+        const id = ProjectId.make(name);
+        yield* createProject(id);
+        yield* createFact(id, name + "-a", "Deployment convention for temporary previews.");
+        if (name !== "withheld")
+          yield* createFact(
+            id,
+            name + "-b",
+            "Deployment convention for temporary builds.",
+            name === "promoted",
+          );
+        yield* curator.drainDue;
+      }
+      assert.equal(calls.length, 1);
+      assert.deepEqual(
+        calls[0]!.facts.map((fact) => [fact.id, fact.protected]),
+        [
+          ["selected-b", false],
+          ["selected-a", true],
+        ],
+      );
+      assert.equal((yield* readState(ProjectId.make("withheld"))).reason, "nothing_to_review");
+      assert.equal((yield* readState(ProjectId.make("promoted"))).status, "failed");
+    }).pipe(
+      Effect.provide(makeLayer(generate)),
+      Effect.provideService(HostProcess.Environment, {
+        T3CODE_PROJECT_MEMORY_CURATION_PLAN: entry,
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect("curates only the selected project's automatic facts and protects user choices", () => {
   const calls: Array<Parameters<Generate>[0]> = [];
