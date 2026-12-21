@@ -33,6 +33,11 @@ const seen = (png: Uint8Array = good, stdout?: string): FakeStep => ({
   stdout: stdout ?? fakeSeeReply({ windowId: WINDOW, logical, scale: 2 }),
   png,
 });
+const withTargetBounds = (capture: FakeStep, bounds: unknown): FakeStep => {
+  const reply = JSON.parse(capture.stdout!) as { data: { observations: [{ target?: unknown }] } };
+  reply.data.observations[0].target = { window_id: WINDOW, bounds };
+  return { ...capture, stdout: JSON.stringify(reply) };
+};
 const clicked = (x = 12, y = 34): FakeStep => ({
   stdout: fakeClickReply({ windowId: WINDOW, x, y }),
 });
@@ -70,6 +75,12 @@ const noChange = {
   escalation: "none",
 };
 const captureDispatch = { ...dispatched, delivery_mechanism: "capture_pipeline" };
+const bridgeEvents = {
+  ...confirmed.outcome,
+  route: "bridge",
+  delivery_mechanism: "window_targeted_events",
+  dispatched_unit_count: 3,
+};
 const replyWith = (step: FakeStep, fields: Readonly<Record<string, unknown>>): FakeStep => ({
   ...step,
   stdout: JSON.stringify({ ...(JSON.parse(step.stdout!) as Record<string, unknown>), ...fields }),
@@ -237,6 +248,14 @@ describe("capturePeekabooWindow", () => {
       {
         name: "listing fails",
         script: { window: [{ exit: 1, stdout: "{}" }], see: [seen()] },
+        failure: "window-lost",
+        calls: 1,
+      },
+      {
+        name: "a read-only window list claims a dispatch",
+        script: {
+          window: [replyWith(listed, { effect: "unverifiable", outcome: captureDispatch })],
+        },
         failure: "window-lost",
         calls: 1,
       },
@@ -456,7 +475,13 @@ describe("clickPeekabooWindow", () => {
       const result = fakeClickResult({ windowId: WINDOW, x: 20, y: 30, origin });
       result.outcome.delivery_mechanism = "window_targeted_events";
       result.outcome.dispatched_unit_count = 3;
-      const before = seen(good, fakeSeeReply({ windowId: WINDOW, logical, scale: 2, origin }));
+      const before = withTargetBounds(
+        seen(good, fakeSeeReply({ windowId: WINDOW, logical, scale: 2, origin })),
+        [
+          [origin.x, origin.y],
+          [logical.width, logical.height],
+        ],
+      );
       await fake.script({
         window: [listed, listed],
         see: [replyWith(before, { effect: "unverifiable", outcome: captureDispatch }), seen()],
@@ -473,6 +498,54 @@ describe("clickPeekabooWindow", () => {
         "see",
       ]);
     }));
+
+  it.each([
+    ["Bridge window events", bridgeEvents],
+    [
+      "Bridge accessibility",
+      { ...dispatched, route: "bridge", delivery_mechanism: "accessibility_value" },
+    ],
+    [
+      "local accessibility without a count",
+      { ...confirmed.outcome, dispatched_unit_count: undefined },
+    ],
+    [
+      "local events without a count",
+      {
+        ...dispatched,
+        delivery_mechanism: "window_targeted_events",
+        dispatched_unit_count: undefined,
+      },
+    ],
+  ] as const)("re-observes one valid click via %s", (_, projection) =>
+    withFake(async (fake) => {
+      await fake.script({
+        window: [listed, listed],
+        see: [seen(), seen()],
+        click: [
+          replyWith(clicked(), {
+            effect: projection.effect,
+            outcome: projection,
+            data: {
+              ...confirmed.data,
+              screenCoordinates: undefined,
+              targetPoint: undefined,
+              clickType: undefined,
+            },
+          }),
+        ],
+      });
+      const result = await clickPeekabooWindow(select(fake.executable), "12,34", darwin);
+      expect(result.effect).toBe(projection.effect);
+      expect((await fake.calls()).map((call) => call.args[0])).toEqual([
+        "window",
+        "see",
+        "click",
+        "window",
+        "see",
+      ]);
+    }),
+  );
 
   it("observes an unverifiable background dispatch once without claiming success", () =>
     withFake(async (fake) => {
@@ -505,10 +578,58 @@ describe("clickPeekabooWindow", () => {
 
   it.each([
     [
+      "a conflicting target width",
+      withTargetBounds(seen(), [
+        [10, 20],
+        [10, 200],
+      ]),
+    ],
+    [
+      "a conflicting target origin",
+      withTargetBounds(seen(), [
+        [10, 20.5],
+        [320, 200],
+      ]),
+    ],
+    ["a malformed CGRect", withTargetBounds(seen(), [[10, 20], [320]])],
+    [
       "refused evidence",
       replyWith(seen(), {
         effect: "confirmed",
         outcome: { ...noChange, evidence: "request_refused" },
+      }),
+    ],
+    [
+      "missing no-change evidence",
+      replyWith(seen(), {
+        effect: "confirmed",
+        outcome: { ...noChange, evidence: undefined },
+      }),
+    ],
+    ["unpaired capture effect", replyWith(seen(), { effect: "confirmed" })],
+    [
+      "missing capture mechanism",
+      replyWith(seen(), {
+        effect: "unverifiable",
+        outcome: { ...captureDispatch, delivery_mechanism: undefined },
+      }),
+    ],
+    [
+      "click mechanism on a capture",
+      replyWith(seen(), { effect: "unverifiable", outcome: dispatched }),
+    ],
+    [
+      "foreground capture",
+      replyWith(seen(), {
+        effect: "unverifiable",
+        outcome: { ...captureDispatch, delivery_mode: "foreground" },
+      }),
+    ],
+    [
+      "dispatch on a read-only Bridge observation",
+      replyWith(seen(), {
+        effect: "unverifiable",
+        outcome: { ...captureDispatch, route: "bridge" },
       }),
     ],
     [
@@ -548,14 +669,14 @@ describe("clickPeekabooWindow", () => {
       replyWith(seen(), { target_identity: { ...identity, window_id: WINDOW + 1 } }),
     ],
     [
-      "one pixel",
+      "a one-pixel error",
       seen(
         syntheticPng(641, 400),
         fakeSeeReply({ windowId: WINDOW, logical, scale: 2, pixels: { width: 641, height: 400 } }),
       ),
     ],
     [
-      "fractional height",
+      "a mismatched fractional height",
       seen(
         good,
         fakeSeeReply({
@@ -566,7 +687,7 @@ describe("clickPeekabooWindow", () => {
         }),
       ),
     ],
-  ] as const)("rejects a mismatched %s before dispatch", (_, observation) =>
+  ] as const)("rejects a capture with %s before dispatch", (_, observation) =>
     withFake(async (fake) => {
       await fake.script({ window: [listed], see: [observation], click: [clicked()] });
       await expect(
@@ -633,6 +754,31 @@ describe("clickPeekabooWindow", () => {
       replyWith(unverified, { outcome: { ...dispatched, evidence: undefined } }),
     ],
     [
+      "a confirmation without a mechanism",
+      replyWith(clicked(), { outcome: { ...confirmed.outcome, delivery_mechanism: undefined } }),
+    ],
+    [
+      "an unverified dispatch without a mechanism",
+      replyWith(unverified, { outcome: { ...dispatched, delivery_mechanism: undefined } }),
+    ],
+    [
+      "Bridge window events without a count",
+      replyWith(clicked(), { outcome: { ...bridgeEvents, dispatched_unit_count: undefined } }),
+    ],
+    [
+      "a Bridge accessibility action without a count",
+      replyWith(unverified, {
+        outcome: { ...dispatched, route: "bridge", dispatched_unit_count: undefined },
+      }),
+    ],
+    ...["route", "retry_safety", "escalation", "retry_safe", "requires_fresh_observation"].map(
+      (field) =>
+        [
+          `a dispatch without ${field}`,
+          replyWith(unverified, { outcome: { ...dispatched, [field]: undefined } }),
+        ] as const,
+    ),
+    [
       "one window event",
       replyWith(unverified, {
         outcome: { ...dispatched, delivery_mechanism: "window_targeted_events" },
@@ -641,6 +787,10 @@ describe("clickPeekabooWindow", () => {
     [
       "three accessibility actions",
       replyWith(unverified, { outcome: { ...dispatched, dispatched_unit_count: 3 } }),
+    ],
+    [
+      "a receipt missing clickLocation",
+      replyWith(clicked(), { data: { ...confirmed.data, clickLocation: undefined } }),
     ],
     [
       "a conflicting click location",

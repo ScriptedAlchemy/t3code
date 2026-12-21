@@ -107,6 +107,7 @@ export function peekabooWindow(input: {
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
 const finite = Schema.Finite;
 const pair = Schema.Tuple([finite, finite]);
+const logicalRect = Schema.Tuple([pair, pair]);
 const coordinates = Schema.Struct({ x: finite, y: finite });
 const snapshotId = Schema.String.check(Schema.isPattern(/^ps1_[0-9a-f]{32}$/));
 const processStart = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,19}$/));
@@ -178,16 +179,15 @@ const success = {
   error: Schema.optionalKey(Schema.Never),
 };
 const outcomeFields = {
-  route: Schema.optionalKey(Schema.Literals(["local", "bridge"])),
   refusal_reason: Schema.optionalKey(Schema.Never),
-  retry_safe: Schema.optionalKey(Schema.Literal(false)),
+  retry_safe: Schema.Literal(false),
 };
 const confirmed = {
   ...outcomeFields,
   effect: Schema.Literal("confirmed"),
-  requires_fresh_observation: Schema.optionalKey(Schema.Literal(false)),
-  retry_safety: Schema.optionalKey(Schema.Literal("not_applicable")),
-  escalation: Schema.optionalKey(Schema.Literal("none")),
+  requires_fresh_observation: Schema.Literal(false),
+  retry_safety: Schema.Literal("not_applicable"),
+  escalation: Schema.Literal("none"),
 };
 const confirmedChange = {
   ...confirmed,
@@ -199,27 +199,29 @@ const unverified = {
   state: Schema.Literal("dispatched_unverified"),
   effect: Schema.Literal("unverifiable"),
   evidence: Schema.Literals(["delivery_accepted", "operation_still_running"]),
-  requires_fresh_observation: Schema.optionalKey(Schema.Literal(true)),
-  retry_safety: Schema.optionalKey(Schema.Literal("unsafe")),
-  escalation: Schema.optionalKey(Schema.Literal("observe_before_retry")),
+  requires_fresh_observation: Schema.Literal(true),
+  retry_safety: Schema.Literal("unsafe"),
+  escalation: Schema.Literal("observe_before_retry"),
 };
 const dispatch = {
   dispatch_state: Schema.Literal("dispatched"),
+  delivery_mode: Schema.Literal("background"),
   mutation_dispatched: Schema.Literal(true),
   dispatched_unit_count: Schema.optionalKey(positive),
 };
 const captureDispatch = {
   ...dispatch,
-  delivery_mode: Schema.Literals(["background", "foreground"]),
-  delivery_mechanism: Schema.optionalKey(Schema.NonEmptyString),
+  route: Schema.Literal("local"),
+  delivery_mechanism: Schema.Literal("capture_pipeline"),
 };
 const observationOutcome = Schema.Union([
   Schema.Struct({
     ...confirmed,
     state: Schema.Literal("confirmed_no_change"),
-    evidence: Schema.optionalKey(Schema.Literal("verified_no_change")),
-    dispatch_state: Schema.optionalKey(Schema.Literal("none")),
-    mutation_dispatched: Schema.optionalKey(Schema.Literal(false)),
+    route: Schema.Literal("local"),
+    evidence: Schema.Literal("verified_no_change"),
+    dispatch_state: Schema.Literal("none"),
+    mutation_dispatched: Schema.Literal(false),
     dispatched_unit_count: Schema.optionalKey(Schema.Never),
     delivery_mode: Schema.optionalKey(Schema.Never),
     delivery_mechanism: Schema.optionalKey(Schema.Never),
@@ -228,65 +230,73 @@ const observationOutcome = Schema.Union([
   Schema.Struct({ ...captureDispatch, ...unverified }),
 ]);
 const effect = Schema.Literals(["confirmed", "unverifiable"]);
-const envelope = <S extends Schema.Struct.Fields>(data: Schema.Struct<S>) =>
-  Schema.fromJsonString(
-    Schema.Struct({
-      ...success,
-      effect: Schema.optionalKey(effect),
-      outcome: Schema.optionalKey(observationOutcome),
-      data,
-    }).check(Schema.makeFilter(({ effect, outcome }) => !outcome || effect === outcome.effect)),
-  );
-const listOutput = envelope(
+const listOutput = Schema.fromJsonString(
   Schema.Struct({
-    target_application_info: Schema.Struct({ pid: positive }),
-    windows: Schema.Array(Schema.Struct({ window_id: Schema.optionalKey(positive) })),
+    ...success,
+    effect: Schema.optionalKey(Schema.Never),
+    outcome: Schema.optionalKey(Schema.Never),
+    data: Schema.Struct({
+      target_application_info: Schema.Struct({ pid: positive }),
+      windows: Schema.Array(Schema.Struct({ window_id: Schema.optionalKey(positive) })),
+    }),
   }),
 );
-const seeOutput = envelope(
+const seeOutput = Schema.fromJsonString(
   Schema.Struct({
-    files: Schema.Tuple([
-      Schema.Struct({
-        window_id: positive,
-        path: Schema.String,
-        mime_type: Schema.Literal("image/png"),
-      }),
-    ]),
-    snapshot_id: snapshotId,
-    observations: Schema.Tuple([
-      Schema.Struct({
-        target: Schema.optionalKey(Schema.Struct({ window_id: Schema.optionalKey(positive) })),
-        coordinates: Schema.Struct({
-          coordinate_space: Schema.Literal("global_display_points"),
-          logical_bounds: Schema.Tuple([pair, pair]),
-          image_size_pixels: Schema.Struct({ width: positive, height: positive }),
-          scale_factor: finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(16)),
+    ...success,
+    effect: Schema.optionalKey(effect),
+    outcome: Schema.optionalKey(observationOutcome),
+    data: Schema.Struct({
+      files: Schema.Tuple([
+        Schema.Struct({
+          window_id: positive,
+          path: Schema.String,
+          mime_type: Schema.Literal("image/png"),
         }),
-      }),
-    ]),
-  }),
+      ]),
+      snapshot_id: snapshotId,
+      observations: Schema.Tuple([
+        Schema.Struct({
+          target: Schema.optionalKey(
+            Schema.Struct({
+              window_id: Schema.optionalKey(positive),
+              bounds: Schema.optionalKey(logicalRect),
+            }),
+          ),
+          coordinates: Schema.Struct({
+            coordinate_space: Schema.Literal("global_display_points"),
+            logical_bounds: logicalRect,
+            image_size_pixels: Schema.Struct({ width: positive, height: positive }),
+            scale_factor: finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(16)),
+          }),
+        }),
+      ]),
+    }),
+  }).check(Schema.makeFilter(({ effect, outcome }) => effect === outcome?.effect)),
 );
-const backgroundDispatch = {
+const clickDispatch = {
   ...dispatch,
-  delivery_mode: Schema.Literal("background"),
-  delivery_mechanism: Schema.optionalKey(
-    Schema.Literals(["accessibility_action", "accessibility_value", "window_targeted_events"]),
-  ),
+  route: Schema.Literals(["local", "bridge"]),
+  delivery_mechanism: Schema.Literals([
+    "accessibility_action",
+    "accessibility_value",
+    "window_targeted_events",
+  ]),
 };
 const clickOutput = Schema.fromJsonString(
   Schema.Struct({
     ...success,
     effect,
     outcome: Schema.Union([
-      Schema.Struct({ ...backgroundDispatch, ...confirmedChange }),
-      Schema.Struct({ ...backgroundDispatch, ...unverified }),
+      Schema.Struct({ ...clickDispatch, ...confirmedChange }),
+      Schema.Struct({ ...clickDispatch, ...unverified }),
     ]),
     data: Schema.Struct({
       targetWindowId: positive,
       deliveryMode: Schema.Literal("background"),
       coordinateSpace: Schema.Literal("window_relative"),
       inputCoordinates: coordinates,
-      clickLocation: Schema.optionalKey(coordinates),
+      clickLocation: coordinates,
       screenCoordinates: Schema.optionalKey(coordinates),
       clickType: Schema.optionalKey(Schema.Literal("single")),
       targetPoint: Schema.optionalKey(
@@ -318,7 +328,8 @@ const clickOutput = Schema.fromJsonString(
       const units = outcome.delivery_mechanism === "window_targeted_events" ? 3 : 1;
       return (
         effect === outcome.effect &&
-        (outcome.dispatched_unit_count === undefined || outcome.dispatched_unit_count === units)
+        (outcome.dispatched_unit_count === units ||
+          (outcome.route === "local" && outcome.dispatched_unit_count === undefined))
       );
     }),
   ),
@@ -585,6 +596,8 @@ export async function capturePeekabooObservation(
     const start = verifyTarget(selected, output, listedStart);
     const { coordinates, target } = output.data.observations[0];
     const [[x, y], [width, height]] = coordinates.logical_bounds;
+    const [[targetX, targetY], [targetWidth, targetHeight]] =
+      target?.bounds ?? coordinates.logical_bounds;
     const pixels = coordinates.image_size_pixels;
     const scale = coordinates.scale_factor;
     if (
@@ -593,6 +606,10 @@ export async function capturePeekabooObservation(
       saved.path !== file ||
       width <= 0 ||
       height <= 0 ||
+      targetX !== x ||
+      targetY !== y ||
+      targetWidth !== width ||
+      targetHeight !== height ||
       Math.abs(width * scale - pixels.width) > Number.EPSILON * pixels.width ||
       Math.abs(height * scale - pixels.height) > Number.EPSILON * pixels.height
     )
