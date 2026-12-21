@@ -80,7 +80,13 @@ An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when em
 
 ## Install a local distribution
 
-`t3 plugins install` replaces the provider selection, including remotes. To combine a local distribution with remotes, install the directory first, then add each remote. This example assumes `./store` does not include the fixture.
+`t3 plugins install` replaces the provider selection, including remotes. To replace only the local distribution, pass `--keep-remotes`. T3 keeps the saved remote descriptors and their enabled or disabled states without contacting publishers. A duplicate plugin ID or unreadable selection stops the update. Use `t3 plugins rollback` to restore the previous selection.
+
+```sh
+t3 plugins install ./store --keep-remotes --lock-sha256 "$TRUSTED_LOCK_SHA256"
+```
+
+To start fresh, install the directory first, then add each remote. This example assumes `./store` does not include the fixture.
 
 ```sh
 t3 plugins install ./store

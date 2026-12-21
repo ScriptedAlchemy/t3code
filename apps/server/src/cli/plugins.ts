@@ -84,13 +84,19 @@ const install = Command.make("install", {
     Argument.withDescription("Local store path or provider release descriptor URL."),
   ),
   lockSha256: lockSha256Flag.pipe(Flag.optional),
+  keepRemotes: Flag.Boolean("keep-remotes").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Keep registered remote providers when replacing the local distribution."),
+  ),
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
     "Replace the provider selection with a local store or a live provider release URL. Restart T3 Code to load it.",
   ),
-  Command.withHandler(({ source, lockSha256, baseDir }) =>
-    run(baseDir, (installer) => installer.install(source, Option.getOrUndefined(lockSha256))),
+  Command.withHandler(({ source, lockSha256, keepRemotes, baseDir }) =>
+    run(baseDir, (installer) =>
+      installer.install(source, Option.getOrUndefined(lockSha256), { keepRemotes }),
+    ),
   ),
 );
 
