@@ -418,7 +418,11 @@ describe("clickPeekabooWindow", () => {
       await fake.script({
         window: [listed, listed],
         see: [
-          replyWith(seen(), { target_receipt: receipt }),
+          replyWith(seen(), {
+            target_receipt: receipt,
+            effect: "confirmed",
+            outcome: { state: "confirmed_no_change", effect: "confirmed" },
+          }),
           seen(after, fakeSeeReply({ windowId: WINDOW, logical: fractional, scale: 2 })),
         ],
         click: [unverified],
@@ -437,6 +441,8 @@ describe("clickPeekabooWindow", () => {
     }));
 
   it.each([
+    ["refused capture", replyWith(seen(), { effect: "refused" })],
+    ["capture outcome", replyWith(seen(), { effect: "confirmed", outcome: dispatched })],
     [
       "numeric and decimal process identities",
       replyWith(seen(), { target_receipt: { ...receipt, process_start_identity: 8 } }),

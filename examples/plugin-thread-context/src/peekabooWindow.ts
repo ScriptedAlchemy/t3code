@@ -153,15 +153,33 @@ function verifyTarget(
   return start;
 }
 
+const observationEffect = Schema.Literals(["confirmed", "unverifiable"]);
 const envelope = <S extends Schema.Struct.Fields>(data: Schema.Struct<S>) =>
   Schema.fromJsonString(
     Schema.Struct({
       ...targetEvidence.fields,
       success: Schema.Literal(true),
-      effect: Schema.optionalKey(Schema.String),
+      effect: Schema.optionalKey(observationEffect),
+      outcome: Schema.optionalKey(
+        Schema.Struct({
+          state: Schema.Literals([
+            "confirmed_change",
+            "confirmed_no_change",
+            "dispatched_unverified",
+          ]),
+          effect: observationEffect,
+          refusal_reason: Schema.optionalKey(Schema.Never),
+        }),
+      ),
       error: Schema.optionalKey(Schema.Never),
       data,
-    }),
+    }).check(
+      Schema.makeFilter(({ effect, outcome }) => {
+        if (!outcome) return true;
+        const expected = outcome.state === "dispatched_unverified" ? "unverifiable" : "confirmed";
+        return effect === expected && outcome.effect === expected;
+      }),
+    ),
   );
 const listOutput = envelope(
   Schema.Struct({
