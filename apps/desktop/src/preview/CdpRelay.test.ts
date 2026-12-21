@@ -498,6 +498,51 @@ describe("CDP relay", () => {
       expect(target.holds.has("handed")).toBe(false);
     });
 
+    it.each(["the same session", "another session"])(
+      "lets a newer release by %s outlast an older refused removal",
+      async (releasedBy) => {
+        const target = orderedTarget(["accept", "hold-refuse", "accept", "accept"]);
+        const { command, extra, reply, routed, submit } = await setup(target);
+        const other = releasedBy === "the same session" ? "t3-preview-page" : extra;
+        await command("Runtime.addBinding", { name: "stale" }, "t3-preview-page");
+        const refused = submit("Runtime.removeBinding", { name: "stale" }, "t3-preview-page");
+        const added = submit("Runtime.addBinding", { name: "stale" }, other);
+        const released = submit("Runtime.removeBinding", { name: "stale" }, other);
+        await target.answer();
+        expect(reply(refused)?.["error"]).toMatchObject({
+          message: "Runtime.removeBinding refused",
+        });
+        expect(reply(added)?.["result"]).toEqual({});
+        expect(reply(released)?.["result"]).toEqual({});
+        expect(target.holds.has("stale")).toBe(false);
+        expect(routed("stale")).toEqual([]);
+        await command("Runtime.addBinding", { name: "stale" }, extra);
+        expect(routed("stale")).toEqual([extra]);
+        await command("Runtime.removeBinding", { name: "stale" }, extra);
+        expect(target.holds.has("stale")).toBe(false);
+        expect(routed("stale")).toEqual([]);
+      },
+    );
+
+    it("keeps the owner when the tab refuses its older and newer removals", async () => {
+      const target = orderedTarget(["accept", "hold-refuse", "refuse", "refuse"]);
+      const { command, reply, routed, submit } = await setup(target);
+      await command("Runtime.addBinding", { name: "held" }, "t3-preview-page");
+      submit("Runtime.removeBinding", { name: "held" }, "t3-preview-page");
+      const added = submit("Runtime.addBinding", { name: "held" }, "t3-preview-page");
+      const released = submit("Runtime.removeBinding", { name: "held" }, "t3-preview-page");
+      await target.answer();
+      expect(reply(added)?.["error"]).toMatchObject({ message: "Runtime.addBinding refused" });
+      expect(reply(released)?.["error"]).toMatchObject({
+        message: "Runtime.removeBinding refused",
+      });
+      expect(target.holds.has("held")).toBe(true);
+      expect(routed("held")).toEqual(["t3-preview-page"]);
+      await command("Runtime.removeBinding", { name: "held" }, "t3-preview-page");
+      expect(target.holds.has("held")).toBe(false);
+      expect(routed("held")).toEqual([]);
+    });
+
     it("retries a detached owner's refused cleanup only once", async () => {
       const target = orderedTarget(["accept", "refuse", "refuse"]);
       const { command, extra, routed } = await setup(target);
