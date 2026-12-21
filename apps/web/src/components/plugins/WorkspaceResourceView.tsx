@@ -1,3 +1,5 @@
+import { VirtualizedFile } from "@pierre/diffs";
+import type { FileOptions } from "@pierre/diffs/react";
 import {
   createDeviceStreamClient,
   type DeviceScreenSize,
@@ -11,7 +13,6 @@ import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAcc
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import {
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type DevicePlatform,
   type OrchestrationV2TurnItem,
   type PreviewSessionSnapshot,
@@ -28,7 +29,7 @@ import {
   type WorkspaceResourceViewProps,
 } from "@t3tools/plugin-api/ui";
 import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toolCallDiff } from "~/lib/toolCallDiff";
@@ -70,9 +71,11 @@ function useObservation(
   const { captures, connection } = host;
   const canCapture = host.canCapture && (resource.kind !== "file" || host.canReadFiles);
   const text = snapshot?.text;
+  const live = props.live === true;
+  const isCurrentMode = useStableCallback((mode: boolean) => (props.live === true) === mode);
   const truncated = snapshot?.truncated ?? false;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the exact mounted view with the host capture owner and revokes it on revision, selection or lifetime changes
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes the observation when the rendered source, selection or follow mode changes
+  useLayoutEffect(() => {
     if (text === undefined || !connection || !canCapture) {
       notify(null);
       return;
@@ -85,13 +88,26 @@ function useObservation(
       ...(selectionText === null ? {} : { selectionText }),
       truncated: selectionText === null && truncated,
       connection,
+      isCurrent: () => isCurrentMode(live),
     });
     notify(capture?.observation ?? null);
     return () => {
       if (capture) captures.revoke(capture.observation.id);
       notify(null);
     };
-  }, [captures, canCapture, connection, resource, label, text, truncated, selectionText, notify]);
+  }, [
+    captures,
+    canCapture,
+    connection,
+    resource,
+    label,
+    text,
+    truncated,
+    selectionText,
+    live,
+    isCurrentMode,
+    notify,
+  ]);
 }
 
 function quotedLines(text: string, selection: ReadOnlySourceQuoteSelection): string {
@@ -116,22 +132,45 @@ export function WorkspaceSourceSnapshot(
     setHeld(props.snapshot);
   }
   const snapshot = held;
-  const [selection, setSelection] = useState<{ source: string; text: string | null }>({
-    source: snapshot.text,
-    text: null,
-  });
-  if (selection.source !== snapshot.text) setSelection({ source: snapshot.text, text: null });
-  const selectedText = selection.source === snapshot.text ? selection.text : null;
-  useObservation(props, props.label, snapshot, selectedText);
-  // Quoting is the source preview's explicit selection action; it narrows the observation.
-  const onQuoteSelection = useStableCallback((quote: ReadOnlySourceQuoteSelection) => {
-    const text = quotedLines(quote.contents, quote);
-    setSelection((current) =>
-      current.source === quote.contents && current.text === text
+  const line = props.resource.kind === "file" ? props.resource.line : undefined;
+  const revealedLine = useRef<number | undefined>(undefined);
+  const revealLine: FileOptions<unknown, undefined>["onPostRender"] = (_, instance, phase) => {
+    if (
+      phase === "unmount" ||
+      line === undefined ||
+      line <= 0 ||
+      !Number.isInteger(line) ||
+      revealedLine.current === line ||
+      !(instance instanceof VirtualizedFile)
+    )
+      return;
+    revealedLine.current = line;
+    instance.scrollToLine(line, "center", () => undefined);
+  };
+  const [selection, setSelection] = useState<{
+    source: string;
+    text: string;
+    kind: "selection" | "quote";
+  } | null>(null);
+  if (selection && selection.source !== snapshot.text) setSelection(null);
+  useObservation(
+    props,
+    props.label,
+    snapshot,
+    selection?.source === snapshot.text ? selection.text : null,
+  );
+  const onSelectionChange = useStableCallback((text: string | null) => {
+    setSelection((current) => {
+      if (text === null) return current?.kind === "quote" ? current : null;
+      return current?.source === snapshot.text && current.text === text
         ? current
-        : { source: quote.contents, text },
-    );
+        : { source: snapshot.text, text, kind: "selection" };
+    });
   });
+  const onQuoteSelection = (quote: ReadOnlySourceQuoteSelection) => {
+    const text = quotedLines(quote.contents, quote);
+    setSelection({ source: quote.contents, text, kind: "quote" });
+  };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="border-b px-3 py-2 text-xs text-muted-foreground">{props.label}</div>
@@ -143,6 +182,8 @@ export function WorkspaceSourceSnapshot(
       <ReadOnlySourcePreview
         name={props.name}
         text={snapshot.text}
+        onPostRender={revealLine}
+        onSelectionChange={onSelectionChange}
         onQuoteSelection={onQuoteSelection}
       />
     </div>
@@ -402,7 +443,7 @@ function BrowserResource(
   );
 }
 
-function WorkspaceBrowserContent({
+export function WorkspaceBrowserContent({
   session,
   serverEpoch,
   listLoaded,
@@ -421,21 +462,16 @@ function WorkspaceBrowserContent({
   const [last, setLast] = useState({ epoch: serverEpoch, session });
   if (
     last.epoch !== serverEpoch ||
-    (session && (props.live === true || !last.session) && session !== last.session)
+    (session !== last.session && (!session || !last.session || props.live === true))
   )
     setLast({ epoch: serverEpoch, session });
-  const known = last.epoch === serverEpoch ? last.session : session;
+  const known = session && (last.epoch === serverEpoch ? (last.session ?? session) : session);
 
   const url = known && known.navStatus._tag !== "Idle" ? known.navStatus.url : props.resource.tabId;
   const pdf = known?.navStatus._tag === "Success" && previewPdfAssetUrl(url, httpBaseUrl) !== null;
   if (known?.runtime === "server" && !pdf)
     return (
-      <StreamView
-        {...props}
-        label={gt`Browser frame: ${{ url }}`}
-        serverEpoch={serverEpoch}
-        available={session !== undefined}
-      />
+      <StreamView {...props} label={gt`Browser frame: ${{ url }}`} serverEpoch={serverEpoch} />
     );
   return (
     <ResourceNotice>
@@ -478,12 +514,10 @@ export type WorkspaceFrameSource = (
   events: WorkspaceFrameEvents,
 ) => () => void;
 
-const idleFrameSource =
-  (status: WorkspaceFrameStatus): WorkspaceFrameSource =>
-  (_canvas, events) => {
-    events.onStatus(status);
-    return () => undefined;
-  };
+const connectingFrameSource: WorkspaceFrameSource = (_canvas, events) => {
+  events.onStatus("connecting");
+  return () => undefined;
+};
 
 function browserFrameSource(input: {
   readonly access: DeviceHubAccess;
@@ -655,21 +689,15 @@ function useRenderedVisibility(element: HTMLElement | null): boolean {
   return element !== null && visibility.intersecting && visibility.documentVisible;
 }
 
-function encodeCanvas(canvas: HTMLCanvasElement, type: string): Promise<Blob | null> {
+function encodeFrame(canvas: HTMLCanvasElement): Promise<Blob | null> {
   return new Promise((resolve) => {
     try {
-      canvas.toBlob(resolve, type, 0.85);
+      canvas.toBlob(resolve, "image/png");
     } catch {
       // A frame drawn from an opaque cross-origin image can be shown but not read back.
       resolve(null);
     }
   });
-}
-
-async function encodeFrame(canvas: HTMLCanvasElement): Promise<Blob | null> {
-  const png = await encodeCanvas(canvas, "image/png");
-  if (png === null || png.size <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) return png;
-  return encodeCanvas(canvas, "image/jpeg");
 }
 
 /**
@@ -694,12 +722,15 @@ export function WorkspaceFrameView(
   const [mount, setMount] = useState<HTMLDivElement | null>(null);
   const visible = useRenderedVisibility(mount);
   const [status, setStatus] = useState<WorkspaceFrameStatus>("connecting");
-  const [frames, setFrames] = useState(0);
-  const [capture, setCapture] = useState<{ frame: number; failed: boolean } | null>(null);
+  const [frame, setFrame] = useState<{ label: string; capturedAt: string } | null>(null);
+  const [capture, setCapture] = useState<{
+    frame: NonNullable<typeof frame>;
+    failed: boolean;
+  } | null>(null);
   const [resource] = useState(props.resource);
   const [refreshes] = useState({ count: 0 });
   const live = props.live === true;
-  const running = canReadScreens && visible && (live || frames === 0);
+  const running = canReadScreens && visible && (live || frame === null);
   // A source is rebuilt every render; only a new source key means a different transport.
   const [selected, setSelected] = useState({ key: props.sourceKey, source: props.source });
   if (selected.key !== props.sourceKey) setSelected({ key: props.sourceKey, source: props.source });
@@ -709,8 +740,11 @@ export function WorkspaceFrameView(
       props.onObservationChange?.(observation);
     },
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the external frame transport only while this view may show new frames; stopping keeps the canvas pixels
-  useEffect(() => {
+  const recordFrame = useStableCallback(() =>
+    setFrame({ label: props.label, capturedAt: new Date().toISOString() }),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the previous transport before the canvas can paint after pause
+  useLayoutEffect(() => {
     if (!running) return;
     let active = true;
     const stop = source(canvas, {
@@ -718,7 +752,7 @@ export function WorkspaceFrameView(
         if (!active) return;
         refreshes.count = 0;
         setStatus("live");
-        setFrames((count) => count + 1);
+        recordFrame();
       },
       onStatus: (next) => {
         if (active) setStatus(next);
@@ -738,10 +772,10 @@ export function WorkspaceFrameView(
       active = false;
       stop();
     };
-  }, [running, canvas, source, refreshes]);
+  }, [running, canvas, source, refreshes, recordFrame]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- encodes the held frame into the host capture owner and revokes it when the frame, permission or connection changes
-  useEffect(() => {
-    if (live || running || frames === 0 || !connection || !canCapture || !canReadScreens) {
+  useLayoutEffect(() => {
+    if (live || running || frame === null || !connection || !canCapture || !canReadScreens) {
       notify(null);
       return;
     }
@@ -753,14 +787,14 @@ export function WorkspaceFrameView(
         ? captures.capture({
             id: randomUUID(),
             resource,
-            label: props.label,
+            label: frame.label,
             text: "",
-            image: { blob, capturedAt: new Date().toISOString() },
+            image: { blob, capturedAt: frame.capturedAt },
             connection,
             isCurrent: () => current,
           })
         : null;
-      setCapture({ frame: frames, failed: captured === null });
+      setCapture({ frame, failed: captured === null });
       notify(captured?.observation ?? null);
     });
     return () => {
@@ -771,14 +805,13 @@ export function WorkspaceFrameView(
   }, [
     live,
     running,
-    frames,
+    frame,
     connection,
     canCapture,
     canReadScreens,
     captures,
     canvas,
     resource,
-    props.label,
     notify,
   ]);
   const attachCanvas = (element: HTMLDivElement | null) => {
@@ -790,11 +823,12 @@ export function WorkspaceFrameView(
       setMount(null);
     };
   };
-  const held = frames > 0 && !live;
-  const captureState = capture?.frame === frames ? capture : null;
+  const held = frame !== null && !live;
+  const label = held ? frame.label : props.label;
+  const captureState = capture?.frame === frame ? capture : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-b px-3 py-2 text-xs text-muted-foreground">{props.label}</div>
+      <div className="border-b px-3 py-2 text-xs text-muted-foreground">{label}</div>
       <div className="px-3 py-2 text-xs text-muted-foreground" role="status">
         {status === "unavailable" ? (
           <T>This screen is unavailable. Open its existing session to continue.</T>
@@ -810,7 +844,7 @@ export function WorkspaceFrameView(
           <T>Screen updates pause while this view is hidden.</T>
         ) : status === "disconnected" ? (
           <T>The screen disconnected. Showing its last available frame.</T>
-        ) : frames > 0 ? (
+        ) : frame !== null ? (
           <T>Live screen</T>
         ) : (
           <T>Loading screen…</T>
@@ -819,7 +853,7 @@ export function WorkspaceFrameView(
       <div
         ref={attachCanvas}
         role="img"
-        aria-label={props.label}
+        aria-label={label}
         className="min-h-0 flex-1 overflow-hidden bg-black"
       />
     </div>
@@ -831,7 +865,6 @@ function BrowserStreamResource(
     readonly resource: Extract<WorkspaceResource, { kind: "preview" }>;
     readonly label: string;
     readonly serverEpoch: string | null;
-    readonly available: boolean;
   },
 ) {
   const environmentId = props.resource.environmentId as EnvironmentId;
@@ -840,16 +873,16 @@ function BrowserStreamResource(
     <WorkspaceFrameView
       key={props.serverEpoch}
       {...props}
-      sourceKey={JSON.stringify([props.available, access])}
+      sourceKey={JSON.stringify(access)}
       source={
-        access && props.available
+        access
           ? browserFrameSource({
               access,
               threadId: props.resource.threadId,
               tabId: props.resource.tabId,
               refreshAccess: () => refreshPreviewStreamAccess(environmentId),
             })
-          : idleFrameSource(props.available ? "connecting" : "unavailable")
+          : connectingFrameSource
       }
     />
   );
@@ -873,17 +906,15 @@ function DeviceResource(
   );
   const access = useDeviceHubAccess(session ? environmentId : null, props.resource.hostId);
   const host = state.hosts.find((candidate) => candidate.id === props.resource.hostId);
-  const [known, setKnown] = useState(session);
-  if (session && (props.live === true || !known) && session !== known) setKnown(session);
-  if (known)
+  if (session)
     return (
       <WorkspaceFrameView
-        key={known.openedAt}
+        key={session.openedAt}
         {...props}
         label={gt`Device frame: ${{ name: props.resource.name }}`}
-        sourceKey={JSON.stringify([session !== undefined, access, host?.kind])}
+        sourceKey={JSON.stringify([access, host?.kind])}
         source={
-          session && access
+          access
             ? deviceFrameSource({
                 resolve,
                 access,
@@ -892,20 +923,14 @@ function DeviceResource(
                 serveSimOnly: host?.kind === "simlock",
                 refreshAccess: () => refreshDeviceHubAccess(environmentId),
               })
-            : idleFrameSource(session ? "connecting" : "unavailable")
+            : connectingFrameSource
         }
       />
     );
   return (
     <ResourceNotice>
       <p>{props.resource.name}</p>
-      <p>
-        {session || !loaded ? (
-          <T>Loading screen…</T>
-        ) : (
-          <T>This device session is no longer available.</T>
-        )}
-      </p>
+      <p>{!loaded ? <T>Loading screen…</T> : <T>This device session is no longer available.</T>}</p>
     </ResourceNotice>
   );
 }
