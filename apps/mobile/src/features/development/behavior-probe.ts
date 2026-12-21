@@ -327,6 +327,45 @@ Object.assign(globalThis, {
       return true;
     },
     state: () => JSON.stringify(snapshot()),
+    /** Read-only receipts for the real-app native federation acceptance run. */
+    async nativeFederation() {
+      const { currentNativePluginRegistry, nativePluginRuntimeVersion } =
+        require("../../federation/nativePlugins") as typeof import("../../federation/nativePlugins");
+      const { composerDraftsAtom } = require("../../state/use-composer-drafts") as {
+        composerDraftsAtom: Atom;
+      };
+      const { loadPreferences } =
+        require("../../persistence/imperative") as typeof import("../../persistence/imperative");
+      const { Linking } = require("react-native") as typeof import("react-native");
+      const drafts =
+        readAtom<Record<string, import("../../state/use-composer-drafts").ComposerDraft>>(
+          composerDraftsAtom,
+        );
+      return JSON.stringify({
+        route: route(),
+        initialURL: await Linking.getInitialURL(),
+        runtimeVersion: nativePluginRuntimeVersion,
+        pages: currentNativePluginRegistry()
+          .getSnapshot()
+          .map((entry) => ({
+            pluginId: entry.release.pluginId,
+            releaseId: entry.release.releaseId,
+            pageId: entry.declaration.localId,
+            status: entry.status,
+          })),
+        savedPage: (await loadPreferences()).nativePluginPage ?? null,
+        drafts: Object.fromEntries(
+          Object.entries(drafts).map(([key, draft]) => [
+            key,
+            {
+              text: draft.text,
+              context: draft.context ?? null,
+              attachmentCount: draft.attachments.length,
+            },
+          ]),
+        ),
+      });
+    },
     /** Removes these saved environments (and their cached threads) through the app's own command. */
     async forgetEnvironments(ids: ReadonlyArray<string>) {
       const { runAtomCommand } = require("@t3tools/client-runtime/state/runtime") as {
