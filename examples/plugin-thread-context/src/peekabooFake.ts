@@ -136,15 +136,25 @@ export function syntheticPng(width: number, height: number, noise = false): Uint
     for (let column = 0; column < rowBytes; column++)
       raw[start + column] = noise ? Math.imul(row * rowBytes + column, 2654435761) >>> 24 : column;
   }
+  return pngWithData(width, height, NodeZlib.deflateSync(raw, { level: noise ? 0 : 6 }));
+}
+
+export function pngWithData(
+  width: number,
+  height: number,
+  compressed: Uint8Array,
+  palette?: Uint8Array,
+) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
-  header.set([8, 6, 0, 0, 0], 8);
+  header.set([8, palette ? 3 : 6, 0, 0, 0], 8);
   return Uint8Array.from(
     Buffer.concat([
       Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
       pngChunk("IHDR", header),
-      pngChunk("IDAT", NodeZlib.deflateSync(raw, { level: noise ? 0 : 6 })),
+      ...(palette ? [pngChunk("PLTE", palette)] : []),
+      pngChunk("IDAT", compressed),
       pngChunk("IEND", new Uint8Array()),
     ]),
   );
