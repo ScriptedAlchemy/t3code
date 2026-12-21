@@ -401,6 +401,8 @@ The packaged Linux checks use `--feature-plugins` for a matching release, `--fea
 
 Run the format 29 Node example from the repository root. It serves the emitted artifact on loopback and uses a temporary SQLite database. It needs no provider credentials.
 
+The example builds into `examples/plugin-thread-context/dist/thread-policy/node`. The [paired release](#install-a-paired-release) requires exactly `node` and `web` under `dist/federation`. If you built the policy example there with an older checkout, start with a clean build directory before rebuilding the paired release.
+
 ```sh
 vp run --filter @t3tools/plugin-thread-context build:thread-policy
 node apps/server/scripts/check-thread-policy-runtime.ts

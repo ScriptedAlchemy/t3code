@@ -13,7 +13,7 @@ export default defineConfig({
       output: {
         target: "node",
         assetPrefix: "auto",
-        distPath: { root: "./dist/federation/thread-policy-node" },
+        distPath: { root: "./dist/thread-policy/node" },
         autoExternal: false,
       },
       tools: { rspack: { externalsType: "commonjs" } },
