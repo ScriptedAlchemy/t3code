@@ -1049,15 +1049,18 @@ export function CloudVoiceScreen() {
     canUseReferences &&
     hasFeatureFlag(serverConfig, "secretProviders") &&
     serverConfig?.secretReferences
-      ? configuredSecretSources(serverConfig.settings.secretProviders, m)
+      ? configuredSecretSources(serverConfig.settings.secretProviders, m, serverConfig, {
+          includeUnavailable: true,
+        })
       : [];
   const source = sources.find((candidate) => candidate.id === sourceId);
-  const credential =
-    sourceId !== null
-      ? source && secretRequestReference(source, draft)
-      : isApiKey(draft.trim())
-        ? draft.trim()
-        : undefined;
+  // A reference whose source left the list is dropped, never reread as a typed key.
+  const text = sourceId === null || source ? draft : "";
+  const credential = source
+    ? secretRequestReference(source, text)
+    : isApiKey(text.trim())
+      ? text.trim()
+      : undefined;
   const activeModel = active?.provider === "openrouter" ? active.model : undefined;
 
   const commitGrant = async (commit: () => Promise<void>) => {
@@ -1214,17 +1217,19 @@ export function CloudVoiceScreen() {
   const modelChosen = isModelId(model) && (catalog?.some((entry) => entry.id === model) ?? false);
   const modelChanged = model !== (activeModel ?? "");
   const original = serverConfig?.settings.cloudSpeechCredentials?.[provider];
-  const keyChanged =
-    credential !== undefined &&
+  // The saved reference fills the draft; leaving it untouched keeps the saved key.
+  const keyEdited =
+    text.trim() !== "" &&
     !(
-      isSecretReference(credential) &&
+      source !== undefined &&
       isSecretReference(original) &&
-      original.provider === credential.provider &&
-      original.reference === credential.reference
+      original.provider === source.id &&
+      original.reference === text.trim()
     );
+  const keyChanged = keyEdited && credential !== undefined;
   const routedReady =
     modelChosen &&
-    (draft.trim() ? credential !== undefined : Boolean(key)) &&
+    (keyEdited ? credential !== undefined : Boolean(key)) &&
     (!isActive || modelChanged || keyChanged);
 
   const submit = () => {
@@ -1248,7 +1253,7 @@ export function CloudVoiceScreen() {
   };
 
   const keyFooter =
-    draft && !credential
+    keyEdited && !credential && source?.available !== false
       ? (source?.invalidReferenceMessage ?? m(msg("Enter a valid API key.")))
       : routed
         ? key && !credential
@@ -1307,19 +1312,20 @@ export function CloudVoiceScreen() {
               }}
             >
               <Pressable
+                disabled={saving}
                 onPress={() => {
                   setDraft("");
                   setSourceId(null);
                 }}
                 layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
                 style={{
-                  background: sourceId === null ? theme.primary : theme.screen,
+                  background: source === undefined ? theme.primary : theme.screen,
                   cornerRadius: 12,
                 }}
               >
                 <Text
                   fontSize={13}
-                  color={sourceId === null ? theme.primaryForeground : theme.muted}
+                  color={source === undefined ? theme.primaryForeground : theme.muted}
                 >
                   {m(msg({ context: "enter the secret value directly" })`Value`)}
                 </Text>
@@ -1327,6 +1333,7 @@ export function CloudVoiceScreen() {
               {sources.map((candidate) => (
                 <Pressable
                   key={candidate.id}
+                  disabled={saving || !candidate.available}
                   onPress={() => {
                     setDraft("");
                     setSourceId(candidate.id);
@@ -1341,17 +1348,19 @@ export function CloudVoiceScreen() {
                     fontSize={13}
                     color={sourceId === candidate.id ? theme.primaryForeground : theme.muted}
                   >
-                    {candidate.label}
+                    {candidate.available
+                      ? candidate.label
+                      : m(msg`${{ label: candidate.label }} (unavailable)`)}
                   </Text>
                 </Pressable>
               ))}
             </View>
           ) : null}
-          {sourceId === null ? (
+          {source === undefined ? (
             <ActionRow
               icon="key"
               title={
-                draft.trim().length > 0
+                text.trim().length > 0
                   ? m(msg("API key entered · Tap to edit"))
                   : key
                     ? m(msg("Replace saved API key"))
@@ -1365,7 +1374,9 @@ export function CloudVoiceScreen() {
                   placeholder: m(msg("API key")),
                   confirmText: m(msg("Use key")),
                 }).then((entered) => {
-                  if (entered !== undefined) setDraft(entered);
+                  if (entered === undefined) return;
+                  setSourceId(null);
+                  setDraft(entered);
                 })
               }
             />
@@ -1373,6 +1384,7 @@ export function CloudVoiceScreen() {
             <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 6 }}>
               <TextInput
                 key={sourceId}
+                isUserInteractionEnabled={!saving && source?.available === true}
                 defaultValue={draft}
                 placeholder={source?.referencePlaceholder ?? m(msg("Secret reference"))}
                 onTextChanged={(change) => setDraft(change.text)}
