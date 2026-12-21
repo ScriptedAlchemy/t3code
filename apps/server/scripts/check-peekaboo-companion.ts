@@ -18,6 +18,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   EventId,
+  MessageId,
   PluginPreviewHandle,
   PluginPreviewObservation,
   ProjectId,
@@ -95,8 +96,14 @@ const cli = async (
     "--json",
   ]);
   NodeAssert.deepEqual(Object.keys(options.env).sort(), ["HOME", "PATH"]);
-  const data = (value: unknown) => ({
-    stdout: JSON.stringify({ success: true, data: value }),
+  const identity = (windowId: number) => ({
+    pid: 37,
+    window_id: windowId,
+    process_start_identity_decimal: "97",
+  });
+  const receipt = (windowId: number) => ({ ...identity(windowId), process_start_identity: 97 });
+  const data = (value: unknown, target?: ReturnType<typeof receipt>) => ({
+    stdout: JSON.stringify({ success: true, data: value, target_receipt: target }),
   });
   nativeCalls++;
   if (pause && pause.command === args[0]) {
@@ -127,12 +134,15 @@ const cli = async (
         ],
       });
     case "see": {
+      NodeAssert.ok(args.includes("--no-elements"));
+      NodeAssert.equal(args[args.indexOf("--pid") + 1], "37");
+      const windowId = Number(args[args.indexOf("--window-id") + 1]);
       const file = args[args.indexOf("--path") + 1]!;
       await NodeFSP.writeFile(file, png);
-      return data({
+      const capture = {
         files: [
           {
-            window_id: Number(args[args.indexOf("--window-id") + 1]),
+            window_id: windowId,
             path: file,
             mime_type: "image/png",
           },
@@ -151,15 +161,17 @@ const cli = async (
             },
           },
         ],
-      });
+      };
+      return data(capture, receipt(windowId));
     }
     case "click": {
+      NodeAssert.equal(args[args.indexOf("--pid") + 1], "37");
+      NodeAssert.equal(args[args.indexOf("--window-id") + 1], "45");
       NodeAssert.equal(args[args.indexOf("--snapshot") + 1], snapshot);
       NodeAssert.equal(args[args.indexOf("--at") + 1], "0,0");
       clicks++;
       const input = { x: 0, y: 0 };
       const resolved = { x: -4.5, y: 5.5 };
-      const identity = { pid: 37, window_id: 45, process_start_identity_decimal: "97" };
       const verified = clickResult !== "unverifiable";
       const effect = verified ? "confirmed" : "unverifiable";
       return {
@@ -181,9 +193,13 @@ const cli = async (
             retry_safe: false,
             requires_fresh_observation: !verified,
           },
-          target_identity: { ...identity, kind: "window" },
-          target_receipt: { ...identity, process_start_identity: 97 },
+          target_identity: { ...identity(45), kind: "window" },
+          target_receipt: receipt(45),
           data: {
+            targetApp: "Disposable",
+            targetWindowTitle: "Test",
+            waitTime: 0,
+            executionTime: 0.05,
             deliveryMode: "background",
             clickType: "single",
             coordinateSpace: "window_relative",
@@ -200,6 +216,7 @@ const cli = async (
                 input,
                 resolved,
                 targetPID: 37,
+                targetApp: "Disposable",
                 targetWindow: {
                   windowID: 45,
                   title: "Test",
@@ -490,7 +507,7 @@ const check = Effect.gen(function* () {
     NodeAssert.equal(initial.os.state, "ready");
     const afterReadiness = nativeCalls;
     NodeAssert.ok((yield* appsCall()).isError);
-    const { command: firstCommand } = yield* dispatch();
+    const { command: firstCommand, run: firstRun } = yield* dispatch();
     mode = "approval-required";
     NodeAssert.ok((yield* appsCall()).isError);
     mode = "full-access";
@@ -630,7 +647,10 @@ const check = Effect.gen(function* () {
           (part) => part.type === "text" && part.text.includes("input-uncertain"),
         ),
       );
+      NodeAssert.equal(clicks, before + 1);
+      const afterDispatch: number = nativeCalls;
       NodeAssert.equal((yield* call("t3_feature_preview_click", uncertain)).isError, true);
+      NodeAssert.equal(nativeCalls, afterDispatch);
       NodeAssert.equal(clicks, before + 1);
     }
     const fresh = read(yield* call("peekaboo_observe", { input: { handle } }), frame);
@@ -652,6 +672,35 @@ const check = Effect.gen(function* () {
     });
     yield* stopped(outstanding);
     NodeAssert.ok((yield* call("peekaboo_apps", { input: {} }, second)).isError);
+    // A steer or restart of the active run adds a user message without creating a run.
+    const steer = makeMessage(threadId, MessageId.make("message:steer"), now, {
+      role: "user",
+      runId: firstRun.id,
+      creationSource: "web",
+    });
+    const committed = yield* sink.commitCommand({
+      threadId,
+      commandType: "message.dispatch",
+      commandId: CommandId.make("dispatch:steer"),
+      acceptedAt: now,
+      events: [messageUpdatedEvent("message:steer", steer)],
+      effects: [],
+    });
+    NodeAssert.ok(committed.committed);
+    NodeAssert.equal((yield* threads.getThreadShell(threadId))?.activeRunId, firstRun.id);
+    const beforeSteerCall: number = nativeCalls;
+    const blocked = yield* appsCall();
+    NodeAssert.ok(blocked.isError);
+    NodeAssert.equal(nativeCalls, beforeSteerCall);
+    NodeAssert.ok(
+      blocked.content.some(
+        (part) =>
+          part.type === "text" &&
+          part.text.includes("current run to finish") &&
+          part.text.includes("new message from web or mobile"),
+      ),
+    );
+    yield* stopped(outstanding);
     NodeAssert.equal((yield* sink.commitCommand(firstCommand)).committed, false);
     yield* stopped(outstanding);
     yield* finish();

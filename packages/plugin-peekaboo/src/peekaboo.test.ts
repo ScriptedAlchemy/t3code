@@ -53,7 +53,10 @@ const fixture = (scale: number, fraction = 0, width = 64 + fraction, height = 48
   };
   const clickResult = {
     targetWindowId: 45,
+    targetWindowTitle: "Test",
     targetApp: "Notes",
+    waitTime: 0,
+    executionTime: 0.05,
     deliveryMode: "background",
     clickType: "single",
     coordinateSpace: "window_relative",
@@ -88,8 +91,15 @@ const fixture = (scale: number, fraction = 0, width = 64 + fraction, height = 48
     clicks: 0,
     corrupt: false,
     response: response as Record<string, unknown>,
-    captureReceipt: targetReceipt,
-    observed: { resolved_kind: "window-id", window_id: 45, bounds: logicalBounds },
+    observed: {
+      requested_kind: "pid",
+      resolved_kind: "window-id",
+      source: "window-id",
+      hints: [],
+      open_if_needed: false,
+      window_id: 45,
+      bounds: logicalBounds,
+    },
     captureEvidence: {} as Record<string, unknown>,
     size,
     scale,
@@ -126,6 +136,8 @@ const fixture = (scale: number, fraction = 0, width = 64 + fraction, height = 48
           state.captures++;
           expect(flag("--window-id")).toBe("45");
           expect(flag("--pid")).toBe("37");
+          expect(args).toContain("--no-elements");
+          expect(flag("--format")).toBe("png");
           const file = flag("--path")!;
           const image = new PNG(size);
           image.data.fill(0);
@@ -135,8 +147,8 @@ const fixture = (scale: number, fraction = 0, width = 64 + fraction, height = 48
           await NodeFSP.writeFile(file, bytes);
           return JSON.stringify({
             success: true,
+            target_receipt: targetReceipt,
             ...state.captureEvidence,
-            target_receipt: state.captureReceipt,
             data: {
               files: [{ window_id: state.selected, path: file, mime_type: "image/png" }],
               snapshot_id: snapshot,
@@ -261,12 +273,32 @@ it.effect(
     }),
 );
 
+it.effect.each(["target_identity", "target_receipt", "targetPID", "targetWindow"] as const)(
+  "leaves a dispatched background click uncertain without %s",
+  (field) =>
+    Effect.gen(function* () {
+      const { state, capture, click, response } = fixture(2, 0.5);
+      const frame = yield* capture();
+      const owner =
+        field === "target_identity" || field === "target_receipt"
+          ? response
+          : response.data.targetPoint.coordinate;
+      Reflect.deleteProperty(owner, field);
+      expect(yield* Effect.flip(click(frame.receipt!))).toMatchObject({
+        code: "input-uncertain",
+        reason: "input-unconfirmed",
+      });
+      expect(state.clicks).toBe(1);
+    }),
+);
+
 it.effect("never confirms contradictory or unverified background click evidence", () =>
   Effect.gen(function* () {
     const { state, capture, click, response } = fixture(2, 0.5);
     const { data, target_identity } = response;
     const { targetPoint } = data;
     const { coordinate } = targetPoint;
+    const otherGeneration = { ...identity, process_start_identity_decimal: "9007199254740992" };
     const truncated = { x: -27, y: 84 };
     const unverified = {
       ...confirmed,
@@ -325,8 +357,16 @@ it.effect("never confirms contradictory or unverified background click evidence"
       { outcome: { ...confirmed, refusal_reason: "target_unavailable" } },
       { outcome: { ...confirmed, delivery_mode: "foreground" } },
       { outcome: { ...confirmed, dispatched_unit_count: 2 } },
+      {
+        target_identity: { kind: "window", ...otherGeneration },
+        target_receipt: { ...otherGeneration, process_start_identity: 9007199254740992 },
+      },
       { target_identity: { ...target_identity, pid: 38 } },
+      { target_identity: { kind: "window", ...otherGeneration } },
+      { target_identity: { ...target_identity, window_id: 46 } },
       { target_receipt: { ...targetReceipt, window_id: 46 } },
+      { target_receipt: { ...targetReceipt, pid: 38 } },
+      { target_receipt: { ...targetReceipt, process_start_identity_decimal: "9007199254740992" } },
       { target_receipt: { ...targetReceipt, process_start_identity: 9007199254740992 } },
       { data: { ...data, targetWindowId: 46 } },
       { data: { ...data, inputCoordinates: { x: 24, y: 12 } } },
@@ -425,9 +465,18 @@ it.effect(
       state.selected = 41;
       expect(yield* Effect.flip(capture())).toMatchObject({ reason: "window-lost" });
       state.selected = 45;
-      state.captureReceipt = { ...targetReceipt, pid: 38 };
-      expect(yield* Effect.flip(capture())).toMatchObject({ reason: "window-lost" });
-      state.captureReceipt = targetReceipt;
+      for (const evidence of [
+        { target_receipt: undefined },
+        { target_receipt: undefined, target_identity: { kind: "window", ...identity } },
+        { target_receipt: { ...targetReceipt, pid: 38 } },
+        { target_receipt: { ...targetReceipt, window_id: 46 } },
+        { target_receipt: { ...targetReceipt, process_start_identity: 9007199254740992 } },
+        { target_identity: { kind: "window", ...identity, pid: 38 } },
+      ]) {
+        state.captureEvidence = evidence;
+        expect(yield* Effect.flip(capture())).toMatchObject({ reason: "window-lost" });
+        expect(state.clicks).toBe(0);
+      }
       state.captureEvidence = {
         effect: "refused",
         outcome: { state: "refused", effect: "refused" },
@@ -474,11 +523,11 @@ it.effect("distinguishes unsupported hosts, missing CLI and denied local permiss
     expect(yield* Effect.flip(makePeekaboo(host).apps)).toBe("screen-recording-denied");
     state.denied = "Event Synthesizing";
     expect(yield* Effect.flip(makePeekaboo(host).apps)).toBe("event-synthesizing-denied");
-    const commands: string[] = [];
+    const commands: Array<ReadonlyArray<string>> = [];
     const readiness = makePeekaboo({
       ...host,
       execute: (args, signal) => {
-        commands.push(args[0]!);
+        commands.push(args);
         return host.execute(args, signal);
       },
     }).implementation.readiness;
@@ -487,7 +536,7 @@ it.effect("distinguishes unsupported hosts, missing CLI and denied local permiss
       { permission: "accessibility", granted: true },
       { permission: "event-synthesizing", granted: false },
     ]);
-    expect(commands).toEqual(["permissions"]);
+    expect(commands).toEqual([["permissions", "status"]]);
     expect(yield* Effect.flip(makePeekaboo(missing).implementation.readiness)).toMatchObject({
       reason: "peekaboo-not-installed",
     });

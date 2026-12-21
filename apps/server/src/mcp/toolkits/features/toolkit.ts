@@ -395,7 +395,8 @@ export const make = (
           )
             return yield* new OrchestratorMcpFailure({
               code: "capability_denied",
-              message: "Peekaboo requires a new user request in this thread.",
+              message:
+                "Peekaboo requires a new user turn. Ask the user to wait for the current run to finish, then send a new message from web or mobile in this thread. Steering or restarting the current run cannot restore access.",
             });
           const threads = caller.threads;
           const { providerInstanceId, peekabooSessionActive } = invocation.thread;
