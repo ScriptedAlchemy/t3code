@@ -19,10 +19,12 @@ const target = {
   title: "Notes",
 };
 const snapshot = "ps1_" + "a".repeat(32);
-const fixture = (scale: number) => {
+const fixture = (scale: number, fraction = 0) => {
   const state = {
     generation: "9007199254740993",
-    width: 64,
+    width: 64 + fraction,
+    x: -50 - fraction,
+    duplicate: false,
     id: 45,
     selected: 45,
     denied: "",
@@ -31,7 +33,7 @@ const fixture = (scale: number) => {
     confirm: true,
     scale,
   };
-  const size = { width: 64 * scale, height: 48 * scale };
+  const size = { width: (64 + fraction) * scale, height: 48 * scale };
   const host: PeekabooHost = {
     platform: "darwin",
     execute: async (args) => {
@@ -54,13 +56,11 @@ const fixture = (scale: number) => {
           expect(flag("--pid")).toBe("37");
           return data({
             target_application_info: { pid: 37 },
-            windows: [
-              {
-                window_id: state.id,
-                window_title: "Test",
-                bounds: { x: -50, y: 72, width: state.width, height: 48 },
-              },
-            ],
+            windows: Array.from({ length: state.duplicate ? 2 : 1 }, () => ({
+              window_id: state.id,
+              window_title: "Test",
+              bounds: { x: Math.trunc(state.x), y: 72, width: Math.trunc(state.width), height: 48 },
+            })),
           });
         case "see": {
           expect(flag("--window-id")).toBe("45");
@@ -80,8 +80,8 @@ const fixture = (scale: number) => {
                 coordinates: {
                   coordinate_space: "global_display_points",
                   logical_bounds: [
-                    [-50, 72],
-                    [64, 48],
+                    [-50 - fraction, 72],
+                    [64 + fraction, 48],
                   ],
                   scale_factor: state.scale,
                   image_size_pixels: size,
@@ -150,6 +150,39 @@ it.effect.each([1, 2])("delivers the same window-local point from a %ix image", 
     );
     expect(state.clicks).toBe(1);
   }),
+);
+
+it.effect(
+  "keeps the exact Retina snapshot when the list truncates a negative origin and size",
+  () =>
+    Effect.gen(function* () {
+      const { state, capture, click } = fixture(2, 0.5);
+      const frame = yield* capture();
+      expect(frame.geometry).toMatchObject({
+        origin: { x: -50.5, y: 72 },
+        logicalSize: { width: 64.5, height: 48 },
+        pixelScale: 2,
+      });
+      expect(JSON.parse(frame.receipt!)).toMatchObject({
+        snapshot,
+        bounds: { x: -50.5, width: 64.5 },
+      });
+      expect(yield* Effect.flip(click(frame.receipt!, 23.5))).toMatchObject({
+        reason: "invalid-point",
+      });
+      state.width = 65;
+      expect(yield* Effect.flip(click(frame.receipt!))).toMatchObject({ reason: "window-changed" });
+      state.width = 64.5;
+      state.x = -51;
+      expect(yield* Effect.flip(capture())).toMatchObject({ reason: "window-changed" });
+      state.x = -50.5;
+      state.duplicate = true;
+      expect(yield* Effect.flip(capture())).toMatchObject({ reason: "window-lost" });
+      expect(state.clicks).toBe(0);
+      state.duplicate = false;
+      yield* click(frame.receipt!);
+      expect(state.clicks).toBe(1);
+    }),
 );
 
 it.effect(

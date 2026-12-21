@@ -34,6 +34,13 @@ on:
       - apps/server/src/http.ts
       - apps/server/src/http.test.ts
       - apps/server/scripts/check-feature-federation.ts
+      - apps/server/scripts/check-peekaboo-companion.ts
+      - apps/server/src/mcp/McpInvocationContext.ts
+      - apps/server/src/mcp/McpSessionRegistry.ts
+      - apps/server/src/mcp/toolkits/features/**
+      - apps/server/src/orchestration-v2/EventSink.ts
+      - apps/server/src/orchestration-v2/ProviderSessionManager.ts
+      - apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -180,6 +187,16 @@ jobs:
 
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-peekaboo --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
+
+      - name: Verify the installed Peekaboo companion with an isolated CLI fixture
+        run: node apps/server/scripts/check-peekaboo-companion.ts
+
+      - name: Package Peekaboo for the feature companion installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peekaboo-darwin-${{ github.sha }}
+          path: packages/plugin-peekaboo/dist/
+          if-no-files-found: error
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation

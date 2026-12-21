@@ -50,6 +50,9 @@ import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { InstalledFeatures } from "../plugins/FeatureRuntime.ts";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import { release as peekaboo } from "../../../../packages/plugin-peekaboo/src/release.ts";
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
@@ -3432,6 +3435,74 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
           ),
         ),
       ),
+    );
+  }),
+);
+
+it.effect("reuses Peekaboo credentials only while the selected skill is allowed", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const settings = ServerSettings.layerTest();
+    const installed = {
+      selection: {
+        format: 1,
+        plugins: [{ enabled: true, release: { ...featureHostCompatibility, ...peekaboo } }],
+      },
+      unavailable: [],
+      nodeFiles: new Map(),
+      webFiles: new Map(),
+      resourceRoots: new Map(),
+    } as const;
+    yield* Effect.gen(function* () {
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const policy = yield* ServerSettings.ServerSettingsService;
+      const threadId = ThreadId.make("thread-peekaboo-policy");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      const prepare = Effect.fn("test.prepare")(function* () {
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const config = yield* sessions.read(threadId);
+        assert.isDefined(config);
+        const token = config!.authorizationHeader.slice(7);
+        assert.equal((yield* registry.resolve(token))?.thread.peekaboo, config!.peekaboo);
+        yield* manager.detach({ threadId, providerSessionId });
+        return { token, status: config!.peekaboo };
+      });
+      const first = yield* prepare();
+      assert.equal(first.status, "installed");
+      assert.deepEqual(yield* prepare(), first);
+      yield* policy.updateSettings({ disabledSkills: ["computer-use:computer-use"] });
+      const withdrawn = yield* prepare();
+      assert.equal(withdrawn.status, "unavailable");
+      assert.isUndefined(yield* registry.resolve(first.token));
+      assert.deepEqual(yield* prepare(), withdrawn);
+      yield* policy.updateSettings({ disabledSkills: [] });
+      const restored = yield* prepare();
+      assert.equal(restored.status, "installed");
+      assert.isUndefined(yield* registry.resolve(withdrawn.token));
+      yield* manager.close(providerSessionId);
+      assert.isUndefined(yield* registry.resolve(restored.token));
+    }).pipe(
+      Effect.provide(Layer.merge(settings, layerTest({ state, serverSettingsLayer: settings }))),
+      Effect.provideService(InstalledFeatures, installed),
+    );
+    assert.equal(
+      (yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: false,
+        projectOverride: false,
+        settingsUnreadable: true,
+      }).pipe(Effect.provideService(InstalledFeatures, installed)))?.peekaboo,
+      "unavailable",
     );
   }),
 );

@@ -32,7 +32,19 @@ const json = Schema.decodeUnknownEffect(
   ),
 );
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
-const bounds = Schema.Struct({ x: Schema.Int, y: Schema.Int, width: positive, height: positive });
+const listedBounds = Schema.Struct({
+  x: Schema.Int,
+  y: Schema.Int,
+  width: positive,
+  height: positive,
+});
+const dimension = Schema.Finite.check(Schema.isGreaterThan(0));
+const bounds = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: dimension,
+  height: dimension,
+});
 const appList = Schema.Struct({
   apps: Schema.Array(
     Schema.Struct({
@@ -48,7 +60,7 @@ const windowList = Schema.Struct({
     Schema.Struct({
       window_title: Schema.String,
       window_id: Schema.optionalKey(positive),
-      bounds: Schema.optionalKey(bounds),
+      bounds: Schema.optionalKey(listedBounds),
     }),
   ),
 });
@@ -123,8 +135,13 @@ export const localHost: PeekabooHost = {
 const failed = (reason: Failure) => Effect.fail(reason);
 const unrecognized = () => "peekaboo-incompatible" as const;
 const nativeError = (reason: Failure) => new PluginPreviewError({ code: "capture", reason });
-const sameBounds = (a: typeof bounds.Type, b: typeof bounds.Type) =>
-  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+// Peekaboo 4.9.12 window list uses Swift Int(CGFloat), truncating toward zero.
+// Only the list loses precision. The Bridge checks the original snapshot's exact CGRect at click.
+const matchesList = (exact: typeof bounds.Type, listed: typeof listedBounds.Type) =>
+  Math.trunc(exact.x) === listed.x &&
+  Math.trunc(exact.y) === listed.y &&
+  Math.trunc(exact.width) === listed.width &&
+  Math.trunc(exact.height) === listed.height;
 
 const readPng = async (file: string, width: number, height: number) => {
   if (width > 8192 || height > 8192 || width * height > 33_554_432)
@@ -251,16 +268,16 @@ export function makePeekaboo(host: PeekabooHost) {
     const [[x, y], [width, height]] = coordinates.logical_bounds;
     const pixels = coordinates.image_size_pixels;
     const scale = coordinates.scale_factor;
-    if (!sameBounds(selected.bounds, { x, y, width, height }))
-      return yield* failed("window-changed");
-    if (Math.round(width * scale) !== pixels.width || Math.round(height * scale) !== pixels.height)
+    const exact = { x, y, width, height };
+    if (!matchesList(exact, selected.bounds)) return yield* failed("window-changed");
+    if (width * scale !== pixels.width || height * scale !== pixels.height)
       return yield* failed("invalid-image");
     const bytes = yield* Effect.tryPromise({
       try: () => readPng(file, pixels.width, pixels.height),
       catch: () => "invalid-image" as const,
     });
     const current = yield* resolve(target);
-    if (!sameBounds(selected.bounds, current.bounds)) return yield* failed("window-changed");
+    if (!matchesList(exact, current.bounds)) return yield* failed("window-changed");
     return {
       ...pixels,
       bytes,
@@ -278,7 +295,7 @@ export function makePeekaboo(host: PeekabooHost) {
           appId: target.sourceSessionId,
           windowId: target.targetId,
           snapshot: result.snapshot_id,
-          bounds: selected.bounds,
+          bounds: exact,
           captured,
         }).pipe(Effect.mapError(unrecognized)),
       }),
@@ -307,7 +324,7 @@ export function makePeekaboo(host: PeekabooHost) {
       )
         return yield* failed("invalid-point");
       const selected = yield* resolve(target);
-      if (!sameBounds(frame.bounds, selected.bounds)) return yield* failed("window-changed");
+      if (!matchesList(frame.bounds, selected.bounds)) return yield* failed("window-changed");
       yield* authorize;
       const age = (yield* Clock.currentTimeMillis) - frame.captured;
       if (age < 0 || age > 10_000) return yield* failed("stale-observation");

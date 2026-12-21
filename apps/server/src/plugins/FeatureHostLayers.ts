@@ -53,6 +53,7 @@ export const layerEvents = Layer.effect(
       admitFinalization: contributions.admit,
       recordHostEvents: deliveries.recordHostEvents,
       eraseProjectSource: deliveries.eraseProjectSource,
+      previewEvents: previews.previewEvents,
       stopThread: previews.stopThread,
       approvals: yield* ThreadPolicyApprovalStore.ThreadPolicyApprovalStore,
       continuations: yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,

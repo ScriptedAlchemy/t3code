@@ -12,6 +12,8 @@ The execution Mac's Bridge must report Screen Recording, Accessibility and Event
 
 Build from the repository root with `vp run --filter @t3tools/plugin-peekaboo build:federation`. Distribute the entire `packages/plugin-peekaboo/dist` directory. The build prints the SHA-256 of `federation-artifacts.json`. Verify the digest with the publisher through a trusted channel before enabling the release.
 
+The Federated Plugin Stack workflow checks the installed distribution with a simulated Bridge and uploads the complete directory as `peekaboo-darwin-<commit>`. It includes both Intel and Apple silicon variants. Extract the archive before staging it. The pin identifies the manifest inside the directory. A workflow artifact alone does not add a trusted catalog entry or publish a release.
+
 Use the host's companion controls if its trusted catalog includes Peekaboo. For a local distribution, use the normal feature commands with the same isolated profile throughout.
 
 ```sh
@@ -27,12 +29,14 @@ Restart T3 on that profile. To update, repeat with the new distribution and pin.
 Ask explicitly for a Mac app UI task in a full-access thread in default interaction mode. The installed release provides MCP tools with the following suffixes. A client must support T3 MCP and image results. External clients and forwarded peer reads cannot drive the window.
 
 1. Use `peekaboo_apps` and pass the desired `appId` to `peekaboo_windows`. Ask the user if the target is ambiguous.
-2. Pass one returned `windowId` to `peekaboo_observe`. The choice expires after a minute. Use the returned `handle` to refresh. The host publishes this session through the existing preview service.
-3. Use `t3_feature_preview_click` with the handle's session ID and incarnation, the observation's media ID and integer window-local points. Divide image pixels by `geometry.pixelScale`. Viewer images give no input authority. Each agent observation permits one attempt within ten seconds. Capture again to verify the effect. Never replay an uncertain click.
-4. Pass the handle to `peekaboo_stop` or use Stop in a connected preview client. A new user request requires fresh selection and observation.
+2. Pass one returned `windowId` to `peekaboo_observe`. The choice expires after a minute, on a new listing, or when the request ends. Use the returned `handle` to refresh. The host publishes this session through the existing preview service.
+3. Use `t3_feature_preview_click` with the handle's session ID and incarnation, the observation's media ID and integer window-local points. Divide image pixels by `geometry.pixelScale`. Choose a point inside the control that maps to whole logical coordinates. The snapshot retains the exact window bounds, including fractional origins and sizes. Viewer images give no input authority. Each agent observation permits one attempt within ten seconds. Capture again to verify the effect. Never replay an uncertain click.
+4. Pass the handle to `peekaboo_stop` or use Stop in a connected preview client. Either action stops all Peekaboo windows in the thread. Thread Stop also ends other previews.
+
+Stop cancels pending work and invalidates every outstanding choice and observation, including those for work already queued. Only a new user request from the web or mobile client can start another session. Select the window and observe it again. A resumed provider session, agent message or scheduled task cannot reopen it. Finishing the run also ends its session.
 
 ## Integration and verification
 
 The plugin ID is `t3/peekaboo`. The server loads `./feature` from the verified Node inventory. The preview ID is `window`. The host resolves installation in `peekabooSelection` and carries it through the provider session. Enforce execution-user consent at the host's feature invocation, viewer capture and final input authorization boundaries. Disabling a plugin takes effect on restart.
 
-After building on macOS, run `node apps/server/scripts/check-peekaboo-companion.ts`. It verifies the distribution in temporary profiles, loads the installed remote and calls T3 MCP with a substituted CLI. It never requires a desktop or live credentials. For a separate packaged-product check, record the digest and provider, operate a disposable window at 1× and 2×, verify the changed control in a fresh image, then test Stop, restart and disable.
+After building, run `node apps/server/scripts/check-peekaboo-companion.ts`. It verifies the distribution in temporary profiles, loads the installed remote and calls T3 MCP with a substituted CLI on a simulated Mac. It exercises the host permission checks, replay, Stop, and reauthorization after a new user request. It never requires a desktop or live credentials. For a separate packaged-product check, record the digest and provider, operate a disposable window at 1× and 2×, verify the changed control in a fresh image, then test Stop, restart and disable.

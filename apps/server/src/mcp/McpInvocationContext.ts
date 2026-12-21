@@ -32,6 +32,8 @@ export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
 export interface McpThreadCaller {
   readonly peekaboo?: "installed" | "unavailable";
+  /** Viewer reads must neither keep the provider alive nor retain the MCP bearer. */
+  readonly peekabooSessionActive?: Effect.Effect<boolean>;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;

@@ -123,6 +123,14 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       .digest(Digest.sha256, new TextEncoder().encode(token))
       .pipe(Effect.map(bytesToHex), Effect.orDie);
 
+  const sessionActive = Effect.fn("McpSessionRegistry.sessionActive")(function* (
+    tokenHash: string,
+  ) {
+    const alive = yield* currentAliveMark;
+    const record = (yield* SynchronizedRef.get(state)).records.get(tokenHash);
+    return !!record && !record.expired && idleMs(record.lastAlive, alive) <= livenessWindowMs;
+  });
+
   const issue: McpSessionRegistryShape["issue"] = Effect.fn("McpSessionRegistry.issue")(
     function* (request) {
       const peekaboo = selected && !request.allowPeekaboo ? "unavailable" : selected;
@@ -137,6 +145,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         thread: {
           threadId: ThreadId.make(request.threadId),
           ...(peekaboo && { peekaboo }),
+          ...(peekaboo === "installed" && { peekabooSessionActive: sessionActive(tokenHash) }),
           providerSessionId,
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
           subagent: request.subagent === true,

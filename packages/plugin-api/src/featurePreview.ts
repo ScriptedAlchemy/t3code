@@ -68,6 +68,8 @@ export interface FeaturePreviewImplementation {
 export class FeaturePreviews extends Context.Service<
   FeaturePreviews,
   {
+    /** Opaque host lifetime for transient choices. Never serialize it or accept it as tool input. */
+    readonly selectionScope?: object;
     readonly open: (
       previewId: string,
       target: PluginPreviewTarget,

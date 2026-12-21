@@ -15,6 +15,7 @@ const adapter = makePeekaboo(localHost);
 
 interface Selection {
   readonly scope: PluginOperationScope;
+  readonly sessionId: string;
   readonly expires: number;
   readonly target: PluginPreviewTarget;
 }
@@ -24,12 +25,7 @@ export const featurePlugin = {
   target: "node",
   previews: [adapter.implementation],
   activate: Effect.sync(() => {
-    const choices = new Map<string, Selection>();
-    const clearChoices = (threadId: PluginOperationScope["threadId"], now: number) => {
-      for (const [key, entry] of choices) {
-        if (entry.expires <= now || entry.scope.threadId === threadId) choices.delete(key);
-      }
-    };
+    const selections = new WeakMap<object, Map<string, Selection>>();
     return [
       implementFeatureOperation(apps, () =>
         adapter.apps.pipe(
@@ -39,16 +35,19 @@ export const featurePlugin = {
       implementFeatureOperation(
         windows,
         Effect.fn("Peekaboo.listWindows")(function* ({ appId }) {
-          const { scope } = yield* FeatureInvocation;
+          const { scope, principal } = yield* FeatureInvocation;
+          const { selectionScope } = yield* FeaturePreviews;
+          if (!selectionScope) return yield* Effect.fail("window-lost" as const);
           const rows = yield* adapter.windows(appId);
           const now = yield* Clock.currentTimeMillis;
-          clearChoices(scope.threadId, now);
+          const choices = new Map<string, Selection>();
+          selections.set(selectionScope, choices);
           return rows.slice(0, 48).map((row) => {
-            if (choices.size >= 512) choices.delete(choices.keys().next().value!);
             // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Federated handlers have no host SecureRandom service.
             const windowId = crypto.randomUUID();
             choices.set(windowId, {
               scope,
+              sessionId: principal.sessionId,
               expires: now + 60_000,
               target: {
                 executionHostId: scope.environmentId,
@@ -64,21 +63,23 @@ export const featurePlugin = {
       implementFeatureOperation(
         observe,
         Effect.fn("Peekaboo.observe")(function* (input) {
-          const { scope } = yield* FeatureInvocation;
+          const { scope, principal } = yield* FeatureInvocation;
           const previews = yield* FeaturePreviews;
           let handle = input.handle;
           if (input.windowId !== undefined) {
             const now = yield* Clock.currentTimeMillis;
-            const entry = choices.get(input.windowId);
+            if (!previews.selectionScope) return yield* Effect.fail("window-lost" as const);
+            const entry = selections.get(previews.selectionScope)?.get(input.windowId);
             if (
               !entry ||
+              entry.sessionId !== principal.sessionId ||
               entry.expires <= now ||
               entry.scope.environmentId !== scope.environmentId ||
               entry.scope.projectId !== scope.projectId ||
               entry.scope.threadId !== scope.threadId
             )
               return yield* Effect.fail("window-lost" as const);
-            clearChoices(scope.threadId, now);
+            selections.delete(previews.selectionScope);
             handle = yield* previews.open(preview.localId, entry.target);
           }
           if (!handle) return yield* Effect.fail("window-lost" as const);
@@ -94,9 +95,8 @@ export const featurePlugin = {
         stop,
         Effect.fn("Peekaboo.stop")(function* (handle) {
           const previews = yield* FeaturePreviews;
-          const { scope } = yield* FeatureInvocation;
-          clearChoices(scope.threadId, yield* Clock.currentTimeMillis);
           yield* previews.end(handle);
+          if (previews.selectionScope) selections.delete(previews.selectionScope);
           return { stopped: true };
         }),
       ),

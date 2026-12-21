@@ -1749,7 +1749,21 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           authorizationHeader: "Bearer test",
           browserToolsAvailable: false,
         };
-        yield* sessions.set({ ...config, peekaboo: "installed" });
+        yield* sessions.set({
+          ...config,
+          peekaboo: "installed",
+          tools: {
+            servers: [
+              {
+                name: "node_repl",
+                transport: { type: "stdio", command: "node", args: ["custom.js"], env: [] },
+              },
+            ],
+            fingerprint: "custom",
+            disabledSkills: [],
+            disabledAgentMcpServers: [],
+          },
+        });
         const { thread, controller } = yield* openCodexHarness({
           scenario,
           enableComputerUse: true,
@@ -1767,6 +1781,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         assert.include(selected, "t3_feature_preview_click");
         assert.include(selected, "peekaboo_stop");
         assert.notInclude(selected, "SKILL.md");
+        const start = controller.requests().find((r) => r.method === "thread/start");
+        assert.include(JSON.stringify(start?.params), "custom.js");
+        assert.include(JSON.stringify(start?.params), config.endpoint);
+        assert.isFalse(controller.requests().some((r) => r.method === "config/batchWrite"));
         yield* sessions.set({ ...config, peekaboo: "unavailable" });
         assert.include(yield* route(), "Computer Use is unavailable");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
