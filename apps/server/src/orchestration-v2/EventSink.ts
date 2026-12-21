@@ -2872,9 +2872,11 @@ const layerBase: Layer.Layer<
           }),
         "background",
         (committed) =>
-          committed.replayed || input.isCurrent()
-            ? Effect.void
-            : Effect.fail(new DomainStore.DomainError({ operation: "commit", reason: "stale" })),
+          Effect.suspend(() =>
+            committed.replayed || input.isCurrent()
+              ? Effect.void
+              : Effect.fail(new DomainStore.DomainError({ operation: "commit", reason: "stale" })),
+          ),
       ).pipe(
         Effect.mapError((cause) =>
           isDomainError(cause)
