@@ -297,6 +297,15 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             : Effect.fail(error);
         }),
       ));
+    if (
+      (operation === "install" || operation === "add") &&
+      current?.entries.some(
+        (entry, index) =>
+          entry.lockSha256 === pin && current.installation.selection.plugins[index]!.enabled,
+      )
+    ) {
+      return current;
+    }
     const owner = current?.damagedInventories.get(digest);
     if (owner === pin || (activation && !current && operation !== "install")) {
       if (operation === "stage") {
