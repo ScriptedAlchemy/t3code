@@ -109,6 +109,30 @@ describe("planFeatureDependencies", () => {
       required: false,
     });
   });
+  it("preserves ambiguity across missing services and only counts admitted web providers", () => {
+    const web = { ...token, target: "web" as const };
+    const choice = dependency(["first", "second"], { token: web });
+    const missing = dependency(["absent"], { localId: "other", token: web });
+    const providers = [provider("first", web), provider("second", web)];
+    const consumer = { pluginId: "consumer", requiredServices: [choice, missing] } as const;
+    const admitted = new Set(["consumer", "first", "second"]);
+    const result = planFeatureDependencies([...providers, consumer], admitted, "web");
+    expect(result.plugins[0]?.unavailable).toBe("ambiguous-service:text");
+    expect(
+      planFeatureDependencies(
+        [...providers, { ...consumer, requiredServices: [missing, choice] }],
+        admitted,
+        "web",
+      ),
+    ).toEqual(result);
+    const filtered = planFeatureDependencies(
+      [...providers, { ...consumer, requiredServices: [choice] }],
+      new Set(["consumer", "first"]),
+      "web",
+    );
+    expect(filtered.order).toEqual(["first", "consumer"]);
+    expect(filtered.plugins[0]?.services[0]?.provider?.pluginId).toBe("first");
+  });
   it("rejects every cycle member, including optional edges, without blocking unrelated features", () => {
     const result = plan([
       {
