@@ -390,6 +390,11 @@ if (import.meta.main) {
           Effect.scoped,
           Effect.andThen(checkInstallation()),
           Effect.andThen(checkRemoteInstallation()),
+          Effect.andThen(
+            Effect.promise(() => import("./check-packaged-plugin-defaults.ts")).pipe(
+              Effect.flatMap(({ checkPackagedPluginDefaults }) => checkPackagedPluginDefaults()),
+            ),
+          ),
         );
   check.pipe(
     Effect.scoped,

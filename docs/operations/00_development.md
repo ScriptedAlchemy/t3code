@@ -99,11 +99,18 @@ To ship verified plugin defaults in a custom desktop build, set
 `pack-feature-plugin` output, or `companion` with a pinned `federation-artifacts.json`
 distribution. Supply digests from your trusted release process.
 
-The desktop and its native backend use these defaults when the corresponding
-user selection is absent. An existing activation, including a disabled
-selection, takes precedence. The existing `T3CODE_PROVIDER_PLUGINS` and
-`T3CODE_FEATURE_PLUGINS` launch overrides take priority, including an empty
-value to opt out of that category.
+The desktop and its native backend load the packaged defaults for each category
+until a user activation exists for that category. Saving the first activation,
+including by adding a plugin, replaces the entire packaged category. This also
+replaces any packaged preview deny rules in the feature category. A disabled
+activation still takes precedence.
+
+CLI and Settings management show and act on user-installed records. Status,
+disable, and rollback apply to those records. To opt out at launch, set
+`T3CODE_PROVIDER_PLUGINS` or `T3CODE_FEATURE_PLUGINS` to an empty value for the
+corresponding category. An explicit launch override takes precedence over
+both user activations and packaged defaults. Secret provider plugins require
+an explicit `T3CODE_SECRET_PROVIDER_PLUGINS` launch selection.
 
 ### Linux AppImage prerequisites
 

@@ -1516,8 +1516,8 @@ export const layerInstalled = Layer.effect(
       featureActivation,
       packagedPluginDefaults,
     ).pipe(
-      Effect.catch(() =>
-        Effect.logWarning("Cannot read installed features. Run t3 plugins feature status.").pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Cannot read the feature plugin selection.", error.problem).pipe(
           Effect.as(undefined),
         ),
       ),

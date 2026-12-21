@@ -234,10 +234,10 @@ const startLocalBackend = Effect.gen(function* () {
                 webFiles: installed.webFiles,
               },
           ),
-          Effect.catch(() =>
-            logBootstrapWarning(
-              "Cannot read installed provider plugins. Run t3 plugins status.",
-            ).pipe(Effect.as(undefined)),
+          Effect.catch((error) =>
+            logBootstrapWarning("Cannot read the provider plugin selection.", {
+              problem: error.message,
+            }).pipe(Effect.as(undefined)),
           ),
         );
   const features =
@@ -254,10 +254,10 @@ const startLocalBackend = Effect.gen(function* () {
                 webFiles: installed.webFiles,
               },
           ),
-          Effect.catch(() =>
-            logBootstrapWarning(
-              "Cannot read installed features. Run t3 plugins feature status.",
-            ).pipe(Effect.as(undefined)),
+          Effect.catch((error) =>
+            logBootstrapWarning("Cannot read the feature plugin selection.", {
+              problem: error.message,
+            }).pipe(Effect.as(undefined)),
           ),
         );
   yield* electronProtocol.registerDesktopProtocol({
