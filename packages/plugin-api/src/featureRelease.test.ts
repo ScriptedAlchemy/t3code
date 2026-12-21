@@ -6,6 +6,7 @@ import { defineFeatureOperation } from "./feature.ts";
 import {
   decodeFeaturePluginSelection,
   decodeInstalledFeatureSelection,
+  FeatureToolDeclaration,
   isHostedFeatureRelease,
   projectServerFeatures,
   type FeaturePluginRelease,
@@ -138,6 +139,37 @@ describe("format 29 feature declarations", () => {
     expect(() => validateFeatureReleaseCompatibility(unavailable, release)).toThrow("unsupported");
     expect(() => toFeatureUiRelease(unavailable)).toThrow("unsupported");
     expect(decode({ ...release, legacyMetadata: true })).toEqual(selection(release));
+  });
+
+  it("admits linked environments only on a thread JSON read", () => {
+    const withTool = (
+      tool: unknown,
+      operations: ReadonlyArray<unknown> = declaresWorker.operations,
+    ) => ({
+      ...declaresWorker,
+      operations,
+      tools: [tool],
+    });
+    const linked = { ...readTool, linkedEnvironments: true } as const;
+    expect(decode(withTool(linked))).toEqual(selection(withTool(linked)));
+    expect(() =>
+      decode(withTool(linked, [{ ...release.operations[0]!, scope: "project" }])),
+    ).toThrow("unavailable operation");
+    expect(() => decode(withTool({ ...linked, linkedEnvironments: false }))).toThrow();
+    expect(() => decode(withTool({ ...linked, resultMedia: "preview-observation" }))).toThrow();
+    const command = {
+      localId: "record",
+      title: "Record decision",
+      description: "Record a decision on the thread.",
+      access: "command",
+      effects: "data",
+      domainId: "decisions",
+      commandId: "record",
+      commandVersion: "1",
+    } as const;
+    const decodeTool = Schema.decodeUnknownSync(FeatureToolDeclaration);
+    expect(decodeTool(command)).toEqual(command);
+    expect(() => decodeTool({ ...command, linkedEnvironments: true })).toThrow();
   });
 
   it("retains the selected Node implementations and rejects missing or mismatched exports", () => {
