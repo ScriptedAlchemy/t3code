@@ -37,7 +37,10 @@ function harness() {
   const port = createRuntimeRequestFocusPort({
     timeoutMs: 100,
     now: () => time,
-    request: (target, document) => requests.push({ target, document }),
+    request: (target, document = globalThis.document) => {
+      requests.push({ target, document });
+      return undefined;
+    },
     schedule: (document, check) => {
       const entry = { document, check };
       queue.push(entry);

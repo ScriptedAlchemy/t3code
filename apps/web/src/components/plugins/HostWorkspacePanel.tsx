@@ -72,6 +72,7 @@ import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
 import {
   focusRuntimeRequest,
+  readRuntimeRequestSession,
   requestDestination,
   workspaceRuntimeRequestGeneration,
   type RuntimeRequestResource,
@@ -289,6 +290,13 @@ function WorkspacePanelInstance(props: {
     const popout = threadPopoutWindow(target);
     const destination = requestDestination({ ownThread, popout, view, mainWindow: window });
     const generation = readFeatureGeneration();
+    const session = readRuntimeRequestSession(environmentId);
+    if (session === null) return Promise.resolve({ status: "refused", reason: "inactive" });
+    const location = router.history.location;
+    let panelRevision = panels.getUserActionRevision(props.threadRef);
+    const ownsPanel = () =>
+      router.history.location === location &&
+      panels.getUserActionRevision(props.threadRef) === panelRevision;
     const navigation = startRuntimeRequestNavigation(navigationKey);
     return focusRuntimeRequest({
       target,
@@ -298,7 +306,7 @@ function WorkspacePanelInstance(props: {
       signal: navigation.signal,
       // The panel may unmount on purpose (its own thread closes it), so currency follows
       // the host registration and connection, not this component.
-      isCurrent: hostIsCurrent,
+      isCurrent: () => hostIsCurrent() && readRuntimeRequestSession(environmentId) === session,
       open: () => {
         if (ownThread) panels.close(props.threadRef);
         else if (popout) revealThreadPopout(target);
@@ -309,13 +317,15 @@ function WorkspacePanelInstance(props: {
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(target),
           });
+        panelRevision = panels.getUserActionRevision(props.threadRef);
       },
       isAvailable: () =>
         readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
         readFeatureGeneration() === generation &&
+        (!(ownThread || destination.inPanel) || ownsPanel()) &&
         resolveRequest({ kind: "runtime-request", ...target, requestId: request.id }) !== null,
       onUnavailable: () => {
-        if (origin && (ownThread || destination.inPanel))
+        if (origin && (ownThread || destination.inPanel) && ownsPanel())
           panels.activateSurface(props.threadRef, origin.id);
         toastManager.add({ type: "error", title: gt`Unavailable` });
       },

@@ -66,7 +66,13 @@ on:
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ComposerExtension*
+      - apps/web/src/components/chat/ComposerPendingUserInputPanel*
+      - apps/web/src/components/chat/MessagesTimeline*
+      - apps/web/src/components/chat/usePendingThreadRequests.ts
       - apps/web/src/components/chat/composerSubmission*
+      - apps/web/src/components/plugins/**
+      - apps/web/src/lib/workspaceFocus.ts
+      - apps/web/src/questionAttachments.ts
       - apps/web/src/components/settings/ProviderSettingsPanel*
       - apps/web/src/components/settings/ProviderPluginsDialog*
       - apps/web/src/components/settings/AddProviderInstanceDialog*
@@ -271,6 +277,16 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 5
         run: vp test run --config test/composer-ui.vite.config.ts
+
+      - name: Verify keyboard request navigation in the composer and timeline
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: >-
+          vp test run --project browser --maxWorkers=1
+          src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx
+          src/components/chat/MessagesTimeline.browser.test.tsx
+          src/components/plugins/workspaceRuntimeRequests.browser.test.tsx
+          -t 'opens a later pending request|reveals and focuses an off-screen approval|focuses the request in'
 
       - name: Call a scoped feature from an independent browser artifact
         working-directory: apps/web

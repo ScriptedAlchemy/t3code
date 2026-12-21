@@ -7,10 +7,17 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  makeThreadRequestsResolvedAnnouncer,
+  userInputDraftKey,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import { startWorkspaceFocusIn, workspaceAreaProps } from "~/lib/workspaceFocus";
+import { focusRuntimeRequest, pageRequestDestination } from "../plugins/workspaceRuntimeRequests";
+import { createRuntimeRequestFocusPort } from "../plugins/workspaceFocusPort";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -22,7 +29,7 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
-import { questionAttachmentDraftId } from "../../questionAttachments";
+import { questionAttachmentDraftId, usePendingUserInputAnswers } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { pendingDraftWork } from "./pendingDraftWork";
@@ -210,7 +217,13 @@ it("stays on an unanswered question or one with pending draft work when the comp
 function PanelProbe(props: ProbeProps) {
   const state = useProbeRequests(props);
   return (
-    <>
+    <section
+      {...workspaceAreaProps("composer", 1)}
+      data-chat-thread-key={scopedThreadKey({
+        environmentId: props.environmentId,
+        threadId: props.projection.thread.id,
+      })}
+    >
       <button type="button">Elsewhere</button>
       <ComposerPendingUserInputPanel
         pendingUserInputs={state.pendingUserInputs}
@@ -223,9 +236,41 @@ function PanelProbe(props: ProbeProps) {
         onAdvance={state.onAdvanceActivePendingUserInput}
         onDismiss={() => {}}
       />
-    </>
+    </section>
   );
 }
+
+it("opens a later pending request without changing the earlier answer draft", async () => {
+  const environmentId = EnvironmentId.make("request-travel");
+  const projection = questionProjection(threadRef.threadId);
+  const target = { ...threadRef, environmentId };
+  await using screen = await render(
+    <PanelProbe environmentId={environmentId} projection={projection} />,
+  );
+  using focus = new DisposableStack();
+  focus.defer(startWorkspaceFocusIn(document));
+  const requestElement = (id: string) =>
+    screen.container.querySelector(`[data-runtime-request-id="${id}"]`);
+  await vi.waitFor(() => expect(requestElement("first")).not.toBeNull());
+  const firstDraftKey = userInputDraftKey(environmentId, target.threadId, "first");
+  const firstDraft = { "question-0": { customAnswer: "Keep this draft" } };
+  await act(() => usePendingUserInputAnswers.setState({ [firstDraftKey]: firstDraft }));
+
+  const result = await focusRuntimeRequest({
+    target,
+    request: projection.runtimeRequests[1]!,
+    destination: pageRequestDestination({ view: window, popout: null }),
+    open: () => {},
+    focus: createRuntimeRequestFocusPort(),
+    isAvailable: () => true,
+    onUnavailable: () => {},
+  });
+
+  expect(result).toEqual({ status: "completed" });
+  expect(requestElement("second")).toBe(document.activeElement);
+  expect(requestElement("first")).toBeNull();
+  expect(usePendingUserInputAnswers.getState()[firstDraftKey]).toEqual(firstDraft);
+});
 
 it("keeps keyboard focus on the options when an answer moves to the next question", async () => {
   await using screen = await render(

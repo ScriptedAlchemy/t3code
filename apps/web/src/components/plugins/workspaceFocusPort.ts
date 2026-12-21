@@ -17,7 +17,7 @@ export type RuntimeRequestFocusPort = (
 const RUNTIME_REQUEST_FOCUS_TIMEOUT_MS = 1_500;
 
 interface FocusPortOptions {
-  readonly request?: (target: WorkspaceFocusTarget, document: Document) => void;
+  readonly request?: typeof requestWorkspaceFocus;
   readonly timeoutMs?: number;
   /** Runs the next check after the destination document's next frame. Returns a cancel. */
   readonly schedule?: (document: Document, check: () => void) => () => void;
@@ -41,11 +41,6 @@ function focusIsWithin(document: Document, selector: string | undefined) {
   return destination !== null && active !== null && destination.contains(active);
 }
 
-/**
- * Settles a fire-and-forget workspace focus request in the destination document.
- * Abort settles cancelled at once; the host focus controller cannot be cancelled, so a
- * request it already accepted may still move focus inside that document.
- */
 export function createRuntimeRequestFocusPort(
   options: FocusPortOptions = {},
 ): RuntimeRequestFocusPort {
@@ -56,10 +51,12 @@ export function createRuntimeRequestFocusPort(
   return (target, document, lifecycle) => {
     let settled = false;
     let cancelCheck: (() => void) | undefined;
+    let cancelFocus: (() => void) | undefined;
     const settle = (result: FocusResult) => {
       if (settled) return;
       settled = true;
       cancelCheck?.();
+      cancelFocus?.();
       lifecycle.signal?.removeEventListener("abort", onAbort);
       lifecycle.onSettled(result);
     };
@@ -77,7 +74,7 @@ export function createRuntimeRequestFocusPort(
       if (now() >= deadline) return settle("unavailable");
       cancelCheck = schedule(document, check);
     };
-    request(target, document);
+    cancelFocus = request(target, document, lifecycle.isAvailable);
     if (!settled) cancelCheck = schedule(document, check);
   };
 }
