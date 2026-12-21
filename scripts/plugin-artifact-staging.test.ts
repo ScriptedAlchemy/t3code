@@ -131,6 +131,26 @@ it.live("stages verified remotes for the target CPU and rechecks cached web file
       ).toBe("engine");
       expect(yield* fs.readFileString(entry)).toBe("web");
       expect(yield* fs.exists(path.join(directory, "node"))).toBe(false);
+      if (!(yield* HostProcess.isWindows)) {
+        const installed = path.join(
+          staged,
+          "installed",
+          lock.inventorySha256,
+          "files",
+          "node",
+          "entry.js",
+        );
+        for (const mode of [0o755, 0o644, 0o4555, 0o666, 0o4444]) {
+          yield* fs.chmod(installed, mode);
+          yield* Effect.promise(() =>
+            expect(artifacts.acquire(prepared.release)).rejects.toThrow(
+              "Artifact file mode differs from inventory.",
+            ),
+          );
+        }
+        yield* fs.chmod(installed, 0o444);
+        yield* Effect.promise(() => artifacts.acquire(prepared.release));
+      }
       yield* fs.chmod(entry, 0o644);
       yield* Effect.promise(() =>
         expect(
