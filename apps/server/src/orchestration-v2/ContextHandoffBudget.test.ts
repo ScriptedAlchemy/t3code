@@ -1290,6 +1290,59 @@ describe("handoff delivery", () => {
       }),
   );
 
+  it.effect("restores pending history when the host refuses before native injection", () =>
+    Effect.gen(function* () {
+      const original: OrchestrationV2ContextHandoff = {
+        ...handoff,
+        summaryText: "Original handoff",
+        delivery: {
+          status: "injected",
+          nativeThreadId: "previous",
+          itemIds: [messages[0]!.itemId],
+        },
+      };
+      let durable = original;
+      let views = 0;
+      let injections = 0;
+      const input = {
+        providerThread,
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set<string>(),
+        onDelivered: () =>
+          Effect.sync(() => {
+            views++;
+          }),
+        inject: () =>
+          Effect.sync(() => {
+            injections++;
+            return true;
+          }),
+        persist: (value: OrchestrationV2ContextHandoff) =>
+          Effect.sync(() => {
+            durable = value;
+          }),
+      };
+      const refused = yield* deliverContextHandoffs({
+        ...input,
+        handoffs: [durable],
+        authorizeInject: Effect.gen(function* () {
+          assert.equal(durable.delivery?.status, "pending");
+          return yield* Effect.fail("generation retired");
+        }),
+      }).pipe(Effect.flip);
+      assert.equal(refused, "generation retired");
+      assert.equal(injections, 0);
+      assert.equal(views, 0);
+      assert.deepEqual(durable, original);
+      const delivered = yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
+      yield* delivered.unsent;
+      yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
+      assert.equal(injections, 1);
+      assert.equal(views, 1);
+      assert.equal(durable.delivery?.status, "injected");
+    }),
+  );
+
   it.effect("does not redeliver after ambiguous injection failure", () =>
     Effect.gen(function* () {
       let durable = handoff;
