@@ -15,12 +15,17 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts"
     },
+    "./thread-policy-metadata": {
+      "types": "./src/threadPolicyMetadata.ts",
+      "import": "./src/threadPolicyMetadata.ts"
+    },
     "./client": {
       "types": "./src/client.tsx",
       "import": "./src/client.tsx"
     }
   },
   "scripts": {
+    "build:thread-policy": "rslib build --config rslib.thread-policy-node.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"

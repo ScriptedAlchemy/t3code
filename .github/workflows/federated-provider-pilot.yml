@@ -34,6 +34,19 @@ on:
       - apps/server/src/http.ts
       - apps/server/src/http.test.ts
       - apps/server/scripts/check-feature-federation.ts
+      - apps/server/scripts/check-thread-policy-runtime.ts
+      - apps/server/src/orchestration-v2/ThreadPolicy*
+      - apps/server/src/orchestration-v2/Orchestrator.ts
+      - apps/server/src/orchestration-v2/ProviderEventIngestor*
+      - apps/server/src/orchestration-v2/ContextHandoffDelivery.ts
+      - apps/server/src/orchestration-v2/ContextHandoffBudget.test.ts
+      - apps/server/src/orchestration-v2/EffectWorker*
+      - apps/server/src/orchestration-v2/EventSink*
+      - apps/server/src/orchestration-v2/ProviderTurnStartService*
+      - apps/server/src/orchestration-v2/ProviderTurnControlService*
+      - apps/server/src/orchestration-v2/RunExecutionService*
+      - apps/server/src/orchestration-v2/UserFacingErrors*
+      - apps/server/src/mcp/threadAccess*
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -94,6 +107,7 @@ on:
       - packages/client-runtime/src/secretRequest*
       - packages/client-runtime/src/registry/**
       - packages/client-runtime/src/state/server.ts
+      - packages/client-runtime/src/state/orchestrationV2Projection*
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/state/environmentServers.ts
@@ -222,6 +236,20 @@ jobs:
           src/provider/providerInstallation.test.ts
           src/usage/UsageService.test.ts
 
+      - name: Test thread policy binding and dispatch
+        working-directory: apps/server
+        run: >-
+          vp test run --maxWorkers=1
+          src/plugins/ThreadPolicyRegistry.test.ts
+          src/plugins/DomainProjectionRollback.test.ts
+          src/orchestration-v2/ThreadPolicy.integration.test.ts
+          src/orchestration-v2/ContextHandoffBudget.test.ts
+          src/orchestration-v2/ProviderEventIngestor.test.ts
+          src/persistence/FederationMigrations/138_ThreadPolicyBindings.test.ts
+          src/orchestration-v2/ProviderTurnControlService.test.ts
+          src/orchestration-v2/UserFacingErrors.test.ts
+          src/mcp/threadAccess.test.ts
+
       - name: Test the shared client catalog
         working-directory: packages/client-runtime
         run: >-
@@ -230,6 +258,7 @@ jobs:
           src/providerPlugins.test.ts
           src/secretRequest.test.ts
           src/rpc/featureOperations.test.ts
+          src/state/orchestrationV2Projection.test.ts
           stories/RpcSession.story.ts
 
       - name: Test workspace ownership and third-party notices
@@ -298,6 +327,12 @@ jobs:
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
+
+      - name: Verify the emitted Node thread policy across SQLite reopens
+        timeout-minutes: 3
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:thread-policy
+          node apps/server/scripts/check-thread-policy-runtime.ts
 
       - name: Verify the emitted vault, settings, and real credential consumer
         timeout-minutes: 3

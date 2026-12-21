@@ -16,10 +16,13 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
   port = 3103,
+  target: "node" | "thread-policy-node" = "node",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* path.fromFileUrl(new URL("../dist/federation/node", import.meta.url));
+  const directory = yield* path.fromFileUrl(
+    new URL(`../dist/federation/${target}`, import.meta.url),
+  );
   const root = yield* fs.realPath(directory);
   yield* fs.access(path.join(root, "mf-manifest.json"));
   const withinRoot = (file: string) => {
