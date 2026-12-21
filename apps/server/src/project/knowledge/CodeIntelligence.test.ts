@@ -12,6 +12,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeCryptoEffect from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
   OrchestrationV2AppThread,
@@ -47,7 +48,7 @@ import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 import * as CodeIntelligence from "./CodeIntelligence.ts";
 import { indexRootFor, linkCheckoutSources } from "./codeIndexLayout.ts";
-import { pinPublishedGeneration } from "./codeIndexLocks.ts";
+import * as CodeIndexLocks from "./codeIndexLocks.ts";
 import { rankListing } from "./codeIntelligenceWorker.ts";
 import * as FileHistory from "./FileHistory.ts";
 
@@ -1470,7 +1471,7 @@ it.effect("keeps a generation a reader pins while removing the rest of the index
       );
       const root = indexRoot(fixture.root);
       assert.deepEqual(yield* refresh(), { _tag: "Published", generation: 1 });
-      const pin = yield* Effect.sync(() => pinPublishedGeneration(root));
+      const pin = yield* Effect.sync(() => CodeIndexLocks.pinPublishedGeneration(root));
       assert.equal(pin.generation, 1);
 
       yield* removeCheckoutIndex(fixture.root);
@@ -1804,7 +1805,7 @@ it.effect("removes the index folders an older version left in the checkout", () 
   ),
 );
 
-it.effect("finds and removes an older version's folders in a checkout with no index yet", () =>
+it.effect("removes an older version's folders from a checkout with no index yet", () =>
   withFixture((fixture) =>
     Effect.gen(function* () {
       const control = NodePath.join(fixture.root, ".codegraph-t3");
@@ -1812,18 +1813,17 @@ it.effect("finds and removes an older version's folders in a checkout with no in
         fixture.root,
         () => ["src/defs.ts"],
       );
-      assert.isFalse(yield* hasCheckoutIndex(fixture.root));
       yield* Effect.promise(async () => {
         await NodeFSP.mkdir(control);
         await NodeFSP.writeFile(NodePath.join(control, "published"), "1");
       });
       assert.isFalse(NodeFS.existsSync(indexRoot(fixture.root)));
-      assert.isTrue(yield* hasCheckoutIndex(fixture.root));
+      // Only T3's own index counts; the checkout itself is read in the analysis process.
+      assert.isFalse(yield* hasCheckoutIndex(fixture.root));
 
       // Settling a thread takes this path, so a worktree nothing rebuilds is still cleaned up.
       yield* removeCheckoutIndex(fixture.root);
       assert.isFalse(NodeFS.existsSync(control));
-      assert.isFalse(yield* hasCheckoutIndex(fixture.root));
       assert.isTrue(NodeFS.existsSync(NodePath.join(fixture.root, "src/defs.ts")));
     }),
   ),
@@ -1848,7 +1848,14 @@ it.effect("clears an older version's folders from checkouts and leaves their ind
         });
       });
 
-      yield* removeLegacyIndexes([broken, fixture.root]);
+      // A permission prompt in the server process would block every HTTP request.
+      const localScan = vi.spyOn(CodeIndexLocks, "hasLegacyIndexFiles");
+      try {
+        yield* removeLegacyIndexes([broken, fixture.root]);
+        assert.strictEqual(localScan.mock.calls.length, 0);
+      } finally {
+        localScan.mockRestore();
+      }
 
       assert.isFalse(NodeFS.existsSync(control));
       assert.isTrue(yield* hasCheckoutIndex(fixture.root));
