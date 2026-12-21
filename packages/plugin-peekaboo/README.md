@@ -33,7 +33,9 @@ Ask explicitly for a Mac app UI task in a full-access thread in default interact
 3. Use `t3_feature_preview_click` with the handle's session ID and incarnation, the observation's media ID and integer window-local points. Divide image pixels by `geometry.pixelScale`. Choose a point inside the control that maps to whole logical coordinates. The snapshot retains the exact window bounds, including fractional origins and sizes. Viewer images give no input authority. Each agent observation permits one attempt within ten seconds. Capture again to verify the effect. Never replay an uncertain click.
 4. Pass the handle to `peekaboo_stop` or use Stop in a connected preview client. Either action stops all Peekaboo windows in the thread. Thread Stop also ends other previews.
 
-Stop cancels pending work and invalidates every outstanding choice and observation, including those for work already queued. Only a new user request from the web or mobile client can start another session. Select the window and observe it again. A resumed provider session, agent message or scheduled task cannot reopen it. Finishing the run also ends its session.
+Stop cancels pending work and invalidates every outstanding choice and observation, including those for work already queued. Finishing a run also ends its session.
+
+To use Peekaboo again after Stop, wait for the current run to finish, then send a new message from web or mobile in this thread. Steering or restarting the current run cannot restore access. A resumed provider session, agent message or scheduled task cannot reopen it either. In the new turn, select the window and observe it again.
 
 ## Integration and verification
 

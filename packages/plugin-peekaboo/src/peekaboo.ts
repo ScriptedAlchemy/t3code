@@ -156,8 +156,8 @@ const isClick = Schema.is(
         coordinateSpace: windowRelative,
         input: point,
         resolved: point,
-        targetPID: Schema.optionalKey(positive),
-        targetWindow: Schema.optionalKey(Schema.Struct({ windowID: positive, bounds })),
+        targetPID: positive,
+        targetWindow: Schema.Struct({ windowID: positive, bounds }),
       }),
     }),
   }),
@@ -222,18 +222,24 @@ export const localHost: PeekabooHost = {
 const failed = (reason: Failure) => Effect.fail(reason);
 const unrecognized = () => "peekaboo-incompatible" as const;
 const nativeError = (reason: Failure) => new PluginPreviewError({ code: "capture", reason });
-const matchesTarget = (response: typeof envelope.Type, target: PluginPreviewTarget) => {
-  const { target_identity, target_receipt } = response;
+// Exact-window see publishes a receipt even without an outcome. Background click
+// also projects the same target as target_identity.
+const matchesTarget = (
+  response: typeof envelope.Type,
+  target: PluginPreviewTarget,
+  command: "see" | "click",
+) => {
+  const { target_identity: projected, target_receipt: received } = response;
   return (
-    [target_identity, target_receipt].every(
-      (value) =>
-        !value ||
-        (String(value.window_id) === target.targetId &&
-          value.pid + "." + value.process_start_identity_decimal === target.sourceSessionId),
-    ) &&
-    (!target_receipt ||
-      String(target_receipt.process_start_identity) ===
-        target_receipt.process_start_identity_decimal)
+    received !== undefined &&
+    String(received.window_id) === target.targetId &&
+    received.pid + "." + received.process_start_identity_decimal === target.sourceSessionId &&
+    String(received.process_start_identity) === received.process_start_identity_decimal &&
+    (projected === undefined
+      ? command === "see"
+      : projected.pid === received.pid &&
+        projected.window_id === received.window_id &&
+        projected.process_start_identity_decimal === received.process_start_identity_decimal)
   );
 };
 // The product can be one representable number above or below the integer pixel count.
@@ -366,7 +372,7 @@ export function makePeekaboo(host: PeekabooHost) {
       ["see", ...selected.args, "--no-elements", "--format", "png", "--path", file],
       "window-lost",
     );
-    if (!matchesTarget(response, target)) return yield* failed("window-lost");
+    if (!matchesTarget(response, target, "see")) return yield* failed("window-lost");
     if (response.outcome !== undefined || response.effect !== undefined) {
       const { effect, outcome } = response;
       if (
@@ -469,7 +475,7 @@ export function makePeekaboo(host: PeekabooHost) {
       if (
         effect !== "confirmed" ||
         !isConfirmedChange(outcome) ||
-        !matchesTarget(response, target) ||
+        !matchesTarget(response, target, "click") ||
         !isClick(data)
       )
         return yield* uncertain;
@@ -479,10 +485,9 @@ export function makePeekaboo(host: PeekabooHost) {
       if (
         String(data.targetWindowId) !== target.targetId ||
         (targetPoint.snapshotId !== undefined && targetPoint.snapshotId !== frame.snapshot) ||
-        (targetPID !== undefined && String(targetPID) !== selected.pid) ||
-        (targetWindow &&
-          (targetWindow.windowID !== data.targetWindowId ||
-            !matchesBounds(targetWindow.bounds, frame.bounds))) ||
+        String(targetPID) !== selected.pid ||
+        targetWindow.windowID !== data.targetWindowId ||
+        !matchesBounds(targetWindow.bounds, frame.bounds) ||
         ![data.inputCoordinates, targetPoint.original, coordinate.input].every((p) =>
           at(p, x, y),
         ) ||
