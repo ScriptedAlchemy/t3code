@@ -2085,6 +2085,78 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["revoked", "settled"] as const)(
+    "rechecks eligibility immediately before the native exact interrupt (%s)",
+    (change) =>
+      Effect.gen(function* () {
+        const recorded = yield* Deferred.make<string>();
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: `exact-interrupt-recheck-${change}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, prompt, controller }) =>
+              controller
+                .emitItem({
+                  threadId,
+                  turnId,
+                  phase: "started",
+                  item: {
+                    type: "userMessage",
+                    id: turnId,
+                    content: [{ type: "text", text: prompt, text_elements: [] }],
+                  },
+                })
+                .pipe(Effect.andThen(Deferred.succeed(recorded, turnId)), Effect.asVoid),
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+          },
+        });
+        const turn = yield* thread.startTurn("Work on the captured execution.");
+        const started = yield* turn.awaitStarted();
+        const nativeTurnId = yield* Deferred.await(recorded);
+        const exact = harness.session.exactInterrupt;
+        if (exact === undefined) return yield* Effect.die("Codex must support exact interruption");
+        const target = {
+          threadId: turn.input.threadId,
+          runId: turn.runId,
+          attemptId: turn.attemptId,
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: started.id,
+          nativeThreadId: nativeThreadId(),
+          nativeTurnId,
+          isCurrent: Effect.succeed(true),
+        };
+        const requests = () =>
+          controller
+            .requests()
+            .filter((r) => r.method === "turn/interrupt")
+            .map((r) => r.params);
+        // The first check admits the target. The second runs just before the native send and
+        // sees the change.
+        let checks = 0;
+        const changing = Effect.gen(function* () {
+          checks++;
+          if (checks === 1) return true;
+          if (change === "revoked") return false;
+          yield* controller.completeTurn({
+            threadId: nativeThreadId(),
+            turnId: nativeTurnId,
+            status: "completed",
+          });
+          yield* turn.awaitTerminal();
+          return true;
+        }).pipe(Effect.orDie);
+        assert.equal(yield* exact.interrupt({ ...target, isCurrent: changing }), "stale");
+        assert.equal(checks, 2);
+        assert.isEmpty(requests());
+        if (change === "revoked") {
+          // The abandoned request leaves no pending completion behind.
+          assert.equal(yield* exact.interrupt(target), "interrupted");
+          assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+          assert.deepEqual(requests(), [{ threadId: nativeThreadId(), turnId: nativeTurnId }]);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("samples a next-prompt suggestion only when enabled for the turn", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);

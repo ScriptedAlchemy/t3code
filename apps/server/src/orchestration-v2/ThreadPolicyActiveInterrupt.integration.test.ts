@@ -14,7 +14,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import type * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -87,7 +88,7 @@ const seedActivePolicyExecution = Effect.fn("ThreadPolicyActiveInterrupt.seed")(
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
   const sink = yield* EventSink.EventSinkV2;
-  yield* activate(routing, continuation, format);
+  const plugin = yield* activate(routing, continuation, format);
   yield* createProject(workspaceRoot);
   const command = create(id);
   yield* orchestrator.dispatch(command);
@@ -118,6 +119,7 @@ const seedActivePolicyExecution = Effect.fn("ThreadPolicyActiveInterrupt.seed")(
   );
   assert.lengthOf(providerTurns, 1);
   return {
+    plugin,
     parentId: command.threadId,
     parentRunId,
     childId,
@@ -416,6 +418,29 @@ it.effect("refuses active interruption when the live provider has no exact-turn 
       assert.deepEqual((yield* domains.inspect(identity(active.parentId)))?.state, { count: 2 });
       assert.isEmpty(yield* outbox.listByCommandId(command.commandId));
       assert.isEmpty(yield* Ref.get(provider.exactCalls));
+      assert.isEmpty(yield* Ref.get(provider.genericCalls));
+    }),
+  ).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("delivers an accepted exact interruption after its plugin unloads", () =>
+  withProvider("child-work-interrupt-unloaded", {}, (provider) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const active = yield* seedActivePolicyExecution("child-work-interrupt-unloaded", provider);
+      yield* orchestrator.dispatch(
+        send(active.parentId, "child-work:interrupt-unload", "interrupt"),
+      );
+      assert.isEmpty(yield* Ref.get(provider.exactCalls));
+      yield* Scope.close(active.plugin, Exit.void);
+      const afterSequence = yield* sink.latestSequence({ threadId: active.childId });
+      yield* worker.drain();
+      yield* awaitRunStatus(active.childId, active.run.id, "interrupted", afterSequence);
+      const calls = yield* Ref.get(provider.exactCalls);
+      assert.lengthOf(calls, 1);
+      assert.strictEqual(calls[0]?.attemptId, active.attempt.id);
       assert.isEmpty(yield* Ref.get(provider.genericCalls));
     }),
   ).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
