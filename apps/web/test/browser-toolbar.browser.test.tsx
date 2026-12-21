@@ -1,14 +1,20 @@
 import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
-import type { BrowserController, UiPlugin } from "@t3tools/plugin-api/ui";
+import {
+  useBrowserController,
+  type BrowserController,
+  type UiPlugin,
+} from "@t3tools/plugin-api/ui";
 import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { BrowserExtensionSurface } from "~/components/preview/BrowserExtensionSurface";
 import { PreviewChromeRow } from "~/components/preview/PreviewChromeRow";
+import { PreviewMoreMenu, type PreviewMoreMenuActions } from "~/components/preview/PreviewMoreMenu";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { loadHostRemote } from "~/federation/host";
 import { composeUiPlugins } from "~/federation/uiPlugins";
@@ -28,6 +34,16 @@ const threadRef = {
   threadId: ThreadId.make("browser-toolbar-fixture"),
 };
 const address = "https://example.com/federated-browser";
+const noop = () => {};
+const moreActions: PreviewMoreMenuActions = {
+  hardReload: noop,
+  setColorScheme: noop,
+  zoomIn: noop,
+  zoomOut: noop,
+  resetZoom: noop,
+  clearCookies: noop,
+  clearCache: noop,
+};
 const desktop: PreviewSessionSnapshot = {
   threadId: threadRef.threadId,
   tabId: "toolbar-tab",
@@ -44,12 +60,14 @@ function Chrome({
   stream,
   onStop,
   onFloat,
+  onSubmit,
 }: {
   visible: boolean;
   loading: boolean;
   stream: ServerBrowserHandle;
   onStop: () => void;
   onFloat: () => void;
+  onSubmit: (url: string) => void;
 }) {
   const state = useThreadPreviewState(threadRef);
   const session = state.sessions[desktop.tabId];
@@ -58,18 +76,33 @@ function Chrome({
   const streamed = session?.runtime === "server";
   return (
     <PreviewChromeRow
-      url="https://example.com/"
+      url=""
       loading={loading}
       canGoBack
       canGoForward={false}
       refreshDisabled={false}
       urlInputRef={inputRef}
-      onBack={() => {}}
-      onForward={() => {}}
-      onRefresh={() => {}}
+      onBack={noop}
+      onForward={noop}
+      onRefresh={noop}
       onStopLoading={onStop}
-      onSubmit={() => {}}
+      onSubmit={onSubmit}
+      onOpenInBrowser={noop}
+      onPickElement={streamed ? undefined : noop}
+      onCapture={streamed ? undefined : noop}
       onPictureInPicture={onFloat}
+      trailingActions={
+        <PreviewMoreMenu
+          enabled
+          actions={moreActions}
+          zoomFactor={1}
+          colorScheme="system"
+          deviceToolbarVisible={false}
+          onToggleDeviceToolbar={noop}
+          nativePictureInPicture={false}
+          profileName={undefined}
+        />
+      }
       extensionActions={
         session ? (
           <BrowserExtensionSurface
@@ -109,7 +142,10 @@ const siblingModule = {
       {
         localId: "healthy",
         kind: "browser.toolbar",
-        Component: () => <span>Other extension</span>,
+        Component: () =>
+          useBrowserController().snapshot.renderer === "streamed" ? (
+            <span>Other extension</span>
+          ) : null,
       },
       {
         localId: "broken",
@@ -121,6 +157,34 @@ const siblingModule = {
     ],
   } satisfies UiPlugin,
 };
+
+function expectToolbarFits(panel: HTMLElement, input: HTMLInputElement, ...controls: Element[]) {
+  const { left, right, top, bottom } = panel.getBoundingClientRect();
+  expect(panel.scrollWidth).toBe(panel.clientWidth);
+  const font = getComputedStyle(input);
+  const canvas = document.createElement("canvas").getContext("2d")!;
+  canvas.font = font.font;
+  expect(
+    input.clientWidth - parseFloat(font.paddingLeft) - parseFloat(font.paddingRight),
+  ).toBeGreaterThanOrEqual(canvas.measureText(input.placeholder).width);
+  for (const control of controls) {
+    const bounds = control.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(control);
+    expect(bounds.left).toBeGreaterThanOrEqual(left);
+    expect(bounds.right).toBeLessThanOrEqual(right);
+    expect(bounds.top).toBeGreaterThanOrEqual(top);
+    expect(bounds.bottom).toBeLessThanOrEqual(bottom);
+    expect(range.getBoundingClientRect().right).toBeLessThanOrEqual(bounds.right);
+    for (
+      let parent = control.parentElement;
+      parent && panel.contains(parent);
+      parent = parent.parentElement
+    ) {
+      expect(parent.scrollWidth).toBe(parent.clientWidth);
+    }
+  }
+}
 
 it("runs emitted toolbar actions on the live preview route and revokes them when withdrawn", async () => {
   if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
@@ -163,21 +227,38 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   } satisfies ServerBrowserHandle;
   const onStop = vi.fn();
   const onFloat = vi.fn();
+  const onSubmit = vi.fn();
   const view = (visible = true, loading = false) => (
     <AppAtomRegistryProvider>
-      <Chrome
-        visible={visible}
-        loading={loading}
-        stream={stream}
-        onStop={onStop}
-        onFloat={onFloat}
-      />
+      <div data-right-panel-surface-content>
+        <Chrome
+          visible={visible}
+          loading={loading}
+          stream={stream}
+          onStop={onStop}
+          onFloat={onFloat}
+          onSubmit={onSubmit}
+        />
+      </div>
     </AppAtomRegistryProvider>
   );
-  await using screen = await render(view());
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1100, 780);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
+  };
+  const panel = document.createElement("div");
+  panel.dataset.previewPanelMode = "inline";
+  panel.style.width = "480px";
+  await using screen = await render(view(), { container: panel });
+  const url = screen.getByRole("textbox", { name: "Search or enter URL" });
+  const input = url.element() as HTMLInputElement;
   const open = screen.getByRole("button", { name: "Open test page" });
   const reload = screen.getByRole("button", { name: "Reload test page" });
+  const status = screen.getByRole("status");
   await expect.element(open).not.toBeInTheDocument();
+  const nativeRowHeight = input.form!.getBoundingClientRect().height;
+  expectToolbarFits(panel, input);
 
   const fixture = await loadHostRemote<{ readRetainedController(): BrowserController | null }>({
     ...browserActionRelease.artifacts.web,
@@ -204,12 +285,32 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   using _plugins = { [Symbol.dispose]: () => install.dispose() };
   await expect.element(open).toBeEnabled();
   const runtimeTab = previewRuntimeTabId(threadRef, "desktop", desktop.tabId);
+  await url.fill(address);
+  await userEvent.keyboard("{Enter}");
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith(address);
   await open.click();
-  await expect.element(screen.getByRole("status")).toHaveTextContent("Sent");
+  await expect.element(status).toHaveTextContent("Sent");
   expect(native.navigate).toHaveBeenCalledExactlyOnceWith(runtimeTab, address);
   expect(stream.navigate).not.toHaveBeenCalled();
-  await reload.click();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(reload).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
   expect(native.refresh).toHaveBeenCalledExactlyOnceWith(runtimeTab);
+  expectToolbarFits(panel, input, open.element(), reload.element(), status.element());
+
+  panel.style.width = "900px";
+  expectToolbarFits(panel, input, open.element(), reload.element(), status.element());
+  expect(input.form!.getBoundingClientRect().height).toBe(nativeRowHeight);
+  panel.style.width = "480px";
+  await screen.rerender(view(true, true));
+  const stop = screen.getByRole("button", { name: "Stop", exact: true });
+  const float = screen.getByRole("button", { name: "Float preview over chat" });
+  expectToolbarFits(panel, input, stop.element(), float.element());
+  await stop.click();
+  await float.click();
+  expect(onStop).toHaveBeenCalledTimes(1);
+  expect(onFloat).toHaveBeenCalledTimes(1);
+  await screen.rerender(view());
   expect(install.registry.getSnapshot().diagnostics).toEqual([
     expect.objectContaining({ pluginId: sibling.pluginId, stage: "render" }),
   ]);
@@ -232,14 +333,13 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   expect(stream.withControl).toHaveBeenCalledTimes(1);
   expect(stream.reload).not.toHaveBeenCalled();
   grant.resolve();
-  await expect.element(screen.getByRole("status")).toHaveTextContent("Sent");
+  await expect.element(status).toHaveTextContent("Sent");
   expect(stream.reload).toHaveBeenCalledTimes(1);
 
   stream.withControl.mockResolvedValueOnce(false);
   await open.click();
-  await expect
-    .element(screen.getByRole("status"))
-    .toHaveTextContent("Couldn’t take control of this page");
+  await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
+  expectToolbarFits(panel, input, open.element(), reload.element(), status.element());
   expect(stream.navigate).not.toHaveBeenCalled();
   expect(native.navigate).toHaveBeenCalledTimes(1);
   expect(native.refresh).toHaveBeenCalledTimes(1);
@@ -247,6 +347,8 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   const oldSurface = retained();
   await screen.rerender(view(false));
   await expect.element(reload).not.toBeInTheDocument();
+  expectToolbarFits(panel, input);
+  expect(input.form!.getBoundingClientRect().height).toBe(nativeRowHeight);
   expect(await oldSurface.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
   await screen.rerender(view(true, true));
   await expect.element(reload).toBeEnabled();
@@ -268,8 +370,4 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   expect(await oldContribution.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
   await expect.element(screen.getByText("Other extension")).toBeVisible();
   await expect.element(reload).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Stop", exact: true }).click();
-  await screen.getByRole("button", { name: "Float preview over chat" }).click();
-  expect(onStop).toHaveBeenCalledTimes(1);
-  expect(onFloat).toHaveBeenCalledTimes(1);
 });

@@ -179,7 +179,7 @@ function PreviewExtensionSlots(props: {
           )
         : null}
       {result !== null ? (
-        <span role="status" className="text-xs text-muted-foreground">
+        <span role="status" className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
           {browserResultMessage(result)}
         </span>
       ) : null}
