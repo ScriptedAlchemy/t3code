@@ -42,6 +42,7 @@ import {
   findInlinedExternalPackages,
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
+import { LocalMacSigningInputError, signLocalMacApp } from "./lib/local-mac-signing.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -3789,29 +3790,36 @@ export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAp
   }
 }
 
-export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
-  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const asarPaths: string[] = [];
-    for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
-      if (!entry.startsWith("mac")) continue;
-      const outputDir = path.join(input.stageDistDir, entry);
-      const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
-      for (const app of apps) {
-        if (app.endsWith(".app")) {
-          asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
-        }
+const macAppBundles = Effect.fn("desktopArtifact.macAppBundles")(function* (stageDistDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const bundles: string[] = [];
+  for (const entry of yield* fs.readDirectory(stageDistDir)) {
+    if (!entry.startsWith("mac")) continue;
+    const outputDir = path.join(stageDistDir, entry);
+    const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
+    for (const app of apps) {
+      if (app.endsWith(".app")) {
+        bundles.push(path.join(outputDir, app));
       }
     }
-    if (asarPaths.length === 0) {
-      return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
-    }
-    for (const asarPath of asarPaths) {
+  }
+  if (bundles.length === 0) {
+    return yield* new MacPackagedAppMissingError({ stageDistDir });
+  }
+  return bundles;
+});
+
+export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
+  function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
+    const path = yield* Path.Path;
+    const bundles = yield* macAppBundles(input.stageDistDir);
+    for (const app of bundles) {
+      const asarPath = path.join(app, "Contents/Resources/app.asar");
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
     }
     yield* Effect.log(
-      `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
+      `[desktop-artifact] Validated macOS payload (${String(bundles.length)} app bundle(s)).`,
     );
   },
 );
@@ -4477,10 +4485,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
   }
 
-  const copiedArtifacts = yield* copyDesktopBuildArtifacts(
+  const copiedArtifacts = yield* finalizeDesktopBuildArtifacts(
     stageDistDir,
-    options.outputDir,
-    options.target === "dir",
+    options,
+    stagePackageJson.build.appId,
   );
 
   if (copiedArtifacts.length === 0) {
@@ -4502,6 +4510,35 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   const repoRoot = yield* RepoRoot;
   return yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options));
 });
+
+export const finalizeDesktopBuildArtifacts = Effect.fn("desktopArtifact.finalizeArtifacts")(
+  function* (
+    stageDistDir: string,
+    options: Pick<ResolvedBuildOptions, "outputDir" | "platform" | "signed" | "target">,
+    appId: unknown,
+  ) {
+    if (!options.signed && options.platform === "mac" && options.target === "dir") {
+      const identity = yield* Config.String("T3CODE_LOCAL_MAC_SIGNING_IDENTITY").pipe(
+        Config.withDefault(""),
+      );
+      const fingerprint = identity.trim();
+      if (fingerprint) {
+        if (typeof appId !== "string") {
+          return yield* new LocalMacSigningInputError({ reason: "missing-app-id" });
+        }
+        for (const app of yield* macAppBundles(stageDistDir)) {
+          yield* signLocalMacApp(app, appId, fingerprint);
+        }
+      }
+    }
+
+    return yield* copyDesktopBuildArtifacts(
+      stageDistDir,
+      options.outputDir,
+      options.target === "dir",
+    );
+  },
+);
 
 export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(function* (
   stageDistDir: string,

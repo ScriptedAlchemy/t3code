@@ -12,6 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
@@ -27,6 +29,7 @@ import {
   prunePackagedPstackTestFixtures,
   packWindowsServerAsar,
   pruneOnnxBindings,
+  finalizeDesktopBuildArtifacts,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
@@ -54,6 +57,7 @@ import {
   releasePackageFiles,
 } from "./update-release-package-versions.ts";
 import { stagePstackPack } from "./lib/pstack-build.ts";
+import { LocalMacSigningInputError } from "./lib/local-mac-signing.ts";
 import { pstackPackEntries } from "@t3tools/pstack";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -204,6 +208,84 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   );
   return { stageDistDir } as const;
 });
+
+const LOCAL_MAC_FINGERPRINT = "0123456789ABCDEF0123456789ABCDEF01234567";
+const LOCAL_MAC_APP_ID = "com.example.t3code";
+
+const runLocalMacArtifactFinalization = Effect.fn("test.runLocalMacArtifactFinalization")(
+  function* (input: {
+    readonly fingerprint?: string;
+    readonly signed?: boolean;
+    readonly platform?: "mac" | "linux";
+    readonly target?: string;
+    readonly appId?: string | null;
+    readonly plistId?: string;
+    readonly failCommand?: number;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-local-mac-signing-" });
+    const stageDistDir = path.join(root, "stage");
+    const app = path.join(stageDistDir, "mac-arm64", "T3 Code.app");
+    const outputDir = path.join(root, "output");
+    yield* fs.makeDirectory(app, { recursive: true });
+    yield* fs.writeFileString(path.join(stageDistDir, "artifact.txt"), "built");
+
+    const calls: Array<ReadonlyArray<string>> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
+      const code = ChildProcessSpawner.ExitCode(calls.length === input.failCommand ? 1 : 0);
+      calls.push([command.command, ...command.args.map(String)]);
+      const stdout =
+        command.command === "/usr/bin/plutil"
+          ? Stream.make(new TextEncoder().encode((input.plistId ?? LOCAL_MAC_APP_ID) + "\n"))
+          : Stream.empty;
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(code),
+          exitStatus: Effect.succeed({ _tag: "Exited", code }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout,
+          stderr: Stream.empty,
+          all: stdout,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    });
+
+    const result = yield* finalizeDesktopBuildArtifacts(
+      stageDistDir,
+      {
+        outputDir,
+        platform: input.platform ?? "mac",
+        signed: input.signed ?? false,
+        target: input.target ?? "dir",
+      },
+      input.appId === undefined ? LOCAL_MAC_APP_ID : input.appId,
+    ).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env:
+              input.fingerprint === undefined
+                ? {}
+                : { T3CODE_LOCAL_MAC_SIGNING_IDENTITY: input.fingerprint },
+          }),
+        ),
+      ),
+      Effect.result,
+    );
+
+    return { app, calls, result, copied: yield* fs.exists(path.join(outputDir, "artifact.txt")) };
+  },
+  Effect.scoped,
+);
 
 const elfHeader = (machine: number) => {
   const header = new Uint8Array(64);
@@ -971,6 +1053,106 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect.each([
+    { name: "missing opt-in" },
+    { name: "blank opt-in", fingerprint: "  " },
+    { name: "signed build", fingerprint: "invalid", signed: true },
+    { name: "installer target", fingerprint: "invalid", target: "dmg" },
+    { name: "different platform", fingerprint: "invalid", platform: "linux" },
+  ] as const)("copies without local signing for $name", (input) =>
+    Effect.gen(function* () {
+      const { calls, copied } = yield* runLocalMacArtifactFinalization(input);
+      assert.deepEqual(calls, []);
+      assert.isTrue(copied);
+    }),
+  );
+
+  it.effect("checks the bundle ID and verifies the certificate requirement before copying", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { app, calls, copied } = yield* runLocalMacArtifactFinalization({
+        fingerprint: "  " + LOCAL_MAC_FINGERPRINT + "  ",
+      });
+      assert.deepEqual(calls, [
+        [
+          "/usr/bin/plutil",
+          "-extract",
+          "CFBundleIdentifier",
+          "raw",
+          path.join(app, "Contents", "Info.plist"),
+        ],
+        [
+          "/usr/bin/codesign",
+          "--force",
+          "--sign",
+          LOCAL_MAC_FINGERPRINT,
+          "--preserve-metadata=identifier,entitlements,flags,runtime",
+          '-r=designated => identifier "com.example.t3code" and certificate leaf = H"0123456789ABCDEF0123456789ABCDEF01234567"',
+          app,
+        ],
+        [
+          "/usr/bin/codesign",
+          "--verify",
+          "--deep",
+          "--strict",
+          '-R=identifier "com.example.t3code" and certificate leaf = H"0123456789ABCDEF0123456789ABCDEF01234567"',
+          app,
+        ],
+      ]);
+      assert.isTrue(copied);
+    }),
+  );
+
+  it.effect.each([
+    { reason: "invalid-fingerprint", fingerprint: "name of an identity" },
+    { reason: "missing-app-id", appId: null },
+    { reason: "invalid-app-id", appId: 'com.example."unexpected"' },
+  ] as const)("rejects $reason before running any signing commands", ({ reason, ...input }) =>
+    Effect.gen(function* () {
+      const { calls, copied, result } = yield* runLocalMacArtifactFinalization({
+        fingerprint: LOCAL_MAC_FINGERPRINT,
+        ...input,
+      });
+      const error = result._tag === "Failure" ? result.failure : undefined;
+      assert.instanceOf(error, LocalMacSigningInputError);
+      assert.strictEqual(error?.reason, reason);
+      assert.deepEqual(calls, []);
+      assert.isFalse(copied);
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "a different bundle ID",
+      plistId: "com.example.other",
+      count: 1,
+      tag: "LocalMacBundleIdentifierMismatchError",
+    },
+    { name: "a failed plist read", failCommand: 0, count: 1, tag: "LocalMacSigningCommandError" },
+    {
+      name: "a failed signing command",
+      failCommand: 1,
+      count: 2,
+      tag: "LocalMacSigningCommandError",
+    },
+    {
+      name: "a failed signature verification",
+      failCommand: 2,
+      count: 3,
+      tag: "LocalMacSigningCommandError",
+    },
+  ] as const)("stops and leaves output untouched after $name", ({ count, tag, ...input }) =>
+    Effect.gen(function* () {
+      const { calls, copied, result } = yield* runLocalMacArtifactFinalization({
+        fingerprint: LOCAL_MAC_FINGERPRINT,
+        ...input,
+      });
+      assert.strictEqual(result._tag === "Failure" && result.failure._tag, tag);
+      assert.lengthOf(calls, count);
+      assert.isFalse(copied);
+    }),
   );
 
   it.effect("packages the macOS preview's PR bundle as untrusted", () =>
