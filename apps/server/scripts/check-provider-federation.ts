@@ -23,10 +23,8 @@ import * as Schema from "effect/Schema";
 import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import {
-  serveFixtureArtifacts,
-  stageFixtureDistribution,
-} from "../../../examples/provider-fixture/scripts/artifacts.ts";
+import { serveFixtureArtifacts } from "../../../examples/provider-fixture/scripts/artifacts.ts";
+import { stageFixtureDistribution } from "../../../scripts/provider-plugin-smoke-selection.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
@@ -230,7 +228,7 @@ const checkInstallation = Effect.fn("checkProviderFederation.installation")(func
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-installed-provider-" });
   const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
   const stage = (id: "fixture-v1" | "fixture-v2") =>
-    Effect.promise(() => stageFixtureDistribution(path.join(baseDir, id), id));
+    stageFixtureDistribution(path.join(baseDir, id), id);
   const first = yield* stage("fixture-v1");
   const second = yield* stage("fixture-v2");
   yield* Effect.gen(function* () {

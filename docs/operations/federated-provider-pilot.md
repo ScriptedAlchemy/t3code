@@ -78,6 +78,19 @@ Before downgrading to a T3 version that only understands local installs, use `in
 
 An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when empty. Unset it to return to the installed selection. A browser build made with a nonempty pilot selection keeps using that selection. Use the stock build for installation checks.
 
+## Package a provider for offline use
+
+Build the provider for the T3 release you plan to use. Put `provider.json`, `node/`, and `web/` in one directory. In the descriptor, set the entries to `./node/mf-manifest.json` and `./web/mf-manifest.json`. Include only files you intend to distribute. T3 serves the contents of `web/` to clients.
+
+Run these commands from the T3 repository root to try the reference provider. For your own provider, use your build directory in the second command. Choose a new output directory.
+
+```sh
+vp run --filter @t3tools/provider-fixture build:federation
+node scripts/pack-provider-plugin.ts examples/provider-fixture/dist/federation ./store
+```
+
+The command verifies both targets and prints the SHA-256 digest of `lock.json`. Send the whole output directory to the operator. Share the digest through a separate trusted channel.
+
 ## Install a local distribution
 
 `t3 plugins install` replaces the provider selection, including remotes. To combine a local distribution with remotes, install the directory first, then add each remote. This example assumes `./store` does not include the fixture.

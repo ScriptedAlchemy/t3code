@@ -122,6 +122,8 @@ on:
       - scripts/build-desktop-artifact.ts
       - scripts/smoke-desktop-app.ts
       - scripts/release-smoke.ts
+      - scripts/pack-feature-plugin.ts
+      - scripts/pack-provider-plugin.ts
       - scripts/provider-plugin-smoke-selection.ts
       - scripts/composer-plugin-smoke-selection.ts
       - scripts/stage-composer-federation.ts
@@ -176,6 +178,7 @@ jobs:
           packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context packages/contracts
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts
+          scripts/lib/pack-plugin.ts scripts/pack-feature-plugin.ts scripts/pack-provider-plugin.ts scripts/provider-plugin-smoke-selection.ts
 
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
