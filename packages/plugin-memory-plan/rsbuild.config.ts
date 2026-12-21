@@ -5,15 +5,16 @@ export default defineConfig({
   tools: {
     rspack(config) {
       config.entry = {};
-      config.output.chunkFilename = "[id].[contenthash].cjs";
-      config.plugins.push(
+      config.output = { ...config.output, chunkFilename: "[id].[contenthash].cjs" };
+      config.plugins = [
+        ...(config.plugins ?? []),
         new rspack.container.ModuleFederationPluginV1({
           name: "memory_plan",
           filename: "remoteEntry.cjs",
           library: { type: "commonjs-module" },
           exposes: { "./t3/project-memory-plan/v1": "./src/recall.ts" },
         }),
-      );
+      ];
     },
   },
 });
