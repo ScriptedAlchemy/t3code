@@ -28,7 +28,6 @@ export default defineConfig({
           "./feature": "./src/server.ts",
           "./feature-v2": "./src/server-v2.ts",
           "./feature-state-v1": "./src/server-state-v1.ts",
-          "./scoring": "./src/scoringServer.ts",
         },
         dts: false,
         shared: threadContextProducerShares(featureNodeShareKeys),

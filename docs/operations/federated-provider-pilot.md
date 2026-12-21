@@ -356,7 +356,7 @@ Restart the server and reload the browser after changes. On desktop, fully quit 
 
 Use the environment-based pilot to develop against a running artifact server. An explicit server selection overrides the installed one. An explicit web selection takes effect at build time. Unset `T3CODE_FEATURE_PLUGINS` for both processes to return to the installed selection.
 
-Build the two containers and stage the browser files from the repository root.
+Build the feature containers and stage the browser files from the repository root.
 
 ```sh
 vp run --filter @t3tools/plugin-thread-context build:federation
@@ -403,7 +403,9 @@ The same example builds a second paired release, `t3/result-scoring-fixture`. Wh
 
 The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. The task never falls back to a provider session.
 
-The Node check loads the emitted `./scoring` module against a loopback model API with a fixed reply. It verifies that a terminal run waits for its checkpoint and that a repeated capture queues once. Restarting without the artifact keeps queued work, and an edit after the checkpoint never reaches the model. It also checks the identical UI and MCP reads, that a disabled release queues nothing, and Clear during a pending call. The browser check renders the emitted `./scoring-ui` contribution in a narrow composer.
+To run both features in the explicit pilot, generate the selection with `node scripts/feature-plugin-smoke-selection.ts --scoring`. Omit `--scoring` to return to Thread Context alone. Each plugin needs its own compiled containers. On port 3103, Thread Context uses `/mf-manifest.json` and scoring uses `/scoring/mf-manifest.json`. The browser loads scoring from `/federation/result-scoring-fixture/mf-manifest.json`.
+
+The Node check loads both releases in one host and recovers a ready checkpoint from a temporary copy of the desktop fixture. It checks the loopback request, receipts, event, notice and both plugin reads. It also covers duplicate capture, edits after capture, missing code, matching UI and MCP reads, disable and Clear during generation. The browser check loads both actions in a narrow composer.
 
 The packaged Linux pilot builds with `node scripts/feature-plugin-smoke-selection.ts --scoring` and runs its matching launch with `--feature-scoring-smoke`. The smoke runner seeds a pending checkpoint task in a disposable copy of the launch database and configures a loopback text generator with a fixture key. The packaged worker must send one request with the committed answer, save 87/100 with trigger and completion receipts, and publish a scoring notice. The composer must read the saved score while keeping the draft, attachment and submit control. Look for `available/feature-scoring.json` and the before and after screenshots in the `federated-provider-packaged-linux` artifact.
 

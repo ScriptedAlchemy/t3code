@@ -35,7 +35,14 @@ export function featurePluginSmokeSelection(
             }
           : release,
       },
-      ...(options.scoring ? [{ enabled: true, release: scoringRelease(nodeEntry) }] : []),
+      ...(options.scoring
+        ? [
+            {
+              enabled: true,
+              release: scoringRelease(new URL("scoring/mf-manifest.json", nodeEntry).href),
+            },
+          ]
+        : []),
     ],
   };
 }

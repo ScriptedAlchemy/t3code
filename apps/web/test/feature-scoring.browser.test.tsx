@@ -7,6 +7,7 @@ import {
   type PluginOperationResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import {
   scoringDomain,
   scoringRelease,
@@ -38,10 +39,14 @@ it("reads the emitted score in a narrow composer and drops reads after navigatio
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
   };
-  const release = scoringRelease("file:///unused-node-fixture/mf-manifest.json");
+  const context = threadContextRelease("file:///unused-node-fixture/mf-manifest.json");
+  const release = scoringRelease("file:///unused-node-fixture/scoring/mf-manifest.json");
   const installed = await initializeFederatedFeaturePlugins(undefined, {
     format: 1,
-    plugins: [{ enabled: true, release }],
+    plugins: [
+      { enabled: true, release: context },
+      { enabled: true, release },
+    ],
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
@@ -49,6 +54,14 @@ it("reads the emitted score in a narrow composer and drops reads after navigatio
   const second = threadWithHistory("scoring-second", 1);
   using _environment = installFakeEnvironment([first, second], {
     featurePlugins: [
+      {
+        pluginId: context.pluginId,
+        releaseId: context.releaseId,
+        hostApiVersion: context.hostApiVersion,
+        available: true,
+        generation: "context-browser-generation",
+        operations: context.operations,
+      },
       {
         pluginId: release.pluginId,
         releaseId: release.releaseId,
@@ -104,6 +117,7 @@ it("reads the emitted score in a narrow composer and drops reads after navigatio
   await page.getByRole("button", { name: "Expand composer" }).click();
   await expect.element(editor).toHaveFocus();
   await cdp().send("Input.insertText", { text: "Keep the result review draft" });
+  await expect.element(page.getByTestId("federated-thread-context")).toBeEnabled();
   await expect.element(action).toBeEnabled();
   await action.click();
   await vi.waitFor(() => expect(pending).toHaveLength(1));

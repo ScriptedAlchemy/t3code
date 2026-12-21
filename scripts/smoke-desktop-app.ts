@@ -206,8 +206,20 @@ try {
       }),
     );
   }
+  const featureSelection = checksFeature
+    ? featurePluginSmokeSelection(
+        values["feature-server-unavailable"]
+          ? "http://127.0.0.1:3103/missing.json"
+          : featureArtifacts?.entry,
+        { mismatch: values["feature-release-mismatch"], scoring: checksScoring },
+      )
+    : undefined;
   let scoringSeed: FeatureScoringSmokeSeed | undefined;
-  if (scoringModel && featureArtifacts) {
+  if (scoringModel) {
+    const scoring = featureSelection?.plugins.find(
+      ({ release }) => release.pluginId === scoringIdentity.pluginId,
+    );
+    NodeAssert.ok(scoring?.enabled);
     step = "seeding checkpoint work in the disposable database";
     const seedOutput = NodePath.join(home, "feature-scoring-seed.json");
     await NodeUtil.promisify(NodeChildProcess.execFile)(
@@ -217,7 +229,7 @@ try {
         "--database",
         databasePath,
         "--node-entry",
-        featureArtifacts.entry,
+        scoring.release.artifacts.node.entry,
         "--output",
         seedOutput,
       ],
@@ -302,16 +314,7 @@ try {
         T3CODE_HOME: t3Home,
         T3CODE_TELEMETRY_ENABLED: "false",
         T3CODE_DISABLE_AUTO_UPDATE: "true",
-        T3CODE_FEATURE_PLUGINS: checksFeature
-          ? JSON.stringify(
-              featurePluginSmokeSelection(
-                values["feature-server-unavailable"]
-                  ? "http://127.0.0.1:3103/missing.json"
-                  : featureArtifacts?.entry,
-                { mismatch: values["feature-release-mismatch"], scoring: checksScoring },
-              ),
-            )
-          : undefined,
+        T3CODE_FEATURE_PLUGINS: JSON.stringify(featureSelection),
         ...(stockFixture
           ? { T3CODE_PROVIDER_PLUGINS: undefined }
           : checksFederation
@@ -558,8 +561,9 @@ try {
         );
       }
 
-      const readFeatureAssets = async (expose: string) => {
-        const featureManifestUrl = "t3code://app/federation/thread-context/mf-manifest.json";
+      const readFeatureAssets = async (directory: string, expose: string) => {
+        const root = `t3code://app/federation/${directory}/`;
+        const featureManifestUrl = `${root}mf-manifest.json`;
         const manifest = (await (await requireResponse(featureManifestUrl)).json()) as {
           metaData: { remoteEntry: { path: string; name: string } };
           exposes: Array<{
@@ -579,7 +583,7 @@ try {
           ...featureUi.assets.css.sync,
         ].map((asset) => new URL(asset, featureManifestUrl).href);
         for (const asset of featureAssets) {
-          NodeAssert.ok(asset.startsWith("t3code://app/federation/thread-context/"));
+          NodeAssert.ok(asset.startsWith(root));
           await requireResponse(asset);
         }
         return [featureManifestUrl, ...featureAssets];
@@ -634,7 +638,7 @@ try {
 
       if (checksFeature) {
         step = "verifying the paired feature artifact and authenticated thread query";
-        const featureAssets = await readFeatureAssets("./ui");
+        const featureAssets = await readFeatureAssets("thread-context", "./ui");
         const action = page.getByTestId("federated-thread-context");
         const editor = page.getByTestId("composer-editor");
         await action.waitFor({ state: "visible" });
@@ -704,7 +708,7 @@ try {
         const submit = page.getByRole("button", { name: "Submit message", exact: true });
         await action.waitFor({ state: "visible" });
         NodeAssert.equal(await action.isEnabled(), true);
-        const scoringAssets = await readFeatureAssets("./scoring-ui");
+        const scoringAssets = await readFeatureAssets("result-scoring-fixture", "./scoring-ui");
         const draft = await editor.textContent();
         NodeAssert.ok(draft?.trim());
         await page.screenshot({ path: NodePath.join(artifactsDir, "scoring-before.png") });

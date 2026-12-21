@@ -100,7 +100,7 @@ export const ScoringEvidence = Schema.Struct({
 
 export function scoringRelease(
   nodeEntry: string,
-  webEntry = "/federation/thread-context/mf-manifest.json",
+  webEntry = "/federation/result-scoring-fixture/mf-manifest.json",
 ) {
   return {
     format: 29,

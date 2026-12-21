@@ -26,7 +26,6 @@ export default defineConfig({
       exposes: {
         "./ui": "./src/client.tsx",
         "./ui-state-v1": "./src/client-state-v1.tsx",
-        "./scoring-ui": "./src/scoringClient.tsx",
       },
       dts: false,
       shared: threadContextProducerShares(featureClientShareKeys),
