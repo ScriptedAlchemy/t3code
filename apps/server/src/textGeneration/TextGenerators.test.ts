@@ -156,7 +156,13 @@ it.effect("decodes a feature's whole JSON reply, never one element of an array",
       Result.succeed({ label: "one", score: 1 }),
     );
     expect(yield* generate(Schema.Array(Schema.Int), "[3, 4]")).toEqual(Result.succeed([3, 4]));
-    expect(upstream).toHaveBeenCalledTimes(replies.length * 2 + 2);
+    expect(yield* generate(scored, '[answer: {"label":"one","score":1}]')).toEqual(
+      Result.succeed({ label: "one", score: 1 }),
+    );
+    for (const text of ["Score [87] points", "Score [high] points"]) {
+      expect(yield* generate(Schema.String, JSON.stringify(text))).toEqual(Result.succeed(text));
+    }
+    expect(upstream).toHaveBeenCalledTimes(replies.length * 2 + 5);
   }),
 );
 

@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import {
@@ -166,7 +167,8 @@ export const timeoutResponse =
         );
   };
 
-const isJson = Schema.is(Schema.fromJsonString(Schema.Unknown));
+const decodeJson = Schema.decodeExit(Schema.fromJsonString(Schema.Unknown));
+const isJson = (text: string) => Exit.isSuccess(decodeJson(text));
 
 const balancedValueEnd = (text: string, start: number) => {
   const closers: Array<string> = [];
@@ -218,10 +220,11 @@ export const decodeJsonReply = <S extends Schema.Top>(
       ? { onExcessProperty: "error" }
       : undefined,
   );
-  const values = topLevelJsonValues(text);
+  const trimmed = text.trim();
+  const values = isJson(trimmed) ? [] : topLevelJsonValues(trimmed);
   return (
     values.length === 0
-      ? decodeOutput(text.trim())
+      ? decodeOutput(trimmed)
       : Effect.firstSuccessOf(values.map((value) => decodeOutput(value)))
   ).pipe(
     Effect.mapError(
