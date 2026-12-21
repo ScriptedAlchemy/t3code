@@ -413,7 +413,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
       }).pipe(Effect.scoped),
     );
 
-    it.effect("archives declared companion modes and no AppleDouble members", () =>
+    const usesZip = HostProcess.Platform.defaultValue() === "win32";
+    it.effect.skipIf(usesZip)("archives declared companion modes and no AppleDouble members", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
