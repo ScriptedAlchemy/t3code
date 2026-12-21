@@ -50,6 +50,18 @@ const policyRelease = {
   },
 } satisfies FeaturePluginRelease;
 
+const webOnlyPolicyRelease = {
+  format: 1,
+  pluginId: "example/web-only",
+  releaseId: "web-only-v1",
+  reactVersion: featureHostCompatibility.reactVersion,
+  hostApiVersion: featureHostCompatibility.hostApiVersion,
+  contributions: [
+    { kind: "browser.navigation.deny", localId: "deny", order: 0, origins: [webOnlyOrigin] },
+  ],
+  artifacts: { web: policyRelease.artifacts.web },
+};
+
 const writeKit = Effect.fn("test.writeKit")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -76,27 +88,7 @@ const writeKit = Effect.fn("test.writeKit")(function* (root: string) {
     uiSelection,
     canonicalizeJson({
       format: 1,
-      plugins: [
-        {
-          enabled: true,
-          release: {
-            format: 1,
-            pluginId: "example/web-only",
-            releaseId: "web-only-v1",
-            reactVersion: featureHostCompatibility.reactVersion,
-            hostApiVersion: featureHostCompatibility.hostApiVersion,
-            contributions: [
-              {
-                kind: "browser.navigation.deny",
-                localId: "deny",
-                order: 0,
-                origins: [webOnlyOrigin],
-              },
-            ],
-            artifacts: { web: policyRelease.artifacts.web },
-          },
-        },
-      ],
+      plugins: [{ enabled: true, release: webOnlyPolicyRelease }],
     }),
   );
   const uiPin = yield* packFeaturePlugin(uiSelection, files, uiSource);
@@ -153,6 +145,52 @@ const writeKit = Effect.fn("test.writeKit")(function* (root: string) {
     webEntry: prepared.release.artifacts.web.entry,
   };
 });
+
+it.live("requires release declarations and canonical deny origins in packer input", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const source = path.join(root, "selection.json");
+    const output = path.join(root, "distribution");
+    const selection = {
+      format: 1,
+      plugins: [{ enabled: true, release: webOnlyPolicyRelease }],
+    };
+    const withContribution = (contribution: unknown) => ({
+      ...selection,
+      plugins: [
+        { enabled: true, release: { ...webOnlyPolicyRelease, contributions: [contribution] } },
+      ],
+    });
+    const malformedDeny = {
+      ...webOnlyPolicyRelease.contributions[0],
+      origins: [webOnlyOrigin + "/page"],
+    };
+    const invalid = [
+      { ...selection, selectedViews: { "timeline.message": "example/web-only/view" } },
+      { ...selection, selectedLayout: "example/web-only/layout" },
+      { ...selection, selectedReplacement: "example/web-only/replacement" },
+      { ...selection, selectedEditor: "example/web-only/editor" },
+      withContribution({
+        kind: "view.replacement",
+        localId: "view",
+        order: 0,
+        surface: "timeline.message",
+      }),
+      withContribution(malformedDeny),
+      {
+        ...selection,
+        plugins: [{ enabled: true, release: { ...policyRelease, contributions: [malformedDeny] } }],
+      },
+    ];
+    for (const input of invalid) {
+      yield* fs.writeFileString(source, canonicalizeJson(input));
+      const error = yield* Effect.flip(packFeaturePlugin(source, root, output));
+      expect(error.message, JSON.stringify(input)).toBe("Invalid feature plugin selection.");
+    }
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+);
 
 it.live(
   "restores the verified packaged selection on a fresh desktop and preserves override precedence",

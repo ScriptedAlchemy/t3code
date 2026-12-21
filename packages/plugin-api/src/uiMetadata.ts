@@ -15,6 +15,14 @@ const orderFields = {
   after: Schema.optionalKey(Schema.Array(ContributionId)),
 };
 
+export const BrowserNavigationDenyDeclaration = Schema.Struct({
+  ...orderFields,
+  kind: Schema.Literal("browser.navigation.deny"),
+  origins: Schema.NonEmptyArray(Schema.String.check(Schema.isMaxLength(512))).check(
+    Schema.isMaxLength(64),
+  ),
+});
+
 const pageTitle = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isNonEmpty(),
@@ -127,14 +135,6 @@ export const UiContextCodecDeclaration = Schema.Struct({
   ...orderFields,
   kind: Schema.Literal("composer.context.codec"),
   schemaVersion: Schema.Int.check(Schema.isGreaterThan(0)),
-});
-
-export const BrowserNavigationDenyDeclaration = Schema.Struct({
-  ...orderFields,
-  kind: Schema.Literal("browser.navigation.deny"),
-  origins: Schema.NonEmptyArray(Schema.String.check(Schema.isMaxLength(512))).check(
-    Schema.isMaxLength(64),
-  ),
 });
 
 /**

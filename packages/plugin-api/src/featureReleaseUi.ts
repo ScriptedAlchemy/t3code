@@ -9,6 +9,7 @@ import {
   sidebarCollectionFields,
   uiCommandFields,
   uiContributionId,
+  BrowserNavigationDenyDeclaration,
   type BrowserUiContributionDeclaration,
 } from "./uiMetadata.ts";
 
@@ -73,13 +74,7 @@ export const FeatureUiContributionDeclaration = Schema.Union([
   }),
   Schema.Struct({ ...pageFields, kind: Schema.Literal("navigation.page") }),
   Schema.Struct({ ...orderFields, kind: Schema.Literal("settings.page"), ...settingsPageFields }),
-  Schema.Struct({
-    ...orderFields,
-    kind: Schema.Literal("browser.navigation.deny"),
-    origins: Schema.NonEmptyArray(Schema.String.check(Schema.isMaxLength(512))).check(
-      Schema.isMaxLength(64),
-    ),
-  }),
+  BrowserNavigationDenyDeclaration,
   UiContextCodecDeclaration,
   Schema.Struct({
     ...orderFields,
