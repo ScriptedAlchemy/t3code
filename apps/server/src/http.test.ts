@@ -55,7 +55,7 @@ import * as ServerConfig from "./config.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
-import { InstalledFeatures } from "./plugins/FeatureRuntime.ts";
+import { InstalledFeatures, layerEmpty as layerEmptyFeatures } from "./plugins/FeatureRuntime.ts";
 import { ProviderPluginSource } from "./plugins/ProviderPluginSource.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
@@ -516,35 +516,47 @@ it.layer(
         const node = root + "/node/remoteEntry.js";
         const selection = { format: 1, plugins: [] } as const;
         const featureWeb = "/federation/installed/" + "b".repeat(64) + "/web/mf-manifest.json";
-        const request = yield* makeStaticRequest(staticDir).pipe(
+        const unreadyWeb = "/federation/installed/" + "c".repeat(64) + "/web/mf-manifest.json";
+        const feature = {
+          pluginId: "example/context",
+          releaseId: "one",
+          format: 1,
+          hostApiVersion: "1",
+          effectVersion: "4",
+          reactVersion: "19",
+          contributions: [{ kind: "toolbar", localId: "append", order: 0 }],
+          operations: [{ localId: "query", version: "1", scope: "thread", access: "read" }],
+          artifacts: {
+            web: { entry: featureWeb, expose: "./ui" },
+            node: { entry: "node/mf-manifest.json", expose: "./feature" },
+          },
+        } as const;
+        const serve = makeStaticRequest(staticDir).pipe(
           Effect.provideService(InstalledFeatures, {
             resourceRoots: new Map(),
             selection: {
               format: 1,
               plugins: [
+                { enabled: true, release: feature },
                 {
                   enabled: true,
                   release: {
-                    pluginId: "example/context",
-                    releaseId: "one",
-                    format: 1,
-                    hostApiVersion: "1",
-                    effectVersion: "4",
-                    reactVersion: "19",
-                    contributions: [{ kind: "toolbar", localId: "append", order: 0 }],
-                    operations: [
-                      { localId: "query", version: "1", scope: "thread", access: "read" },
-                    ],
+                    ...feature,
+                    format: 29,
+                    pluginId: "example/unready",
                     artifacts: {
-                      web: { entry: featureWeb, expose: "./ui" },
-                      node: { entry: "node/mf-manifest.json", expose: "./feature" },
+                      ...feature.artifacts,
+                      web: { ...feature.artifacts.web, entry: unreadyWeb },
                     },
                   },
                 },
               ],
             },
             unavailable: [],
-            webFiles: new Map([[featureWeb, new TextEncoder().encode("feature")]]),
+            webFiles: new Map([
+              [featureWeb, new TextEncoder().encode("feature")],
+              [unreadyWeb, new TextEncoder().encode("unready")],
+            ]),
             nodeFiles: new Map([
               [featureWeb.replace("/web/", "/node/"), new TextEncoder().encode("private")],
             ]),
@@ -559,6 +571,12 @@ it.layer(
             },
           }),
         );
+        const withoutRuntime = yield* serve;
+        expect(yield* (yield* withoutRuntime(featurePath)).json).toMatchObject({
+          plugins: [{ release: { pluginId: feature.pluginId } }],
+        });
+        expect((yield* withoutRuntime(unreadyWeb)).status).toBe(404);
+        const request = yield* serve.pipe(Effect.provide(layerEmptyFeatures));
         const features = yield* request(featurePath);
         expect(features.headers["cache-control"]).toBe("no-store");
         expect(yield* features.json).toMatchObject({
@@ -566,6 +584,7 @@ it.layer(
         });
         expect(yield* (yield* request(featurePath)).text).not.toContain("node");
         expect(yield* (yield* request(featureWeb)).text).toBe("feature");
+        expect((yield* request(unreadyWeb)).status).toBe(404);
         expect((yield* request(featureWeb.replace("/web/", "/node/"))).status).toBe(404);
         const response = yield* request(selectionPath);
         expect(response.headers["cache-control"]).toBe("no-store");

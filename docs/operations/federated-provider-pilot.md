@@ -330,6 +330,18 @@ Open a saved thread and choose **Insert thread context**. The project and thread
 
 To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. To add or update the verified companion, run `t3 plugins feature enable <directory> --manifest-sha256 <digest>` with the same digest. Other installed features stay selected. The host refuses unsupported capabilities before loading any code from the release.
 
+To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host.
+
+```json
+[
+  {
+    "title": "Example companion v1",
+    "source": "https://releases.example.org/companions/v1/",
+    "manifestSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+]
+```
+
 For an existing installation, run the CLI against the same T3 home as the app. Provider plugins have separate history.
 
 - `t3 plugins feature add <directory> --lock-sha256 <digest>` installs or updates one feature by plugin ID, re-enables it if it was disabled, and keeps the others. To run [PR Lens](../../packages/plugin-pr-lens/README.md#install-on-a-stock-host) alongside a paired feature, use `add`.

@@ -268,6 +268,7 @@ export const make = Effect.gen(function* () {
       otlpEndpointCheck: true,
       skillsLibrary: true,
       providerPluginManagement: true,
+      featureCompanionManagement: true,
       textGeneratorUpdates: true,
       agentMcpServerUpdates: true,
       secretSourceCheck: true,

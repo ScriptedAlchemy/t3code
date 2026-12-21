@@ -17277,6 +17277,34 @@
     ]
   ],
   "fef2638aa5e797f4": "Mostrar erro completo",
+  "81f4297940e2e3fa": "Não foi possível consultar os complementos de recursos.",
+  "ffc76c9049e315ab": "Não foi possível alterar os complementos de recursos.",
+  "73c2ae7a56f0cb77": "Complementos de recursos",
+  "f035cb826ddb9cae": "Versões no host",
+  "ea1f9aef834ede55": "Ative ou desative complementos verificados neste ambiente ou restaure a seleção anterior.",
+  "de0d06f057459f58": "Gerenciar complementos",
+  "ea92a5fc43bd4333": "Complementos de recursos",
+  "701aa1b1d2d4a0d4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " verifica e instala as versões aprovadas pelo operador."
+  ],
+  "77495bfe493865bf": "Nenhuma versão de complemento aprovada está listada neste host.",
+  "df0b13d74a5eae90": "Ativar",
+  "298ff7a5cf4e2568": "Indisponível",
+  "1c1ddbbd4567f2ab": "Desativado",
+  "ee01c9f48207db74": "O host substitui a seleção de recursos salva.",
+  "a4ada5b9652d6b6c": [
+    "Salvo. Reinicie o T3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " e recarregue o navegador para aplicar as alterações."
+  ],
+  "c07c52ddef919371": "Restaurar a seleção de recursos",
   "66900542779613c5": ["\"", ["font"], "\" não é monoespaçada"],
   "dda62607690bac8e": "O código e o terminal precisam de uma fonte de largura fixa, então a fonte atual foi mantida.",
   "6a328224de0502b9": "padrão",

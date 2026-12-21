@@ -255,6 +255,48 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["projectStorage", "previews"] as const)(
+    "leaves state unclaimed and Node code unloaded without support for %s",
+    (capability) =>
+      Effect.gen(function* () {
+        const stateStore = yield* FeatureStateStore.FeatureStateStore;
+        const namespace = "example.unavailable-companion";
+        const companion = {
+          ...release,
+          format: 29,
+          pluginId: "example/unavailable-companion",
+          ...(capability === "previews"
+            ? { previews: [{ localId: "screen", title: "Screen", version: "1" }] }
+            : {
+                projectStorage: [
+                  { localId: "data", schemaVersion: 1, minimumReaderVersion: 1, migrations: [] },
+                ],
+              }),
+          state: {
+            scope: "environment",
+            namespace,
+            schemaVersion: 1,
+            minimumReaderVersion: 1,
+            migrations: [{ id: "initial", checksum: "a".repeat(64), fromVersion: 0, toVersion: 1 }],
+          },
+        } satisfies FeaturePluginRelease;
+        let loaded = false;
+        const runtime = yield* build(
+          fixture({
+            stateStore,
+            selected: { format: 1, plugins: [{ enabled: true, release: companion }] },
+            load: () => {
+              loaded = true;
+              return Promise.resolve(undefined);
+            },
+          }),
+        );
+        expect(runtime.catalog[0]?.available).toBe(false);
+        expect(loaded).toBe(false);
+        expect(yield* stateStore.inspect(namespace)).toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
+  );
+
   it.effect("registers a release's thread kinds for its activation's lifetime", () =>
     Effect.gen(function* () {
       const builtin = { type: "builtin", localId: "chat", contractVersion: "1" } as const;

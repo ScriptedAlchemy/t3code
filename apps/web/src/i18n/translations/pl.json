@@ -18687,6 +18687,34 @@
     ]
   ],
   "fef2638aa5e797f4": "Pokaż pełny błąd",
+  "81f4297940e2e3fa": "Nie udało się odczytać rozszerzeń funkcji.",
+  "ffc76c9049e315ab": "Nie udało się zmienić rozszerzeń funkcji.",
+  "73c2ae7a56f0cb77": "Rozszerzenia funkcji",
+  "f035cb826ddb9cae": "Wersje na hoście",
+  "ea1f9aef834ede55": "Włącz lub wyłącz zweryfikowane rozszerzenia w tym środowisku albo przywróć poprzedni wybór.",
+  "de0d06f057459f58": "Zarządzaj rozszerzeniami",
+  "ea92a5fc43bd4333": "Rozszerzenia funkcji",
+  "701aa1b1d2d4a0d4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " weryfikuje i instaluje wersje zatwierdzone przez operatora."
+  ],
+  "77495bfe493865bf": "Na tym hoście nie ma zatwierdzonych wersji rozszerzeń.",
+  "df0b13d74a5eae90": "Włącz",
+  "298ff7a5cf4e2568": "Niedostępne",
+  "1c1ddbbd4567f2ab": "Wyłączone",
+  "ee01c9f48207db74": "Host zastępuje zapisany wybór funkcji.",
+  "a4ada5b9652d6b6c": [
+    "Zapisano. Uruchom ponownie T3 Code na hoście ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i odśwież przeglądarkę, aby zastosować zmiany."
+  ],
+  "c07c52ddef919371": "Przywróć poprzedni wybór funkcji",
   "66900542779613c5": ["Czcionka \"", ["font"], "\" nie jest o stałej szerokości"],
   "dda62607690bac8e": "Kod i terminal wymagają czcionki o stałej szerokości, dlatego bieżąca czcionka została zachowana.",
   "6a328224de0502b9": "domyślna",

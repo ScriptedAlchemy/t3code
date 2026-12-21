@@ -126,6 +126,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
+import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as RetiredInference from "./retiredInference.ts";
@@ -981,7 +982,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(
       Layer.unwrap(
         Effect.map(ServerConfig.ServerConfig, ({ stateDir }) =>
-          ProviderPluginInstaller.layer(stateDir),
+          Layer.merge(
+            ProviderPluginInstaller.layer(stateDir),
+            FeaturePluginInstaller.layer(stateDir),
+          ),
         ),
       ),
     ),

@@ -1030,6 +1030,31 @@ it.effect("answering a secret request with a reference needs provider management
   }),
 );
 
+it.effect("requires settings permission to manage only host-pinned companions", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.serverManageFeatureCompanions;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const handler = group.toLayerHandler(method, () =>
+      Effect.succeed({ releases: [], companions: [], canRollback: false, overridden: false }),
+    );
+    const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const input = { action: "enable", manifestSha256: "a".repeat(64) } as const;
+    const reader = yield* clientWith(AuthOrchestrationReadScope);
+    expect(yield* reader[method](input).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthSettingsWriteScope,
+    });
+    const operator = yield* clientWith(AuthSettingsWriteScope);
+    expect(yield* operator[method](input)).toMatchObject({ companions: [] });
+  }),
+);
+
 it.effect("manages provider plugins only with terminal, provider and maintenance grants", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(

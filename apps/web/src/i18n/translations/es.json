@@ -17233,6 +17233,34 @@
     ]
   ],
   "fef2638aa5e797f4": "Mostrar error completo",
+  "81f4297940e2e3fa": "No se pudieron consultar los complementos de funciones.",
+  "ffc76c9049e315ab": "No se pudieron cambiar los complementos de funciones.",
+  "73c2ae7a56f0cb77": "Complementos de funciones",
+  "f035cb826ddb9cae": "Versiones del servidor",
+  "ea1f9aef834ede55": "Activa o desactiva complementos verificados en este entorno, o restaura la selección anterior.",
+  "de0d06f057459f58": "Gestionar complementos",
+  "ea92a5fc43bd4333": "Complementos de funciones",
+  "701aa1b1d2d4a0d4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " verifica e instala las versiones aprobadas por su operador."
+  ],
+  "77495bfe493865bf": "Este servidor no tiene versiones de complementos aprobadas.",
+  "df0b13d74a5eae90": "Activar",
+  "298ff7a5cf4e2568": "No disponible",
+  "1c1ddbbd4567f2ab": "Desactivado",
+  "ee01c9f48207db74": "El servidor sustituye la selección de funciones guardada.",
+  "a4ada5b9652d6b6c": [
+    "Guardado. Reinicia T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " y recarga el navegador para aplicar los cambios."
+  ],
+  "c07c52ddef919371": "Restaurar selección de funciones",
   "66900542779613c5": ["\"", ["font"], "\" no es monoespaciada"],
   "dda62607690bac8e": "El código y la terminal necesitan una fuente de ancho fijo, así que se mantuvo la fuente actual.",
   "6a328224de0502b9": "predeterminada",

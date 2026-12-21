@@ -79,6 +79,9 @@ import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
+import { ContextDeliveryStore } from "./ContextDeliveryStore.ts";
+import { DomainCommit } from "./DomainCommit.ts";
+import { TaskRegistry } from "./TaskRegistry.ts";
 import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyRouting from "./ThreadPolicyRouting.ts";
 import { ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
@@ -250,6 +253,59 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const previews = Option.getOrUndefined(
     yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
   );
+  const projectWorkers = yield* Effect.serviceOption(ProjectWorkers.FeatureProjectWorkers);
+  const contextDelivery = yield* Effect.serviceOption(ContextDeliveryStore);
+  const domainCommit = yield* Effect.serviceOption(DomainCommit);
+  const tasks = yield* Effect.serviceOption(TaskRegistry);
+  const resourceRoots = yield* FeatureResourceRoots;
+  const platform = yield* HostProcess.Platform;
+  const architecture = yield* HostProcess.Architecture;
+  const unavailableCapability = (release: FeaturePluginRelease) => {
+    if (!isHostedFeatureRelease(release)) return "Unsupported feature manifest or contribution.";
+    if (release.projectStorage && Option.isNone(storage)) return "Project storage is unavailable.";
+    if (release.previews && previews === undefined) return "Feature previews are unavailable.";
+    if (release.contexts && (Option.isNone(contexts) || Option.isNone(contextDelivery)))
+      return "Context delivery is unavailable.";
+    if (
+      release.domains &&
+      (Option.isNone(domains) || Option.isNone(domainCommit) || Option.isNone(tasks))
+    )
+      return "Feature domains are unavailable.";
+    if (release.finalizations && Option.isNone(finalizations))
+      return "Feature finalization is unavailable.";
+    if (release.subscriptions && Option.isNone(domainStore))
+      return "Feature subscriptions are unavailable.";
+    if (
+      (release.evidence || release.projectWorkers?.some((worker) => worker.evidence)) &&
+      Option.isNone(evidence)
+    )
+      return "Feature evidence is unavailable.";
+    if (release.projectWorkers) {
+      if (Option.isNone(projectWorkers)) return "Project workers are unavailable.";
+      for (const worker of release.projectWorkers) {
+        const resources = worker.resources ?? [];
+        if (resources.length && !resourceRoots.has(release.pluginId))
+          return "Verified project worker resources are unavailable.";
+        const selected = resources.filter(
+          ({ platforms, architectures }) =>
+            platforms.some((target) => target === platform) &&
+            architectures.some((target) => target === architecture),
+        );
+        if (
+          new Set(selected.map(({ localId }) => localId)).size !==
+            new Set(resources.map(({ localId }) => localId)).size ||
+          (platform === "win32" && selected.some(({ kind }) => kind === "native-worker"))
+        )
+          return "Project worker resources are unsupported on this host.";
+      }
+    }
+  };
+  const refusals = new Map(
+    selected.plugins.flatMap(({ release }) => {
+      const reason = unavailableCapability(release);
+      return reason ? [[release.pluginId, reason] as const] : [];
+    }),
+  );
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
     .getEnvironmentId;
   if (Option.isSome(domains)) {
@@ -261,7 +317,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   // enqueue work. Reconcile even when the last plugin was removed.
   const admitted = {
     ...selected,
-    plugins: selected.plugins.filter(({ release }) => isHostedFeatureRelease(release)),
+    plugins: selected.plugins.filter(({ release }) => !refusals.has(release.pluginId)),
   };
   if (Option.isSome(contexts)) yield* contexts.value.configure(admitted);
   const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry);
@@ -280,8 +336,6 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
   }
   const random = yield* SecureRandom.SecureRandom;
-  const projectWorkers = yield* Effect.serviceOption(ProjectWorkers.FeatureProjectWorkers);
-  const resourceRoots = yield* FeatureResourceRoots;
   const parentScope = yield* Effect.scope;
   const activations = new Map<string, Activation & ServiceProvider>();
   const catalog: ServerFeaturePlugin[] = [];
@@ -330,12 +384,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       releaseId: release.releaseId,
       hostApiVersion: release.hostApiVersion,
     };
-    if (!isHostedFeatureRelease(release)) {
+    const refusal = refusals.get(release.pluginId);
+    if (refusal) {
       catalog.push(
         Object.freeze({ ...releaseIdentity, operations: Object.freeze([]), available: false }),
       );
       if (enabled) {
-        yield* Effect.logWarning("Feature plugin uses an unsupported manifest format", {
+        yield* Effect.logWarning("Feature plugin cannot activate on this host", {
+          reason: refusal,
           pluginId: release.pluginId,
           format: release.format,
         });
@@ -413,10 +469,6 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         try: () => validateServerFeaturePluginIdentity(module, release),
         catch: (cause) => new FeatureActivationError({ cause }),
       });
-      if (plugin.projectStorage && Option.isNone(storage))
-        return yield* new FeatureActivationError({ cause: "Project storage is unavailable." });
-      if (plugin.previews && previews === undefined)
-        return yield* new FeatureActivationError({ cause: "Feature previews are unavailable." });
       const projectStorage =
         plugin.projectStorage && Option.isSome(storage)
           ? storage.value.bind({
@@ -427,14 +479,6 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             })
           : unavailableProjectStorage;
       const bindEvidence = makeEvidenceBinding(release, Option.getOrUndefined(evidence), isCurrent);
-      if (release.evidence && !bindEvidence)
-        return yield* new FeatureActivationError({
-          cause: "Declared feature evidence is unavailable.",
-        });
-      if (release.subscriptions && (Option.isNone(domains) || Option.isNone(domainStore)))
-        return yield* new FeatureActivationError({
-          cause: "Feature subscriptions are unavailable.",
-        });
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       const state =
         plugin.state === undefined

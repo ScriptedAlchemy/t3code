@@ -95,7 +95,7 @@ import {
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
-import { InstalledFeatures } from "./plugins/FeatureRuntime.ts";
+import { FeatureRuntime, InstalledFeatures } from "./plugins/FeatureRuntime.ts";
 import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import { requestUrl } from "./requestUrl.ts";
 
@@ -1194,10 +1194,41 @@ export const layerStaticAndDevRoute = Layer.unwrap(
       ? new TextEncoder().encode(yield* encodeProviderSelection(projectBrowserSelection(selection)))
       : undefined;
     const features = yield* InstalledFeatures;
-    const featureBytes = features
-      ? new TextEncoder().encode(
-          yield* encodeFeatureSelection(projectBrowserFeatures(features.selection)),
-        )
+    const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime));
+    const blockedArtifacts = new Set<string>();
+    const browserFeatures =
+      features &&
+      projectBrowserFeatures({
+        ...features.selection,
+        plugins: features.selection.plugins.filter(({ enabled, release }) => {
+          if (
+            !enabled ||
+            release.format !== 29 ||
+            runtime?.catalog.some(
+              (plugin) =>
+                plugin.available &&
+                plugin.pluginId === release.pluginId &&
+                plugin.releaseId === release.releaseId,
+            )
+          )
+            return true;
+          const entry = release.artifacts.web?.entry;
+          if (entry?.startsWith(WEB_INSTALLED_PREFIX)) {
+            blockedArtifacts.add(entry.slice(0, WEB_INSTALLED_PREFIX.length + 64));
+          }
+          return false;
+        }),
+      });
+    const featureFiles =
+      blockedArtifacts.size > 0 && features
+        ? new Map(
+            [...features.webFiles].filter(
+              ([path]) => !blockedArtifacts.has(path.slice(0, WEB_INSTALLED_PREFIX.length + 64)),
+            ),
+          )
+        : features?.webFiles;
+    const featureBytes = browserFeatures
+      ? new TextEncoder().encode(yield* encodeFeatureSelection(browserFeatures))
       : undefined;
     const selections = new Map([
       [WEB_SELECTION_PATH, selectionBytes],
@@ -1206,7 +1237,7 @@ export const layerStaticAndDevRoute = Layer.unwrap(
     return HttpRouter.add(
       "GET",
       "*",
-      handleStaticAndDevRequest(assets, provider, selections, features?.webFiles),
+      handleStaticAndDevRequest(assets, provider, selections, featureFiles),
     );
   }),
 );

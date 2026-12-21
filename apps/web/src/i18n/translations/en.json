@@ -17041,6 +17041,34 @@
     ]
   ],
   "fef2638aa5e797f4": "Show full error",
+  "81f4297940e2e3fa": "Could not read feature companions.",
+  "ffc76c9049e315ab": "Could not change feature companions.",
+  "73c2ae7a56f0cb77": "Feature companions",
+  "f035cb826ddb9cae": "Host releases",
+  "ea1f9aef834ede55": "Enable, disable, or roll back verified companions on this environment.",
+  "de0d06f057459f58": "Manage companions",
+  "ea92a5fc43bd4333": "Feature companions",
+  "701aa1b1d2d4a0d4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " verifies and installs the releases its operator approves."
+  ],
+  "77495bfe493865bf": "No approved companion releases are listed on this host.",
+  "df0b13d74a5eae90": "Enable",
+  "298ff7a5cf4e2568": "Unavailable",
+  "1c1ddbbd4567f2ab": "Disabled",
+  "ee01c9f48207db74": "The host overrides its saved feature selection.",
+  "a4ada5b9652d6b6c": [
+    "Saved. Restart T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " and reload the browser to apply changes."
+  ],
+  "c07c52ddef919371": "Roll back feature selection",
   "66900542779613c5": ["\"", ["font"], "\" isn't monospace"],
   "dda62607690bac8e": "Code and terminal need a fixed-width font, so the current font was kept.",
   "6a328224de0502b9": "default",

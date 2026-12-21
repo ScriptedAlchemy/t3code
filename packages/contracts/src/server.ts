@@ -44,7 +44,8 @@ import {
 } from "./settings.ts";
 import { SecretProviderDescriptor } from "./secretProvider.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
-import { ServerFeaturePlugin } from "./plugins.ts";
+import { PluginOperationInput, ServerFeaturePlugin } from "./plugins.ts";
+import { LocalProviderInstallPointer } from "./desktopBootstrap.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -1638,6 +1639,40 @@ export type ProviderPluginManagementResult = typeof ProviderPluginManagementResu
 
 export class ProviderPluginManagementError extends Schema.TaggedError<ProviderPluginManagementError>()(
   "ProviderPluginManagementError",
+  { message: Schema.String },
+) {}
+
+const FeatureCompanionPin = LocalProviderInstallPointer.fields.lockSha256;
+const FeaturePluginId = PluginOperationInput.fields.pluginId;
+
+export const FeatureCompanionManagementInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("status") }),
+  Schema.Struct({ action: Schema.Literal("enable"), manifestSha256: FeatureCompanionPin }),
+  Schema.Struct({ action: Schema.Literal("disable"), pluginId: FeaturePluginId }),
+  Schema.Struct({ action: Schema.Literal("rollback") }),
+]);
+export type FeatureCompanionManagementInput = typeof FeatureCompanionManagementInput.Type;
+
+export const FeatureCompanionManagementResult = Schema.Struct({
+  releases: Schema.Array(
+    Schema.Struct({ title: Schema.String, manifestSha256: FeatureCompanionPin }),
+  ),
+  companions: Schema.Array(
+    Schema.Struct({
+      pluginId: FeaturePluginId,
+      releaseId: Schema.String,
+      manifestSha256: FeatureCompanionPin,
+      enabled: Schema.Boolean,
+      unavailable: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  ),
+  canRollback: Schema.Boolean,
+  overridden: Schema.Boolean,
+});
+export type FeatureCompanionManagementResult = typeof FeatureCompanionManagementResult.Type;
+
+export class FeatureCompanionManagementError extends Schema.TaggedError<FeatureCompanionManagementError>()(
+  "FeatureCompanionManagementError",
   { message: Schema.String },
 ) {}
 

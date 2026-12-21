@@ -434,6 +434,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           });
           const refusal = yield* service.enable(source, unsupported.pin).pipe(Effect.flip);
           expect(refusal.message).toMatch(/unsupported by this host|different feature API version/);
+          const badExpansion = yield* writeCompanion(source, {
+            invalidExpansion: true,
+            releaseId: "bad-expansion",
+          });
+          expect(
+            (yield* service.enable(source, badExpansion.pin).pipe(Effect.flip)).message,
+          ).toMatch(/Expanded worker resource/);
           const corrupt = yield* writeCompanion(source, { hosted: true, releaseId: "corrupt" });
           yield* fs.writeFileString(
             path.join(corrupt.artifact, "files", "web", "remoteEntry.js"),
@@ -447,14 +454,16 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
     );
 
     it.effect(
-      "enables an HTTPS source by pin and reuses verified files without network access",
+      "enables only host-approved HTTPS pins and rolls back with verified offline files",
       () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const source = yield* fs.makeTempDirectoryScoped();
           const stateDir = yield* fs.makeTempDirectoryScoped();
-          const { pin, inventorySha256 } = yield* writeCompanion(source, { hosted: true });
+          const { pin, inventorySha256, pluginId } = yield* writeCompanion(source, {
+            hosted: true,
+          });
           const prefix = "plugin-artifacts/installed/" + inventorySha256 + "/";
           const directory = "https://releases.example.test/companion/";
           const responses = new Map<string, Uint8Array>();
@@ -483,14 +492,38 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
               ? new Response(null, { status: 404 })
               : new Response(Uint8Array.from(body));
           };
-          const service = yield* installer(stateDir);
+          const service = yield* installer(stateDir).pipe(
+            Effect.provideService(HostProcess.Environment, {
+              T3CODE_FEATURE_COMPANION_CATALOG: JSON.stringify([
+                { title: "Example companion", source: directory, manifestSha256: pin },
+              ]),
+            }),
+          );
+          expect(yield* service.manageCompanions({ action: "status" })).toEqual({
+            releases: [{ title: "Example companion", manifestSha256: pin }],
+            companions: [],
+            canRollback: false,
+            overridden: false,
+          });
+          const unapproved = yield* service
+            .manageCompanions({ action: "enable", manifestSha256: "a".repeat(64) })
+            .pipe(Effect.provideService(FetchHttpClient.Fetch, fetch), Effect.flip);
+          expect(unapproved.message).toMatch(/not approved/);
+          expect(requested).toEqual([]);
           const enable = service
-            .enable(directory + "federation-artifacts.json", pin)
+            .manageCompanions({ action: "enable", manifestSha256: pin })
             .pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
-          expect((yield* enable).plugins[0]?.enabled).toBe(true);
+          expect((yield* enable).companions[0]?.enabled).toBe(true);
           expect(requested).toEqual([...responses.keys()]);
           responses.clear();
-          expect((yield* enable).plugins[0]?.enabled).toBe(true);
+          expect(
+            (yield* service.manageCompanions({ action: "disable", pluginId })).companions[0]
+              ?.enabled,
+          ).toBe(false);
+          expect(
+            (yield* service.manageCompanions({ action: "rollback" })).companions[0]?.enabled,
+          ).toBe(true);
+          expect((yield* enable).companions[0]?.enabled).toBe(true);
           expect(requested).toHaveLength(7);
         }).pipe(Effect.scoped),
     );
