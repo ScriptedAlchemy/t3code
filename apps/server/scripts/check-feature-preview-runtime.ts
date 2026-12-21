@@ -35,6 +35,14 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as Context from "effect/Context";
 import * as SqlClient from "effect/sql/SqlClient";
 import { acquirePreviewArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
+import {
+  createFakePeekaboo,
+  fakeSeeReply,
+  fakeWindowList,
+  syntheticPng,
+  type FakeScript,
+} from "../../../examples/plugin-thread-context/src/peekabooFake.ts";
+import { peekabooWindow } from "../../../examples/plugin-thread-context/src/peekabooWindow.ts";
 import { HttpRouter } from "effect/http";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -74,12 +82,75 @@ class PreviewProofError extends Schema.TaggedError<PreviewProofError>()("Preview
 const assert = (stage: string, check: () => void) =>
   Effect.try({ try: check, catch: (cause) => new PreviewProofError({ stage, cause }) });
 
+// The proof is synthetic unless the operator opts in with a complete, exact window. Real input
+// needs all three values; T3_PEEKABOO_PROOF_FAKE_CLI=1 instead scripts a disposable fake CLI so
+// the same opt-in path is proven without a Mac, a display or a permission.
+const fakeProof = { pid: 4242, windowId: 77, logical: { width: 320, height: 200 }, scale: 2 };
+const fakePng = syntheticPng(640, 400);
+const goodSee = {
+  stdout: fakeSeeReply({
+    windowId: fakeProof.windowId,
+    logical: fakeProof.logical,
+    scale: fakeProof.scale,
+  }),
+  png: fakePng,
+};
+const fakeScript = (captures: number): FakeScript => ({
+  window: Array.from({ length: captures }, () => ({
+    stdout: fakeWindowList(fakeProof.pid, [fakeProof.windowId]),
+  })),
+  see: Array.from({ length: captures }, () => goodSee),
+});
+// Flips the last byte of the image data's checksum, leaving the compressed stream intact.
+const corrupt = (png: Uint8Array) => {
+  const copy = Uint8Array.from(png);
+  copy[copy.length - 13] = copy[copy.length - 13]! ^ 0xff;
+  return copy;
+};
+const proofConfiguration = Effect.gen(function* () {
+  // Read the raw variables: an empty value is a partial configuration, not an absent one.
+  const { env } = process;
+  const executable = env.T3_PEEKABOO_PROOF_EXECUTABLE;
+  const pid = env.T3_PEEKABOO_PROOF_PID;
+  const windowId = env.T3_PEEKABOO_PROOF_WINDOW_ID;
+  const fake = env.T3_PEEKABOO_PROOF_FAKE_CLI;
+  const fakeRequested = fake !== undefined;
+  const selection = yield* Effect.try({
+    try: () => peekabooWindow({ executable, pid, windowId }),
+    catch: (cause) => new PreviewProofError({ stage: "peekaboo-config", cause }),
+  });
+  if (fakeRequested && (fake !== "1" || selection !== undefined)) {
+    return yield* new PreviewProofError({
+      stage: "peekaboo-config",
+      cause: "T3_PEEKABOO_PROOF_FAKE_CLI must be 1 and cannot be combined with a real window.",
+    });
+  }
+  return { selection, fakeRequested };
+});
+
 const checkFeaturePreviewRuntime = Effect.gen(function* () {
+  const proof = yield* proofConfiguration;
   const artifact = yield* acquirePreviewArtifacts(0);
   const release = previewRelease(artifact.entry);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-proof-" });
+  const fakeDirectory = path.join(directory, "fake-peekaboo");
+  const fake = proof.fakeRequested
+    ? yield* fs
+        .makeDirectory(fakeDirectory)
+        .pipe(Effect.flatMap(() => Effect.promise(() => createFakePeekaboo(fakeDirectory))))
+    : undefined;
+  const peekabooConfiguration = fake
+    ? {
+        window: {
+          executable: fake.executable,
+          pid: String(fakeProof.pid),
+          windowId: String(fakeProof.windowId),
+        },
+        options: { platform: "darwin" },
+      }
+    : proof.selection && { window: proof.selection, options: {} };
   let remote:
     | typeof import("../../../examples/plugin-thread-context/src/previewServer.ts")
     | undefined;
@@ -113,6 +184,9 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       );
       remote =
         loaded as typeof import("../../../examples/plugin-thread-context/src/previewServer.ts");
+      // The window is fixed before the plugin activates and cannot change afterwards.
+      if (peekabooConfiguration)
+        remote.configurePeekabooProof(peekabooConfiguration.window, peekabooConfiguration.options);
       return loaded;
     },
   ).pipe(Layer.provideMerge(previews));
@@ -218,6 +292,8 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
             }),
           ),
         );
+    // Exactly two captures are scripted: any extra CLI call fails the proof.
+    if (fake) yield* Effect.promise(() => fake.script(fakeScript(2)));
     const result = yield* callPreview("preview-proof-source");
     const [text, image] = result.content;
     if (text?.type !== "text" || image?.type !== "image") {
@@ -287,10 +363,24 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(image.mimeType, response.headers.get("content-type"));
       NodeAssert.deepStrictEqual(image.data, frame);
       NodeAssert.equal(frame[0], 137);
-      NodeAssert.equal(opened.observation.width, 1);
+      if (peekabooConfiguration === undefined) {
+        NodeAssert.equal(opened.observation.width, 1);
+      } else {
+        // The PNG header, the observation and both transports describe one frame of one window.
+        NodeAssert.equal(Buffer.from(frame).readUInt32BE(16), opened.observation.width);
+        NodeAssert.equal(Buffer.from(frame).readUInt32BE(20), opened.observation.height);
+        NodeAssert.equal(
+          snapshot.sessions[0]?.target.targetId,
+          peekabooConfiguration.window.windowId,
+        );
+      }
+      if (fake) NodeAssert.deepStrictEqual(frame, fakePng);
       NodeAssert.equal(fixture.runtimeIdentity.captures(), 1);
       NodeAssert.deepStrictEqual(snapshot.sessions[0]?.scope, scope);
-      NodeAssert.equal(snapshot.sessions[0]?.target.executionHostId, "fixture-host");
+      NodeAssert.equal(
+        snapshot.sessions[0]?.target.executionHostId,
+        peekabooConfiguration === undefined ? "fixture-host" : "peekaboo-proof-host",
+      );
       NodeAssert.equal(JSON.stringify(snapshot).includes("receipt"), false);
       NodeAssert.equal(JSON.stringify(snapshot).includes("bytes"), false);
       NodeAssert.equal(events[0]?.count, 0);
@@ -331,10 +421,145 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
         true,
       );
     });
+    if (fake) {
+      const calls = yield* Effect.promise(() => fake.calls());
+      yield* assert("fake-cli-call-budget", () => {
+        // One list and one capture per agent observation: the viewer never re-captures.
+        NodeAssert.deepStrictEqual(
+          calls.map((call) => call.args[0]),
+          ["window", "see", "window", "see"],
+        );
+      });
+      const frameDirectory = (args: ReadonlyArray<string>) =>
+        path.dirname(args[args.indexOf("--path") + 1]!);
+      const failures: ReadonlyArray<{
+        readonly name: string;
+        readonly script: FakeScript;
+        readonly calls: ReadonlyArray<string>;
+      }> = [
+        {
+          name: "command failure",
+          script: {
+            window: [{ stdout: fakeWindowList(fakeProof.pid, [fakeProof.windowId]) }],
+            see: [{ exit: 1, stdout: "{}", stderr: "denied $PATH" }],
+          },
+          calls: ["window", "see"],
+        },
+        {
+          name: "malformed output",
+          script: {
+            window: [{ stdout: fakeWindowList(fakeProof.pid, [fakeProof.windowId]) }],
+            see: [{ stdout: "{not json", png: fakePng }],
+          },
+          calls: ["window", "see"],
+        },
+        {
+          name: "bad PNG checksum",
+          script: {
+            window: [{ stdout: fakeWindowList(fakeProof.pid, [fakeProof.windowId]) }],
+            see: [{ ...goodSee, png: corrupt(fakePng) }],
+          },
+          calls: ["window", "see"],
+        },
+        {
+          name: "oversized frame",
+          script: {
+            window: [{ stdout: fakeWindowList(fakeProof.pid, [fakeProof.windowId]) }],
+            see: [
+              {
+                stdout: fakeSeeReply({
+                  windowId: fakeProof.windowId,
+                  logical: { width: 1100, height: 1100 },
+                  scale: 1,
+                }),
+                png: syntheticPng(1100, 1100, true),
+              },
+            ],
+          },
+          calls: ["window", "see"],
+        },
+        {
+          name: "another process owns the window",
+          script: {
+            window: [{ stdout: fakeWindowList(fakeProof.pid + 1, [fakeProof.windowId]) }],
+            see: [goodSee],
+          },
+          calls: ["window"],
+        },
+        {
+          name: "invalid selector reply",
+          script: {
+            window: [{ stdout: fakeWindowList(fakeProof.pid, [fakeProof.windowId + 1]) }],
+            see: [goodSee],
+          },
+          calls: ["window"],
+        },
+      ];
+      for (const failure of failures) {
+        yield* Effect.promise(() => fake.script(failure.script));
+        const failed = yield* callPreview("preview-" + failure.name.replaceAll(" ", "-"));
+        const made = yield* Effect.promise(() => fake.calls());
+        const text = failed.content.flatMap((block) => (block.type === "text" ? [block.text] : []));
+        const see = made.find((call) => call.args[0] === "see");
+        const leftover = see ? yield* fs.exists(frameDirectory(see.args)) : false;
+        yield* assert("fake-cli-failure:" + failure.name, () => {
+          NodeAssert.equal(failed.isError, true);
+          NodeAssert.equal(
+            failed.content.some((block) => block.type === "image"),
+            false,
+          );
+          // Exactly the scripted calls ran: no retry, and no CLI output reached the agent.
+          NodeAssert.deepStrictEqual(
+            made.map((call) => call.args[0]),
+            failure.calls,
+          );
+          NodeAssert.equal(text.join("\n").includes(directory), false);
+          NodeAssert.equal(text.join("\n").includes("denied"), false);
+          NodeAssert.equal(leftover, false);
+        });
+      }
+
+      // Interruption and Stop end a native capture's process and its temporary frame.
+      yield* Effect.promise(() =>
+        fake.script({
+          window: [{ stdout: fakeWindowList(fakeProof.pid, [fakeProof.windowId]) }],
+          see: [{ hang: true }],
+        }),
+      );
+      const hung = fake.hung();
+      const pending = yield* callPreview("preview-hung-source").pipe(Effect.forkScoped);
+      const pid = yield* Effect.promise(() => hung);
+      yield* registry.stopThread(threadId);
+      const stopped = yield* Fiber.join(pending);
+      const hungCalls = yield* Effect.promise(() => fake.calls());
+      const hungFrames = frameDirectory(hungCalls.find((call) => call.args[0] === "see")!.args);
+      const frameRemains = yield* fs.exists(hungFrames);
+      const afterStop = yield* Effect.promise(() => fake.script(fakeScript(1))).pipe(
+        Effect.flatMap(() => callPreview("preview-after-stop")),
+      );
+      yield* assert("fake-cli-interruption-and-stop", () => {
+        NodeAssert.equal(stopped.isError, true);
+        NodeAssert.equal(
+          stopped.content.some((block) => block.type === "image"),
+          false,
+        );
+        NodeAssert.throws(() => process.kill(pid, 0));
+        NodeAssert.equal(frameRemains, false);
+        NodeAssert.equal(
+          afterStop.content.some((block) => block.type === "image"),
+          true,
+        );
+      });
+    }
   }).pipe(Effect.provide(runtime), Effect.scoped);
   yield* Console.log(
     "Independent preview artifact passed MCP/HTTP byte identity, SQLite scope, media authorization and revocation, metadata-only watch, cancellation and facade retirement.",
   );
+  if (proof.fakeRequested) {
+    yield* Console.log(
+      "The opt-in exact-window path passed the same boundary with a fake CLI: bounded selection, command, protocol, image and checksum failures, no retry, interruption and Stop.",
+    );
+  }
 });
 const command = Command.make("check-feature-preview-runtime", {}, () =>
   checkFeaturePreviewRuntime.pipe(Effect.timeout("90 seconds")),

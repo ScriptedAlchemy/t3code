@@ -65,6 +65,7 @@
         "src/project/knowledge/codeIntelligenceWorkerThread.ts!",
         "scripts/cli.ts",
         "scripts/check-feature-preview-runtime.ts",
+        "scripts/check-peekaboo-window.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/replay-project-memory.ts",

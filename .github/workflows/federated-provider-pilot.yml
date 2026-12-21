@@ -305,6 +305,8 @@ jobs:
         run: |
           vp run --filter @t3tools/plugin-thread-context build:preview
           node apps/server/scripts/check-feature-preview-runtime.ts
+          # The opt-in exact-window path, against a disposable fake CLI: no Mac, display or permission.
+          T3_PEEKABOO_PROOF_FAKE_CLI=1 node apps/server/scripts/check-feature-preview-runtime.ts
 
       - name: Verify the emitted vault, settings, and real credential consumer
         timeout-minutes: 3
