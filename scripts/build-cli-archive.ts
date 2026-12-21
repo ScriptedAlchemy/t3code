@@ -44,7 +44,10 @@ import {
   resolveFffNativeDependencies,
   STAGE_INSTALL_ARGS,
 } from "./build-desktop-artifact.ts";
-import { BUNDLED_FEATURE_COMPANIONS } from "../apps/server/src/plugins/bundledFeatureCompanions.ts";
+import {
+  BUNDLED_FEATURE_COMPANIONS,
+  verifyCompanionDistribution,
+} from "../apps/server/src/plugins/bundledFeatureCompanions.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
 import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
@@ -367,7 +370,7 @@ const stageFeatureCompanion = Effect.fn("stageFeatureCompanion")(function* (
     Effect.provideService(HostProcess.LinuxLibc, "gnu"),
   );
   const relative = path.join("plugin-artifacts", "installed", variant.inventorySha256);
-  const artifact = yield* verifyCompanionArtifact(path.join(source, relative), variant);
+  const artifact = yield* verifyCompanionDistribution(path.join(source, relative), variant);
   const staged = path.join(destination, relative);
   // The umask masks creation modes, so set each declared mode explicitly afterwards.
   const writeExact = (filePath: string, bytes: Uint8Array, mode: number) =>

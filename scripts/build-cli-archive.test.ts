@@ -268,6 +268,7 @@ const declareExecutableWorker = Effect.fn("test.declareExecutableWorker")(functi
   const inventorySha256 = yield* sha256(inventoryBytes);
   const artifact = path.join(path.dirname(companion.artifact), inventorySha256);
   yield* fs.rename(companion.artifact, artifact);
+  yield* fs.chmod(path.join(artifact, "files", companion.resources, "engine.mjs"), 0o755);
   yield* fs.writeFile(path.join(artifact, "inventory.json"), inventoryBytes);
   const manifestPath = path.join(companion.source, FEATURE_COMPANION_MANIFEST);
   const manifest = JSON.parse(yield* fs.readFileString(manifestPath));
@@ -323,6 +324,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const companion = yield* makeCompanion();
+        const sourceEngine = path.join(
+          companion.artifact,
+          "files",
+          companion.resources,
+          "engine.mjs",
+        );
+        yield* fs.chmod(sourceEngine, 0o644);
         // An unreferenced store entry must not ride along with the verified variant.
         const decoy = path.join(companion.source, "plugin-artifacts", "installed", "f".repeat(64));
         yield* fs.makeDirectory(decoy, { recursive: true });

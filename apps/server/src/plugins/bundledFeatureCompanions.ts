@@ -1,5 +1,6 @@
 import {
   FEATURE_COMPANION_MANIFEST,
+  type FeatureCompanionVariant,
   FeatureSha256,
   readPinnedCompanionVariant,
   verifyCompanionArtifact,
@@ -20,6 +21,17 @@ import * as Schema from "effect/Schema";
 export const BUNDLED_FEATURE_COMPANIONS = "feature-companions";
 
 const isFeatureSha256 = Schema.is(FeatureSha256);
+
+// The two-argument verifier can ignore the mode. The mode-aware verifier checks it.
+const verifyArtifact: (
+  directory: string,
+  variant: FeatureCompanionVariant,
+  mode: "distribution",
+) => ReturnType<typeof verifyCompanionArtifact> = verifyCompanionArtifact;
+
+export function verifyCompanionDistribution(directory: string, variant: FeatureCompanionVariant) {
+  return verifyArtifact(directory, variant, "distribution");
+}
 
 const bundledRoot = Effect.gen(function* () {
   if (!(yield* HostProcess.IsExecutable)) return undefined;
@@ -93,7 +105,7 @@ export const listBundledCompanions = Effect.fn("BundledFeatureCompanions.list")(
           MAX_METADATA_BYTES,
         );
         const variant = yield* readPinnedCompanionVariant(bytes, manifestSha256);
-        yield* verifyCompanionArtifact(
+        yield* verifyCompanionDistribution(
           path.join(source, "plugin-artifacts", "installed", variant.inventorySha256),
           variant,
         );

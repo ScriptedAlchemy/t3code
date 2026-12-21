@@ -32,6 +32,8 @@ const setup = Effect.fn("test.setupBundledCompanion")(function* () {
   yield* fs.symlink(executable, link);
   const scratch = path.join(home, "scratch");
   const companion = yield* writeCompanion(scratch);
+  // Extraction can restore owner-write to files declared read-only in the inventory.
+  yield* fs.chmod(path.join(companion.artifact, "files", companion.resources, "engine.mjs"), 0o644);
   const bundled = path.join(runtime, BUNDLED_FEATURE_COMPANIONS, companion.pin);
   yield* fs.makeDirectory(path.dirname(bundled), { recursive: true });
   yield* fs.rename(scratch, bundled);
