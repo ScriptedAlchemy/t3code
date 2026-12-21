@@ -296,24 +296,21 @@ async function sourceReview() {
     sourceDigests: [{ path: "src/a.ts", digest: await digest(text), verified: true }],
   };
   const reader = provider();
-  const selected = { status: "ready", result: graph, providerKey: reader.key } as const;
+  const baseline = { status: "ready", result: graph, providerKey: reader.key } as const;
   const file = { status: "ok" as const, revision: commit, text };
   const controller = new AbortController();
   const lines: Array<number | undefined> = [];
-  const inspect = (read: CodeClient, source = file) =>
-    inspectCodeSource(
-      { provider: { ...reader, client: read }, baseline: selected },
-      node("a"),
-      source,
-      {
-        signal: controller.signal,
-        reveal: async (position) => {
-          lines.push(position?.line);
-          return { status: "accepted" };
-        },
+  function inspect(read: CodeClient, source = file) {
+    const selection = { provider: { ...reader, client: read }, baseline };
+    return inspectCodeSource(selection, node("a"), source, {
+      signal: controller.signal,
+      reveal: async (position) => {
+        lines.push(position?.line);
+        return { status: "accepted" };
       },
-    );
-  return { graph, file, controller, lines, inspect };
+    });
+  }
+  return { graph, file, controller, lines, inspect, baseline };
 }
 
 it("requires matching source bytes before jumping to an exact PR line even at the same commit", async () => {
@@ -352,6 +349,22 @@ it("does not reveal when the inspector leaves during a freshness read", async ()
   expect(pending?.aborted).toBe(true);
   expect(checked.status).toBe("cancelled");
   expect(lines).toEqual([]);
+});
+
+it("drops a late line rejection instead of opening the file after cancellation", async () => {
+  const { baseline, controller, file } = await sourceReview();
+  const reader = { ...provider(), client: client(() => result("freshness")) };
+  const lines: Array<number | undefined> = [];
+  const checked = await inspectCodeSource({ provider: reader, baseline }, node("a"), file, {
+    signal: controller.signal,
+    reveal: async (position) => {
+      lines.push(position?.line);
+      controller.abort();
+      return { status: "invalid-line" };
+    },
+  });
+  expect(checked.status).toBe("cancelled");
+  expect(lines).toEqual([1]);
 });
 
 it("applies review line ranges only to matching workspace bytes, including same-HEAD dirty edits", async () => {

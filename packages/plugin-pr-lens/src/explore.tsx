@@ -1,5 +1,14 @@
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
+  PullRequestCodePosition,
   PullRequestCodeViewProps,
   PullRequestRevisionFile,
 } from "@t3tools/pr-review-plugin-api";
@@ -20,7 +29,10 @@ import {
 } from "./code.ts";
 import styles from "./explore.module.css";
 
-type Props = PullRequestCodeViewProps & { readonly onNarrative: () => void };
+type Props = PullRequestCodeViewProps & {
+  readonly onOpened: (path: string, trigger: HTMLButtonElement) => void;
+  readonly onNarrative: () => void;
+};
 type Target = { readonly path: string; readonly node?: CodeNode };
 type Relation = "symbols" | "incoming" | "outgoing" | "impact" | "tests";
 type ResultState = CodeReadResult | { readonly status: "idle" | "loading" };
@@ -437,6 +449,9 @@ function Explorer(
           {...props}
           target={target}
           selection={selection}
+          onInvalidated={(state) => {
+            setResponse((current) => (current === response ? { ...current, state } : current));
+          }}
           select={select}
           onRelation={setRelation}
         />
@@ -771,6 +786,7 @@ function Inspector(
   props: Props & {
     readonly target: Target | undefined;
     readonly selection: CodeSelection | undefined;
+    readonly onInvalidated: (state: Exclude<CodeReadResult, { status: "ready" }>) => void;
     readonly select: (target: Target) => void;
     readonly onRelation: (relation: Relation) => void;
   },
@@ -785,9 +801,9 @@ function Inspector(
   const request = useRef<AbortController | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancels source reads and reveal responses when the selected source changes or unmounts.
-  useEffect(() => () => request.current?.abort(), []);
+  useLayoutEffect(() => () => request.current?.abort(), []);
 
-  async function loadSource(openDiff = false) {
+  async function loadSource(trigger?: HTMLButtonElement) {
     if (!target) return;
     request.current?.abort();
     const controller = new AbortController();
@@ -798,13 +814,18 @@ function Inspector(
       const pathSide = target.node
         ? "right"
         : (props.files.find((file) => file.path === target.path)?.pathSide ?? "right");
-      if (openDiff && !target.node) {
-        const revealed = await props.revealLocation(target.path, undefined, { pathSide });
-        if (!controller.signal.aborted) {
-          if (revealed.status !== "accepted")
-            setNotice("This file is unavailable in the review diff.");
-          setSourceBusy(false);
-        }
+      const reveal = trigger
+        ? async (position?: PullRequestCodePosition) => {
+            const response = await props.revealLocation(target.path, position, { pathSide });
+            if (!controller.signal.aborted && response.status === "accepted")
+              props.onOpened(target.path, trigger);
+            return response;
+          }
+        : undefined;
+      if (reveal && !target.node) {
+        const revealed = await reveal();
+        if (!controller.signal.aborted && revealed.status !== "accepted")
+          setNotice("This file is unavailable in the review diff.");
         return;
       }
       const file =
@@ -820,23 +841,19 @@ function Inspector(
       ) {
         setSource({ status: "inactive" });
         setNotice("The review revision changed before this source could be read.");
-        setSourceBusy(false);
         return;
       }
       if (!target.node || !selection) {
         setSource(file);
-        setSourceBusy(false);
         return;
       }
       const checked = await inspectCodeSource(selection, target.node, file, {
         signal: controller.signal,
-        ...(openDiff && {
-          reveal: (position) => props.revealLocation(target.path, position, { pathSide }),
-        }),
+        ...(reveal && { reveal }),
       });
       if (controller.signal.aborted) return;
       if (checked.status !== "ready") {
-        setSourceBusy(false);
+        props.onInvalidated(checked);
         return;
       }
       const { position, revealed } = checked;
@@ -859,8 +876,9 @@ function Inspector(
       }
     } catch {
       if (!controller.signal.aborted) setNotice("The review source could not be read.");
+    } finally {
+      if (!controller.signal.aborted) setSourceBusy(false);
     }
-    if (!controller.signal.aborted) setSourceBusy(false);
   }
 
   const incoming =
@@ -904,8 +922,12 @@ function Inspector(
             <button
               className={styles.button}
               type="button"
-              disabled={sourceBusy || typeof props.revealLocation !== "function"}
-              onClick={() => void loadSource(true)}
+              disabled={
+                sourceBusy ||
+                (!!target.node && !selection) ||
+                typeof props.revealLocation !== "function"
+              }
+              onClick={(event) => void loadSource(event.currentTarget)}
             >
               Open diff
             </button>
@@ -932,6 +954,7 @@ function Inspector(
               type="button"
               role="tab"
               aria-selected={tab === "source"}
+              disabled={!!target.node && !selection}
               onClick={() => {
                 setTab("source");
                 void loadSource();

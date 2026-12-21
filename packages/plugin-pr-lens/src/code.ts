@@ -513,12 +513,17 @@ export async function inspectCodeSource(
   },
 ) {
   const { signal, reveal } = options;
-  const position = await codeSourcePosition(selection.baseline.result, node, file);
-  if (signal.aborted) return { status: "cancelled" } as const;
-  let revealed = await reveal?.(position);
-  if (position && revealed?.status === "invalid-line" && !signal.aborted) {
-    revealed = await reveal?.();
+  const { provider, baseline } = selection;
+  let position = await codeSourcePosition(baseline.result, node, file);
+  for (;;) {
+    const checked = await readCode(provider, { operation: "freshness" }, { signal, baseline });
+    if (checked.status !== "ready") return checked;
+    if (signal.aborted) return { status: "cancelled" } as const;
+    const revealed = await reveal?.(position);
+    if (signal.aborted) return { status: "cancelled" } as const;
+    if (!position || revealed?.status !== "invalid-line") {
+      return { status: "ready", position, revealed } as const;
+    }
+    position = undefined;
   }
-  if (signal.aborted) return { status: "cancelled" } as const;
-  return { status: "ready", position, revealed } as const;
 }
