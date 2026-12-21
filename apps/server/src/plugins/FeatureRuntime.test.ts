@@ -293,7 +293,6 @@ describe("feature activation and operations", () => {
           }),
         );
         expect(runtime.catalog[0]?.available).toBe(false);
-        expect(runtime.catalog[0]).not.toHaveProperty("threadKinds");
         expect(loaded).toBe(false);
         expect(yield* stateStore.inspect(namespace)).toBeNull();
       }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
@@ -349,6 +348,32 @@ describe("feature activation and operations", () => {
         revision: 1,
       };
       expect(runtime.catalog[0]?.available).toBe(true);
+      const unsupported = yield* build(
+        fixture({
+          selected: {
+            format: 1,
+            plugins: [
+              {
+                enabled: true,
+                release: {
+                  ...kinds,
+                  previews: [{ localId: "screen", title: "Screen", version: "1" }],
+                },
+              },
+            ],
+          },
+          load: () => Promise.reject(new Error("unsupported release")),
+        }),
+      );
+      expect(unsupported.catalog).toEqual([
+        {
+          pluginId: kinds.pluginId,
+          releaseId: kinds.releaseId,
+          hostApiVersion: kinds.hostApiVersion,
+          operations: [],
+          available: false,
+        },
+      ]);
       const advertised = {
         pluginId: kinds.pluginId,
         releaseId: kinds.releaseId,
@@ -613,6 +638,7 @@ describe("feature activation and operations", () => {
       expect(runtime.catalog).toMatchObject([
         { available: true, releaseId: release.releaseId, operations: release.operations },
       ]);
+      expect(runtime.catalog[0]).not.toHaveProperty("threadKinds");
       const result = yield* runtime.invoke(
         request(runtime, { input: { echo: "hello", sessionId: "forged", projectTitle: "forged" } }),
         principal,
