@@ -408,22 +408,19 @@ function ComposerHostControls() {
   return createElement(ComposerControllerProvider, { controller }, controls);
 }
 
-// The host's button implementation gets the host controller. The children come from the
-// contribution, so they stay in the contribution's own leased context.
+// The host button gets the host controller. Plugin subtrees keep their own lease, while
+// primitive children stay available to the host for uses like deriving a tooltip.
 function ComposerActionButton(props: ComposerActionButtonProps) {
   const { controller, ActionButton } = useComposerFrame();
   const contribution = useContext(ComposerControllerContext);
+  const { children } = props;
   const button =
-    props.children == null
-      ? props
-      : {
+    typeof children === "object" && children !== null
+      ? {
           ...props,
-          children: createElement(
-            ComposerControllerContext,
-            { value: contribution },
-            props.children,
-          ),
-        };
+          children: createElement(ComposerControllerContext, { value: contribution }, children),
+        }
+      : props;
   return createElement(
     ComposerControllerProvider,
     { controller },

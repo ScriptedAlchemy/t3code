@@ -214,6 +214,7 @@ it("gives the host ActionButton the host controller and plugin children their ow
     return (
       <ComposerControl
         {...props}
+        title={typeof props.children === "string" ? props.children : undefined}
         onClick={() => {
           captured.set("Host", actions);
           props.onClick();
@@ -231,12 +232,17 @@ it("gives the host ActionButton the host controller and plugin children their ow
   function PluginToolbar({ parts }: ComposerSurfaceProps) {
     const { actions } = useComposerController();
     return (
-      <parts.ActionButton
-        data-testid="plugin-action"
-        onClick={() => captured.set("Plugin", actions)}
-      >
-        <PluginLabel />
-      </parts.ActionButton>
+      <>
+        <parts.ActionButton
+          data-testid="plugin-action"
+          onClick={() => captured.set("Plugin", actions)}
+        >
+          <PluginLabel />
+        </parts.ActionButton>
+        <parts.ActionButton onClick={() => captured.set("Text", actions)}>
+          Run text action
+        </parts.ActionButton>
+      </>
     );
   }
   function SiblingToolbar({ parts }: ComposerSurfaceProps) {
@@ -271,7 +277,6 @@ it("gives the host ActionButton the host controller and plugin children their ow
     { router: false, locale: false },
   );
 
-  // Ordinary props and the plugin's label reach the host button.
   const pluginButton = screen.getByRole("button", { name: "Plugin action" });
   await expect.element(pluginButton).toHaveAttribute("data-testid", "plugin-action");
   await pluginButton.click();
@@ -281,6 +286,11 @@ it("gives the host ActionButton the host controller and plugin children their ow
   expect(host).toBe(owner.controller.actions);
   expect(plugin).not.toBe(host);
   expect(child).toBe(plugin);
+  const textButton = screen.getByRole("button", { name: "Run text action" });
+  await expect.element(textButton).toHaveAttribute("title", "Run text action");
+  await textButton.click();
+  const textCallback = captured.get("Text")!;
+  expect(textCallback).toBe(plugin);
   await screen.getByRole("button", { name: "Sibling action" }).click();
   const activeSibling = captured.get("Sibling")!;
 
@@ -291,6 +301,7 @@ it("gives the host ActionButton the host controller and plugin children their ow
   });
   expect(plugin.requestSubmit()).toBe(false);
   expect(child.requestSubmit()).toBe(false);
+  expect(textCallback.requestSubmit()).toBe(false);
   expect(host.requestSubmit()).toBe(true);
   expect(activeSibling.requestSubmit()).toBe(true);
   expect(submit).toHaveBeenCalledTimes(3);
