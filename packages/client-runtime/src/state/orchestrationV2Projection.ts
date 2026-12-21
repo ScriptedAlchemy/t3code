@@ -337,6 +337,15 @@ export function restoreCachedProjectionVisibility(
     : { ...projection, visibleTurnItems };
 }
 
+function preserveThreadPolicy(
+  current: OrchestrationV2ThreadProjection["thread"],
+  snapshot: OrchestrationV2ThreadProjection["thread"],
+) {
+  return current.policy === undefined || current.policy === snapshot.policy
+    ? snapshot
+    : { ...snapshot, policy: current.policy };
+}
+
 export function applyOrchestrationV2ProjectionEvent(
   projection: OrchestrationV2ThreadProjection | null,
   event: OrchestrationV2DomainEvent,
@@ -373,18 +382,22 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.model-selection-updated":
     case "thread.provider-switched":
     case "thread.guest-share-updated":
-      return { ...base, thread: event.payload };
+      return { ...base, thread: preserveThreadPolicy(projection.thread, event.payload) };
     // Reordering and PR refreshes keep the orchestrator's activity time, as the server does.
     case "thread.active-reordered":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
-      return { ...base, thread: event.payload, updatedAt: event.payload.updatedAt };
+      return {
+        ...base,
+        thread: preserveThreadPolicy(projection.thread, event.payload),
+        updatedAt: event.payload.updatedAt,
+      };
     // Visited tracking, tags and tool overrides are not activity: skip the updatedAt bump.
     case "thread.visited":
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
     case "thread.marked-unread":
-      return { ...projection, thread: event.payload };
+      return { ...projection, thread: preserveThreadPolicy(projection.thread, event.payload) };
     case "thread.visit-recorded":
       return {
         ...projection,
