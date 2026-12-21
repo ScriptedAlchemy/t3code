@@ -965,12 +965,11 @@ function Inspector(
           </div>
           {tab === "source" ? (
             <>
-              {sourceBusy && (
+              {sourceBusy ? (
                 <p className={styles.note} role="status">
                   Reading review source…
                 </p>
-              )}
-              {source?.status === "ok" ? (
+              ) : source?.status === "ok" ? (
                 <>
                   <p className={styles.note}>
                     {verified
