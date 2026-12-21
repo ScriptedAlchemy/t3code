@@ -397,6 +397,22 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
 
+### Score completed results
+
+The same example builds a second paired release, `t3/result-scoring-fixture`. When a run completes and its checkpoint commits, a generation task sends the committed final answer to one configured model API with no tools, thread history or workspace files. The task stores the score in the plugin's domain. **Read result score** in the composer and the plugin's read-only MCP tool return the same stored result. The release's `clear` command empties the score and cancels a pending task, so a reply that arrives after Clear never lands.
+
+The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. The task never falls back to a provider session.
+
+The Node check loads the emitted `./scoring` module against a loopback model API with a fixed reply. It verifies that a terminal run waits for its checkpoint and that a repeated capture queues once. Restarting without the artifact keeps queued work, and an edit after the checkpoint never reaches the model. It also checks the identical UI and MCP reads, that a disabled release queues nothing, and Clear during a pending call. The browser check renders the emitted `./scoring-ui` contribution in a narrow composer.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:federation
+node scripts/stage-feature-federation.ts
+node apps/server/scripts/check-feature-scoring-runtime.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
+```
+
 ### Feature state and recovery
 
 Use release format 2 for a stateful feature and format 1 for a stateless feature. The selection itself stays at format 1. Each enabled stateful feature reserves a namespace for its plugin ID on the connected environment. The host stores one JSON document of up to 256 KiB per namespace. The thread-context example saves its project label in version 1 and adds a thread label in version 2.

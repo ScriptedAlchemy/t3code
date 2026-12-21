@@ -18,6 +18,10 @@
     "./client": {
       "types": "./src/client.tsx",
       "import": "./src/client.tsx"
+    },
+    "./scoring-metadata": {
+      "types": "./src/scoringMetadata.ts",
+      "import": "./src/scoringMetadata.ts"
     }
   },
   "scripts": {

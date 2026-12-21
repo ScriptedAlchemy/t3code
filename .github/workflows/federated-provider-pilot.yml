@@ -34,6 +34,9 @@ on:
       - apps/server/src/http.ts
       - apps/server/src/http.test.ts
       - apps/server/scripts/check-feature-federation.ts
+      - apps/server/scripts/check-feature-scoring-runtime.ts
+      - apps/server/src/textGeneration/TextGenerators.ts
+      - apps/server/src/textGeneration/textGeneratorDrivers.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -294,10 +297,15 @@ jobs:
         run: |
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
 
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
+
+      - name: Score a checkpoint through the emitted plugin and a configured model API
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-scoring-runtime.ts
 
       - name: Verify the emitted vault, settings, and real credential consumer
         timeout-minutes: 3
