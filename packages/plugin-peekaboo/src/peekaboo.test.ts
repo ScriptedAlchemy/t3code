@@ -28,6 +28,8 @@ const fixture = (scale: number, fraction = 0) => {
     id: 45,
     selected: 45,
     denied: "",
+    preflights: 0,
+    captures: 0,
     clicks: 0,
     corrupt: false,
     confirm: true,
@@ -53,6 +55,7 @@ const fixture = (scale: number, fraction = 0) => {
             apps: [{ name: "Notes", pid: 37, process_start_identity_decimal: state.generation }],
           });
         case "window":
+          state.preflights++;
           expect(flag("--pid")).toBe("37");
           return data({
             target_application_info: { pid: 37 },
@@ -63,6 +66,7 @@ const fixture = (scale: number, fraction = 0) => {
             })),
           });
         case "see": {
+          state.captures++;
           expect(flag("--window-id")).toBe("45");
           expect(flag("--pid")).toBe("37");
           const file = flag("--path")!;
@@ -118,8 +122,10 @@ const fixture = (scale: number, fraction = 0) => {
     },
   };
   const { implementation } = makePeekaboo(host);
-  const capture = (purpose: "agent" | "viewer" = "agent") =>
-    Effect.scoped(implementation.capture({ scope, target, purpose }));
+  const capture = (
+    purpose: "agent" | "viewer" = "agent",
+    authorize: Effect.Effect<void, PluginPreviewError> = Effect.void,
+  ) => Effect.scoped(implementation.capture({ scope, target, purpose, authorize }));
   const click = (
     token: string,
     x = 23,
@@ -190,6 +196,15 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { state, capture, click } = fixture(2);
+      for (const purpose of ["agent", "viewer"] as const) {
+        const before = state.preflights;
+        const denied = Effect.suspend(() => {
+          expect(state.preflights).toBeGreaterThan(before);
+          return Effect.fail(new PluginPreviewError({ code: "forbidden" }));
+        });
+        expect(yield* Effect.flip(capture(purpose, denied))).toMatchObject({ code: "forbidden" });
+      }
+      expect(state.captures).toBe(0);
       const { receipt } = yield* capture();
       const reject = (reason: string, x = 23, y = 12) =>
         Effect.gen(function* () {

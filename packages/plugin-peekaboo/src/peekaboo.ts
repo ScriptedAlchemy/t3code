@@ -139,7 +139,8 @@ const osPermissions = [
 ] as const;
 const failed = (reason: Failure) => Effect.fail(reason);
 const unrecognized = () => "peekaboo-incompatible" as const;
-const nativeError = (reason: Failure) => new PluginPreviewError({ code: "capture", reason });
+const nativeError = (reason: Failure | PluginPreviewError) =>
+  typeof reason === "string" ? new PluginPreviewError({ code: "capture", reason }) : reason;
 // Peekaboo 4.9.12 window list uses Swift Int(CGFloat), truncating toward zero.
 // Only the list loses precision. The Bridge checks the original snapshot's exact CGRect at click.
 const matchesList = (exact: typeof bounds.Type, listed: typeof listedBounds.Type) =>
@@ -254,6 +255,7 @@ export function makePeekaboo(host: PeekabooHost) {
   const capture = Effect.fn("Peekaboo.capture")(function* ({
     target,
     purpose,
+    authorize,
   }: Parameters<FeaturePreviewImplementation["capture"]>[0]) {
     const selected = yield* resolve(target);
     const directory = yield* Effect.acquireRelease(
@@ -265,6 +267,7 @@ export function makePeekaboo(host: PeekabooHost) {
     );
     const file = NodePath.join(directory, "window.png");
     const captured = yield* Clock.currentTimeMillis;
+    yield* authorize;
     const result = yield* command(
       ["see", ...selected.args, "--no-elements", "--format", "png", "--path", file],
       captureResult,
@@ -310,48 +313,45 @@ export function makePeekaboo(host: PeekabooHost) {
       }),
     };
   }, Effect.mapError(nativeError));
-  const click = Effect.fn("Peekaboo.click")(
-    function* ({
-      target,
-      receipt: token,
-      x,
-      y,
-      authorize,
-    }: Parameters<NonNullable<FeaturePreviewImplementation["click"]>>[0]) {
-      const frame = yield* Schema.decodeEffect(receipt)(token).pipe(
-        Effect.mapError(() => "stale-observation" as const),
-      );
-      if (frame.appId !== target.sourceSessionId || frame.windowId !== target.targetId)
-        return yield* failed("window-lost");
-      if (
-        !Number.isInteger(x) ||
-        !Number.isInteger(y) ||
-        x < 0 ||
-        y < 0 ||
-        x >= frame.bounds.width ||
-        y >= frame.bounds.height
-      )
-        return yield* failed("invalid-point");
-      const selected = yield* resolve(target);
-      if (!matchesList(frame.bounds, selected.bounds)) return yield* failed("window-changed");
-      yield* authorize;
-      const age = (yield* Clock.currentTimeMillis) - frame.captured;
-      if (age < 0 || age > 10_000) return yield* failed("stale-observation");
-      const result = yield* command(
-        ["click", ...selected.args, "--snapshot", frame.snapshot, "--at", x + "," + y],
-        clicked,
-      ).pipe(
-        Effect.mapError((reason) => new PluginPreviewError({ code: "input-uncertain", reason })),
-      );
-      if (
-        String(result.targetWindowId) !== target.targetId ||
-        result.inputCoordinates.x !== x ||
-        result.inputCoordinates.y !== y
-      )
-        return yield* new PluginPreviewError({ code: "input-uncertain" });
-    },
-    Effect.mapError((error) => (typeof error === "string" ? nativeError(error) : error)),
-  );
+  const click = Effect.fn("Peekaboo.click")(function* ({
+    target,
+    receipt: token,
+    x,
+    y,
+    authorize,
+  }: Parameters<NonNullable<FeaturePreviewImplementation["click"]>>[0]) {
+    const frame = yield* Schema.decodeEffect(receipt)(token).pipe(
+      Effect.mapError(() => "stale-observation" as const),
+    );
+    if (frame.appId !== target.sourceSessionId || frame.windowId !== target.targetId)
+      return yield* failed("window-lost");
+    if (
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      x < 0 ||
+      y < 0 ||
+      x >= frame.bounds.width ||
+      y >= frame.bounds.height
+    )
+      return yield* failed("invalid-point");
+    const selected = yield* resolve(target);
+    if (!matchesList(frame.bounds, selected.bounds)) return yield* failed("window-changed");
+    yield* authorize;
+    const age = (yield* Clock.currentTimeMillis) - frame.captured;
+    if (age < 0 || age > 10_000) return yield* failed("stale-observation");
+    const result = yield* command(
+      ["click", ...selected.args, "--snapshot", frame.snapshot, "--at", x + "," + y],
+      clicked,
+    ).pipe(
+      Effect.mapError((reason) => new PluginPreviewError({ code: "input-uncertain", reason })),
+    );
+    if (
+      String(result.targetWindowId) !== target.targetId ||
+      result.inputCoordinates.x !== x ||
+      result.inputCoordinates.y !== y
+    )
+      return yield* new PluginPreviewError({ code: "input-uncertain" });
+  }, Effect.mapError(nativeError));
   return {
     apps,
     windows,

@@ -1985,6 +1985,10 @@ export function getToolsSettingsEnvironments(
       settings.mcpGatewayEnabled ||
       settings.disabledAgentMcpServers.length > 0 ||
       Object.keys(settings.mcpServers).length > 0 ||
+      settings.codexMcpToolApprovals.length > 0 ||
+      Object.values(settings.projectSettingsOverrides).some(({ mcpServers }) =>
+        Object.values(mcpServers ?? {}).some(({ transport }) => transport !== undefined),
+      ) ||
       failures.some((entry) => entry.environmentId === environmentId)
     ) {
       mcp.push(environmentId);

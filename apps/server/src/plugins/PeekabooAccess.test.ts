@@ -2,61 +2,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
-import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ProcessRunner from "../processRunner.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PeekabooAccess from "./PeekabooAccess.ts";
+import { boot } from "./PeekabooAccess.testkit.ts";
 
 const observeOnly = { action: "set-level", level: "observe" } as const;
 const environmentId = EnvironmentId.make("environment:mac");
-const ioreg = (uuid: string) =>
-  `+-o J316sAP  <class IOPlatformExpertDevice>\n    "IOPlatformUUID" = "${uuid}"\n`;
-
-interface Host {
-  readonly platform?: NodeJS.Platform;
-  readonly userId?: number;
-  readonly uuid?: string;
-}
-
-const boot = (baseDir: string, host: Host = {}) =>
-  Layer.build(
-    PeekabooAccess.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          ServerConfig.layerTest(baseDir, baseDir),
-          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-            getEnvironmentId: Effect.succeed(environmentId),
-          }),
-          Layer.succeed(ProcessRunner.ProcessRunner, {
-            run: (input) => {
-              expect(input.command).toBe("/usr/sbin/ioreg");
-              return Effect.succeed({
-                stdout: ioreg(host.uuid ?? "6F1B2C3D-0000-4000-8000-00000000A11E"),
-                stderr: "",
-                code: 0,
-                timedOut: false,
-                stdoutTruncated: false,
-                stderrTruncated: false,
-                stdoutInvalidUtf8: false,
-                stderrInvalidUtf8: false,
-              } as ProcessRunner.ProcessRunOutput);
-            },
-          }),
-          Layer.succeed(HostProcess.Platform, host.platform ?? "darwin"),
-          Layer.succeed(HostProcess.UserId, host.userId ?? 501),
-          Layer.succeed(HostProcess.Hostname, "studio"),
-        ),
-      ),
-    ),
-  ).pipe(Effect.map((context) => Context.get(context, PeekabooAccess.PeekabooAccess)));
-
 const layer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 
 it.layer(layer)("Peekaboo access", (it) => {
@@ -73,19 +28,21 @@ it.layer(layer)("Peekaboo access", (it) => {
         expect(host).toMatchObject({ environmentId, name: "studio" });
         if (host === null) return;
         expect(host.id).not.toContain("6F1B2C3D");
-        const stale = yield* Effect.flip(access.enable({ environmentId, id: "0".repeat(64) }));
+        const stale = yield* Effect.flip(
+          access.enable({ environmentId, id: "0".repeat(64) }, Effect.void),
+        );
         expect(stale.message).toContain("changed");
         expect(access.current()).toBeUndefined();
 
-        const full = yield* access.enable(host);
+        const full = yield* access.enable(host, Effect.void);
         expect(full.level).toBe("full");
-        const observe = yield* access.setLevel(observeOnly);
+        const observe = yield* access.setLevel(observeOnly, Effect.void);
         expect(observe.id).not.toBe(full.id);
 
         const restarted = yield* boot(baseDir);
         expect(restarted.current()).toEqual(observe);
         // Enabling again, as after an update, keeps the user's restriction.
-        expect((yield* restarted.enable(host)).level).toBe("observe");
+        expect((yield* restarted.enable(host, Effect.void)).level).toBe("observe");
 
         expect(
           (yield* boot(baseDir, { uuid: "0A0A0A0A-0000-4000-8000-000000000B0B" })).current(),
@@ -99,17 +56,19 @@ it.layer(layer)("Peekaboo access", (it) => {
           executionHost: host.id,
           grantId: observe.id,
         } as const;
-        yield* Effect.flip(restarted.setLevel({ ...raise, executionHost: "0".repeat(64) }));
-        yield* Effect.flip(restarted.setLevel({ ...raise, grantId: full.id }));
+        yield* Effect.flip(
+          restarted.setLevel({ ...raise, executionHost: "0".repeat(64) }, Effect.void),
+        );
+        yield* Effect.flip(restarted.setLevel({ ...raise, grantId: full.id }, Effect.void));
         expect(restarted.current()).toEqual(observe);
-        expect((yield* restarted.setLevel(raise)).level).toBe("full");
-        yield* restarted.setLevel(observeOnly);
-        yield* Effect.flip(restarted.setLevel(raise));
+        expect((yield* restarted.setLevel(raise, Effect.void)).level).toBe("full");
+        yield* restarted.setLevel(observeOnly, Effect.void);
+        yield* Effect.flip(restarted.setLevel(raise, Effect.void));
         expect(restarted.current()?.level).toBe("observe");
-        yield* restarted.revoke;
+        yield* restarted.revoke(Effect.void);
         expect(restarted.current()).toBeUndefined();
         expect((yield* boot(baseDir)).current()).toBeUndefined();
-        const again = yield* restarted.enable(host);
+        const again = yield* restarted.enable(host, Effect.void);
         expect(again).toMatchObject({ level: "full" });
         expect(again.id).not.toBe(full.id);
       }).pipe(Effect.scoped),
@@ -135,32 +94,32 @@ it.layer(layer)("Peekaboo access", (it) => {
       );
       const first = yield* start;
       const host = (yield* first.executionHost)!;
-      yield* first.enable(host);
+      yield* first.enable(host, Effect.void);
       fault = "observe";
-      yield* Effect.flip(first.setLevel(observeOnly));
+      yield* Effect.flip(first.setLevel(observeOnly, Effect.void));
       expect(first.current()?.level).toBe("observe");
-      yield* Effect.flip(first.setLevel(observeOnly));
+      yield* Effect.flip(first.setLevel(observeOnly, Effect.void));
       expect(first.pendingRestriction()).toBe("observe");
       const second = yield* start;
       expect(second.current()?.level).toBe("observe");
       expect(second.pendingRestriction()).toBe("observe");
-      yield* Effect.flip(second.enable(host));
+      yield* Effect.flip(second.enable(host, Effect.void));
       fault = undefined;
-      yield* second.setLevel(observeOnly);
+      yield* second.setLevel(observeOnly, Effect.void);
       const third = yield* start;
       expect(third.current()?.level).toBe("observe");
       expect(third.pendingRestriction()).toBeUndefined();
       fault = "revoke";
-      yield* Effect.flip(third.revoke);
+      yield* Effect.flip(third.revoke(Effect.void));
       expect(third.current()).toBeUndefined();
-      yield* Effect.flip(third.revoke);
+      yield* Effect.flip(third.revoke(Effect.void));
       expect(third.pendingRestriction()).toBe("revoke");
       const fourth = yield* start;
       expect(fourth.current()).toBeUndefined();
       expect(fourth.pendingRestriction()).toBe("revoke");
-      yield* Effect.flip(fourth.enable(host));
+      yield* Effect.flip(fourth.enable(host, Effect.void));
       fault = undefined;
-      yield* fourth.revoke;
+      yield* fourth.revoke(Effect.void);
       const clean = yield* start;
       expect(clean.pendingRestriction()).toBeUndefined();
       expect(clean.current()).toBeUndefined();
@@ -174,8 +133,8 @@ it.layer(layer)("Peekaboo access", (it) => {
         const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
         const access = yield* boot(baseDir);
         const host = (yield* access.executionHost)!;
-        yield* access.enable(host);
-        const restricted = yield* access.setLevel(observeOnly);
+        yield* access.enable(host, Effect.void);
+        const restricted = yield* access.setLevel(observeOnly, Effect.void);
         const companion = {
           pluginId: PEEKABOO_PLUGIN_ID,
           enabled: true,
@@ -224,7 +183,7 @@ it.layer(layer)("Peekaboo access", (it) => {
         );
         expect(stopped).toEqual([PEEKABOO_PLUGIN_ID]);
         expect(access.current()).toBeUndefined();
-        yield* Effect.flip(access.enable(host));
+        yield* Effect.flip(access.enable(host, Effect.void));
         expect((yield* boot(baseDir)).current()).toBeUndefined();
       }
     }).pipe(Effect.scoped),
@@ -236,7 +195,9 @@ it.layer(layer)("Peekaboo access", (it) => {
       const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const access = yield* boot(baseDir, { platform: "linux" });
       expect(yield* access.executionHost).toBeNull();
-      const denied = yield* Effect.flip(access.enable({ environmentId, id: "0".repeat(64) }));
+      const denied = yield* Effect.flip(
+        access.enable({ environmentId, id: "0".repeat(64) }, Effect.void),
+      );
       expect(denied.message).toContain("macOS");
       expect(access.current()).toBeUndefined();
     }).pipe(Effect.scoped),

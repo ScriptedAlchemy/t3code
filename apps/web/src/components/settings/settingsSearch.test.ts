@@ -1,4 +1,9 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
 
@@ -142,6 +147,55 @@ describe("searchSettings", () => {
         },
       }),
     ).toEqual(["mcp-servers"]);
+    const projectId = ProjectId.make("project");
+    const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
+    const projectServer = {
+      ...plain,
+      serverConfig: {
+        ...plain.serverConfig,
+        settings: {
+          ...plain.serverConfig.settings,
+          projectSettingsOverrides: {
+            [projectId]: { mcpServers: { tracker: { enabled: false, transport } } },
+          },
+        },
+      },
+    };
+    expect(forMac(projectServer)).toEqual(["mcp-servers"]);
+    expect(
+      forMac({
+        ...plain,
+        serverConfig: {
+          ...plain.serverConfig,
+          settings: {
+            ...plain.serverConfig.settings,
+            projectSettingsOverrides: {
+              [projectId]: { mcpServers: { inherited: { enabled: false } } },
+            },
+          },
+        },
+      }),
+    ).toEqual([]);
+    const approvals = {
+      ...both,
+      serverConfig: {
+        ...both.serverConfig,
+        settings: {
+          ...both.serverConfig.settings,
+          codexMcpToolApprovals: [
+            {
+              projectId,
+              instanceId: ProviderInstanceId.make("codex"),
+              server: "t3-code" as const,
+              tool: "read",
+            },
+          ],
+        },
+      },
+    };
+    expect(sections(getToolsSettingsEnvironments([approvals], new Set(), []))).toEqual([
+      "mcp-servers",
+    ]);
     expect(sections(getToolsSettingsEnvironments([both], new Set(), []))).toEqual([]);
     expect(
       sections(

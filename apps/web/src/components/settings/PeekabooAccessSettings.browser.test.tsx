@@ -110,7 +110,13 @@ it("allows a settings-only connection to restrict, revoke and retry without offe
     />
   );
   await using screen = await render(details(grant));
-  await expect.element(page.getByText(/needs native input permission/)).toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        /Change environment settings \(settings:write\).*Control native previews \(native:input\)/,
+      ),
+    )
+    .toBeVisible();
   await page.getByRole("button", { name: "Observe only" }).click();
   await screen.rerender(details({ ...grant, level: "observe" }, "observe"));
   await expect.element(page.getByRole("radio", { name: /Full access/ })).not.toBeInTheDocument();
@@ -129,4 +135,52 @@ it("allows a settings-only connection to restrict, revoke and retry without offe
     { action: "revoke" },
     { action: "revoke" },
   ]);
+});
+
+it("guides the user to the missing component or privacy pane on the execution Mac", async () => {
+  const details = (
+    companion: PeekabooAccessStatus["companion"],
+    os: PeekabooAccessStatus["os"],
+  ) => (
+    <PeekabooAccessDetails
+      status={{ executionHost, companion, os, access: null }}
+      canGrant
+      busy={false}
+      onRun={() => {}}
+    />
+  );
+  const missing = { state: "unknown", reason: "peekaboo-not-installed" } as const;
+  await using screen = await render(details("absent", missing));
+  await expect
+    .element(page.getByText(/Install and enable Peekaboo under Feature companions/))
+    .toBeVisible();
+  await expect.element(page.getByText(/Peekaboo CLI/)).not.toBeInTheDocument();
+  await screen.rerender(
+    details("installed", { state: "unknown", reason: "peekaboo-companion-unavailable" }),
+  );
+  await expect.element(page.getByText(/companion could not load/)).toBeVisible();
+  await screen.rerender(details("installed", missing));
+  await expect.element(page.getByText(/Install the Peekaboo CLI/)).toBeVisible();
+  await expect.element(page.getByText(/Feature companions/)).not.toBeInTheDocument();
+  await screen.rerender(
+    details("installed", { state: "unknown", reason: "peekaboo-bridge-unavailable" }),
+  );
+  await expect.element(page.getByText(/start its Bridge/)).toBeVisible();
+  await screen.rerender(
+    details("installed", { state: "missing", permissions: ["event-synthesizing"] }),
+  );
+  const permissions = screen.getByRole("region", { name: "macOS permissions" });
+  await expect.element(permissions.getByText(/Accessibility/)).toBeVisible();
+  await expect
+    .element(permissions.getByText(/Screen Recording|Event Synthesizing/))
+    .not.toBeInTheDocument();
+  await screen.rerender(
+    details("installed", {
+      state: "missing",
+      permissions: ["screen-recording", "event-synthesizing", "accessibility"],
+    }),
+  );
+  await expect.element(permissions.getByText(/Screen Recording/)).toBeVisible();
+  await expect.element(permissions.getByText(/Accessibility/)).toBeVisible();
+  expect(permissions.getByRole("listitem").all()).toHaveLength(2);
 });

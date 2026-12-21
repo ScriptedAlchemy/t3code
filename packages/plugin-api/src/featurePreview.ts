@@ -62,6 +62,8 @@ export interface FeaturePreviewImplementation {
     readonly scope: PluginOperationScope;
     readonly target: PluginPreviewTarget;
     readonly purpose: "agent" | "viewer";
+    /** Native adapters recheck after target resolution, immediately before taking the image. */
+    readonly authorize: Effect.Effect<void, PluginPreviewError>;
   }) => Effect.Effect<FeaturePreviewCapture, unknown, Scope.Scope>;
   /** Report the execution host's privacy grants without requesting or changing any. */
   readonly readiness?: Effect.Effect<unknown, unknown>;

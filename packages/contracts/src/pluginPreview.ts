@@ -88,6 +88,7 @@ export type PluginPreviewClickInput = typeof PluginPreviewClickInput.Type;
 
 export const NativePreviewFailure = Schema.Literals([
   "unsupported-host",
+  "peekaboo-companion-unavailable",
   "peekaboo-not-installed",
   "peekaboo-incompatible",
   "peekaboo-bridge-unavailable",

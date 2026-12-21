@@ -1,6 +1,10 @@
 import { redirect, type ParsedLocation, type SearchMiddleware } from "@tanstack/react-router";
 
-import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
+import {
+  validateSettingsScopeSearch,
+  type ResolvedSettingsScope,
+  type SettingsScopeSearch,
+} from "./settingsScope";
 import { movedSettingsPath } from "./settingsSearch";
 
 export function validateSettingsRouteSearch(raw: Record<string, unknown>) {
@@ -31,6 +35,15 @@ export const retainSettingsScope: SearchMiddleware<SettingsScopeSearch> = ({ sea
   );
   return { ...previousScope, ...result };
 };
+
+// Tools offers the connected environments eligible for the requested section itself.
+export function shouldShowSettingsReconnect(
+  pathname: string,
+  scope: ResolvedSettingsScope,
+  connectedCount: number,
+) {
+  return pathname !== "/settings/tools" && scope.kind === "environment" && connectedCount === 0;
+}
 
 export function redirectSettingsEntry({ location }: { location: ParsedLocation }) {
   const pathname = location.pathname.replace(/\/+$/, "");

@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthNativeInputScope,
@@ -33,6 +34,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -62,6 +64,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PeekabooAccess from "./PeekabooAccess.ts";
+import { boot } from "./PeekabooAccess.testkit.ts";
 import { compileFeatureOperations, makeFeatureDispatch } from "./FeatureRuntime.ts";
 import type { FeatureToolBinding, ToolDispatch } from "./FeatureToolDispatch.ts";
 
@@ -145,12 +148,13 @@ function layer(
     id === threadId ? (thread as OrchestrationV2AppThread | null) : null,
   selectedEnvironment = environmentId,
   readAvailable = () => true,
+  access = PeekabooAccess.layerTest(undefined),
 ) {
   return FeaturePreviews.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         SecureRandom.layerWebCrypto,
-        PeekabooAccess.layerTest(undefined),
+        access,
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(selectedEnvironment),
         }),
@@ -225,6 +229,37 @@ const start = (
   });
 const snapshot = (registry: FeaturePreviews.FeaturePreviews["Service"]) =>
   registry.watch(environmentId, reader).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
+// Each committed user message admits one Peekaboo request.
+const peekabooRequest = Effect.fn("test.peekabooRequest")(function* (
+  registry: FeaturePreviews.FeaturePreviews["Service"],
+  ordinal: number,
+  isCurrent = Effect.succeed(true),
+) {
+  const run = makeRun(threadId, RunId.make("run:" + ordinal), now, { status: "running" });
+  const message = makeMessage(threadId, run.userMessageId, now, {
+    role: "user",
+    runId: run.id,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* registry.previewEvents(
+    [
+      { event: runEvent("create:" + ordinal, "run.created", run) },
+      { event: messageUpdatedEvent("message:" + ordinal, message) },
+    ] as never,
+    "message.dispatch",
+  );
+  const admitted = registry.peekabooRequests(threadId)?.get(run.id);
+  if (!admitted) return yield* Effect.die("Expected an admitted Peekaboo request");
+  return yield* registry.bind({
+    peekaboo: { request: admitted, sessionId: "agent", isCurrent },
+    pluginId: PEEKABOO_PLUGIN_ID,
+    generation: "generation",
+    scope,
+    operationId: "op",
+  });
+});
 
 const previewTool = (isCurrent: () => boolean = () => true): FeatureToolBinding => ({
   pluginId: "fixture",
@@ -561,6 +596,8 @@ describe("shared feature preview sessions", () => {
         const access = yield* PeekabooAccess.PeekabooAccess;
         const registry = yield* FeaturePreviews.FeaturePreviews;
         let clicks = 0;
+        let captures = 0;
+        let callerLive = true;
         let during = Effect.void as Effect.Effect<void>;
         const activation = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(activation, Exit.void));
@@ -572,7 +609,13 @@ describe("shared feature preview sessions", () => {
             isCurrent: () => true,
             implementation: {
               declaration: { localId: "window", title: "Peekaboo", version: "1" },
-              capture: () => Effect.succeed(captured),
+              capture: ({ authorize }) =>
+                Effect.gen(function* () {
+                  yield* during;
+                  yield* authorize;
+                  captures++;
+                  return captured;
+                }),
               click: ({ authorize }) =>
                 Effect.gen(function* () {
                   yield* during;
@@ -586,36 +629,13 @@ describe("shared feature preview sessions", () => {
             },
           })
           .pipe(Scope.provide(activation));
-        const now = DateTime.makeUnsafe("2026-12-20T00:00:00.000Z");
         let ordinal = 0;
-        // Each user message admits one Peekaboo request, as the event sink reports it.
-        const request = Effect.fn("test.peekabooRequest")(function* () {
-          const run = makeRun(threadId, RunId.make("run:" + ++ordinal), now, { status: "running" });
-          const message = makeMessage(threadId, run.userMessageId, now, {
-            role: "user",
-            runId: run.id,
-            createdBy: "user",
-            creationSource: "web",
-          });
-          yield* registry.previewEvents(
-            [
-              { event: runEvent("create:" + ordinal, "run.created", run) },
-              { event: messageUpdatedEvent("message:" + ordinal, message) },
-            ] as never,
-            "message.dispatch",
-          );
-          const admitted = registry.peekabooRequests(threadId)?.get(run.id);
-          if (!admitted) return yield* Effect.die("Expected an admitted Peekaboo request");
-          return yield* registry.bind({
-            peekaboo: { request: admitted, sessionId: "agent", isCurrent: Effect.succeed(true) },
-            pluginId: PEEKABOO_PLUGIN_ID,
-            generation: "generation",
-            scope,
-            operationId: "op",
-          });
-        });
         const observe = Effect.fn("test.peekabooObserve")(function* () {
-          const bound = yield* request();
+          const bound = yield* peekabooRequest(
+            registry,
+            ++ordinal,
+            Effect.sync(() => callerLive),
+          );
           const handle = yield* bound.open("window", target);
           const { observation } = yield* bound.observe(handle);
           return { ...handle, environmentId, threadId, mediaId: observation.mediaId, x: 0, y: 0 };
@@ -633,6 +653,13 @@ describe("shared feature preview sessions", () => {
           reason: "access-off",
         });
         yield* enable;
+        during = Effect.sync(() => {
+          callerLive = false;
+        });
+        yield* Effect.flip(observe());
+        expect(captures).toBe(0);
+        callerLive = true;
+        during = Effect.void;
         yield* registry.click(yield* observe(), principal);
         expect(clicks).toBe(1);
 
@@ -699,6 +726,112 @@ describe("shared feature preview sessions", () => {
         expect(yield* Effect.flip(observe())).toMatchObject({ reason: "access-off" });
         expect(clicks).toBe(2);
       }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
+  it.effect.each(["revoke", "disable", "rollback"] as const)(
+    "stops native capture during preflight before a slow %s is persisted",
+    (action) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const saving = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const access = yield* boot(baseDir, { environmentId }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFileString: (path, text, options) =>
+              path.endsWith("peekaboo-access.json.pending")
+                ? Deferred.succeed(saving, undefined).pipe(
+                    Effect.andThen(Deferred.await(finish)),
+                    Effect.andThen(fs.writeFileString(path, text, options)),
+                  )
+                : fs.writeFileString(path, text, options),
+          }),
+        );
+        const context = yield* Layer.build(
+          layer(
+            undefined,
+            environmentId,
+            undefined,
+            Layer.succeed(PeekabooAccess.PeekabooAccess, access),
+          ),
+        );
+        const registry = Context.get(context, FeaturePreviews.FeaturePreviews);
+        const services = { access, previews: registry, installed: undefined };
+        const host = (yield* access.executionHost)!;
+        yield* PeekabooAccess.manage(
+          { action: "enable", environmentId, executionHost: host.id },
+          services,
+        );
+        const entered = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        let captures = 0;
+        yield* registry.register({
+          pluginId: PEEKABOO_PLUGIN_ID,
+          releaseId: "v1",
+          generation: "generation",
+          isCurrent: () => true,
+          implementation: {
+            declaration: { localId: "window", title: "Peekaboo", version: "1" },
+            capture: ({ authorize }) =>
+              Effect.gen(function* () {
+                if (captures > 0) {
+                  yield* Deferred.succeed(entered, undefined);
+                  yield* Deferred.await(resume);
+                }
+                yield* authorize;
+                captures++;
+                return captured;
+              }),
+          },
+        });
+        const bound = yield* peekabooRequest(registry, 1);
+        const handle = yield* bound.open("window", target);
+        yield* bound.observe(handle);
+        const request = registry.peekabooRequests(threadId)!.get(RunId.make("run:1"))!;
+        const pending = yield* Effect.forkChild(Effect.result(bound.observe(handle)));
+        yield* Deferred.await(entered);
+        const companion = {
+          pluginId: PEEKABOO_PLUGIN_ID,
+          enabled: true,
+          releaseId: "v1",
+          manifestSha256: "a".repeat(64),
+        };
+        const change =
+          action === "revoke"
+            ? PeekabooAccess.manage({ action }, services).pipe(Effect.asVoid)
+            : PeekabooAccess.manageCompanions(
+                action === "disable" ? { action, pluginId: PEEKABOO_PLUGIN_ID } : { action },
+                {
+                  ...services,
+                  installer: {
+                    manageCompanions: (input) =>
+                      Effect.succeed({
+                        companions: input.action === "status" ? [companion] : [],
+                        releases: [],
+                        canRollback: true,
+                        overridden: false,
+                      }),
+                  },
+                },
+              ).pipe(Effect.asVoid);
+        const changing = yield* Effect.forkChild(change);
+        yield* Effect.gen(function* () {
+          yield* Deferred.await(saving);
+          yield* Deferred.succeed(resume, undefined);
+          expect((yield* Fiber.join(pending))._tag).toBe("Failure");
+          expect(captures).toBe(1);
+          expect(access.current()).toBeUndefined();
+          expect(yield* Deferred.isDone(request.cancelled)).toBe(true);
+          expect(registry.peekabooRequests(threadId)).toBeUndefined();
+          expect((yield* snapshot(registry)).sessions[0]).toMatchObject({
+            status: "ended",
+            observation: null,
+          });
+        }).pipe(Effect.ensuring(Deferred.succeed(finish, undefined)));
+        yield* Fiber.join(changing);
+        expect((yield* boot(baseDir, { environmentId })).current()).toBeUndefined();
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("requires a fresh agent frame after the preview host restarts", () =>

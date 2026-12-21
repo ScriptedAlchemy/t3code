@@ -4,7 +4,6 @@ import {
   AuthNativeInputScope,
   PeekabooAccessError,
   type EnvironmentId,
-  type NativePreviewPermission,
   type PeekabooAccessInput,
   type PeekabooAccessStatus,
 } from "@t3tools/contracts";
@@ -161,20 +160,14 @@ export function PeekabooAccessDetails({
   readonly onRun: (input: PeekabooAccessInput) => void;
 }) {
   const gt = useGT();
-  const permissionName = (permission: NativePreviewPermission) =>
-    permission === "screen-recording"
-      ? gt`Screen Recording`
-      : permission === "accessibility"
-        ? gt`Accessibility`
-        : gt`Event Synthesizing`;
   const unknownReason = (reason: string) => {
     switch (reason) {
       case "unsupported-host":
         return gt`Peekaboo runs only on macOS.`;
       case "peekaboo-not-installed":
-        return gt`Peekaboo is not installed on this Mac. Enable its companion under Feature companions and install Peekaboo.app.`;
+        return gt`Install the Peekaboo CLI on this Mac, then recheck.`;
       case "peekaboo-bridge-unavailable":
-        return gt`Open Peekaboo.app on this Mac so T3 Code can read its permissions.`;
+        return gt`Open Peekaboo.app on this Mac and start its Bridge, then recheck.`;
       case "peekaboo-incompatible":
         return gt`This Peekaboo version is not supported.`;
       default:
@@ -235,7 +228,10 @@ export function PeekabooAccessDetails({
             </div>
             {!canGrant && (
               <p className="text-muted-foreground">
-                <T>This connection needs native input permission to grant full access.</T>
+                <T>
+                  This connection has Change environment settings (settings:write). Full access also
+                  requires Control native previews (native:input). macOS permissions are separate.
+                </T>
               </p>
             )}
             {access ? (
@@ -343,20 +339,6 @@ export function PeekabooAccessDetails({
                 </div>
               </>
             ) : null}
-            {status.companion === "disabled" ? (
-              <p className="text-muted-foreground">
-                <T>Enable the Peekaboo companion and restart this environment to use it again.</T>
-              </p>
-            ) : (
-              status.companion !== "installed" && (
-                <p className="text-muted-foreground">
-                  <T>
-                    The Peekaboo companion is not active on this environment. Access applies once it
-                    is enabled.
-                  </T>
-                </p>
-              )
-            )}
           </section>
           <section className="grid gap-2" aria-labelledby="peekaboo-macos-permissions">
             <div className="flex items-center justify-between gap-3">
@@ -372,7 +354,27 @@ export function PeekabooAccessDetails({
                 <T>Recheck</T>
               </Button>
             </div>
-            {status.os.state === "ready" ? (
+            {status.companion === "disabled" ? (
+              <p className="text-muted-foreground">
+                <T>Enable the Peekaboo companion and restart this environment to use it again.</T>
+              </p>
+            ) : status.companion === "absent" ? (
+              <p className="text-muted-foreground">
+                <T>
+                  Install and enable Peekaboo under Feature companions, then restart this
+                  environment.
+                </T>
+              </p>
+            ) : status.companion === "unavailable" ||
+              (status.os.state === "unknown" &&
+                status.os.reason === "peekaboo-companion-unavailable") ? (
+              <p className="text-muted-foreground">
+                <T>
+                  The Peekaboo companion could not load. Check its installation and restart this
+                  environment.
+                </T>
+              </p>
+            ) : status.os.state === "ready" ? (
               <p className="text-muted-foreground">
                 <T>Peekaboo has the macOS permissions it needs.</T>
               </p>
@@ -385,9 +387,17 @@ export function PeekabooAccessDetails({
                   </T>
                 </p>
                 <ul className="list-disc ps-5">
-                  {status.os.permissions.map((permission) => (
-                    <li key={permission}>{permissionName(permission)}</li>
-                  ))}
+                  {status.os.permissions.includes("screen-recording") && (
+                    <li>
+                      <T>Screen Recording (Screen & System Audio Recording on macOS 15 or later)</T>
+                    </li>
+                  )}
+                  {(status.os.permissions.includes("accessibility") ||
+                    status.os.permissions.includes("event-synthesizing")) && (
+                    <li>
+                      <T>Accessibility (Device Control and Data Access on macOS 27 or later)</T>
+                    </li>
+                  )}
                 </ul>
                 <p>
                   <T>T3 Code never changes these settings. Recheck after you allow them.</T>

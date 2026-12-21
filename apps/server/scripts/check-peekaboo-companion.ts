@@ -429,13 +429,22 @@ const check = Effect.gen(function* () {
     NodeAssert.ok(isInvalidParams(outsideClient));
     const appsCall = () => call("peekaboo_apps", { input: {} });
     NodeAssert.ok((yield* appsCall()).isError);
-    const { command: firstCommand } = yield* dispatch();
+    yield* dispatch();
     // Installing the companion grants nothing until the user turns access on.
     const off = yield* appsCall();
     NodeAssert.ok(
       off.content.some((part) => part.type === "text" && part.text.includes("access is off")),
     );
-    yield* access.enable({ environmentId, id: "0".repeat(64) });
+    NodeAssert.equal(nativeCalls, 0);
+    const initial = yield* manage({
+      action: "enable",
+      environmentId,
+      executionHost: "0".repeat(64),
+    });
+    NodeAssert.equal(initial.os.state, "ready");
+    const afterReadiness = nativeCalls;
+    NodeAssert.ok((yield* appsCall()).isError);
+    const { command: firstCommand } = yield* dispatch();
     mode = "approval-required";
     NodeAssert.ok((yield* appsCall()).isError);
     mode = "full-access";
@@ -478,7 +487,7 @@ const check = Effect.gen(function* () {
       )).code,
       "forbidden",
     );
-    NodeAssert.equal(nativeCalls, 0);
+    NodeAssert.equal(nativeCalls, afterReadiness);
     denied = true;
     const forbidden = yield* call("peekaboo_apps", { input: {} });
     NodeAssert.ok(forbidden.isError);

@@ -345,6 +345,13 @@ const make = Effect.gen(function* () {
                 scope: session.snapshot.scope,
                 target: session.snapshot.target,
                 purpose,
+                authorize: Effect.gen(function* () {
+                  yield* validateScope(session.snapshot.scope);
+                  if (session.peekaboo && !(yield* session.peekaboo.isCurrent))
+                    return yield* new PluginPreviewError({ code: "forbidden" });
+                  if (!current(session) || (agent && !agent.isLive()))
+                    return yield* new PluginPreviewError({ code: "ended" });
+                }),
               }),
             ).pipe(
               Effect.scoped,
@@ -706,7 +713,9 @@ const make = Effect.gen(function* () {
     if (read === undefined)
       return yield* new PluginPreviewError({
         code: "unavailable",
-        ...(pluginId === PEEKABOO_PLUGIN_ID && { reason: "peekaboo-not-installed" as const }),
+        ...(pluginId === PEEKABOO_PLUGIN_ID && {
+          reason: "peekaboo-companion-unavailable" as const,
+        }),
       });
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The external adapter's errors and value are normalized here.
     return yield* Effect.suspend(() => read).pipe(
