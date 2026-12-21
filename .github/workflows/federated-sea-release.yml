@@ -1,0 +1,383 @@
+name: Federated Linux arm64 SEA release proof
+
+# Builds the unsigned Linux arm64 CLI archive on hosted arm64 hardware with the
+# release toolchain, runs its layout, bundled libatomic, launcher and server
+# smoke checks, then serves an independently emitted provider fixture to the
+# extracted executable. The child server runs with an empty PATH and a
+# disposable home, and its trace must show both a successful
+# ProviderPlugins.loadRelease and FixtureDriver.create.
+#
+# Manual dispatch can instead verify the cli-linux-arm64 artifact from a
+# successful release.yml run in this repository. Leave the run ID empty to
+# build the selected revision.
+
+on:
+  pull_request:
+    branches:
+      - main
+      - original-base
+      - t3/installed-provider-releases
+      - t3/ship-*
+      - codex/federated-*
+    paths:
+      - .github/workflows/federated-sea-release.yml
+      - .github/workflows/release.yml
+      - .github/workflows/release-desktop.yml
+      - .github/actions/drop-checkout-credentials/**
+      - .github/actions/setup-ci-deps/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - apps/server/package.json
+      - apps/server/scripts/cli.ts
+      - apps/server/scripts/cliExecutableTarget.ts
+      - apps/server/vite.config.ts
+      - apps/server/src/plugins/**
+      - apps/server/src/provider/ProviderDriverCatalog.ts
+      - apps/server/src/provider/ProviderInstanceRegistry.ts
+      - apps/server/src/resourceTelemetry/**
+      - examples/provider-fixture/**
+      - native/project-memory/**
+      - native/resource-monitor/**
+      - packages/contracts/src/providerInstance.ts
+      - packages/plugin-api/**
+      - packages/provider-core/**
+      - scripts/apply-web-brand-assets.ts
+      - scripts/build-cli-archive.ts
+      - scripts/lib/**
+      - scripts/smoke-cli-archive.ts
+  workflow_dispatch:
+    inputs:
+      release_run:
+        description: Successful release.yml run ID containing cli-linux-arm64. Leave empty to build the selected revision.
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: federated-sea-release-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify federated loading in the Linux arm64 SEA
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+      NODE_OPTIONS: --max-old-space-size=4096
+      # The unsigned verification build must not report release telemetry.
+      T3CODE_TELEMETRY_CHANNEL: dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # checkout's immediate cleanup fails on vendored gitlinks; remove credentials before scripts.
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Record source revision
+        shell: bash
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/federated-sea-evidence"
+          checkout_sha="$(git rev-parse HEAD)"
+          echo "FEDERATED_SEA_CHECKOUT_SHA=$checkout_sha" >> "$GITHUB_ENV"
+          {
+            echo "### Federated Linux arm64 SEA verification"
+            echo "- Repository: \`$GITHUB_REPOSITORY\`"
+            echo "- Event: \`$GITHUB_EVENT_NAME\`"
+            echo "- Checked out revision: \`$checkout_sha\` (\`$GITHUB_REF\`)"
+            if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+              echo "- Pull request head: \`$PR_HEAD_SHA\` into \`$PR_BASE_REF\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate and fetch the release CLI archive
+        if: inputs.release_run != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.release_run }}
+        run: |
+          set -euo pipefail
+          run_id="$RELEASE_RUN"
+          # A glob match behaves the same in every Bash; =~ classes differed on Bash 3.2.
+          case "$run_id" in
+            "" | 0* | *[!0-9]*)
+              echo "::error::release_run must be a positive decimal GitHub Actions run ID with no other characters." >&2
+              exit 1
+              ;;
+          esac
+          if [[ ${#run_id} -gt 18 ]]; then
+            echo "::error::release_run is too long to be a GitHub Actions run ID." >&2
+            exit 1
+          fi
+          meta="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")"
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" --argjson id "$run_id" \
+            '.id == $id and .repository.full_name == $repo and .path == ".github/workflows/release.yml" and .status == "completed" and .conclusion == "success"' \
+            <<< "$meta" >/dev/null; then
+            echo "::error::Run $run_id is not a successful release.yml run in $GITHUB_REPOSITORY (path=$(jq -r '.path // "unknown"' <<< "$meta"), conclusion=$(jq -r '.conclusion // "unknown"' <<< "$meta"))." >&2
+            exit 1
+          fi
+          run_url="$(jq -r '.html_url // empty' <<< "$meta")"
+          trigger_sha="$(jq -r '.head_sha // empty' <<< "$meta")"
+          artifacts="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100")"
+          selected="$(jq -c '[.[].artifacts[] | select(.name == "cli-linux-arm64")] | first // empty' <<< "$artifacts")"
+          if [[ -z "$selected" ]]; then
+            echo "::error::Release run $run_id ($run_url) has no cli-linux-arm64 artifact." >&2
+            exit 1
+          fi
+          expired="$(jq -r '.expired // false' <<< "$selected")"
+          size="$(jq -r '.size_in_bytes // 0' <<< "$selected")"
+          if [[ "$expired" == "true" || "$size" -le 0 ]]; then
+            echo "::error::The cli-linux-arm64 artifact from release run $run_id is expired or empty." >&2
+            exit 1
+          fi
+          artifact_id="$(jq -r '.id' <<< "$selected")"
+          artifact_digest="$(jq -c '.digest // null' <<< "$selected")"
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -n cli-linux-arm64 -D "$RUNNER_TEMP/archive"
+          shopt -s nullglob
+          archives=("$RUNNER_TEMP"/archive/*.tar.gz)
+          if [[ ${#archives[@]} -ne 1 ]]; then
+            echo "::error::Expected one cli-linux-arm64 archive from release run $run_id, found ${#archives[@]}." >&2
+            exit 1
+          fi
+          archive_name="$(basename "${archives[0]}")"
+          if [[ ! "$archive_name" =~ ^t3-(.+)-linux-arm64\.tar\.gz$ ]]; then
+            echo "::error::Unexpected cli-linux-arm64 archive name: $archive_name" >&2
+            exit 1
+          fi
+          archive_version="${BASH_REMATCH[1]}"
+          archive_sha256="$(sha256sum "${archives[0]}" | cut -d' ' -f1)"
+          echo "FEDERATED_SEA_VERSION=$archive_version" >> "$GITHUB_ENV"
+          jq -n \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg run_id "$run_id" \
+            --arg run_url "$run_url" \
+            --arg trigger_sha "$trigger_sha" \
+            --arg artifact_name "cli-linux-arm64" \
+            --arg artifact_id "$artifact_id" \
+            --argjson artifact_size "$size" \
+            --argjson artifact_digest "$artifact_digest" \
+            --arg archive "$archive_name" \
+            --arg archive_sha256 "$archive_sha256" \
+            --arg version "$archive_version" \
+            '{
+              source: "release-run",
+              repository: $repository,
+              release_run_id: $run_id,
+              release_run_url: $run_url,
+              release_run_head_sha_trigger_only: $trigger_sha,
+              artifact_name: $artifact_name,
+              artifact_id: $artifact_id,
+              artifact_size_bytes: $artifact_size,
+              artifact_digest: $artifact_digest,
+              archive: $archive,
+              archive_sha256: $archive_sha256,
+              version: $version
+            }' > "$RUNNER_TEMP/federated-sea-evidence/source.json"
+          {
+            echo "### Replayed CLI archive"
+            echo "- Source: \`release.yml\` run [\`$run_id\`]($run_url) (conclusion: success)"
+            echo "- Artifact: \`cli-linux-arm64\` (id \`$artifact_id\`, \`$size\` bytes, \`$archive_name\` sha256 \`$archive_sha256\`)"
+            echo "- Release run head SHA: \`$trigger_sha\` (trigger commit only; manual stable releases build the published nightly commit resolved by \`release.yml\`, so this is run provenance, not the built source)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up the pinned toolchain and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+
+      - name: Set up Rust for the Linux arm64 resource monitor
+        if: inputs.release_run == ''
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Build the unsigned Linux arm64 CLI archive with the release toolchain
+        if: inputs.release_run == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 patchelf libsecret-1-dev pkg-config
+          version=$(node -p 'require("./apps/server/package.json").version')
+          echo "FEDERATED_SEA_VERSION=$version" >> "$GITHUB_ENV"
+          vp run --filter t3 build
+          brand=production
+          if [[ "$version" =~ -nightly\.[0-9]{8}\.[0-9]+$ ]]; then brand=nightly; fi
+          node scripts/apply-web-brand-assets.ts "$brand" apps/server/dist/client
+          node apps/server/scripts/cli.ts build-exe --verbose
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target aarch64-unknown-linux-gnu
+          monitor="$RUNNER_TEMP/cli-resource-monitor/linux-arm64"
+          mkdir -p "$monitor"
+          cp native/resource-monitor/target/aarch64-unknown-linux-gnu/release/t3-resource-monitor "$monitor/"
+          node scripts/build-cli-archive.ts \
+            --platform linux \
+            --arch arm64 \
+            --version "$version" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir "$RUNNER_TEMP/archive"
+          archive="$RUNNER_TEMP/archive/t3-${version}-linux-arm64.tar.gz"
+          if [[ ! -f "$archive" ]]; then
+            echo "::error::Expected archive $archive was not produced." >&2
+            exit 1
+          fi
+          archive_sha256="$(sha256sum "$archive" | cut -d' ' -f1)"
+          jq -n \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg commit "$FEDERATED_SEA_CHECKOUT_SHA" \
+            --arg ref "$GITHUB_REF" \
+            --arg version "$version" \
+            --arg archive "$(basename "$archive")" \
+            --arg archive_sha256 "$archive_sha256" \
+            '{
+              source: "built-revision",
+              repository: $repository,
+              commit: $commit,
+              ref: $ref,
+              version: $version,
+              archive: $archive,
+              archive_sha256: $archive_sha256
+            }' > "$RUNNER_TEMP/federated-sea-evidence/source.json"
+          {
+            echo "### Built unsigned CLI archive"
+            echo "- Built revision: \`$FEDERATED_SEA_CHECKOUT_SHA\` (\`$GITHUB_REF\`)"
+            echo "- Archive: \`$(basename "$archive")\` (version \`$version\`, sha256 \`$archive_sha256\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke-test the Linux arm64 CLI archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/archive/t3-${FEDERATED_SEA_VERSION}-linux-arm64.tar.gz"
+          if [[ ! -f "$archive" ]]; then
+            echo "::error::Missing CLI archive $archive for version $FEDERATED_SEA_VERSION." >&2
+            exit 1
+          fi
+          node scripts/smoke-cli-archive.ts --archive "$archive" --expect-version "$FEDERATED_SEA_VERSION"
+          echo "Archive layout, bundled libatomic, launcher and server smoke passed for \`$(basename "$archive")\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Emit the independent provider fixture
+        run: vp run --filter @t3tools/provider-fixture build:federation
+
+      - name: Check provider activation inside the extracted Linux arm64 SEA
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/archive/t3-${FEDERATED_SEA_VERSION}-linux-arm64.tar.gz"
+          root="$(mktemp -d)"
+          mkdir -p "$root/app" "$root/home" "$root/tmp"
+          tar -xf "$archive" -C "$root/app" --strip-components=1
+          exe="$root/app/t3"
+          if [[ ! -x "$exe" ]]; then
+            echo "::error::Extracted archive does not contain an executable t3." >&2
+            exit 1
+          fi
+          file "$exe" | grep -qE 'ELF 64-bit.*(aarch64|ARM aarch64)' || {
+            file "$exe" >&2
+            echo "::error::The extracted t3 is not a Linux arm64 ELF executable." >&2
+            exit 1
+          }
+          for required in \
+            client/index.html \
+            client/.vite/manifest.json \
+            lib/libatomic.so.1 \
+            lib/libatomic.so.1.LICENSE \
+            resource-monitor/linux-arm64/t3-resource-monitor \
+            project-memory/project-memory-linux-arm64.node \
+            project/knowledge/codeIntelligenceWorkerThread.mjs; do
+            if [[ ! -e "$root/app/$required" ]]; then
+              echo "::error::Extracted archive is missing $required." >&2
+              exit 1
+            fi
+          done
+
+          # The emitted fixture is served independently from this checkout, outside the archive.
+          selection="$(node --input-type=module -e '
+            import { fixtureRelease } from "./examples/provider-fixture/src/release.ts";
+            const release = fixtureRelease("http://127.0.0.1:3102/mf-manifest.json", "/federation/fixture/mf-manifest.json");
+            process.stdout.write(JSON.stringify({format: 1, plugins: [{enabled: true, release}]}));
+          ')"
+          mkdir -p "$root/home/userdata"
+          cat > "$root/home/userdata/settings.json" <<'JSON'
+          {"providerInstances":{"sea_fixture":{"driver":"federationFixture","displayName":"SEA fixture","enabled":true,"config":{"endpoint":"fixture://conformance","model":"fixture-model","note":""}}}}
+          JSON
+
+          node examples/provider-fixture/scripts/serve-federation.ts 3102 > "$root/remote.log" 2>&1 &
+          remote_pid=$!
+          server_pid=""
+          trap 'if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi; kill "$remote_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry-connrefused --retry 10 --retry-delay 1 \
+            http://127.0.0.1:3102/mf-manifest.json > /dev/null
+
+          cd "$root/app"
+          env -i PATH='' HOME="$root/home" TMPDIR="$root/tmp" TEMP="$root/tmp" USERPROFILE="$root/home" \
+            T3CODE_HOME="$root/home" \
+            T3CODE_PROVIDER_PLUGINS="$selection" \
+            T3CODE_TELEMETRY_ENABLED=false \
+            "$exe" serve --host 127.0.0.1 --port 47710 --no-browser > "$root/sea.log" 2>&1 &
+          server_pid=$!
+
+          trace="$root/home/userdata/logs/server.trace.ndjson"
+          for _ in $(seq 1 90); do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              echo "::error::The extracted SEA exited before loading the selected provider." >&2
+              tail -n 120 "$root/sea.log" >&2 || true
+              tail -n 60 "$root/remote.log" >&2 || true
+              exit 1
+            fi
+            if curl --silent --fail --max-time 2 http://127.0.0.1:47710/ > /dev/null && [[ -s "$trace" ]]; then
+              if jq -se '[.[] | select(.type == "effect-span" and .exit._tag == "Success") | .name] |
+                index("ProviderPlugins.loadRelease") != null and index("FixtureDriver.create") != null' "$trace" > /dev/null 2>&1; then
+                cp "$trace" "$RUNNER_TEMP/federated-sea-evidence/server-trace.ndjson"
+                cp "$root/sea.log" "$RUNNER_TEMP/federated-sea-evidence/sea.log"
+                jq -n \
+                  --arg archive "$(basename "$archive")" \
+                  --arg version "$FEDERATED_SEA_VERSION" \
+                  --arg executable_sha256 "$(sha256sum "$exe" | cut -d' ' -f1)" \
+                  --arg remote "http://127.0.0.1:3102/mf-manifest.json" \
+                  '{
+                    archive: $archive,
+                    version: $version,
+                    executable: "t3",
+                    executable_sha256: $executable_sha256,
+                    pulled_from_remote: $remote,
+                    requiredSuccessfulSpans: ["ProviderPlugins.loadRelease", "FixtureDriver.create"]
+                  }' > "$RUNNER_TEMP/federated-sea-evidence/federation.json"
+                echo "The extracted Linux arm64 SEA loaded the emitted fixture remote and created FixtureDriver." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+            sleep 1
+          done
+          echo "::error::Timed out waiting for ProviderPlugins.loadRelease and FixtureDriver.create successes." >&2
+          tail -n 120 "$root/sea.log" >&2 || true
+          tail -n 60 "$root/remote.log" >&2 || true
+          if [[ -f "$trace" ]]; then tail -n 40 "$trace" >&2 || true; fi
+          exit 1
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: federated-sea-arm64-evidence
+          path: ${{ runner.temp }}/federated-sea-evidence
+          if-no-files-found: ignore
+          retention-days: 14
