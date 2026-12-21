@@ -78,6 +78,7 @@ export interface PluginSettingsSearch {
   readonly machine?: string;
   readonly project?: string;
   readonly checkout?: string;
+  readonly projectId?: ProjectId;
   readonly threadId?: ThreadId;
   readonly resultKey?: string;
 }
@@ -127,7 +128,7 @@ export function pluginSettingsSearch(
   world: PluginSettingsWorld,
 ): PluginSettingsSearch | null {
   const { environmentId, projectId, threadId } = scope;
-  if (!environmentId) return {};
+  if (!environmentId) return projectId || threadId ? null : {};
   const shell = threadId
     ? world.thread({
         environmentId: EnvironmentId.make(environmentId),
@@ -149,7 +150,12 @@ export function pluginSettingsSearch(
     );
     if (!member) continue;
     if (member.project.isScratch || member.project.archivedAt != null) return null;
-    return { ...search, project: group.key, checkout: member.physicalProjectKey };
+    return {
+      ...search,
+      project: group.key,
+      checkout: member.physicalProjectKey,
+      projectId: member.project.id,
+    };
   }
   return null;
 }

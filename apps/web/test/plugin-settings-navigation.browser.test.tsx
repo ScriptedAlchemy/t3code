@@ -1,5 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  ProjectId,
   WS_METHODS,
   type PluginOperationInput,
   type ServerFeaturePlugin,
@@ -25,6 +26,7 @@ import { installUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { getRouter } from "~/router";
+import { environmentProjects } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import {
   ENVIRONMENT_ID,
@@ -377,7 +379,7 @@ it("drops a thread that is no longer live and never writes a broader target", as
   await vi.waitFor(() =>
     expect(router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID }),
   );
-  expect(router.state.location.search).not.toHaveProperty("projectId");
+  expect(router.state.location.search.projectId).toBe(PROJECT_ID);
   expect(router.state.location.search).toMatchObject({ checkout: expect.any(String) });
   expect(lastProps(preferencesProps).scope).toEqual(world);
   await expect(act(() => lastProps(preferencesProps).openPluginView(guideId))).resolves.toBe(true);
@@ -392,6 +394,7 @@ it("keeps a direct link to an unknown or unspecified project from reaching any t
     `environmentId=${ENVIRONMENT_ID}&projectId=`,
     `environmentId=${ENVIRONMENT_ID}&projectId=%20${PROJECT_ID}`,
     `environmentId=${ENVIRONMENT_ID}&projectId=42`,
+    `environmentId=${ENVIRONMENT_ID}&projectId=%5B%5D`,
     `environmentId=${ENVIRONMENT_ID}&projectId=${"x".repeat(257)}`,
     `environmentId=${ENVIRONMENT_ID}&projectId=missing`,
     `environmentId=other-env&projectId=${PROJECT_ID}`,
@@ -507,6 +510,72 @@ it("opens a plugin Settings row on the palette's project and thread, and not aft
   expect(registry.getSnapshot().settingsPages.map((entry) => entry.id)).not.toContain(
     preferencesId,
   );
+});
+
+it("refuses a retained Settings row after its checkout disappears and keeps an unscoped row usable", async () => {
+  const { app, scope, router, preferencesProps, patches } = await mountApp({ guideScope: false });
+  await using _app = app;
+  const rows = vi.fn<(items: ReturnType<typeof useCommandPaletteSettingsItems>) => void>();
+  function Probe({ origin }: { origin?: PluginPageScope }) {
+    rows(useCommandPaletteSettingsItems(true, origin));
+    return null;
+  }
+  await using screen = await render(<Probe origin={scope} />, { router: "/" });
+  const navigate = vi
+    .spyOn(screen.router!, "navigate")
+    .mockImplementation((link) => router.navigate(link));
+  const row = () =>
+    rows.mock.lastCall![0].find((item) => item.value === `plugin-settings:${preferencesId}`)!;
+  await vi.waitFor(() => expect(row()).toBeDefined());
+  const retained = row();
+  await act(() => appAtomRegistry.ensureNode(environmentProjects.projectsAtom).setInitialValue([]));
+  await act(() => retained.run!());
+  expect(navigate).not.toHaveBeenCalled();
+  expect(preferencesProps).not.toHaveBeenCalled();
+  expect(patches).toEqual([]);
+  await screen.rerender(<Probe />);
+  await act(() => row().run!());
+  await expect.element(settingsHeading()).toBeVisible();
+  expect(lastProps(preferencesProps).scope).toEqual({ environmentId: ENVIRONMENT_ID });
+});
+
+it("refuses a replacement project at the same checkout until the host selects a new target", async () => {
+  const { app, router, preferencesProps, patches } = await mountApp({ guideScope: false });
+  await using _app = app;
+  await act(() =>
+    router.history.push(
+      `/settings/extensions/${preferencesId}?environmentId=${ENVIRONMENT_ID}&projectId=${PROJECT_ID}`,
+    ),
+  );
+  await expect.element(settingsHeading()).toBeVisible();
+  const previous = lastProps(preferencesProps);
+  expect(await previous.settings!.set("example", true)).toBe(true);
+  preferencesProps.mockClear();
+  const projects = environmentProjects.projectsAtom;
+  const replacement = ProjectId.make("project-render-replacement");
+  const updated = appAtomRegistry
+    .get(projects)
+    .map((project) => (project.id === PROJECT_ID ? { ...project, id: replacement } : project));
+  await act(() => appAtomRegistry.ensureNode(projects).setInitialValue(updated));
+  await expect.element(page.getByText("This extension page is unavailable.")).toBeVisible();
+  expect(preferencesProps.mock.calls.map(([props]) => props.scope.projectId)).not.toContain(
+    replacement,
+  );
+  expect(await previous.settings!.set("example", false)).toBe(false);
+  expect(patches).toEqual([{ extensionSettings: { [exampleKey]: true } }]);
+
+  await act(() =>
+    router.navigate({
+      to: "/settings/extensions/$",
+      params: { _splat: preferencesId },
+      search: { machine: ENVIRONMENT_ID },
+    }),
+  );
+  await expect.element(settingsHeading()).toBeVisible();
+  expect(await lastProps(preferencesProps).settings!.set("example", false)).toBe(true);
+  expect(patches[1]).toEqual({
+    extensionSettings: { [JSON.stringify([preferencesId, "example", null])]: false },
+  });
 });
 
 it("does not navigate from a retained plugin Settings row after its release unloads", async () => {

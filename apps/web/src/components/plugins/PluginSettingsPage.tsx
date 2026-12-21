@@ -41,51 +41,48 @@ interface PluginSettingsPageProps {
   readonly threadId?: ThreadId | undefined;
   /** The search hit that opened the page. Only a project target may receive it. */
   readonly resultKey?: string | undefined;
-  /** The environment and project of a direct link, which names a project the Settings axes do not. */
-  readonly direct?:
-    | { readonly environmentId?: EnvironmentId; readonly projectId: ProjectId }
-    | undefined;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly projectId?: ProjectId | undefined;
 }
 
-/** Renders a registered settings page against the one environment or project the scope selects. */
-export function PluginSettingsPage({ direct, ...props }: PluginSettingsPageProps) {
-  return direct ? (
-    <DirectProjectPage {...props} direct={direct} />
+export function PluginSettingsPage({
+  environmentId,
+  projectId,
+  ...props
+}: PluginSettingsPageProps) {
+  return environmentId && projectId ? (
+    <DirectProjectPage {...props} environmentId={environmentId} projectId={projectId} />
   ) : (
-    <ScopedSettingsPage {...props} />
+    <ScopedSettingsPage {...props} projectId={projectId} />
   );
 }
 
-/**
- * A direct link names its project by ID. Settings selects it by group and checkout, so the link is
- * rewritten to that selection once the host can vouch for the project. It never renders against
- * the environment alone, where a write would land on a broader target than the link named.
- */
 function DirectProjectPage({
   id,
   threadId,
   resultKey,
-  direct,
-}: PluginSettingsPageProps & { readonly direct: NonNullable<PluginSettingsPageProps["direct"]> }) {
+  environmentId,
+  projectId,
+}: PluginSettingsPageProps & {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}) {
   const projects = useProjects();
   const mode = useClientSettings((settings) => settings.sidebarProjectGroupingMode);
   const overrides = useClientSettings((settings) => settings.sidebarProjectGroupingOverrides);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  // A project without its environment names nothing, and is not read as the environment's own.
-  const search = direct.environmentId
-    ? pluginSettingsSearch(
-        { ...direct, ...(threadId && { threadId }) },
-        {
-          projects,
-          thread: readThreadShell,
-          grouping: {
-            sidebarProjectGroupingMode: mode,
-            sidebarProjectGroupingOverrides: overrides,
-          },
-          primaryEnvironmentId,
-        },
-      )
-    : null;
+  const search = pluginSettingsSearch(
+    { environmentId, projectId, ...(threadId && { threadId }) },
+    {
+      projects,
+      thread: readThreadShell,
+      grouping: {
+        sidebarProjectGroupingMode: mode,
+        sidebarProjectGroupingOverrides: overrides,
+      },
+      primaryEnvironmentId,
+    },
+  );
   return search && id ? (
     <Navigate {...pluginSettingsPageLink({ id }, search, resultKey)} replace />
   ) : (
@@ -95,11 +92,11 @@ function DirectProjectPage({
   );
 }
 
-function ScopedSettingsPage({ id, threadId, resultKey }: PluginSettingsPageProps) {
+function ScopedSettingsPage({ id, projectId, threadId, resultKey }: PluginSettingsPageProps) {
   const page = useSettingsPages().find((entry) => entry.id === id);
   const { targets } = useSettingsScope();
   const target = targets.length === 1 ? targets[0]! : null;
-  if (!page)
+  if (!page || (projectId && target?.projectId !== projectId))
     return (
       <SettingsPageContainer>
         <PageUnavailable />

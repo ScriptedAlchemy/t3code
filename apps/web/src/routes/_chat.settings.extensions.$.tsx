@@ -36,14 +36,21 @@ export const Route = createFileRoute("/_chat/settings/extensions/$")({
 
 function PluginSettingsRoute() {
   const { _splat } = Route.useParams();
-  const { environmentId, projectId, threadId, resultKey } = Route.useSearch();
-  if (projectId === null || environmentId === null) return <PageUnavailable />;
+  const { environmentId, projectId, threadId, resultKey, machine, project, checkout } =
+    Route.useSearch();
+  if (
+    projectId === null ||
+    environmentId === null ||
+    (projectId && !environmentId && !(machine && project && checkout))
+  )
+    return <PageUnavailable />;
   return (
     <PluginSettingsPage
       id={_splat}
       threadId={threadId}
       resultKey={resultKey}
-      direct={projectId ? { ...(environmentId && { environmentId }), projectId } : undefined}
+      environmentId={environmentId}
+      projectId={projectId}
     />
   );
 }

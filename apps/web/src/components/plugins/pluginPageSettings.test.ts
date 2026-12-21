@@ -142,6 +142,7 @@ describe("scoped Settings target for a plugin page", () => {
     expect(pluginSettingsSearch(scope, world(projects))).toEqual({
       machine: environmentId,
       project: expect.any(String),
+      projectId: alpha.id,
       checkout: `${environmentId}:/work/alpha`,
       threadId,
     });
@@ -153,6 +154,7 @@ describe("scoped Settings target for a plugin page", () => {
 
   it("refuses a project the host cannot name instead of widening to its environment", () => {
     const refused = [
+      { projectId: alpha.id },
       { environmentId, projectId: ProjectId.make("missing") },
       { environmentId: otherEnvironmentId, projectId: alpha.id },
     ];

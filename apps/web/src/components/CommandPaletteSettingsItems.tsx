@@ -56,9 +56,9 @@ export function useCommandPaletteSettingsItems(
           )
       )
         return;
-      // An unvouched scope opens the page unscoped, as before, on the user's own Settings target.
-      const search = scope ? pluginSettingsSearch(scope, readPluginSettingsWorld()) : null;
-      await navigate(pluginSettingsPageLink(page, search ?? undefined));
+      const search = scope ? pluginSettingsSearch(scope, readPluginSettingsWorld()) : undefined;
+      if (search === null) return;
+      await navigate(pluginSettingsPageLink(page, search));
     },
   }));
   const builtIn = settingsForThisPlatform(
