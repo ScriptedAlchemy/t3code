@@ -85,17 +85,17 @@ function checkDependencies(verified: Effect.Success<ReturnType<typeof verifyFeat
   const { plugins } = projectServerFeatures(verified.installation.selection);
   const enabled = plugins.flatMap(({ enabled, release }) => (enabled ? [release] : []));
   const plan = planFeatureDependencies(enabled, new Set(enabled.map(({ pluginId }) => pluginId)));
-  const dependencyFailures = plan.plugins.flatMap(({ pluginId, unavailable, services }) => {
+  const dependencyFailures = plan.plugins.flatMap((plugin) => {
+    const { pluginId, unavailable, conflicts, services } = plugin;
     if (!unavailable) return [];
     const index = verified.installation.selection.plugins.findIndex(
       ({ release }) => release.pluginId === pluginId,
     );
+    const lockSha256 = verified.entries[index]!.lockSha256;
     const missing = services.flatMap(({ required, provider, localId }) =>
       required && !provider ? [localId] : [],
     );
-    return [
-      { pluginId, reason: unavailable, lockSha256: verified.entries[index]!.lockSha256, missing },
-    ];
+    return [{ pluginId, reason: unavailable, lockSha256, missing, conflicts }];
   });
   return { ...verified, dependencyFailures };
 }
@@ -191,21 +191,16 @@ const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable"
   if (unavailable) {
     return yield* new ProviderInstallationError({ problem: unavailable.reason });
   }
-  for (const { pluginId, lockSha256, reason, missing } of verified.dependencyFailures) {
+  for (const { pluginId, lockSha256, reason, missing, conflicts } of verified.dependencyFailures) {
     const existing = current?.dependencyFailures.find(
       (failure) => failure.lockSha256 === lockSha256,
     );
     const lost = existing && missing.find((id) => !existing.missing.includes(id));
+    const conflict = conflicts.find((issue) => !existing?.conflicts.includes(issue));
+    if (existing && lost === undefined && conflict === undefined) continue;
     const kind = featureDependencyUnavailableKind(reason);
-    if (
-      existing &&
-      lost === undefined &&
-      (existing.reason === reason || kind === "missing-service" || kind === "unavailable-provider")
-    ) {
-      continue;
-    }
-    const problem =
-      lost !== undefined && kind === "missing-service" ? `missing-service:${lost}` : reason;
+    const loss = kind === "unavailable-provider" ? kind : "missing-service";
+    const problem = conflict ?? (lost === undefined ? reason : `${loss}:${lost}`);
     return yield* new ProviderInstallationError({
       problem: `Feature plugin '${pluginId}' has an unavailable service dependency (${problem}).`,
     });

@@ -17,14 +17,16 @@ export interface FeatureDependencyPlan {
   readonly plugins: ReadonlyArray<{
     readonly pluginId: string;
     readonly unavailable?: FeatureDependencyUnavailableReason;
+    readonly conflicts: ReadonlyArray<FeatureDependencyConflict>;
     readonly services: ReadonlyArray<PlannedFeatureService>;
   }>;
 }
 
+type FeatureDependencyConflict = "dependency-cycle" | `ambiguous-service:${string}`;
+
 export type FeatureDependencyUnavailableReason =
   | "definition-unavailable"
-  | "dependency-cycle"
-  | `ambiguous-service:${string}`
+  | FeatureDependencyConflict
   | `missing-service:${string}`
   | `unavailable-provider:${string}`;
 
@@ -76,18 +78,19 @@ export function planFeatureDependencies(
     }
   }
 
-  const bindings = new Map<string, Array<PlannedFeatureService>>();
+  const bindings = new Map<
+    string,
+    { services: PlannedFeatureService[]; conflicts: FeatureDependencyConflict[] }
+  >();
   for (const definition of ordered) {
     const services: PlannedFeatureService[] = [];
+    const conflicts: FeatureDependencyConflict[] = [];
     const resolve = (dependency: FeatureServiceDependency, required: boolean) => {
       if (dependency.token.target !== target) return;
       const matches = (providers.get(featureServiceKey(dependency.token)) ?? []).filter(
         ({ pluginId }) => dependency.providers.includes(pluginId),
       );
-      if (matches.length > 1)
-        unavailable.set(definition.pluginId, `ambiguous-service:${dependency.localId}`);
-      else if (required && matches.length === 0)
-        unavailable.set(definition.pluginId, `missing-service:${dependency.localId}`);
+      if (matches.length > 1) conflicts.push(`ambiguous-service:${dependency.localId}`);
       services.push({
         localId: dependency.localId,
         token: Object.freeze({ ...dependency.token }),
@@ -97,49 +100,26 @@ export function planFeatureDependencies(
     };
     for (const dependency of definition.requiredServices ?? []) resolve(dependency, true);
     for (const dependency of definition.optionalServices ?? []) resolve(dependency, false);
-    bindings.set(
-      definition.pluginId,
-      services.sort((a, b) => compareText(a.localId, b.localId)),
-    );
+    bindings.set(definition.pluginId, {
+      services: services.sort((a, b) => compareText(a.localId, b.localId)),
+      conflicts: conflicts.sort(compareText),
+    });
   }
-
-  const propagateMissing = () => {
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const definition of ordered) {
-        if (unavailable.has(definition.pluginId)) continue;
-        const missing = bindings
-          .get(definition.pluginId)!
-          .find(
-            (binding) =>
-              binding.required &&
-              (binding.provider === undefined || unavailable.has(binding.provider.pluginId)),
-          );
-        if (missing !== undefined) {
-          unavailable.set(definition.pluginId, `unavailable-provider:${missing.localId}`);
-          changed = true;
-        }
-      }
-    }
-  };
-  propagateMissing();
 
   const indices = new Map<string, number>();
   const low = new Map<string, number>();
   const stack: string[] = [];
   const active = new Set<string>();
-  const cyclic = new Set<string>();
   const visit = (pluginId: string) => {
-    if (unavailable.has(pluginId) || indices.has(pluginId)) return;
+    if (!available.has(pluginId) || indices.has(pluginId)) return;
     const index = indices.size;
     indices.set(pluginId, index);
     low.set(pluginId, index);
     stack.push(pluginId);
     active.add(pluginId);
-    const dependencies = (bindings.get(pluginId) ?? []).flatMap(({ provider }) =>
-      provider === undefined || unavailable.has(provider.pluginId) ? [] : [provider.pluginId],
-    );
+    const dependencies = bindings
+      .get(pluginId)!
+      .services.flatMap(({ provider }) => (provider === undefined ? [] : [provider.pluginId]));
     for (const dependency of dependencies) {
       if (!indices.has(dependency)) {
         visit(dependency);
@@ -157,11 +137,32 @@ export function planFeatureDependencies(
       component.push(member);
     } while (member !== pluginId);
     if (component.length > 1 || dependencies.includes(pluginId))
-      for (const member of component) cyclic.add(member);
+      for (const member of component) bindings.get(member)!.conflicts.push("dependency-cycle");
   };
   for (const definition of ordered) visit(definition.pluginId);
-  for (const pluginId of cyclic) unavailable.set(pluginId, "dependency-cycle");
-  propagateMissing();
+
+  for (const [pluginId, { services, conflicts }] of bindings) {
+    if (!available.has(pluginId)) continue;
+    if (conflicts[0]) unavailable.set(pluginId, conflicts[0]);
+    else {
+      const missing = services.find(({ required, provider }) => required && !provider);
+      if (missing) unavailable.set(pluginId, `missing-service:${missing.localId}`);
+    }
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [pluginId, { services }] of bindings) {
+      if (unavailable.has(pluginId)) continue;
+      const missing = services.find(
+        ({ required, provider }) => required && provider && unavailable.has(provider.pluginId),
+      );
+      if (missing) {
+        unavailable.set(pluginId, `unavailable-provider:${missing.localId}`);
+        changed = true;
+      }
+    }
+  }
 
   const order: string[] = [];
   const remaining = new Set(
@@ -169,9 +170,11 @@ export function planFeatureDependencies(
   );
   while (remaining.size > 0) {
     const ready = [...remaining].filter((pluginId) =>
-      (bindings.get(pluginId) ?? []).every(
-        ({ provider }) => provider === undefined || !remaining.has(provider.pluginId),
-      ),
+      bindings
+        .get(pluginId)!
+        .services.every(
+          ({ provider }) => provider === undefined || !remaining.has(provider.pluginId),
+        ),
     );
     if (ready.length === 0)
       throw new Error("The validated feature dependency plan contains a cycle.");
@@ -188,8 +191,9 @@ export function planFeatureDependencies(
         Object.freeze({
           pluginId,
           ...(unavailable.has(pluginId) ? { unavailable: unavailable.get(pluginId)! } : {}),
+          conflicts: Object.freeze(bindings.get(pluginId)!.conflicts),
           services: Object.freeze(
-            (bindings.get(pluginId) ?? []).map(({ provider, ...binding }) =>
+            bindings.get(pluginId)!.services.map(({ provider, ...binding }) =>
               Object.freeze({
                 ...binding,
                 ...(provider !== undefined && !unavailable.has(provider.pluginId)
