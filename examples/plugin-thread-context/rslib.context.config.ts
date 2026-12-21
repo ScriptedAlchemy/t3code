@@ -14,7 +14,7 @@ export const contextConfig = (name: "notes" | "policy", entry: string) =>
         output: {
           target: "node",
           assetPrefix: "auto",
-          distPath: { root: `./dist/federation/context-${name}-node` },
+          distPath: { root: `./dist/context/${name}-node` },
           autoExternal: false,
         },
         tools: { rspack: { externalsType: "commonjs" } },
