@@ -3,6 +3,9 @@
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
 import {
   AuthStandardClientScopes,
+  authScopeResponse,
+  type AuthEnvironmentScope,
+  type CloudSpeechKeys,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
   MessageId,
@@ -109,7 +112,7 @@ export const CLAUDE_PROVIDER = {
 };
 
 const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
-const makeServerConfig = (
+export const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
   settings: Record<string, unknown> = {},
@@ -632,6 +635,8 @@ export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly permissions?: ReadonlyArray<AuthEnvironmentScope>;
+    readonly cloudSpeechKeys?: CloudSpeechKeys;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
@@ -673,10 +678,15 @@ export function installFakeEnvironment(
       return json({
         authenticated: true,
         auth,
-        scopes: AuthStandardClientScopes,
+        ...(options?.permissions === undefined
+          ? { scopes: AuthStandardClientScopes }
+          : authScopeResponse(options.permissions)),
         sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
+    }
+    if (url.pathname === "/api/voice/cloud/keys" && options?.cloudSpeechKeys) {
+      return json(options.cloudSpeechKeys);
     }
     // Snapshot endpoints fall back to the socket, which serves the same fixtures.
     if (/^\/(api|oauth|\.well-known)\//.test(url.pathname)) return json({}, 404);
