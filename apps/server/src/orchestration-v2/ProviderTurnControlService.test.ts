@@ -1119,6 +1119,9 @@ const pluginSteerCases = [
   "stale",
   "already-delivered",
   "target-moved",
+  "sender",
+  "text",
+  "payload",
   "full-turn",
   "budget-exhausted",
 ] as const;
@@ -1161,6 +1164,7 @@ it.effect.each(pluginSteerCases)(
         tokenUsage: { usedTokens: 31_500, maxTokens: 32_000, updatedAt: DateTime.formatIso(now) },
       };
       let providerTurn = mode === "full-turn" ? fullTurn : projection.providerTurns[0];
+      let preparing = false;
       const budgets: number[] = [];
       const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
       const coordinator: ContextCoordinator.ContextCoordinator["Service"] = {
@@ -1177,6 +1181,7 @@ it.effect.each(pluginSteerCases)(
         ) =>
           Effect.gen(function* () {
             deliveries.push(input);
+            preparing = true;
             if (mode === "stale")
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
             if (mode === "target-moved") runAttemptId = RunAttemptId.make("run-attempt:other");
@@ -1209,7 +1214,25 @@ it.effect.each(pluginSteerCases)(
                   attempt: projection.attempts[0],
                   message: {
                     id: messageId,
-                    text: "Also check the linked pull request.",
+                    text:
+                      preparing && mode === "text"
+                        ? "Changed"
+                        : "Also check the linked pull request.",
+                    ...(preparing && mode === "sender"
+                      ? { senderThreadId: ThreadId.make("different-sender") }
+                      : {}),
+                    context: {
+                      version: 1,
+                      records: [
+                        {
+                          version: 1,
+                          contextId: ComposerContextId.make("future-record"),
+                          kind: "future",
+                          label: "Future",
+                          payload: { nested: [preparing && mode === "payload" ? 2 : 1] },
+                        },
+                      ],
+                    },
                     attachments: [],
                     createdBy: "user",
                     creationSource: "web",

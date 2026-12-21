@@ -405,6 +405,19 @@ The host commits the document and its migration records in one SQLite transactio
 
 Disabling a feature, removing it or losing its artifact preserves the document and namespace. An import requires an explicit mapping to a versioned snapshot. Stop the feature before using the host's cleanup service because each activation holds an immutable snapshot. Cleanup clears the document and migration records but retains ownership and the import receipt to prevent takeover or accidental reimport.
 
+### Verify provider context delivery
+
+Run these commands at the repository root. They build separate format 29 Node containers for an optional project note and a required project policy.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:context
+node apps/server/scripts/check-feature-context-runtime.ts
+```
+
+Look for `Verified both Node containers`. The missing policy warning is expected. The check loads both manifests on loopback and uses a temporary SQLite database. It removes each source during preparation and checks the text that reaches a simulated provider. Only the required policy can block delivery. The check also steers a turn and reopens the database with both plugins disabled. Accepted and uncertain messages must stay blocked even if the native target changes.
+
+The check removes its temporary data on exit. It leaves your plugin selection unchanged. To check how an agent discovers a plugin tool, run the [offline feature cases](../../evals/mcp-tool-use/README.md#federated-feature-tools).
+
 ## Preview browser extensions
 
 A format 29 feature release can declare `browser.toolbar`, `browser.menu` and `browser.panel` contributions. They appear in the preview's address row, its extensions menu and a panel region above the page, on web and desktop for both native and streamed tabs. Each one receives a controller scoped to the current tab lifetime. It exposes the observed state plus navigation and reload. The host rechecks the tab, connection, operate permission and control lease when an action runs, and shows every result itself. Native mobile clients do not load these contributions.

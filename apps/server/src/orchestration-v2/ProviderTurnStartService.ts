@@ -112,6 +112,7 @@ import {
   formatHistoricalSummary,
   isSlashCommandMessage,
   refreshHistoricalMessageSources,
+  sameContextMessage,
   scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
@@ -3665,8 +3666,14 @@ export const layer: Layer.Layer<
           function* (targetThread: OrchestrationV2ProviderThread) {
             const current = yield* projectionStore.getThreadRecords(
               projection.thread.id,
-              ["runs", "providerThreads"],
-              { runIds: [run.id], providerThreadIds: [targetThread.id] },
+              ["runs", "providerThreads", "messages"],
+              {
+                runIds: [run.id],
+                providerThreadIds: [targetThread.id],
+                messageIds: unsentResumeMessage
+                  ? [message.id, unsentResumeMessage.id]
+                  : [message.id],
+              },
             );
             const currentRun = current.runs.find((entry) => entry.id === run.id);
             const currentTarget = current.providerThreads.find(
@@ -3677,6 +3684,16 @@ export const layer: Layer.Layer<
               current.thread.projectId === projection.thread.projectId &&
               currentRun?.activeAttemptId === attempt.id &&
               currentRun.status === "running" &&
+              currentRun.userMessageId === message.id &&
+              sameContextMessage(
+                current.messages.find((entry) => entry.id === message.id),
+                message,
+              ) &&
+              (!unsentResumeMessage ||
+                sameContextMessage(
+                  current.messages.find((entry) => entry.id === unsentResumeMessage.id),
+                  unsentResumeMessage,
+                )) &&
               currentTarget !== undefined &&
               currentTarget.providerSessionId === targetThread.providerSessionId &&
               (currentTarget.nativeThreadRef?.nativeId ?? null) ===

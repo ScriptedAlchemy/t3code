@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./context-sources": {
+      "types": "./src/contextSources.ts",
+      "import": "./src/contextSources.ts"
+    },
     "./release": {
       "types": "./src/release.ts",
       "import": "./src/release.ts"
@@ -23,6 +27,7 @@
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
+    "build:context": "rslib build --config rslib.context-notes.config.ts && rslib build --config rslib.context-policy.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {
