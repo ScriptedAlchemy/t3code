@@ -190,10 +190,15 @@ jobs:
       - name: Stage composer UI artifacts
         run: node scripts/stage-composer-federation.ts
 
-      - name: Stage feature UI artifacts
+      - name: Verify default and opt-in feature UI staging
         run: |
+          node scripts/stage-feature-federation.ts
+          diff -r examples/plugin-thread-context/dist/federation/web apps/web/public/federation/thread-context
+          test ! -e apps/web/public/federation/index-progress
+
           vp run --filter @t3tools/plugin-thread-context build:index
           node scripts/stage-feature-federation.ts --index
+          diff -r examples/plugin-thread-context/dist/index/web apps/web/public/federation/index-progress
 
       - name: Test plugin release compatibility and ownership
         run: vp run --filter @t3tools/plugin-api test
