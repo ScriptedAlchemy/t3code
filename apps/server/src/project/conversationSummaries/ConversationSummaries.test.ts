@@ -3169,7 +3169,7 @@ const providerThread: OrchestrationV2ProviderThread = {
 };
 
 it.effect(
-  "stops offering existing summaries after the project opts out and resumes on opt-in",
+  "keeps existing summaries readable but out of handoffs while the project is opted out",
   () => {
     const model = citing();
     return Effect.gen(function* () {
@@ -3201,16 +3201,66 @@ it.effect(
         (yield* read).map((offered) => offered.id),
         [summary.id],
       );
-      yield* settings.updateSettings({
+      const optOut = settings.updateSettings({
         projectSettingsOverrides: { [projectId]: { enableConversationSummaries: false } },
       });
+      const target = { ...scope, summaryId: summary.id };
+      const search = service
+        .search({ projectId, query: "exact" })
+        .pipe(Effect.map((result) => result.summaries.map((hit) => hit.id)));
+      yield* optOut;
+      // A pass queued before the opt-out still runs, and must leave stored history alone.
+      yield* summarize;
       assert.deepEqual(yield* read, []);
-      assert.equal((yield* list).summaries[0]?.state, "available");
+      const listed = yield* list;
+      assert.isFalse(listed.enabled);
+      assert.deepEqual(listed.summaries, [{ state: "available", summary }]);
+      assert.deepEqual(yield* search, [summary.id]);
+      assert.deepEqual(yield* service.describe(target), { state: "available", summary });
+      const source = service
+        .expand({ ...target, limit: 1 })
+        .pipe(Effect.map((page) => page.sources[0]!.result));
+      const original = yield* source;
+      assert.equal(original.state === "available" ? original.text : null, rawText(0));
       yield* settings.updateSettings(optedIn);
       assert.deepEqual(
         (yield* read).map((offered) => offered.id),
         [summary.id],
       );
+
+      // Nothing regenerates while off, so a reversible archive must hide text without erasing it.
+      yield* optOut;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const setArchived = (type: "thread.archived" | "thread.unarchived") =>
+        projections.apply({
+          id: EventId.make(`summary-${type}`),
+          type,
+          threadId,
+          providerInstanceId: instanceId,
+          occurredAt: at,
+          payload: { ...threadPayload, archivedAt: type === "thread.archived" ? at : null },
+        });
+      yield* setArchived("thread.archived");
+      assert.deepEqual(yield* search, []);
+      assert.deepInclude(yield* service.describe(target), { state: "stale", reason: "archived" });
+      assert.deepEqual(yield* source, { state: "unavailable", reason: "archived" });
+      yield* setArchived("thread.unarchived");
+      assert.deepEqual(yield* service.describe(target), { state: "available", summary });
+
+      yield* projections.apply(messageEvent(0, "Edited request"));
+      assert.deepEqual(yield* search, []);
+      assert.deepInclude(yield* service.describe(target), { state: "stale", reason: "changed" });
+      assert.deepEqual(yield* source, { state: "unavailable", reason: "changed" });
+      yield* summarize;
+      assert.deepEqual(
+        (yield* list).summaries.map((entry) => entry.state),
+        ["stale"],
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const stored = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM conversation_summaries WHERE summary_id = ${summary.id}
+      `;
+      assert.notInclude(stored[0]!.payload_json, summary.statements[0]!.text);
       assert.equal(model.calls.length, 1);
     }).pipe(Effect.provide(makeLayer(model.generate, optedIn)));
   },
@@ -3414,48 +3464,65 @@ const mcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-it.effect("returns canonical source text through MCP expand only to callers that may read", () => {
-  const model = citing();
-  return Effect.gen(function* () {
-    yield* seed;
-    yield* summarize;
-    const summary = yield* onlySummary;
-    const service = yield* ConversationSummaries.ConversationSummaries;
-    const serverLayer = McpHttpServer.toolkitRegistration(
-      ConversationSummariesToolkit,
-      SummaryHandlers.layer,
-    ).pipe(
-      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provide(
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          getThreadShell: (id) =>
-            Effect.succeed(id === threadId ? McpToolAccessTestkit.liveThreadShell(id) : null),
-        }),
-      ),
-      Layer.provide(Layer.succeed(ConversationSummaries.ConversationSummaries, service)),
-    );
-    const call = (capabilities: ReadonlySet<string>) =>
-      McpServer.McpServer.pipe(
-        Effect.flatMap((server) =>
-          server.callTool({
-            name: "t3_conversation_summary_expand",
-            arguments: { ...scope, summaryId: summary.id, limit: 1 },
+it.effect(
+  "serves stored summaries through MCP only to callers that may read, with generation off",
+  () => {
+    const model = citing();
+    return Effect.gen(function* () {
+      yield* seed;
+      yield* summarize;
+      const summary = yield* onlySummary;
+      const service = yield* ConversationSummaries.ConversationSummaries;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({
+        projectSettingsOverrides: { [projectId]: { enableConversationSummaries: false } },
+      });
+      const serverLayer = McpHttpServer.toolkitRegistration(
+        ConversationSummariesToolkit,
+        SummaryHandlers.layer,
+      ).pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(id === threadId ? McpToolAccessTestkit.liveThreadShell(id) : null),
           }),
         ),
-        Effect.provideService(McpInvocationContext.McpInvocationContext, mcpScope(capabilities)),
-        Effect.provideService(McpSchema.McpServerClient, mcpClient),
-        Effect.provide(serverLayer),
+        Layer.provide(Layer.succeed(ConversationSummaries.ConversationSummaries, service)),
       );
-    const allowed = yield* call(new Set(["orchestration"]));
-    const denied = yield* call(new Set());
-    const text = (result: McpSchema.CallToolResult) => {
-      const content = result.content[0];
-      return content?.type === "text" ? JSON.parse(content.text) : undefined;
-    };
-    assert.notEqual(allowed.isError, true);
-    assert.equal(text(allowed).sources[0].result.text, rawText(0));
-    assert.isTrue(denied.isError);
-    assert.equal(text(denied).code, "capability_denied");
-    assert.notInclude(JSON.stringify(denied), "Detail.");
-  }).pipe(Effect.provide(makeLayer(model.generate, optedIn)));
-});
+      const call = (
+        capabilities: ReadonlySet<string>,
+        name: string,
+        args: Record<string, unknown>,
+      ) =>
+        McpServer.McpServer.pipe(
+          Effect.flatMap((server) =>
+            server.callTool({ name: `t3_conversation_summary_${name}`, arguments: args }),
+          ),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, mcpScope(capabilities)),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          Effect.provide(serverLayer),
+        );
+      const text = (result: McpSchema.CallToolResult) => {
+        const content = result.content[0];
+        return content?.type === "text" ? JSON.parse(content.text) : undefined;
+      };
+      const target = { ...scope, summaryId: summary.id };
+      for (const [name, args, evidence] of [
+        ["search", { projectId, query: "exact" }, summary.id],
+        ["list", scope, summary.statements[0]!.text],
+        ["describe", target, summary.statements[0]!.text],
+        ["expand", { ...target, limit: 1 }, "Detail."],
+      ] as const) {
+        const allowed = yield* call(new Set(["orchestration"]), name, args);
+        assert.notEqual(allowed.isError, true, name);
+        assert.include(JSON.stringify(text(allowed)), evidence, name);
+        if (name === "expand") assert.equal(text(allowed).sources[0].result.text, rawText(0));
+        const denied = yield* call(new Set(), name, args);
+        assert.isTrue(denied.isError, name);
+        assert.equal(text(denied).code, "capability_denied", name);
+        assert.notInclude(JSON.stringify(denied), evidence, name);
+      }
+    }).pipe(Effect.provide(makeLayer(model.generate, optedIn)));
+  },
+);
