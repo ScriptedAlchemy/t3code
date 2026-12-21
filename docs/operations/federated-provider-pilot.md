@@ -399,14 +399,20 @@ The packaged Linux checks use `--feature-plugins` for a matching release, `--fea
 
 ### Check a thread continuation after restart
 
-Run the Node fixture from the repository root. It serves only the emitted
-`thread-continuation-node` artifact on a temporary loopback port. The check
-uses a temporary SQLite database and leaves provider workers off.
+Run the Node fixture from the repository root. It serves only
+`examples/plugin-thread-context/dist/thread-continuation/node/` on a temporary
+loopback port. The check uses a temporary SQLite database and leaves provider
+workers off.
 
 ```sh
 vp run --filter @t3tools/plugin-thread-context build:thread-continuation
 node apps/server/scripts/check-thread-continuation-runtime.ts
 ```
+
+The [paired release](#install-a-paired-release) packer expects only `node/` and
+`web/` in `dist/federation/`. If an older build left `thread-continuation-node/`
+there, move the example's generated `dist/` aside and rerun `build:federation`
+and `build:thread-continuation` for `@t3tools/plugin-thread-context`.
 
 The check records two terminal runs, then reopens the database without the
 plugin. Expect an unavailable-plugin warning. The worker parks both observations
