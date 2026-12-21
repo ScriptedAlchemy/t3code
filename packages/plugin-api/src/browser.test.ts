@@ -547,24 +547,70 @@ describe("host-owned browser action results", () => {
     },
   );
 
-  it("reports the first native navigation result when its requested address starts loading", async () => {
-    const gate = Promise.withResolvers<BrowserActionResult>();
-    const dispatched = { status: "dispatched" } as const;
-    const idle = { ...snapshot, displayUrl: "", title: "", canReload: false };
-    const owner = createBrowserController(idle, {
-      navigate: () => gate.promise,
-      reload: () => gate.promise,
-    });
-    const reported = vi.fn();
-    const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
-    const pending = actions.navigate("https://EXAMPLE.COM:443");
+  it.each([
+    { startLoading: false, loadingUpdates: [true] },
+    { startLoading: true, loadingUpdates: [false] },
+    { startLoading: false, loadingUpdates: [true, false] },
+  ])(
+    "drops a pending streamed control refusal across loading updates $loadingUpdates",
+    async ({ startLoading, loadingUpdates }) => {
+      const gate = Promise.withResolvers<BrowserActionResult>();
+      const refused = { status: "refused", reason: "not-controlling" } as const;
+      const stream = {
+        ...snapshot,
+        renderer: "streamed",
+        control: "agent",
+        loading: startLoading,
+      } as const;
+      const owner = createBrowserController(stream, {
+        navigate: () => gate.promise,
+        reload: () => gate.promise,
+      });
+      const reported = vi.fn();
+      const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
+      const pending = actions.navigate("https://example.com/requested");
 
-    owner.publish({ ...idle, displayUrl: "https://example.com/", loading: true, canReload: true });
+      for (const loading of loadingUpdates) owner.publish({ ...stream, loading });
 
-    gate.resolve(dispatched);
-    await expect(pending).resolves.toEqual(dispatched);
-    expect(reported).toHaveBeenCalledExactlyOnceWith(dispatched, "example/browser/navigate");
-  });
+      gate.resolve(refused);
+      await expect(pending).resolves.toEqual(refused);
+      expect(reported).not.toHaveBeenCalled();
+      await expect(actions.reload()).resolves.toEqual(refused);
+      expect(reported).toHaveBeenCalledExactlyOnceWith(refused, "example/browser/navigate");
+    },
+  );
+
+  it.each([
+    { initiallyLoaded: false, observedUrl: "https://example.com/", hostReceives: true },
+    { initiallyLoaded: true, observedUrl: "https://example.com/", hostReceives: true },
+    { initiallyLoaded: true, observedUrl: "https://example.com/other", hostReceives: false },
+  ])(
+    "reports a native navigation according to the address that starts loading ($initiallyLoaded, $observedUrl)",
+    async ({ initiallyLoaded, observedUrl, hostReceives }) => {
+      const gate = Promise.withResolvers<BrowserActionResult>();
+      const dispatched = { status: "dispatched" } as const;
+      const current = {
+        ...snapshot,
+        displayUrl: initiallyLoaded ? "https://example.com/previous" : "",
+        canReload: initiallyLoaded,
+      };
+      const owner = createBrowserController(current, {
+        navigate: () => gate.promise,
+        reload: () => gate.promise,
+      });
+      const reported = vi.fn();
+      const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
+      const pending = actions.navigate("https://EXAMPLE.COM:443");
+
+      owner.publish({ ...current, displayUrl: observedUrl, loading: true, canReload: true });
+
+      gate.resolve(dispatched);
+      await expect(pending).resolves.toEqual(dispatched);
+      expect(reported.mock.calls).toEqual(
+        hostReceives ? [[dispatched, "example/browser/navigate"]] : [],
+      );
+    },
+  );
 });
 
 describe("execution host origin rules", () => {
