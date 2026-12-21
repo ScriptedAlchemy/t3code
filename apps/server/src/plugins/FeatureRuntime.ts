@@ -106,6 +106,7 @@ import {
 import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
+import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
 import { authorizeWorkerRead } from "./FeatureWorkerAncestry.ts";
@@ -129,6 +130,7 @@ const MAX_DESCENDANT_DEPTH = 16;
 const MAX_DELEGATION_LINKS = 1024;
 
 export interface FeaturePrincipal {
+  readonly peekabooThread?: PluginOperationScope["threadId"];
   readonly sessionId: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
 }
@@ -861,6 +863,14 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     if (!operation || operation.version !== request.operationVersion)
       return yield* failure("incompatible");
     const requestScope = request.scope;
+    if (
+      request.pluginId === PEEKABOO_PLUGIN_ID &&
+      (!tool ||
+        peer ||
+        requestScope.type === "project" ||
+        principal.peekabooThread !== requestScope.threadId)
+    )
+      return yield* failure("forbidden");
     // A thread scope never reaches a project handler, and a project scope never names a thread.
     if (operation.scope !== (requestScope.type === "project" ? "project" : "thread"))
       return yield* failure("invalid-scope");

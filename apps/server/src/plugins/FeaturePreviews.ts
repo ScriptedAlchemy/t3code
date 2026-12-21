@@ -20,6 +20,7 @@ import {
   FeaturePreviews as PublicFeaturePreviews,
   type FeaturePreviewImplementation,
 } from "@t3tools/plugin-api/feature-preview";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -35,9 +36,11 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { validPreviewImage } from "./previewImage.ts";
 
 interface Principal {
+  readonly peekabooThread?: ThreadId;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly authorizeInput?: Effect.Effect<void, PluginPreviewError>;
 }
@@ -124,7 +127,12 @@ const decodeCapture = Schema.decodeUnknownEffect(FeaturePreviewCapture);
 const decodeTarget = Schema.decodeUnknownEffect(PluginPreviewTarget);
 const decodeHandle = Schema.decodeUnknownEffect(PluginPreviewHandle);
 const decodeSessionInput = Schema.decodeUnknownEffect(PluginPreviewSessionInput);
-/** Callers see only the code; the log keeps the error type, never adapter or input details. */
+const isPreviewError = Schema.is(PluginPreviewError);
+const adapterFailure = (cause: Cause.Cause<unknown>, code: "capture" | "input-uncertain") => {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  const reason = isPreviewError(error) ? error.reason : undefined;
+  return new PluginPreviewError({ code, ...(reason && { reason }) });
+};
 const failAs =
   (code: PluginPreviewError["code"]) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -289,7 +297,7 @@ const make = Effect.gen(function* () {
               }),
               Effect.catchCause((cause) =>
                 Effect.logDebug("Preview capture failed", { failures: cause.reasons.length }).pipe(
-                  Effect.andThen(Effect.fail(new PluginPreviewError({ code: "capture" }))),
+                  Effect.andThen(Effect.fail(adapterFailure(cause, "capture"))),
                 ),
               ),
               Effect.flatMap((value) => decodeCapture(value).pipe(failAs("capture"))),
@@ -551,6 +559,7 @@ const make = Effect.gen(function* () {
         }),
         end: Effect.fn("FeaturePreviews.end")(function* (handle) {
           const session = yield* owned(handle);
+          if (input.pluginId === PEEKABOO_PLUGIN_ID) bumpEpoch(threadId);
           yield* endSession(session, "ended");
           yield* publish();
         }),
@@ -623,6 +632,11 @@ const make = Effect.gen(function* () {
     click: Effect.fn("FeaturePreviews.click")(function* (input, principal) {
       const session = yield* lookup(input, principal, AuthNativeInputScope);
       const request = yield* decodeClick(input).pipe(failAs("invalid-input"));
+      if (
+        session.snapshot.pluginId === PEEKABOO_PLUGIN_ID &&
+        principal.peekabooThread !== session.snapshot.scope.threadId
+      )
+        return yield* new PluginPreviewError({ code: "forbidden" });
       yield* principal.authorizeInput ?? Effect.void;
       const observation = session.input;
       const click = session.registration.implementation.click;
@@ -648,22 +662,25 @@ const make = Effect.gen(function* () {
           return click({
             target: session.snapshot.target,
             receipt,
+            authorize: Effect.gen(function* () {
+              yield* validateScope(session.snapshot.scope);
+              yield* principal.authorizeInput ?? Effect.void;
+              if (
+                !current(session) ||
+                clock.currentTimeMillisUnsafe() - observation.capturedAt > 10_000
+              )
+                return yield* new PluginPreviewError({ code: "unavailable" });
+            }),
             x: request.x,
             y: request.y,
-          }).pipe(
-            Effect.catchCause(() =>
-              // oxlint-disable-next-line t3code/require-error-cause -- Do not expose private adapter errors to the caller.
-              Effect.fail(new PluginPreviewError({ code: "input-uncertain" })),
-            ),
-          );
+          });
         }).pipe(Effect.scoped),
         Deferred.await(session.cancelled).pipe(
           Effect.andThen(Effect.fail(new PluginPreviewError({ code: "input-uncertain" }))),
         ),
       ).pipe(
         Effect.timeout("15 seconds"),
-        // oxlint-disable-next-line t3code/require-error-cause -- The caller cannot know whether a cancelled or timed-out click was delivered.
-        Effect.catchCause(() => Effect.fail(new PluginPreviewError({ code: "input-uncertain" }))),
+        Effect.catchCause((cause) => Effect.fail(adapterFailure(cause, "input-uncertain"))),
         Effect.ensuring(
           Effect.sync(() => {
             session.clicking = false;

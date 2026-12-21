@@ -9,12 +9,15 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
+import { InstalledFeatures } from "../plugins/FeatureRuntime.ts";
+import { peekabooSelection } from "../plugins/Peekaboo.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export interface McpCredentialRequest {
+  readonly allowPeekaboo?: boolean;
   readonly threadId: ThreadId;
   readonly providerInstanceId: ProviderInstanceId;
   /** False omits the preview capability wherever the token is honored. Defaults to full access. */
@@ -91,6 +94,7 @@ const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
 const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   options: McpSessionRegistryOptions = {},
 ) {
+  const selected = peekabooSelection(yield* InstalledFeatures);
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -121,6 +125,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
 
   const issue: McpSessionRegistryShape["issue"] = Effect.fn("McpSessionRegistry.issue")(
     function* (request) {
+      const peekaboo = selected && !request.allowPeekaboo ? "unavailable" : selected;
       const issuedAlive = yield* currentAliveMark;
       const providerSessionId = yield* random.uuidV4();
       const rawToken = yield* random.randomBytes(32).pipe(Effect.map(tokenFromBytes), Effect.orDie);
@@ -131,6 +136,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         requestNamespace: providerSessionId,
         thread: {
           threadId: ThreadId.make(request.threadId),
+          ...(peekaboo && { peekaboo }),
           providerSessionId,
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
           subagent: request.subagent === true,
@@ -159,6 +165,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           endpoint,
           authorizationHeader: `Bearer ${rawToken}`,
           browserToolsAvailable: scope.capabilities.has("preview"),
+          ...(peekaboo && { peekaboo }),
           capabilities: scope.capabilities,
         },
       };

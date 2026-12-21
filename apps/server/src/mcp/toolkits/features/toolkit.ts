@@ -28,6 +28,7 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import type * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import type { FeatureToolBinding, ToolDispatch } from "../../../plugins/FeatureToolDispatch.ts";
+import { PEEKABOO_PLUGIN_ID } from "../../../plugins/Peekaboo.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
@@ -190,6 +191,7 @@ export const make = (
         McpSchema.EnabledWhen,
         () =>
           binding.isCurrent() &&
+          (binding.pluginId !== PEEKABOO_PLUGIN_ID || McpInvocationContext.hasPeekaboo()) &&
           (!McpInvocationContext.linkedCallersOnly() ||
             (linkedEnvironments && McpInvocationContext.hiddenWhileLinksOff())),
       );
@@ -219,7 +221,11 @@ export const make = (
       McpSchema.EnabledWhen,
       () =>
         !McpInvocationContext.linkedCallersOnly() &&
-        previewBindings.some((binding) => binding.isCurrent()),
+        previewBindings.some(
+          (binding) =>
+            binding.isCurrent() &&
+            (binding.pluginId !== PEEKABOO_PLUGIN_ID || McpInvocationContext.hasPeekaboo()),
+        ),
     );
   const clickPreview = Effect.fn("FeatureMcpTool.clickPreview")(function* (
     input: typeof previewClickInput.Type,
@@ -268,7 +274,13 @@ export const make = (
         environmentId: invocation.environmentId,
         threadId,
       },
-      { scopes: [AuthNativeInputScope], authorizeInput },
+      {
+        scopes: [AuthNativeInputScope],
+        authorizeInput,
+        ...(invocation.thread?.peekaboo === "installed" && {
+          peekabooThread: invocation.thread.threadId,
+        }),
+      },
     );
     return {};
   });
@@ -328,6 +340,32 @@ export const make = (
             code: "invalid_request",
             message: "Specify threadId when calling a feature tool outside a T3 thread.",
           });
+        const peekaboo = binding.pluginId === PEEKABOO_PLUGIN_ID;
+        if (peekaboo) {
+          if (
+            invocation.thread?.peekaboo !== "installed" ||
+            invocation.thread.threadId !== threadId ||
+            invocation.client
+          )
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Peekaboo requires the owning thread on the execution Mac.",
+            });
+          const caller = yield* readCaller();
+          yield* assertLiveCaller(caller);
+          yield* assertNotLinked(caller, "use Peekaboo");
+          if (binding.declaration.localId !== "peekaboo_stop") {
+            yield* assertFullAccess(caller, "Peekaboo requires full-access/default permission.");
+            if (
+              invocation.runtimeModeCeiling !== undefined &&
+              invocation.runtimeModeCeiling !== "full-access"
+            )
+              return yield* new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message: "Computer Use is restricted by policy.",
+              });
+          }
+        }
         const random = yield* SecureRandom.SecureRandom;
         if (binding.declaration.access === "command") {
           if (input.commandId === undefined)
@@ -378,6 +416,7 @@ export const make = (
           },
           {
             sessionId,
+            ...(peekaboo && { peekabooThread: threadId }),
             scopes: fileAccess
               ? [AuthOrchestrationReadScope, AuthFilesystemReadScope]
               : [AuthOrchestrationReadScope],

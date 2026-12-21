@@ -53,6 +53,8 @@ export interface FeaturePreviewImplementation {
   readonly click?: (input: {
     readonly target: PluginPreviewTarget;
     readonly receipt: string;
+    /** Recheck host authority after asynchronous native preflight, immediately before dispatch. */
+    readonly authorize: Effect.Effect<void, PluginPreviewError>;
     readonly x: number;
     readonly y: number;
   }) => Effect.Effect<void, unknown, Scope.Scope>;

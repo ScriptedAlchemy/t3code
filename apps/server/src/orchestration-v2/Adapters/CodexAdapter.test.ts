@@ -654,6 +654,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
+    readonly enableComputerUse?: boolean;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
@@ -681,6 +682,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
     settings: DEFAULT_CODEX_SETTINGS,
+    ...(options.enableComputerUse && { enableComputerUse: true }),
     environment: {},
     clientFactory: {
       open: () =>
@@ -1729,6 +1731,44 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         yield* thread.turn("Only the current request");
         const methods = controller.requests().map((request) => request.method);
         assert.isBelow(methods.indexOf("thread/inject_items"), methods.indexOf("turn/start"));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "routes a selected Peekaboo companion through T3 MCP and never substitutes a native locator",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "peekaboo";
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const config = {
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread-peekaboo"),
+          providerSessionId: "provider-session-peekaboo",
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: false,
+        };
+        yield* sessions.set({ ...config, peekaboo: "installed" });
+        const { thread, controller } = yield* openCodexHarness({
+          scenario,
+          enableComputerUse: true,
+        });
+        const route = Effect.fnUntraced(function* () {
+          yield* thread.turn("Inspect the requested Mac app");
+          const params = controller.requests().findLast((r) => r.method === "turn/start")
+            ?.params as {
+            additionalContext?: Record<string, { value: string }>;
+          };
+          return params.additionalContext?.["t3_code_computer_use"]?.value ?? "";
+        });
+        const selected = yield* route();
+        assert.include(selected, "peekaboo_apps");
+        assert.include(selected, "t3_feature_preview_click");
+        assert.include(selected, "peekaboo_stop");
+        assert.notInclude(selected, "SKILL.md");
+        yield* sessions.set({ ...config, peekaboo: "unavailable" });
+        assert.include(yield* route(), "Computer Use is unavailable");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
