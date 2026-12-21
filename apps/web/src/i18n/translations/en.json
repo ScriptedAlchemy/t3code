@@ -17684,6 +17684,7 @@
   "dfabc4c20ab78d41": "No licenses match that search.",
   "a6f0345697704afa": "Loading open-source notices…",
   "b52370a0dcac31a2": "Replay panel animation preview",
+  "058d0992a755c7d4": "Could not update Peekaboo access.",
   "1ecf552066a9867c": ["Send ", ["signal"]],
   "7048eb1a797cac72": [
     "Send ",
@@ -17875,6 +17876,39 @@
     " sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again."
   ],
   "8e73b883d41d4102": "Off",
+  "1a9d3c6271ed7d83": "Observe windows and click in them.",
+  "f6b65f2108be5341": "Capture windows without clicking.",
+  "a4f847d60080d0a0": "Turn off Peekaboo access",
+  "b0544cdc136fcdbd": [
+    "Full access lets agents list apps and windows on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", capture the window they choose and click in it."
+  ],
+  "bdf69edbe1e8cdba": "It covers every thread on this Mac for your macOS user, and lasts until you change it here. T3 Code does not ask again.",
+  "6f19d3d943104ae8": "Thread permission modes, host policy and macOS privacy settings still apply. Linked environments and other Macs get no access.",
+  "a7d8ea32c31db2c5": [
+    "Turn on full access for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3062ba73099a1109": "The Peekaboo companion is not active on this environment. Access applies once it is enabled.",
+  "076351dc26d6c490": "macOS permissions",
+  "4f0b69908bd4d2a5": "Recheck",
+  "e7746e184245437f": "Peekaboo has the macOS permissions it needs.",
+  "a2a0d72a207764af": [
+    "On ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", open System Settings, then Privacy & Security, and allow Peekaboo under:"
+  ],
+  "b69e7e4c5f38394b": "T3 Code never changes these settings. Recheck after you allow them.",
   "f6a91589456cca50": "Approved",
   "c92657bb7f2293ff": "Needs approval",
   "f1e5c1be1ac92361": "Approve",
@@ -19560,6 +19594,28 @@
   "031f46152ebac07b": ["Set up snapshots for ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Set up snapshots",
   "69a369f4b19909de": "Screen Recording",
+  "c5ad04f6ef7d8ad5": "Event Synthesizing",
+  "06b4122b0a506c71": "Peekaboo runs only on macOS.",
+  "e869ee368b6a3c59": "Peekaboo is not installed on this Mac. Enable its companion under Feature companions and install Peekaboo.app.",
+  "29535d02293e07b4": "Open Peekaboo.app on this Mac so T3 Code can read its permissions.",
+  "00a62bcb330fe7b9": "This Peekaboo version is not supported.",
+  "60399bbe1402ad85": "T3 Code could not read macOS permissions.",
+  "e21a97854d3690bc": "Computer Use access",
+  "a13bd1739af363d6": "Let agents observe and click Mac app windows on this environment.",
+  "e8148f0170dba7ec": "Peekaboo access level",
+  "98e813cfbd42963c": "Manage access",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Agents use Peekaboo through T3 Code on the Mac that runs their threads. You choose access once for that Mac and your macOS user.",
+  "cd3d5bf5ff721ea0": "Peekaboo needs this environment to run on a Mac with a signed-in user.",
+  "f0578e109081ffe8": "Access",
+  "5574c20e473ddb5b": "Full access",
+  "599e33741a7214f1": "Observe only",
   "aa1b8a90a7b8453e": "Capture the window you're using.",
   "ee651b1d47da38e8": "Include text and controls from the captured app.",
   "29f56c2d422b090a": "Optional. Include text and controls from the captured app.",

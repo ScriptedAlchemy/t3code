@@ -260,6 +260,7 @@ import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
+import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -3739,6 +3740,8 @@ const layerWsRpc = (
         const secretCheck = yield* SecretCheck.SecretCheck;
         const providerPlugins = yield* ProviderPluginInstaller.ProviderPluginInstaller;
         const featureInstaller = yield* FeaturePluginInstaller.FeaturePluginInstaller;
+        const peekabooAccess = yield* PeekabooAccess.PeekabooAccess;
+        const installedFeatures = yield* FeatureRuntime.InstalledFeatures;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
         const textGenerators = yield* TextGenerators.TextGenerators;
         const sourceControlRepositories =
@@ -4733,6 +4736,12 @@ const layerWsRpc = (
                   ({ problem }) => new FeatureCompanionManagementError({ message: problem }),
                 ),
               ),
+          [WS_METHODS.serverManagePeekabooAccess]: (input) =>
+            PeekabooAccess.manage(input, {
+              access: peekabooAccess,
+              previews: featurePreviews,
+              installed: installedFeatures,
+            }),
           [WS_METHODS.serverManageProviderPlugins]: (input) =>
             providerPlugins
               .manage(input)

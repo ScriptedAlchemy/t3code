@@ -85,6 +85,8 @@ function fixture(
             click: unexpected,
             stop: unexpected,
             stopThread: unexpected,
+            endPlugin: unexpected,
+            readiness: unexpected,
             frame:
               options.frame ??
               (() =>

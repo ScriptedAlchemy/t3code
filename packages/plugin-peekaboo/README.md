@@ -22,7 +22,13 @@ t3 plugins feature enable "$distribution" --manifest-sha256 "$pin" --base-dir "$
 t3 plugins feature status --base-dir "$profile"
 ```
 
-Restart T3 on that profile. To update, repeat with the new distribution and pin. To remove access, stop active sessions, run `t3 plugins feature disable t3/peekaboo --base-dir "$profile"` and restart. The feature installer retains artifacts. Its rollback restores the entire previous selection and may re-enable Peekaboo. See [companion management](../../docs/operations/federated-provider-pilot.md) for the shared lifecycle.
+Restart T3 on that profile. Installing grants nothing. To update, repeat with the new distribution and pin. Updates keep the user's access choice. To remove the companion, run `t3 plugins feature disable t3/peekaboo --base-dir "$profile"` and restart. The feature installer retains artifacts. Its rollback restores the entire previous selection and may re-enable Peekaboo. See [companion management](../../docs/operations/federated-provider-pilot.md) for the shared lifecycle.
+
+## Turn on access
+
+In Settings > Tools > Peekaboo, choose Manage access on the execution Mac's environment. One action grants full access, which lets agents list apps and windows, capture the selected window and click in it. It lasts for that Mac and OS user across threads, reconnects, restarts and updates, until the user changes it. T3 does not ask again. The same dialog restricts access to observation, turns it off and lists only the missing macOS grants. Recheck reads them again. T3 never requests or changes them.
+
+Turning access off or changing its level takes effect at once and acts as Stop. It ends every Peekaboo session and request, and no earlier frame can authorize input, even after access returns. The next user request continues with the new access. Thread permission modes, host policy, linked-caller denial and macOS privacy settings still apply. A copied or migrated profile gets no access on another Mac.
 
 ## Use from a thread
 
@@ -37,6 +43,6 @@ Stop cancels pending work and invalidates every outstanding choice and observati
 
 ## Integration and verification
 
-The plugin ID is `t3/peekaboo`. The server loads `./feature` from the verified Node inventory. The preview ID is `window`. The host resolves installation in `peekabooSelection` and carries it through the provider session. Enforce execution-user consent at the host's feature invocation, viewer capture and final input authorization boundaries. Disabling a plugin takes effect on restart.
+The plugin ID is `t3/peekaboo`. The server loads `./feature` from the verified Node inventory. The preview ID is `window`. The host resolves installation in `peekabooSelection` and carries it through the provider session. `PeekabooAccess` keeps the user's grant in the server state directory, bound to the environment, OS user and hardware UUID. The host checks it at feature dispatch, session open, viewer capture and immediately before native input. The release's `readiness` reports macOS grants without requesting them. Disabling a plugin takes effect on restart.
 
 After building, run `node apps/server/scripts/check-peekaboo-companion.ts`. It verifies the distribution in temporary profiles, loads the installed remote and calls T3 MCP with a substituted CLI on a simulated Mac. It exercises the host permission checks, replay, Stop, and reauthorization after a new user request. It never requires a desktop or live credentials. For a separate packaged-product check, record the digest and provider, operate a disposable window at 1× and 2×, verify the changed control in a fresh image, then test Stop, restart and disable.

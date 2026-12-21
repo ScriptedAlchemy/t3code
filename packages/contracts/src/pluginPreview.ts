@@ -100,7 +100,23 @@ export const NativePreviewFailure = Schema.Literals([
   "invalid-image",
   "invalid-point",
   "stale-observation",
+  "access-off",
+  "observe-only",
 ]);
+
+/** macOS privacy grants a native preview needs on its execution host. */
+export const NativePreviewPermission = Schema.Literals([
+  "screen-recording",
+  "accessibility",
+  "event-synthesizing",
+]);
+export type NativePreviewPermission = typeof NativePreviewPermission.Type;
+
+/** A native preview's read-only report of its host grants. Reading it never requests a grant. */
+export const PluginPreviewReadiness = Schema.Array(
+  Schema.Struct({ permission: NativePreviewPermission, granted: Schema.Boolean }),
+).check(Schema.isMaxLength(8));
+export type PluginPreviewReadiness = typeof PluginPreviewReadiness.Type;
 
 export class PluginPreviewError extends Schema.TaggedError<PluginPreviewError>()(
   "PluginPreviewError",

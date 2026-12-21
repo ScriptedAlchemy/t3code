@@ -17792,6 +17792,7 @@
   "dfabc4c20ab78d41": "Inga licenser matchar sökningen.",
   "a6f0345697704afa": "Läser in meddelanden om öppen källkod…",
   "b52370a0dcac31a2": "Spela upp förhandsvisningen av panelanimeringen igen",
+  "058d0992a755c7d4": "Det gick inte att uppdatera Peekaboo-åtkomsten.",
   "1ecf552066a9867c": ["Skicka ", ["signal"]],
   "7048eb1a797cac72": [
     "Skicka ",
@@ -17988,6 +17989,36 @@
     " förbereder worktree-trådar med egna kommandon. De körs på den här miljöns dator med dina behörigheter, och bara så som de godkänts här: ett kommando vars text ändras behöver godkännas igen."
   ],
   "8e73b883d41d4102": "Av",
+  "1a9d3c6271ed7d83": "Observera fönster och klicka i dem.",
+  "f6b65f2108be5341": "Fånga fönster utan att klicka.",
+  "a4f847d60080d0a0": "Stäng av Peekaboo-åtkomst",
+  "b0544cdc136fcdbd": [
+    "Full åtkomst låter agenter lista appar och fönster på ",
+    { "i": 1, "v": "v" },
+    ", fånga fönstret de väljer och klicka i det."
+  ],
+  "bdf69edbe1e8cdba": "Den gäller alla trådar på den här Macen för din macOS-användare tills du ändrar den här. T3 Code frågar inte igen.",
+  "6f19d3d943104ae8": "Trådarnas behörighetslägen, värdens policy och macOS integritetsinställningar gäller fortfarande. Länkade miljöer och andra Mac-datorer får ingen åtkomst.",
+  "a7d8ea32c31db2c5": [
+    "Slå på full åtkomst för ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3062ba73099a1109": "Peekaboo-tillägget är inte aktivt i den här miljön. Åtkomsten gäller när det har aktiverats.",
+  "076351dc26d6c490": "macOS-behörigheter",
+  "4f0b69908bd4d2a5": "Kontrollera igen",
+  "e7746e184245437f": "Peekaboo har de macOS-behörigheter som behövs.",
+  "a2a0d72a207764af": [
+    "Öppna Systeminställningar på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", sedan Integritet och säkerhet, och tillåt Peekaboo under:"
+  ],
+  "b69e7e4c5f38394b": "T3 Code ändrar aldrig de här inställningarna. Kontrollera igen när du har tillåtit dem.",
   "f6a91589456cca50": "Godkänt",
   "c92657bb7f2293ff": "Behöver godkännande",
   "f1e5c1be1ac92361": "Godkänn",
@@ -19675,6 +19706,28 @@
   "031f46152ebac07b": ["Konfigurera ögonblicksbilder för ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Konfigurera ögonblicksbilder",
   "69a369f4b19909de": "Skärminspelning",
+  "c5ad04f6ef7d8ad5": "Event Synthesizing",
+  "06b4122b0a506c71": "Peekaboo körs bara på macOS.",
+  "e869ee368b6a3c59": "Peekaboo är inte installerat på den här Macen. Aktivera tillägget under Funktionstillägg och installera Peekaboo.app.",
+  "29535d02293e07b4": "Öppna Peekaboo.app på den här Macen så att T3 Code kan läsa dess behörigheter.",
+  "00a62bcb330fe7b9": "Den här versionen av Peekaboo stöds inte.",
+  "60399bbe1402ad85": "T3 Code kunde inte läsa macOS-behörigheterna.",
+  "e21a97854d3690bc": "Computer Use-åtkomst",
+  "a13bd1739af363d6": "Låt agenter observera Mac-appfönster och klicka i dem i den här miljön.",
+  "e8148f0170dba7ec": "Åtkomstnivå för Peekaboo",
+  "98e813cfbd42963c": "Hantera åtkomst",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo på ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Agenter använder Peekaboo via T3 Code på den Mac som kör deras trådar. Du väljer åtkomst en gång för den Macen och din macOS-användare.",
+  "cd3d5bf5ff721ea0": "Peekaboo kräver att den här miljön körs på en Mac med en inloggad användare.",
+  "f0578e109081ffe8": "Åtkomst",
+  "5574c20e473ddb5b": "Full åtkomst",
+  "599e33741a7214f1": "Endast observera",
   "aa1b8a90a7b8453e": "Fånga fönstret du använder.",
   "ee651b1d47da38e8": "Ta med text och kontroller från den fångade appen.",
   "29f56c2d422b090a": "Valfritt. Ta med text och kontroller från den fångade appen.",

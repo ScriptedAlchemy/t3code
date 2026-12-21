@@ -1,0 +1,78 @@
+import "~/index.css";
+
+import {
+  EnvironmentId,
+  type PeekabooAccessInput,
+  type PeekabooAccessStatus,
+} from "@t3tools/contracts";
+import { useState } from "react";
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import { PeekabooAccessDetails } from "./PeekabooAccessSettings";
+
+const executionHost = {
+  environmentId: EnvironmentId.make("env"),
+  id: "a".repeat(64),
+  name: "studio",
+};
+
+/** Applies each action as the server would and records what the dialog sent. */
+function Host({ requests }: { readonly requests: Array<PeekabooAccessInput> }) {
+  const [status, setStatus] = useState<PeekabooAccessStatus>({
+    executionHost,
+    companion: "installed",
+    access: null,
+    os: { state: "missing", permissions: ["accessibility"] },
+  });
+  return (
+    <PeekabooAccessDetails
+      status={status}
+      busy={false}
+      onRun={(input) => {
+        requests.push(input);
+        if (input.action === "enable")
+          setStatus({ ...status, access: { level: "full", grantedAt: "2026-12-20T00:00:00Z" } });
+        if (input.action === "set-level" && status.access)
+          setStatus({ ...status, access: { ...status.access, level: input.level } });
+        if (input.action === "revoke") setStatus({ ...status, access: null });
+      }}
+    />
+  );
+}
+
+it("turns on full access once for the named Mac, then restricts and revokes it", async () => {
+  const requests: Array<PeekabooAccessInput> = [];
+  await using _screen = await render(<Host requests={requests} />);
+
+  const enable = page.getByRole("button", { name: "Turn on full access for studio" });
+  await expect.element(enable).toBeVisible();
+  await expect
+    .element(page.getByText(/capture the window they choose and click in it/))
+    .toBeVisible();
+  // Only the missing grant is listed. T3 Code explains it and never requests it.
+  await expect
+    .element(page.getByRole("listitem").filter({ hasText: "Accessibility" }))
+    .toBeVisible();
+  await expect.element(page.getByText("Screen Recording")).not.toBeInTheDocument();
+
+  await enable.click();
+  expect(requests.at(-1)).toEqual({
+    action: "enable",
+    environmentId: executionHost.environmentId,
+    executionHost: executionHost.id,
+  });
+  await expect.element(page.getByRole("radio", { name: /Full access/ })).toBeChecked();
+
+  await page.getByRole("radio", { name: /Observe only/ }).click();
+  expect(requests.at(-1)).toEqual({ action: "set-level", level: "observe" });
+  await expect.element(page.getByRole("radio", { name: /Observe only/ })).toBeChecked();
+
+  await page.getByRole("button", { name: "Recheck" }).click();
+  expect(requests.at(-1)).toEqual({ action: "status" });
+
+  await page.getByRole("button", { name: "Turn off Peekaboo access" }).click();
+  expect(requests.at(-1)).toEqual({ action: "revoke" });
+  await expect.element(enable).toBeVisible();
+});

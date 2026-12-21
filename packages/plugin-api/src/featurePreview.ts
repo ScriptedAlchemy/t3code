@@ -63,6 +63,8 @@ export interface FeaturePreviewImplementation {
     readonly target: PluginPreviewTarget;
     readonly purpose: "agent" | "viewer";
   }) => Effect.Effect<FeaturePreviewCapture, unknown, Scope.Scope>;
+  /** Report the execution host's privacy grants without requesting or changing any. */
+  readonly readiness?: Effect.Effect<unknown, unknown>;
 }
 
 export class FeaturePreviews extends Context.Service<
@@ -90,6 +92,11 @@ const Implementation = Schema.Struct({
   ),
   capture: Schema.declare((value): value is FeaturePreviewImplementation["capture"] =>
     Predicate.isFunction(value),
+  ),
+  readiness: Schema.optionalKey(
+    Schema.declare((value): value is NonNullable<FeaturePreviewImplementation["readiness"]> =>
+      Effect.isEffect(value),
+    ),
   ),
 });
 const decodeImplementation = Schema.decodeUnknownSync(Implementation);

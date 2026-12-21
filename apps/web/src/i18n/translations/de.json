@@ -17972,6 +17972,7 @@
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
+  "058d0992a755c7d4": "Peekaboo-Zugriff konnte nicht aktualisiert werden.",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {
@@ -18168,6 +18169,37 @@
     " dieses Projekts richtet Worktree-Threads mit eigenen Befehlen ein. Sie laufen auf dem Rechner dieser Umgebung mit deinen Berechtigungen und nur so, wie sie hier genehmigt wurden: Ändert sich der Text eines Befehls, muss er erneut genehmigt werden."
   ],
   "8e73b883d41d4102": "Aus",
+  "1a9d3c6271ed7d83": "Fenster beobachten und darin klicken.",
+  "f6b65f2108be5341": "Fenster erfassen, ohne zu klicken.",
+  "a4f847d60080d0a0": "Peekaboo-Zugriff deaktivieren",
+  "b0544cdc136fcdbd": [
+    "Vollzugriff erlaubt Agents, auf ",
+    { "i": 1, "v": "v" },
+    ", Apps und Fenster aufzulisten, das gewählte Fenster zu erfassen und darin zu klicken."
+  ],
+  "bdf69edbe1e8cdba": "Er gilt für alle Threads auf diesem Mac für Ihren macOS-Benutzer, bis Sie ihn hier ändern. T3 Code fragt nicht erneut.",
+  "6f19d3d943104ae8": "Thread-Berechtigungsmodi, Host-Richtlinien und macOS-Datenschutzeinstellungen gelten weiterhin. Verknüpfte Umgebungen und andere Macs erhalten keinen Zugriff.",
+  "a7d8ea32c31db2c5": [
+    "Vollzugriff für ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aktivieren"
+  ],
+  "3062ba73099a1109": "Die Peekaboo-Erweiterung ist in dieser Umgebung nicht aktiv. Der Zugriff gilt, sobald sie aktiviert ist.",
+  "076351dc26d6c490": "macOS-Berechtigungen",
+  "4f0b69908bd4d2a5": "Erneut prüfen",
+  "e7746e184245437f": "Peekaboo hat die benötigten macOS-Berechtigungen.",
+  "a2a0d72a207764af": [
+    "Öffnen Sie auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " die Systemeinstellungen, dann „Datenschutz & Sicherheit“, und erlauben Sie Peekaboo unter:"
+  ],
+  "b69e7e4c5f38394b": "T3 Code ändert diese Einstellungen nie. Prüfen Sie erneut, nachdem Sie sie erlaubt haben.",
   "f6a91589456cca50": "Genehmigt",
   "c92657bb7f2293ff": "Genehmigung nötig",
   "f1e5c1be1ac92361": "Genehmigen",
@@ -19846,6 +19878,28 @@
   "031f46152ebac07b": ["Snapshots für ", ["desktop"], " einrichten"],
   "ac7de7ef2de8a7ff": "Snapshots einrichten",
   "69a369f4b19909de": "Bildschirmaufnahme",
+  "c5ad04f6ef7d8ad5": "Event Synthesizing",
+  "06b4122b0a506c71": "Peekaboo läuft nur unter macOS.",
+  "e869ee368b6a3c59": "Peekaboo ist auf diesem Mac nicht installiert. Aktivieren Sie die Erweiterung unter „Funktionserweiterungen“ und installieren Sie Peekaboo.app.",
+  "29535d02293e07b4": "Öffnen Sie Peekaboo.app auf diesem Mac, damit T3 Code die Berechtigungen lesen kann.",
+  "00a62bcb330fe7b9": "Diese Peekaboo-Version wird nicht unterstützt.",
+  "60399bbe1402ad85": "T3 Code konnte die macOS-Berechtigungen nicht lesen.",
+  "e21a97854d3690bc": "Computer-Use-Zugriff",
+  "a13bd1739af363d6": "Agents erlauben, Mac-App-Fenster in dieser Umgebung zu beobachten und darin zu klicken.",
+  "e8148f0170dba7ec": "Peekaboo-Zugriffsstufe",
+  "98e813cfbd42963c": "Zugriff verwalten",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo auf ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Agents nutzen Peekaboo über T3 Code auf dem Mac, auf dem ihre Threads laufen. Sie legen den Zugriff einmal für diesen Mac und Ihren macOS-Benutzer fest.",
+  "cd3d5bf5ff721ea0": "Peekaboo benötigt eine Umgebung, die auf einem Mac mit angemeldetem Benutzer läuft.",
+  "f0578e109081ffe8": "Zugriff",
+  "5574c20e473ddb5b": "Vollzugriff",
+  "599e33741a7214f1": "Nur beobachten",
   "aa1b8a90a7b8453e": "Das Fenster aufnehmen, das du gerade verwendest.",
   "ee651b1d47da38e8": "Text und Bedienelemente der aufgenommenen App einbeziehen.",
   "29f56c2d422b090a": "Optional. Text und Bedienelemente der aufgenommenen App einbeziehen.",

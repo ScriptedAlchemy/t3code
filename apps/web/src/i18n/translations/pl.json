@@ -19348,6 +19348,7 @@
   "dfabc4c20ab78d41": "Żadna licencja nie pasuje do tego wyszukiwania.",
   "a6f0345697704afa": "Wczytywanie uwag open source…",
   "b52370a0dcac31a2": "Podgląd animacji panelu powtórek",
+  "058d0992a755c7d4": "Nie udało się zaktualizować dostępu Peekaboo.",
   "1ecf552066a9867c": ["Wyślij ", ["signal"]],
   "7048eb1a797cac72": [
     "Wyślij ",
@@ -19539,6 +19540,36 @@
     " własnymi poleceniami. Działają one na maszynie tego środowiska z Twoimi uprawnieniami i wyłącznie po zatwierdzeniu tutaj: polecenie, którego tekst się zmieni, wymaga ponownego zatwierdzenia."
   ],
   "8e73b883d41d4102": "Wył.",
+  "1a9d3c6271ed7d83": "Obserwowanie okien i klikanie w nich.",
+  "f6b65f2108be5341": "Przechwytywanie okien bez klikania.",
+  "a4f847d60080d0a0": "Wyłącz dostęp Peekaboo",
+  "b0544cdc136fcdbd": [
+    "Pełny dostęp pozwala agentom wyświetlać aplikacje i okna na ",
+    { "i": 1, "v": "v" },
+    ", przechwytywać wybrane okno i klikać w nim."
+  ],
+  "bdf69edbe1e8cdba": "Obejmuje wszystkie wątki na tym Macu dla Twojego użytkownika macOS i obowiązuje, dopóki go tu nie zmienisz. T3 Code nie zapyta ponownie.",
+  "6f19d3d943104ae8": "Tryby uprawnień wątków, zasady hosta i ustawienia prywatności macOS nadal obowiązują. Połączone środowiska i inne Maki nie otrzymują dostępu.",
+  "a7d8ea32c31db2c5": [
+    "Włącz pełny dostęp dla ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3062ba73099a1109": "Rozszerzenie Peekaboo nie jest aktywne w tym środowisku. Dostęp zacznie obowiązywać po jego włączeniu.",
+  "076351dc26d6c490": "Uprawnienia macOS",
+  "4f0b69908bd4d2a5": "Sprawdź ponownie",
+  "e7746e184245437f": "Peekaboo ma potrzebne uprawnienia macOS.",
+  "a2a0d72a207764af": [
+    "Na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " otwórz Ustawienia systemowe, a potem Prywatność i ochrona, i zezwól Peekaboo w:"
+  ],
+  "b69e7e4c5f38394b": "T3 Code nigdy nie zmienia tych ustawień. Sprawdź ponownie po ich zezwoleniu.",
   "f6a91589456cca50": "Zatwierdzone",
   "c92657bb7f2293ff": "Wymaga zatwierdzenia",
   "f1e5c1be1ac92361": "Zatwierdź",
@@ -21261,6 +21292,28 @@
   "031f46152ebac07b": ["Skonfiguruj snapshoty dla ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Skonfiguruj snapshoty",
   "69a369f4b19909de": "Nagrywanie ekranu",
+  "c5ad04f6ef7d8ad5": "Event Synthesizing",
+  "06b4122b0a506c71": "Peekaboo działa tylko w macOS.",
+  "e869ee368b6a3c59": "Peekaboo nie jest zainstalowane na tym Macu. Włącz jego rozszerzenie w sekcji Rozszerzenia funkcji i zainstaluj Peekaboo.app.",
+  "29535d02293e07b4": "Otwórz Peekaboo.app na tym Macu, aby T3 Code mógł odczytać jego uprawnienia.",
+  "00a62bcb330fe7b9": "Ta wersja Peekaboo nie jest obsługiwana.",
+  "60399bbe1402ad85": "T3 Code nie mógł odczytać uprawnień macOS.",
+  "e21a97854d3690bc": "Dostęp Computer Use",
+  "a13bd1739af363d6": "Pozwól agentom obserwować okna aplikacji na Macu i klikać w nich w tym środowisku.",
+  "e8148f0170dba7ec": "Poziom dostępu Peekaboo",
+  "98e813cfbd42963c": "Zarządzaj dostępem",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo na ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Agenci używają Peekaboo przez T3 Code na Macu, który uruchamia ich wątki. Dostęp wybierasz raz dla tego Maca i Twojego użytkownika macOS.",
+  "cd3d5bf5ff721ea0": "Peekaboo wymaga, aby to środowisko działało na Macu z zalogowanym użytkownikiem.",
+  "f0578e109081ffe8": "Dostęp",
+  "5574c20e473ddb5b": "Pełny dostęp",
+  "599e33741a7214f1": "Tylko obserwacja",
   "aa1b8a90a7b8453e": "Przechwytuj okno, z którego korzystasz.",
   "ee651b1d47da38e8": "Uwzględniaj tekst i kontrolki z przechwyconej aplikacji.",
   "29f56c2d422b090a": "Opcjonalne. Uwzględniaj tekst i kontrolki z przechwyconej aplikacji.",

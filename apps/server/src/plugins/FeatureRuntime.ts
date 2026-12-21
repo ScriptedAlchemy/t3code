@@ -107,6 +107,7 @@ import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as PeekabooAccess from "./PeekabooAccess.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
 import { authorizeWorkerRead } from "./FeatureWorkerAncestry.ts";
@@ -819,6 +820,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
   const sql = yield* SqlClient.SqlClient;
   const checkouts = yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity);
   const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
+  const peekabooAccess = yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess);
   const environmentId = yield* identity.getEnvironmentId;
   const delegationLinks = (caller: AdmissionThread) =>
     threads.readDelegationLinks({
@@ -874,6 +876,9 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         native.sessionId !== principal.sessionId ||
         previews?.peekabooRequests(requestScope.threadId)?.get(native.request.runId) !==
           native.request ||
+        // Stop stays available after revocation. Everything else needs the saved grant.
+        (request.operationId !== "peekaboo_stop" &&
+          Option.getOrUndefined(peekabooAccess)?.current() === undefined) ||
         !(yield* native.isCurrent))
     )
       return yield* failure("forbidden");

@@ -54,6 +54,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { FeatureCompanionsDialog } from "./FeatureCompanionsDialog";
+import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -186,6 +187,12 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       {environment?.serverConfig?.environment.capabilities.featureCompanionManagement &&
       !projectScoped ? (
         <FeatureCompanionsDialog
+          environmentId={environmentId}
+          environmentLabel={environment.label}
+        />
+      ) : null}
+      {environment?.serverConfig?.environment.capabilities.peekabooAccess && !projectScoped ? (
+        <PeekabooAccessSettings
           environmentId={environmentId}
           environmentLabel={environment.label}
         />

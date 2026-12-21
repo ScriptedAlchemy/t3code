@@ -11,6 +11,7 @@ import {
   PluginCommandError,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type OrchestrationV2AppThread,
   type PluginPreviewObservation,
@@ -43,6 +44,12 @@ import { McpSchema, McpServer } from "effect/ai";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
+import {
+  makeMessage,
+  makeRun,
+  messageUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -53,6 +60,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
+import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as PeekabooAccess from "./PeekabooAccess.ts";
 import { compileFeatureOperations, makeFeatureDispatch } from "./FeatureRuntime.ts";
 import type { FeatureToolBinding, ToolDispatch } from "./FeatureToolDispatch.ts";
 
@@ -141,6 +150,7 @@ function layer(
     Layer.provideMerge(
       Layer.mergeAll(
         SecureRandom.layerWebCrypto,
+        PeekabooAccess.layerTest(undefined),
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(selectedEnvironment),
         }),
@@ -542,6 +552,122 @@ describe("shared feature preview sessions", () => {
       expect((yield* Effect.flip(f.registry.click(request, principal))).code).toBe("unavailable");
       expect(attempts).toBe(1);
     }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
+  it.effect(
+    "checks the saved Peekaboo grant at open, capture and final input, and retires frames on any change",
+    () =>
+      Effect.gen(function* () {
+        const access = yield* PeekabooAccess.PeekabooAccess;
+        const registry = yield* FeaturePreviews.FeaturePreviews;
+        let clicks = 0;
+        let during = Effect.void as Effect.Effect<void>;
+        const activation = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(activation, Exit.void));
+        yield* registry
+          .register({
+            pluginId: PEEKABOO_PLUGIN_ID,
+            releaseId: "v1",
+            generation: "generation",
+            isCurrent: () => true,
+            implementation: {
+              declaration: { localId: "window", title: "Peekaboo", version: "1" },
+              capture: () => Effect.succeed(captured),
+              click: ({ authorize }) =>
+                Effect.gen(function* () {
+                  yield* during;
+                  yield* authorize;
+                  clicks++;
+                }),
+              readiness: Effect.succeed([
+                { permission: "screen-recording", granted: true },
+                { permission: "accessibility", granted: false },
+              ]),
+            },
+          })
+          .pipe(Scope.provide(activation));
+        const now = DateTime.makeUnsafe("2026-12-20T00:00:00.000Z");
+        let ordinal = 0;
+        // Each user message admits one Peekaboo request, as the event sink reports it.
+        const request = Effect.fn("test.peekabooRequest")(function* () {
+          const run = makeRun(threadId, RunId.make("run:" + ++ordinal), now, { status: "running" });
+          const message = makeMessage(threadId, run.userMessageId, now, {
+            role: "user",
+            runId: run.id,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* registry.previewEvents(
+            [
+              { event: runEvent("create:" + ordinal, "run.created", run) },
+              { event: messageUpdatedEvent("message:" + ordinal, message) },
+            ] as never,
+            "message.dispatch",
+          );
+          const admitted = registry.peekabooRequests(threadId)?.get(run.id);
+          if (!admitted) return yield* Effect.die("Expected an admitted Peekaboo request");
+          return yield* registry.bind({
+            peekaboo: { request: admitted, sessionId: "agent", isCurrent: Effect.succeed(true) },
+            pluginId: PEEKABOO_PLUGIN_ID,
+            generation: "generation",
+            scope,
+            operationId: "op",
+          });
+        });
+        const observe = Effect.fn("test.peekabooObserve")(function* () {
+          const bound = yield* request();
+          const handle = yield* bound.open("window", target);
+          const { observation } = yield* bound.observe(handle);
+          return { ...handle, environmentId, threadId, mediaId: observation.mediaId, x: 0, y: 0 };
+        });
+        const principal = { scopes: [AuthNativeInputScope], peekabooSessionId: "agent" };
+        const services = { access, previews: registry, installed: undefined };
+        const enable = PeekabooAccess.manage(
+          { action: "enable", environmentId, executionHost: "0".repeat(64) },
+          services,
+        );
+
+        // Installing the companion grants nothing.
+        expect(yield* Effect.flip(observe())).toMatchObject({
+          code: "forbidden",
+          reason: "access-off",
+        });
+        yield* enable;
+        yield* registry.click(yield* observe(), principal);
+        expect(clicks).toBe(1);
+
+        // Observe only keeps capture and refuses input.
+        const restricted = yield* PeekabooAccess.manage(
+          { action: "set-level", level: "observe" },
+          services,
+        );
+        expect(restricted).toMatchObject({
+          access: { level: "observe" },
+          os: { state: "missing", permissions: ["accessibility"] },
+        });
+        expect(yield* Effect.flip(registry.click(yield* observe(), principal))).toMatchObject({
+          code: "forbidden",
+          reason: "observe-only",
+        });
+
+        // Revocation between native preflight and dispatch stops the click.
+        yield* PeekabooAccess.manage({ action: "set-level", level: "full" }, services);
+        const pending = yield* observe();
+        during = PeekabooAccess.manage({ action: "revoke" }, services).pipe(
+          Effect.asVoid,
+          Effect.orDie,
+        );
+        yield* Effect.flip(registry.click(pending, principal));
+        during = Effect.void;
+        expect(clicks).toBe(1);
+        expect((yield* Effect.flip(registry.frame(pending, reader))).code).toBe("ended");
+
+        // Turning access back on never revives a frame from before the revocation.
+        yield* enable;
+        yield* Effect.flip(registry.click(pending, principal));
+        yield* registry.click(yield* observe(), principal);
+        expect(clicks).toBe(2);
+      }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
   it.effect("requires a fresh agent frame after the preview host restarts", () =>

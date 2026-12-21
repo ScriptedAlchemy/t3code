@@ -262,5 +262,22 @@ it.effect("distinguishes unsupported hosts, missing CLI and denied local permiss
     expect(yield* Effect.flip(makePeekaboo(host).apps)).toBe("screen-recording-denied");
     state.denied = "Event Synthesizing";
     expect(yield* Effect.flip(makePeekaboo(host).apps)).toBe("event-synthesizing-denied");
+    const commands: string[] = [];
+    const readiness = makePeekaboo({
+      ...host,
+      execute: (args, signal) => {
+        commands.push(args[0]!);
+        return host.execute(args, signal);
+      },
+    }).implementation.readiness;
+    expect(yield* readiness).toEqual([
+      { permission: "screen-recording", granted: true },
+      { permission: "accessibility", granted: true },
+      { permission: "event-synthesizing", granted: false },
+    ]);
+    expect(commands).toEqual(["permissions"]);
+    expect(yield* Effect.flip(makePeekaboo(missing).implementation.readiness)).toMatchObject({
+      reason: "peekaboo-not-installed",
+    });
   }),
 );

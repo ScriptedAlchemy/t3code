@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthNativeInputScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -1052,6 +1053,52 @@ it.effect("requires settings permission to manage only host-pinned companions", 
     });
     const operator = yield* clientWith(AuthSettingsWriteScope);
     expect(yield* operator[method](input)).toMatchObject({ companions: [] });
+  }),
+);
+
+it.effect("requires native input as well as settings to grant Peekaboo input", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.serverManagePeekabooAccess;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const handler = group.toLayerHandler(method, () =>
+      Effect.succeed({
+        executionHost: null,
+        companion: "absent" as const,
+        access: null,
+        os: { state: "unknown" as const, reason: "unsupported-host" as const },
+      }),
+    );
+    const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const enable = {
+      action: "enable",
+      environmentId: EnvironmentId.make("mac"),
+      executionHost: "a".repeat(64),
+    } as const;
+    const settings = yield* clientWith(AuthSettingsWriteScope);
+    for (const input of [enable, { action: "set-level", level: "full" } as const])
+      expect(yield* settings[method](input).pipe(Effect.flip)).toMatchObject({
+        requiredPermission: AuthNativeInputScope,
+      });
+    // Narrowing or reading access never needs more than settings.
+    for (const input of [
+      { action: "status" },
+      { action: "revoke" },
+      { action: "set-level", level: "observe" },
+    ] as const)
+      expect(yield* settings[method](input)).toMatchObject({ access: null });
+    const reader = yield* clientWith(AuthOrchestrationReadScope, AuthNativeInputScope);
+    expect(yield* reader[method]({ action: "status" }).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthSettingsWriteScope,
+    });
+    const owner = yield* clientWith(AuthSettingsWriteScope, AuthNativeInputScope);
+    expect(yield* owner[method](enable)).toMatchObject({ access: null });
   }),
 );
 

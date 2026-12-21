@@ -68,6 +68,7 @@ import * as FeaturePreviews from "../src/plugins/FeaturePreviews.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import { serveInstalledNode } from "../src/plugins/installedNodeArtifacts.ts";
 import { peekabooSelection } from "../src/plugins/Peekaboo.ts";
+import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
 const png = Buffer.from(
@@ -244,10 +245,17 @@ const check = Effect.gen(function* () {
   const runtimeLayer = Layer.merge(
     FeatureRuntime.layerFromSelection(selection),
     EventSink.layer,
-  ).pipe(Layer.provideMerge(FeatureHostLayers.layerEvents), Layer.provideMerge(stores));
+  ).pipe(
+    Layer.provideMerge(FeatureHostLayers.layerEvents),
+    Layer.provideMerge(PeekabooAccess.layerTest(undefined)),
+    Layer.provideMerge(stores),
+  );
   yield* Effect.gen(function* () {
     const runtime = yield* FeatureRuntime.FeatureRuntime;
     const previews = yield* FeaturePreviews.FeaturePreviews;
+    const access = yield* PeekabooAccess.PeekabooAccess;
+    const manage = (input: Parameters<typeof PeekabooAccess.manage>[0]) =>
+      PeekabooAccess.manage(input, { access, previews, installed });
     NodeAssert.equal(runtime.tools.length, 4);
     const projects = yield* ProjectStore.ProjectStoreV2;
     const threads = yield* ProjectionStore.ProjectionStoreV2;
@@ -377,6 +385,7 @@ const check = Effect.gen(function* () {
         ),
         Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, runtime)),
         Layer.provide(Layer.succeed(FeaturePreviews.FeaturePreviews, previews)),
+        Layer.provide(Layer.succeed(PeekabooAccess.PeekabooAccess, access)),
       ),
     );
     const server = Context.get(mcp, McpServer.McpServer);
@@ -421,6 +430,12 @@ const check = Effect.gen(function* () {
     const appsCall = () => call("peekaboo_apps", { input: {} });
     NodeAssert.ok((yield* appsCall()).isError);
     const { command: firstCommand } = yield* dispatch();
+    // Installing the companion grants nothing until the user turns access on.
+    const off = yield* appsCall();
+    NodeAssert.ok(
+      off.content.some((part) => part.type === "text" && part.text.includes("access is off")),
+    );
+    yield* access.enable({ environmentId, id: "0".repeat(64) });
     mode = "approval-required";
     NodeAssert.ok((yield* appsCall()).isError);
     mode = "full-access";
@@ -677,6 +692,51 @@ const check = Effect.gen(function* () {
     );
     yield* dispatch();
     const last = yield* observe();
+    NodeAssert.equal(clicks, 2);
+    // Revoking with a frame outstanding denies its input, even after access returns.
+    const pendingClick = { ...last.handle, mediaId: last.observation.mediaId, x: 0, y: 0 };
+    denied = true;
+    const revoked = yield* manage({ action: "revoke" });
+    denied = false;
+    NodeAssert.deepEqual(
+      { access: revoked.access, companion: revoked.companion, os: revoked.os },
+      {
+        access: null,
+        companion: "installed",
+        os: {
+          state: "missing",
+          permissions: ["screen-recording", "accessibility", "event-synthesizing"],
+        },
+      },
+    );
+    NodeAssert.ok((yield* call("t3_feature_preview_click", pendingClick)).isError);
+    yield* Effect.flip(
+      previews.frame(
+        { ...last.handle, threadId, environmentId },
+        { scopes: [AuthOrchestrationReadScope] },
+      ),
+    );
+    yield* dispatch();
+    const revokedCall = yield* call("peekaboo_apps", { input: {} });
+    NodeAssert.ok(
+      revokedCall.content.some(
+        (part) => part.type === "text" && part.text.includes("access is off"),
+      ),
+    );
+    const enabled = yield* manage({
+      action: "enable",
+      environmentId,
+      executionHost: "0".repeat(64),
+    });
+    NodeAssert.deepEqual(
+      { access: enabled.access?.level, os: enabled.os },
+      { access: "full", os: { state: "ready" } },
+    );
+    NodeAssert.ok((yield* call("t3_feature_preview_click", pendingClick)).isError);
+    // Any access change ends the current request. The next user message continues normally.
+    NodeAssert.ok((yield* call("peekaboo_apps", { input: {} })).isError);
+    yield* dispatch();
+    yield* observe();
     NodeAssert.equal(clicks, 2);
     yield* registry.revokeThread(threadId);
     yield* Effect.flip(

@@ -17930,6 +17930,7 @@
   "dfabc4c20ab78d41": "Nenhuma licença corresponde a essa pesquisa.",
   "a6f0345697704afa": "Carregando avisos de código aberto…",
   "b52370a0dcac31a2": "Repetir a pré-visualização da animação do painel",
+  "058d0992a755c7d4": "Não foi possível atualizar o acesso do Peekaboo.",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -18123,6 +18124,36 @@
     " deste projeto prepara as threads em worktree com comandos próprios. Eles são executados na máquina deste ambiente com as suas permissões e somente como aprovados aqui: um comando cujo texto muda precisa de aprovação de novo."
   ],
   "8e73b883d41d4102": "Desativado",
+  "1a9d3c6271ed7d83": "Observar janelas e clicar nelas.",
+  "f6b65f2108be5341": "Capturar janelas sem clicar.",
+  "a4f847d60080d0a0": "Desativar o acesso do Peekaboo",
+  "b0544cdc136fcdbd": [
+    "O acesso total permite que agentes listem apps e janelas em ",
+    { "i": 1, "v": "v" },
+    ", capturem a janela escolhida e cliquem nela."
+  ],
+  "bdf69edbe1e8cdba": "Vale para todas as conversas neste Mac para o seu usuário do macOS e dura até você mudar aqui. O T3 Code não pergunta de novo.",
+  "6f19d3d943104ae8": "Os modos de permissão das conversas, a política do host e a privacidade do macOS continuam valendo. Ambientes vinculados e outros Macs não recebem acesso.",
+  "a7d8ea32c31db2c5": [
+    "Ativar acesso total para ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3062ba73099a1109": "O complemento do Peekaboo não está ativo neste ambiente. O acesso vale assim que ele for ativado.",
+  "076351dc26d6c490": "Permissões do macOS",
+  "4f0b69908bd4d2a5": "Verificar novamente",
+  "e7746e184245437f": "O Peekaboo tem as permissões do macOS de que precisa.",
+  "a2a0d72a207764af": [
+    "Em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", abra Ajustes do Sistema, depois Privacidade e Segurança, e permita o Peekaboo em:"
+  ],
+  "b69e7e4c5f38394b": "O T3 Code nunca altera esses ajustes. Verifique novamente depois de permiti-los.",
   "f6a91589456cca50": "Aprovado",
   "c92657bb7f2293ff": "Precisa de aprovação",
   "f1e5c1be1ac92361": "Aprovar",
@@ -19811,6 +19842,28 @@
   "031f46152ebac07b": ["Configurar snapshots para ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Configurar snapshots",
   "69a369f4b19909de": "Gravação de Tela",
+  "c5ad04f6ef7d8ad5": "Event Synthesizing",
+  "06b4122b0a506c71": "O Peekaboo só funciona no macOS.",
+  "e869ee368b6a3c59": "O Peekaboo não está instalado neste Mac. Ative o complemento em Complementos de recursos e instale o Peekaboo.app.",
+  "29535d02293e07b4": "Abra o Peekaboo.app neste Mac para que o T3 Code possa ler as permissões dele.",
+  "00a62bcb330fe7b9": "Esta versão do Peekaboo não é compatível.",
+  "60399bbe1402ad85": "O T3 Code não conseguiu ler as permissões do macOS.",
+  "e21a97854d3690bc": "Acesso do Computer Use",
+  "a13bd1739af363d6": "Permita que agentes observem janelas de apps do Mac e cliquem nelas neste ambiente.",
+  "e8148f0170dba7ec": "Nível de acesso do Peekaboo",
+  "98e813cfbd42963c": "Gerenciar acesso",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo em ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Os agentes usam o Peekaboo pelo T3 Code no Mac que executa as conversas. Você escolhe o acesso uma vez para esse Mac e seu usuário do macOS.",
+  "cd3d5bf5ff721ea0": "O Peekaboo precisa que este ambiente rode em um Mac com um usuário conectado.",
+  "f0578e109081ffe8": "Acesso",
+  "5574c20e473ddb5b": "Acesso total",
+  "599e33741a7214f1": "Somente observar",
   "aa1b8a90a7b8453e": "Capture a janela que você está usando.",
   "ee651b1d47da38e8": "Inclui texto e controles do app capturado.",
   "29f56c2d422b090a": "Opcional. Inclui texto e controles do app capturado.",

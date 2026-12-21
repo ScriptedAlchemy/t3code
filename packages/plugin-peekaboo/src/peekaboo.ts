@@ -132,6 +132,11 @@ export const localHost: PeekabooHost = {
   },
 };
 
+const osPermissions = [
+  ["Screen Recording", "screen-recording"],
+  ["Accessibility", "accessibility"],
+  ["Event Synthesizing", "event-synthesizing"],
+] as const;
 const failed = (reason: Failure) => Effect.fail(reason);
 const unrecognized = () => "peekaboo-incompatible" as const;
 const nativeError = (reason: Failure) => new PluginPreviewError({ code: "capture", reason });
@@ -189,18 +194,22 @@ export function makePeekaboo(host: PeekabooHost) {
           : Schema.decodeUnknownEffect(schema)(data).pipe(Effect.mapError(unrecognized)),
       ),
     );
-  const ready = Effect.gen(function* () {
+  // Reads the Bridge's grants. Peekaboo never prompts for a status read.
+  const grants = Effect.gen(function* () {
     if (host.platform !== "darwin") return yield* failed("unsupported-host");
     const status = yield* command(
       ["permissions", "status"],
       permissions,
       "peekaboo-bridge-unavailable",
     );
-    const granted = (name: string) =>
-      status.permissions.some((p) => p.name === name && p.isGranted);
-    if (!granted("Screen Recording")) return yield* failed("screen-recording-denied");
-    if (!granted("Accessibility")) return yield* failed("accessibility-denied");
-    if (!granted("Event Synthesizing")) return yield* failed("event-synthesizing-denied");
+    return osPermissions.map(([name, permission]) => ({
+      permission,
+      granted: status.permissions.some((p) => p.name === name && p.isGranted),
+    }));
+  });
+  const ready = Effect.gen(function* () {
+    const missing = (yield* grants).find((grant) => !grant.granted);
+    if (missing) return yield* failed(`${missing.permission}-denied`);
   });
   const apps = Effect.gen(function* () {
     yield* ready;
@@ -343,5 +352,14 @@ export function makePeekaboo(host: PeekabooHost) {
     },
     Effect.mapError((error) => (typeof error === "string" ? nativeError(error) : error)),
   );
-  return { apps, windows, implementation: { declaration: preview, capture, click } };
+  return {
+    apps,
+    windows,
+    implementation: {
+      declaration: preview,
+      capture,
+      click,
+      readiness: grants.pipe(Effect.mapError(nativeError)),
+    },
+  };
 }
