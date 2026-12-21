@@ -21615,25 +21615,56 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
             includeLatestRun: true,
           });
-          // Task identity alone is not an execution epoch: follow-ups can keep an
-          // older task visible after a new user run has acquired this child.
-          if (
-            child.runs.some(
-              (run) =>
-                run.ordinal > captured.lastRunOrdinal ||
-                !captured.runs.some(
-                  (entry) => entry.runId === run.id && entry.attemptId === run.activeAttemptId,
-                ),
-            )
-          )
-            return;
-          yield* dispatchWithReceiptEffect({
+          const command = {
             type: "thread.stop",
             commandId: CommandId.make(`${input.commandId}:stop:${input.threadId}`),
             threadId: input.threadId,
             stopDelegatedTasks: false,
             ...(input.reason === undefined ? {} : { reason: input.reason }),
-          });
+          } as const;
+          const capturedAttempt = (run: OrchestrationV2Run) =>
+            captured.runs.some(
+              (entry) => entry.runId === run.id && entry.attemptId === run.activeAttemptId,
+            );
+          // A later user run makes a thread-wide Stop unsafe. Keep the captured source
+          // closed to new delegation after the pending outbox entry is retired.
+          if (
+            child.runs.some((run) => run.ordinal > captured.lastRunOrdinal || !capturedAttempt(run))
+          ) {
+            for (const run of child.runs) {
+              if (
+                !capturedAttempt(run) ||
+                !isActiveRun(run) ||
+                !scope?.pendingChildSources?.includes(run.id)
+              )
+                continue;
+              yield* refuseAboveDispatchModeLimit(command, input.threadId, child.thread);
+              const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+              yield* markStoppedRun({
+                command,
+                events,
+                thread: child.thread,
+                run,
+                now: yield* DateTime.now,
+                cleanup: true,
+              });
+              const markers = yield* Ref.get(events);
+              if (markers.length === 0) continue;
+              const result = yield* eventSink.writeIfRunCurrent({
+                commandId: command.commandId,
+                threadId: input.threadId,
+                runId: run.id,
+                expectedStatus: run.status,
+                activeAttemptId: run.activeAttemptId,
+                events: markers,
+                effects: [],
+              });
+              if (!result.committed)
+                return yield* new ThreadPolicyRefusal({ threadId: input.threadId, reason: "busy" });
+            }
+            return;
+          }
+          yield* dispatchWithReceiptEffect(command);
         }),
       );
     },
