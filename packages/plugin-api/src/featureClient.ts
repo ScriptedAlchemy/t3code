@@ -2,6 +2,7 @@ import type {
   PluginCommandError,
   PluginOperationError,
   PluginSubscriptionError,
+  ProjectCodeSymbol,
   ThreadPolicyOperationError,
   ThreadPolicyRebindResult,
   ThreadPolicyRecoveryResult,
@@ -130,7 +131,18 @@ export type FeatureCommandResult<Output, Error> =
       readonly pluginError?: Error;
     };
 
+export interface ProjectSymbolSearchResult {
+  readonly symbols: ReadonlyArray<Pick<ProjectCodeSymbol, "name" | "kind" | "path" | "startLine">>;
+  readonly indexNotice?: string;
+}
+
+export interface ProjectSymbolSearch {
+  readonly checkoutDescription: string;
+  readonly search: (text: string, signal: AbortSignal) => Promise<ProjectSymbolSearchResult | null>;
+}
+
 export interface FeatureClient {
+  readonly projectSymbolSearch?: ProjectSymbolSearch;
   readonly subscriptionAvailability: (
     identity: FeaturePluginIdentity,
     subscription: Pick<FeatureSubscription<unknown>, "localId" | "version" | "domainId">,

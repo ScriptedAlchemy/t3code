@@ -1,18 +1,32 @@
 import { PLUGIN_OPERATION_MAX_DEADLINE_MS } from "@t3tools/contracts";
-import { useFeatureClient, type FeatureScope } from "@t3tools/plugin-api/feature-client";
+import {
+  useFeatureClient,
+  type FeatureScope,
+  type ProjectSymbolSearch,
+  type ProjectSymbolSearchResult,
+} from "@t3tools/plugin-api/feature-client";
 import { ComposerParts, useComposerController, type UiPlugin } from "@t3tools/plugin-api/ui";
 import { useEffect, useRef, useState } from "react";
 
 import { identity, maxQueryLength, search, type SearchResult } from "./operation.ts";
 import styles from "./search.module.css";
 
-function SearchDialog({ scope }: { readonly scope: FeatureScope }) {
+type SearchStatus = SearchResult | ProjectSymbolSearchResult | "busy" | "unavailable";
+
+function SearchDialog(
+  target: { readonly scope: FeatureScope } | { readonly project: ProjectSymbolSearch },
+) {
+  const project = "project" in target ? target.project : null;
   const client = useFeatureClient();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController | null>(null);
   const [text, setText] = useState("");
-  const [result, setResult] = useState<SearchResult | "busy" | "unavailable" | null>(null);
+  const [response, setResponse] = useState<{
+    readonly project: ProjectSymbolSearch | null;
+    readonly status: SearchStatus;
+  } | null>(null);
+  const result = response?.project === project ? response.status : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The worker belongs to this mounted thread and session.
   useEffect(() => () => pending.current?.abort(), []);
@@ -20,7 +34,7 @@ function SearchDialog({ scope }: { readonly scope: FeatureScope }) {
   function closeDialog() {
     pending.current?.abort();
     pending.current = null;
-    setResult(null);
+    setResponse(null);
     dialog.current?.close();
   }
 
@@ -29,16 +43,22 @@ function SearchDialog({ scope }: { readonly scope: FeatureScope }) {
     if (!query || pending.current) return;
     const request = new AbortController();
     pending.current = request;
-    setResult("busy");
+    setResponse({ project, status: "busy" });
     try {
-      const reply = await client.invoke(identity, search, query, {
-        scope,
-        deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
-        signal: request.signal,
-      });
-      if (!request.signal.aborted) setResult(reply.ok ? reply.value : "unavailable");
+      let status: SearchStatus = "unavailable";
+      if ("scope" in target) {
+        const reply = await client.invoke(identity, search, query, {
+          scope: target.scope,
+          deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
+          signal: request.signal,
+        });
+        if (reply.ok) status = reply.value;
+      } else {
+        status = (await target.project.search(query, request.signal)) ?? "unavailable";
+      }
+      if (!request.signal.aborted) setResponse({ project, status });
     } catch {
-      if (!request.signal.aborted) setResult("unavailable");
+      if (!request.signal.aborted) setResponse({ project, status: "unavailable" });
     } finally {
       if (pending.current === request) pending.current = null;
     }
@@ -83,7 +103,7 @@ function SearchDialog({ scope }: { readonly scope: FeatureScope }) {
             readOnly={result === "busy"}
             onChange={(event) => {
               setText(event.currentTarget.value);
-              setResult(null);
+              setResponse(null);
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
@@ -99,15 +119,25 @@ function SearchDialog({ scope }: { readonly scope: FeatureScope }) {
             Search
           </ComposerParts.ActionButton>
         </div>
+        {project && <div className={styles.status}>{project.checkoutDescription}</div>}
         <div role="status" className={styles.status}>
-          {result === null && "Search a sample of Git-listed files in this thread’s checkout."}
+          {!project &&
+            result === null &&
+            "Search a sample of Git-listed files in this thread’s checkout."}
           {result === "busy" && "Searching this checkout…"}
           {result === "unavailable" && "Symbol search is unavailable for this checkout."}
           {result && typeof result === "object" && (
             <>
-              {result.symbols.length === 0 && "No matches. "}
-              Searched {result.filesIndexed} sampled {result.filesIndexed === 1 ? "file" : "files"}.
-              {result.resultLimitReached && " Showing the top matches."}
+              {"indexNotice" in result && result.indexNotice
+                ? result.indexNotice
+                : result.symbols.length === 0 && "No matches. "}
+              {"filesIndexed" in result && (
+                <>
+                  Searched {result.filesIndexed} sampled{" "}
+                  {result.filesIndexed === 1 ? "file" : "files"}.
+                  {result.resultLimitReached && " Showing the top matches."}
+                </>
+              )}
             </>
           )}
         </div>
@@ -133,15 +163,20 @@ function SymbolSearch() {
     snapshot: { environmentId, projectId, threadId },
   } = useComposerController();
   const client = useFeatureClient();
-  const scope = projectId && threadId ? { environmentId, projectId, threadId } : null;
-  if (!scope || !client.availability(identity, search, scope).available) {
-    return (
-      <ComposerParts.ActionButton disabled onClick={() => {}}>
-        Symbol search unavailable
-      </ComposerParts.ActionButton>
-    );
+  if (projectId && threadId) {
+    const scope = { environmentId, projectId, threadId };
+    if (client.availability(identity, search, scope).available) {
+      return <SearchDialog scope={scope} />;
+    }
   }
-  return <SearchDialog scope={scope} />;
+  if (projectId && threadId === null && client.projectSymbolSearch) {
+    return <SearchDialog project={client.projectSymbolSearch} />;
+  }
+  return (
+    <ComposerParts.ActionButton disabled onClick={() => {}}>
+      Symbol search unavailable
+    </ComposerParts.ActionButton>
+  );
 }
 
 export const uiPlugin = {
