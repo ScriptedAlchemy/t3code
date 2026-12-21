@@ -385,6 +385,65 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
   }).pipe(Effect.provide(layerRuntime("thread-policy-selection")), Effect.scoped),
 );
 
+it.effect.each(["custom", "builtin"] as const)(
+  "gives a delegated child independent history after the parent selects %s",
+  (kind) =>
+    Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      yield* activate();
+      yield* createProject(projectId);
+      const parent = create(
+        "delegating-parent",
+        kind === "custom" ? BUILTIN_CHAT_POLICY_BINDING : selection,
+      );
+      yield* api.dispatch(parent);
+      const selected = kind === "custom" ? selection : BUILTIN_CHAT_POLICY_BINDING;
+      const rebound = yield* api.rebindThreadPolicy(
+        {
+          ...policyRead(parent.threadId),
+          commandId: CommandId.make("parent-rebind"),
+          expectedBindingRevision: 1,
+          selection: selected,
+        },
+        operateScopes,
+      );
+      yield* api.dispatch(send(parent.threadId, "parent", { type: "start_immediately" }));
+      const run = (yield* api.getThreadProjection(parent.threadId)).runs[0]!;
+      yield* api.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate"),
+        parentThreadId: parent.threadId,
+        parentRunId: run.id,
+        parentNodeId: run.rootNodeId!,
+        task: "Review this change",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const childId = (yield* api.getThreadProjection(parent.threadId)).subagents[0]!
+        .childThreadId!;
+      const child = yield* api.getScopedThreadPolicy(policyRead(childId), readScopes);
+      assert.deepEqual(child.binding, { ...selected, revision: 1 });
+      assert.deepEqual(
+        child.history.entries.map((entry) => entry.binding),
+        [child.binding],
+      );
+      assert.deepEqual((yield* api.getThreadProjection(childId)).thread.policy, {
+        kind: selected.kind,
+        configVersion: selected.configVersion,
+        revision: 1,
+      });
+      const unchanged = yield* api.getScopedThreadPolicy(policyRead(parent.threadId), readScopes);
+      assert.deepEqual(unchanged.binding, rebound.binding);
+      assert.lengthOf(unchanged.history.entries, 2);
+    }).pipe(
+      Effect.provide(layerRuntime("delegated-policy", { defaultThreadPolicySelection: selection })),
+      Effect.scoped,
+    ),
+);
+
 it.effect("refuses a rebind while the thread has unfinished work", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

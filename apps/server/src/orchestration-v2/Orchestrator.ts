@@ -11957,6 +11957,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: childThread,
       });
+      if (childThread.policy !== undefined && !isBuiltinChatPolicy(childThread.policy)) {
+        const { config } = yield* loadPolicy(parentProjection.thread);
+        yield* emitEvent({
+          type: "thread.policy-summary-bound",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: { previousRevision: 0, policy: childThread.policy, config },
+        });
+      }
       yield* emitEvent({
         type: "node.updated",
         threadId: command.parentThreadId,
