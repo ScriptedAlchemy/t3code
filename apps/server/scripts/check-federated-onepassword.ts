@@ -79,9 +79,11 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeArgv = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 const syntheticValue = "synthetic-1password-proof-value";
+const publicCanary = "t3-federated-vault-canary-v1";
 const provider = SecretProviderId.make("existing-vault");
 const instanceId = ProviderInstanceId.make("existing-consumer");
 const source: SecretReference = { provider, reference: "op://Vault/Existing Item/credential" };
+const canary: SecretReference = { provider, reference: "op://test/item/canary" };
 const config = { account: "my.1password.com" };
 const failedCheck = {
   _tag: "Failed",
@@ -151,6 +153,8 @@ if (mode === "hang") {
 } else if (mode === "locked" || args.at(-1) === "op://Vault/Missing/credential") {
   process.stderr.write((mode === "locked" ? "signed out: " : "item not found: ") + value);
   process.exitCode = 1;
+} else if (mode === "canary" || mode === "extra-newline") {
+  process.stdout.write("t3-federated-vault-canary-v1" + (mode === "canary" ? "" : "\\n"));
 } else {
   process.stdout.write(value);
 }
@@ -160,9 +164,64 @@ if (mode === "hang") {
   return {
     spawner: isolated,
     install,
-    mode: (scenario: "locked" | "unlocked" | "hang") => fs.writeFileString(mode, scenario),
+    mode: (scenario: "locked" | "unlocked" | "hang" | "canary" | "extra-newline") =>
+      fs.writeFileString(mode, scenario),
     calls: fs.readFileString(calls),
   };
+});
+
+const matchesCanary = Effect.fn("OnePasswordProof.matchesCanary")(function* (
+  resolver: SecretResolver.SecretResolver["Service"],
+  target: SecretReference,
+) {
+  const [value] = yield* resolver.read([target], { fresh: true });
+  return value === publicCanary;
+});
+
+const assertPublicCanary = Effect.fn("OnePasswordProof.publicCanary")(function* (
+  op: Effect.Success<ReturnType<typeof fixtureOp>>,
+) {
+  let expectedCalls = yield* op.calls;
+  const catalog = yield* Catalog.SecretProviderCatalog;
+  const missing = SecretProviderId.make("missing-config");
+  const invalid = SecretProviderId.make("invalid-config");
+  const slot = { kind: definition.kind, label: "Canary" };
+  const resolver = yield* SecretResolver.make({
+    drivers: catalog.drivers,
+    isAvailable: catalog.isAvailable,
+    secretProviders: Effect.succeed({
+      [provider]: { ...slot, config: { account: "proof" } },
+      [missing]: slot,
+      [invalid]: { ...slot, config: { account: "--invalid" } },
+    }),
+  });
+  for (const target of [
+    { ...canary, provider: missing },
+    { ...canary, provider: invalid },
+    { ...canary, provider: SecretProviderId.make("unknown") },
+    { ...canary, reference: "op://test/item" },
+  ]) {
+    NodeAssert.equal(yield* matchesCanary(resolver, target), false);
+  }
+  NodeAssert.ok((yield* op.calls) === expectedCalls, "Invalid canary settings reached op");
+
+  const read = yield* encodeJson([
+    "--cache=false",
+    "read",
+    "--account=proof",
+    "--no-newline",
+    "op://test/item/canary",
+  ]);
+  for (const mode of ["canary", "extra-newline", "unlocked", "locked"] as const) {
+    yield* op.mode(mode);
+    NodeAssert.equal(
+      yield* matchesCanary(resolver, canary),
+      mode === "canary",
+      `Unexpected canary result for ${mode}`,
+    );
+    expectedCalls += `${read}\n`;
+    NodeAssert.ok((yield* op.calls) === expectedCalls, "Expected one designated read");
+  }
 });
 
 const assertApprovalBinding = Effect.fn("OnePasswordProof.approval")(function* (
@@ -464,6 +523,7 @@ const checkFederatedOnePassword = Effect.fn("OnePasswordProof.check")(function* 
       Effect.provide(SecretCheck.layer.pipe(Layer.provide(resolver), Layer.provideMerge(registry))),
     );
     yield* assertApprovalBinding(op.calls);
+    yield* assertPublicCanary(op);
     yield* op.mode("hang");
     yield* assertCancellation(driver);
     yield* op.mode("unlocked");
@@ -489,15 +549,19 @@ const checkFederatedOnePassword = Effect.fn("OnePasswordProof.check")(function* 
     logs.some((line) => line.includes("Could not read secret from 1Password")),
     false,
   );
-  NodeAssert.equal(
-    [...logs, yield* encodeJson(errors)].some((line) => line.includes(syntheticValue)),
-    false,
-    "Credential leaked to captured logs or errors",
-  );
+  const output = [...logs, yield* encodeJson(errors)];
+  for (const marker of [syntheticValue, publicCanary, canary.reference, "signed out:"]) {
+    NodeAssert.equal(
+      output.some((line) => line.includes(marker)),
+      false,
+      "Provider output leaked to captured logs or errors",
+    );
+  }
 
   yield* Console.log(
     "PASS selected artifact: saved settings, argv, CLI failures and recovery, approval binding, cancellation, and redaction",
   );
+  yield* Console.log("PASS 1Password public canary fixture");
 
   for (const { label, selection, available } of [
     {
@@ -533,6 +597,7 @@ const checkFederatedOnePassword = Effect.fn("OnePasswordProof.check")(function* 
         isAvailable: catalog.isAvailable,
       });
       const before = yield* op.calls;
+      if (!available) NodeAssert.equal(yield* matchesCanary(resolver, canary), false);
       const [value] = yield* resolver.read([source], { fresh: true });
       NodeAssert.equal(
         available ? value === syntheticValue : value === undefined,
