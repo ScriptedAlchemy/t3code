@@ -1,4 +1,3 @@
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import {
   Component,
   Fragment,
@@ -303,7 +302,11 @@ export function observeBrowserTarget(
 
 function matchesRequestedAddress(displayUrl: string, navigationUrl: string) {
   try {
-    return displayUrl === normalizePreviewUrl(navigationUrl);
+    const requested = new URL(navigationUrl);
+    return (
+      (requested.protocol === "http:" || requested.protocol === "https:") &&
+      displayUrl === requested.href
+    );
   } catch {
     return false;
   }
