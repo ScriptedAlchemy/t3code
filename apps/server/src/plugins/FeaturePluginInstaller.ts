@@ -82,19 +82,26 @@ type Verified = ReturnType<typeof checkDependencies>;
 type Activation = Effect.Success<ReturnType<typeof readFeatureActivation>>;
 type Distribution = Effect.Success<ReturnType<typeof readFeatureDistribution>>;
 
-function checkDependencies(verified: Effect.Success<ReturnType<typeof verifyFeatureInstallation>>) {
-  const { plugins } = projectServerFeatures(verified.installation.selection);
+function dependencyFailures(
+  selection: InstalledFeatureSelection,
+  entries: ReadonlyArray<LocalFeatureInstallPointer>,
+) {
+  const { plugins } = projectServerFeatures(selection);
   const enabled = plugins.flatMap(({ enabled, release }) => (enabled ? [release] : []));
   const plan = planFeatureDependencies(enabled, new Set(enabled.map(({ pluginId }) => pluginId)));
-  const dependencyFailures = plan.plugins.flatMap(({ pluginId, unavailable, services }) => {
+  return plan.plugins.flatMap(({ pluginId, unavailable, services }) => {
     if (!unavailable) return [];
-    const index = verified.installation.selection.plugins.findIndex(
-      ({ release }) => release.pluginId === pluginId,
-    );
-    const lockSha256 = verified.entries[index]!.lockSha256;
+    const index = selection.plugins.findIndex(({ release }) => release.pluginId === pluginId);
+    const lockSha256 = entries[index]!.lockSha256;
     return [{ pluginId, reason: unavailable, lockSha256, services }];
   });
-  return { ...verified, dependencyFailures };
+}
+
+function checkDependencies(verified: Effect.Success<ReturnType<typeof verifyFeatureInstallation>>) {
+  return {
+    ...verified,
+    dependencyFailures: dependencyFailures(verified.installation.selection, verified.entries),
+  };
 }
 
 const describe = (verified: Verified, canRollback: boolean) => ({
@@ -207,15 +214,20 @@ const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable"
   if (unavailable) {
     return yield* new ProviderInstallationError({ problem: unavailable.reason });
   }
-  for (const { pluginId, lockSha256, reason, services } of verified.dependencyFailures) {
-    const existing = current?.dependencyFailures.find(
-      (failure) => failure.lockSha256 === lockSha256,
-    );
-    const problem = existing ? newDependencyFailure(services, existing.services) : reason;
-    if (!problem) continue;
-    return yield* new ProviderInstallationError({
-      problem: `Feature plugin '${pluginId}' has an unavailable service dependency (${problem}).`,
-    });
+  if (verified.dependencyFailures.length === 0) return;
+  const baselines = [current?.dependencyFailures ?? []];
+  if (current?.installation.unavailable.length) {
+    baselines.push(dependencyFailures(current.requestedSelection, current.entries));
+  }
+  for (const previous of baselines) {
+    for (const { pluginId, lockSha256, reason, services } of verified.dependencyFailures) {
+      const existing = previous.find((failure) => failure.lockSha256 === lockSha256);
+      const problem = existing ? newDependencyFailure(services, existing.services) : reason;
+      if (!problem) continue;
+      return yield* new ProviderInstallationError({
+        problem: `Feature plugin '${pluginId}' has an unavailable service dependency (${problem}).`,
+      });
+    }
   }
 });
 
