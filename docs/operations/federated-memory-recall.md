@@ -13,7 +13,7 @@ cp -R packages/plugin-memory-plan/dist/federation/. "$RECALL_DIR/"
 export T3CODE_PROJECT_MEMORY_PLAN="$RECALL_DIR/remoteEntry.cjs"
 ```
 
-Start the server from that shell. The plugin needs only the files copied into `$RECALL_DIR`. When you customize the ranking, the server still enforces the eligibility rules it shipped with. Unset `T3CODE_PROJECT_MEMORY_PLAN` and restart to use the bundled planner again.
+Start the server from that shell. The plugin needs only the files copied into `$RECALL_DIR`. A custom planner can reorder or withhold matches. The server rejects a plan that promotes an ineligible candidate. If the plugin fails to load, T3 skips automatic recall for that turn. Unset `T3CODE_PROJECT_MEMORY_PLAN` and restart to use the bundled planner again.
 
 ## Build the TraceDecay planner
 
