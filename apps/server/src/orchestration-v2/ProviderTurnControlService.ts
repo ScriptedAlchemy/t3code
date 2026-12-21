@@ -227,6 +227,7 @@ export const layer: Layer.Layer<
         readonly text: string;
         readonly providerText: string;
         readonly attachments: Parameters<typeof handoffBudget>[0]["attachments"];
+        readonly authorize: Effect.Effect<void, ProviderTurnControlError>;
         readonly send: (
           pluginContext: string,
         ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError | ProviderTurnControlError>;
@@ -310,11 +311,14 @@ export const layer: Layer.Layer<
             (current.providerThread.nativeThreadRef?.nativeId ?? null) === nativeThreadId
           );
         }).pipe(Effect.catchCause(() => Effect.succeed(false)));
-        return coordinator.deliver({ turn, budgetBytes, isCurrent }, steer.send, (error) =>
-          isProviderTurnControlError(error) ||
-          Predicate.isTagged(error, "ProviderAdapterSteerDeclinedError")
-            ? "unsent"
-            : "uncertain",
+        // A required contributor can retire with the policy before the send callback runs.
+        return Effect.andThen(steer.authorize, () =>
+          coordinator.deliver({ turn, budgetBytes, isCurrent }, steer.send, (error) =>
+            isProviderTurnControlError(error) ||
+            Predicate.isTagged(error, "ProviderAdapterSteerDeclinedError")
+              ? "unsent"
+              : "uncertain",
+          ),
         );
       },
     );
@@ -1099,6 +1103,7 @@ export const layer: Layer.Layer<
             text: message.text,
             providerText,
             attachments: message.attachments,
+            authorize: authorizeSteer,
             send: sendSteer,
           });
           if (dispatch === undefined) return;
@@ -1124,6 +1129,7 @@ export const layer: Layer.Layer<
                   Predicate.isTagged(cause, "ContextDeliveryError")
                 ) {
                   yield* knowledgeDelivery?.settle("failed") ?? Effect.void;
+                  if (Predicate.isTagged(cause, "ContextPreparationError")) yield* authorizeSteer;
                   return yield* new ProviderTurnControlError({
                     threadId: input.threadId,
                     operation: "steer",

@@ -650,6 +650,8 @@ it.effect.each([
   [4, "stop"],
   [4, "replacement"],
   [4, "unavailable"],
+  [4, "required-context-retired"],
+  [4, "unrelated-context-failure"],
 ] as const)(
   "handles policy retirement without sending after %i attempts (%s)",
   ([attempts, scenario]) =>
@@ -658,7 +660,7 @@ it.effect.each([
       const provider = yield* makeControlledProvider(modelSelection.instanceId, {
         beforeStart: ({ attemptId }) => Effect.sync(() => void starts.push(attemptId)),
       });
-      let retire = Effect.void;
+      let retire: Effect.Effect<void, ContextCoordinator.ContextPreparationError> = Effect.void;
       const coordinator = Layer.succeed(ContextCoordinator.ContextCoordinator, {
         hasSessionTransitions: Effect.succeed(false),
         prepareSessionTransition: () => Effect.succeedNone,
@@ -681,6 +683,13 @@ it.effect.each([
         const message = send(threadId, "policy-start", { type: "start_immediately" });
         yield* api.dispatch(message);
         if (scenario === "unavailable") yield* retire;
+        if (scenario === "required-context-retired" || scenario === "unrelated-context-failure") {
+          const failed = Effect.fail(
+            new ContextCoordinator.ContextPreparationError({ reason: "stale" }),
+          );
+          retire =
+            scenario === "required-context-retired" ? Effect.andThen(retire, failed) : failed;
+        }
         if (scenario === "stop")
           retire = retire.pipe(
             Effect.andThen(
@@ -730,6 +739,11 @@ it.effect.each([
         yield* worker.drain();
         assert.isEmpty(starts);
         const parked = yield* api.getThreadProjection(threadId);
+        if (scenario === "unrelated-context-failure") {
+          assert.equal(parked.runs[0]?.status, "failed");
+          assert.deepInclude(yield* effect, { status: "succeeded", attemptCount: attempts + 1 });
+          return;
+        }
         if (scenario === "replacement") {
           assert.equal(parked.runs[0]?.activeAttemptId, replacement);
           assert.equal(parked.runs[0]?.status, "running");
@@ -747,6 +761,7 @@ it.effect.each([
         assert.equal(parked.attempts[0]?.status, before.attempts[0]?.status);
         assert.equal(parked.nodes[0]?.status, before.nodes[0]?.status);
         assert.deepInclude(yield* effect, { status: "pending", attemptCount: attempts });
+        retire = Effect.void;
         yield* activate();
         yield* TestClock.adjust("31 seconds");
         yield* worker.drain();

@@ -3762,6 +3762,7 @@ export const layer: Layer.Layer<
                 }),
               );
               if (replay === "delivered") return;
+              yield* authorizePrompt;
             }
             let historicalKnowledge:
               | Effect.Success<ReturnType<typeof deliveredKnowledgeForHistory>>
@@ -4060,6 +4061,12 @@ export const layer: Layer.Layer<
               ),
               Effect.tapError((error) =>
                 knowledgeDelivery.settle(unsentBeforePrompt(error) ? "failed" : "uncertain"),
+              ),
+              // The policy and a required context contributor may retire together before send.
+              Effect.tapError((error) =>
+                Predicate.isTagged(error, "ContextPreparationError")
+                  ? authorizePrompt
+                  : Effect.void,
               ),
             );
             yield* knowledgeDelivery.settle("sent");

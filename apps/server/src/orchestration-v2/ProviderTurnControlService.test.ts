@@ -1137,6 +1137,7 @@ const pluginSteerCases = [
   "policy-retired",
   "policy-rebound",
   "policy-already-unavailable",
+  "policy-retired-during-preparation",
   "stale",
   "already-delivered",
   "uncertain",
@@ -1212,7 +1213,8 @@ it.effect.each(pluginSteerCases)(
         ) =>
           Effect.gen(function* () {
             deliveries.push(input);
-            if (mode === "stale")
+            if (mode === "policy-retired-during-preparation") active = false;
+            if (mode === "stale" || mode === "policy-retired-during-preparation")
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
             if (mode === "target-moved") runAttemptId = RunAttemptId.make("run-attempt:other");
             if (!(yield* input.isCurrent))
@@ -1325,7 +1327,19 @@ it.effect.each(pluginSteerCases)(
         });
         return;
       }
-      if (mode.startsWith("policy-")) assert.equal(outcome, "unsent");
+      if (mode === "policy-retired" || mode === "policy-rebound") assert.equal(outcome, "unsent");
+      if (mode === "policy-already-unavailable") assert.isEmpty(deliveries);
+      if (
+        (mode === "policy-retired-during-preparation" || mode === "stale") &&
+        Exit.isFailure(exit)
+      ) {
+        assert.deepInclude(Cause.squash(exit.cause), {
+          cause:
+            mode === "stale"
+              ? new ContextCoordinator.ContextPreparationError({ reason: "stale" })
+              : new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" }),
+        });
+      }
       if (mode === "budget-exhausted") {
         assert.isAbove(budgets[0]!, 0);
         assert.equal(budgets[1], 0);
