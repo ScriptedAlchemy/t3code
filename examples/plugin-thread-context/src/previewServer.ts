@@ -28,6 +28,7 @@ class PeekabooCaptureError extends Schema.TaggedError<PeekabooCaptureError>()(
   { cause: Schema.Defect() },
 ) {}
 
+let activated = false;
 let captures = 0;
 let blockedCapture:
   | { readonly blocked: Deferred.Deferred<void>; readonly cleaned: Deferred.Deferred<void> }
@@ -45,9 +46,9 @@ export function configurePeekabooProof(
   options: { readonly platform?: string } = {},
 ) {
   const selected = selectPeekabooWindow(window);
-  if (selected === undefined || peekabooProof !== undefined || captures !== 0)
-    throw new Error("Configure the proof window once, before capture.");
-  peekabooProof = { window: selected, ...options };
+  if (selected === undefined || peekabooProof !== undefined || activated || captures !== 0)
+    throw new Error("Configure the proof window once, before activation.");
+  peekabooProof = { ...options, window: selected };
 }
 
 // Interruption aborts the child and waits for it to exit, so a stopped capture leaves no process
@@ -116,24 +117,28 @@ export const featurePlugin = {
   ...previewIdentity,
   target: "node",
   previews: [preview],
-  activate: Effect.succeed([
-    implementFeatureOperation(openPreview, (input) =>
-      Effect.gen(function* () {
-        const previews = yield* FeaturePreviews;
-        const open = () =>
-          previews.open(previewDeclaration.localId, {
-            executionHostId: peekabooProof === undefined ? "fixture-host" : "peekaboo-proof-host",
-            sourceSessionId: input.sourceSessionId,
-            targetId: peekabooProof?.window.windowId ?? "fixture-screen",
-            title: peekabooProof === undefined ? "Shared preview fixture" : "Peekaboo proof window",
-          });
-        lateOpen = open;
-        const handle = yield* open();
-        const { observation } = yield* previews.observe(handle);
-        return { handle, observation };
-      }),
-    ),
-  ]),
+  activate: Effect.sync(() => {
+    activated = true;
+    return [
+      implementFeatureOperation(openPreview, (input) =>
+        Effect.gen(function* () {
+          const previews = yield* FeaturePreviews;
+          const open = () =>
+            previews.open(previewDeclaration.localId, {
+              executionHostId: peekabooProof === undefined ? "fixture-host" : "peekaboo-proof-host",
+              sourceSessionId: input.sourceSessionId,
+              targetId: peekabooProof?.window.windowId ?? "fixture-screen",
+              title:
+                peekabooProof === undefined ? "Shared preview fixture" : "Peekaboo proof window",
+            });
+          lateOpen = open;
+          const handle = yield* open();
+          const { observation } = yield* previews.observe(handle);
+          return { handle, observation };
+        }),
+      ),
+    ];
+  }),
 } satisfies ServerFeaturePlugin;
 export const runtimeIdentity = {
   dateTimeNow: DateTime.now,

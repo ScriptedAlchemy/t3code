@@ -172,6 +172,7 @@ export const fakeWindowList = (pid: number, windowIds: ReadonlyArray<number>) =>
 
 /** A `see` reply describing a window of `logical` points captured at `scale`. */
 export const fakeSeeReply = (input: {
+  readonly pid?: number;
   readonly windowId: number;
   readonly logical: { readonly width: number; readonly height: number };
   readonly scale: number;
@@ -180,6 +181,8 @@ export const fakeSeeReply = (input: {
 }) =>
   JSON.stringify({
     success: true,
+    target_receipt:
+      input.pid === undefined ? undefined : { pid: input.pid, window_id: input.windowId },
     data: {
       files: [{ window_id: input.windowId, path: "$PATH", mime_type: "image/png" }],
       snapshot_id: input.snapshotId ?? fakeSnapshotId,
@@ -207,6 +210,7 @@ export const fakeClickReply = (input: {
   readonly x: number;
   readonly y: number;
   readonly effect?: string;
+  readonly targetPID?: number;
 }) =>
   JSON.stringify({
     success: true,
@@ -216,5 +220,18 @@ export const fakeClickReply = (input: {
       deliveryMode: "background",
       coordinateSpace: "window_relative",
       inputCoordinates: { x: input.x, y: input.y },
+      targetPoint:
+        input.targetPID === undefined
+          ? undefined
+          : {
+              source: "coordinates",
+              original: { x: input.x, y: input.y },
+              coordinate: {
+                coordinateSpace: "window_relative",
+                input: { x: input.x, y: input.y },
+                targetPID: input.targetPID,
+                targetWindow: { windowID: input.windowId },
+              },
+            },
     },
   });

@@ -32,14 +32,16 @@ async function main() {
   if (!validPreviewImage(capture)) {
     throw new PeekabooWindowError({ reason: "invalid-image" });
   }
+  const uncertain = clicked?.effect === "unverifiable";
+  if (uncertain) process.exitCode = 1;
   console.log(
     JSON.stringify({
-      result: "accepted",
+      result: uncertain ? "uncertain" : "accepted",
       width: capture.width,
       height: capture.height,
       bytes: capture.bytes.length,
       ...(clicked && {
-        click: "confirmed",
+        click: clicked.effect,
         frameBytesChanged: !Buffer.from(clicked.before.bytes).equals(capture.bytes),
       }),
     }),
