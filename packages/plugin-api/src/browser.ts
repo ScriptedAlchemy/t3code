@@ -1,3 +1,4 @@
+import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import {
   Component,
   Fragment,
@@ -300,17 +301,40 @@ export function observeBrowserTarget(
   return stop;
 }
 
-/**
- * Whether a result still describes the preview its action started on. The viewer's own
- * takeover and the loading it starts belong to the action. A retired contribution or
- * target, another renderer, changed availability or another party's control do not.
- */
-function describesCurrentPreview(start: BrowserSnapshot, end: BrowserSnapshot) {
+function startsRequestedNativeLoad(
+  previous: BrowserSnapshot,
+  next: BrowserSnapshot,
+  navigationUrl: string | undefined,
+) {
+  if (
+    navigationUrl === undefined ||
+    next.renderer !== "native" ||
+    previous.canReload ||
+    !next.canReload ||
+    previous.loading ||
+    !next.loading
+  )
+    return false;
+  try {
+    return next.displayUrl === normalizePreviewUrl(navigationUrl);
+  } catch {
+    return false;
+  }
+}
+
+function describesCurrentPreview(
+  previous: BrowserSnapshot,
+  next: BrowserSnapshot,
+  navigationUrl: string | undefined,
+) {
   return (
-    end.disabledReason !== "inactive" &&
-    end.renderer === start.renderer &&
-    end.disabledReason === start.disabledReason &&
-    (end.control === start.control || (end.control !== "agent" && end.control !== "other"))
+    next.disabledReason !== "inactive" &&
+    next.renderer === previous.renderer &&
+    next.disabledReason === previous.disabledReason &&
+    next.canNavigate === previous.canNavigate &&
+    (next.canReload === previous.canReload ||
+      startsRequestedNativeLoad(previous, next, navigationUrl)) &&
+    (next.control === previous.control || (next.control !== "agent" && next.control !== "other"))
   );
 }
 
@@ -325,17 +349,21 @@ export function reportBrowserActions(
   onResult: (result: BrowserActionResult, contributionId: string) => void,
   contributionId: string,
 ): BrowserActions {
-  const report = async <A extends BrowserActionResult>(run: () => Promise<A>) => {
-    const start = controller.getSnapshot();
-    let current = true;
+  const report = async <A extends BrowserActionResult>(
+    run: () => Promise<A>,
+    navigationUrl?: string,
+  ) => {
+    let previous: BrowserSnapshot | null = controller.getSnapshot();
     const check = () => {
-      current &&= describesCurrentPreview(start, controller.getSnapshot());
+      if (previous === null) return;
+      const next = controller.getSnapshot();
+      previous = describesCurrentPreview(previous, next, navigationUrl) ? next : null;
     };
     const unwatch = controller.subscribe(check);
     const publish = (result: BrowserActionResult) => {
       unwatch();
       check();
-      if (current) onResult(result, contributionId);
+      if (previous !== null) onResult(result, contributionId);
     };
     let result: A;
     try {
@@ -348,7 +376,7 @@ export function reportBrowserActions(
     return result;
   };
   return Object.freeze({
-    navigate: (url: string) => report(() => controller.actions.navigate(url)),
+    navigate: (url: string) => report(() => controller.actions.navigate(url), url),
     reload: () => report(() => controller.actions.reload()),
   });
 }
