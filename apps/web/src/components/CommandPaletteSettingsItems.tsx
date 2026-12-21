@@ -1,7 +1,9 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import { mSource, useGT, useMessages } from "gt-react";
 import { PuzzleIcon, SettingsIcon } from "lucide-react";
 
+import { getUiComposition, useUiComposition } from "../federation/uiComposition";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
   settingsForThisPlatform,
@@ -9,7 +11,12 @@ import {
   SETTINGS_SECTION_LABELS,
 } from "./settings/settingsSearch";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
-import { pluginSettingsPageLink, useSettingsPages } from "./plugins/pluginPageSettings";
+import { readPluginSettingsWorld } from "./plugins/openSiblingPage";
+import {
+  pluginSettingsPageLink,
+  pluginSettingsSearch,
+  useSettingsPages,
+} from "./plugins/pluginPageSettings";
 
 const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 
@@ -20,9 +27,12 @@ const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
  */
 export function useCommandPaletteSettingsItems(
   searching: boolean,
+  /** The palette's validated page scope; a plugin's Settings page opens on it. */
+  scope?: PluginPageScope,
 ): ReadonlyArray<CommandPaletteActionItem> {
   const messages = useMessages();
   const navigate = useNavigate();
+  const registry = useUiComposition();
   const pathname = useLocation({ select: (location) => location.pathname });
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const settingsPages = useSettingsPages();
@@ -36,7 +46,19 @@ export function useCommandPaletteSettingsItems(
     description: gt`Extensions`,
     icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      await navigate(pluginSettingsPageLink(page));
+      // A row kept open while its release unloads or is replaced must not navigate.
+      if (
+        getUiComposition() !== registry ||
+        !registry
+          .getSnapshot()
+          .settingsPages.some(
+            (entry) => entry.id === page.id && entry.instanceId === page.instanceId,
+          )
+      )
+        return;
+      // An unvouched scope opens the page unscoped, as before, on the user's own Settings target.
+      const search = scope ? pluginSettingsSearch(scope, readPluginSettingsWorld()) : null;
+      await navigate(pluginSettingsPageLink(page, search ?? undefined));
     },
   }));
   const builtIn = settingsForThisPlatform(

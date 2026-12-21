@@ -1,5 +1,24 @@
-import { isSecretReference, type ExtensionSettingValue, type ProjectId } from "@t3tools/contracts";
-import type { PluginSettingField, PluginSettingState } from "@t3tools/plugin-api/ui";
+import {
+  EnvironmentId,
+  isSecretReference,
+  type ExtensionSettingValue,
+  type ProjectId,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import {
+  buildProjectGroups,
+  type ProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import type {
+  PluginPageScope,
+  PluginSettingField,
+  PluginSettingState,
+} from "@t3tools/plugin-api/ui";
 import { useUiCompositionValue } from "../../federation/uiComposition";
 
 export function useSettingsPages() {
@@ -51,6 +70,91 @@ export function pluginSettingsPagePath(page: { readonly id: string }) {
   return `/settings/extensions/${page.id}`;
 }
 
-export function pluginSettingsPageLink(page: { readonly id: string }) {
-  return { to: "/settings/extensions/$" as const, params: { _splat: page.id } };
+/**
+ * Settings names its target by machine, project group and checkout. The thread only rides along
+ * so a page opened from it can return there; it never selects a target.
+ */
+export interface PluginSettingsSearch {
+  readonly machine?: string;
+  readonly project?: string;
+  readonly checkout?: string;
+  readonly threadId?: ThreadId;
+  readonly resultKey?: string;
+}
+
+/**
+ * `search` is absent for an unscoped link, which keeps the Settings scope already selected. A
+ * result key names a search hit and is only meaningful inside the scope that found it.
+ */
+export function pluginSettingsPageLink(
+  page: { readonly id: string },
+  search?: PluginSettingsSearch,
+  resultKey?: string,
+) {
+  return {
+    to: "/settings/extensions/$" as const,
+    params: { _splat: page.id },
+    ...(search && { search: { ...search, ...(resultKey !== undefined && { resultKey }) } }),
+  };
+}
+
+export interface PluginSettingsWorld {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly thread: (ref: ScopedThreadRef) => EnvironmentThreadShell | null;
+  readonly grouping: ProjectGroupingSettings;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+}
+
+/** The thread to carry only while it is a live thread of exactly this project. */
+export function retainedPluginThread(
+  target: { readonly environmentId: string; readonly projectId: string },
+  threadId: string | undefined,
+  world: Pick<PluginSettingsWorld, "thread">,
+): ThreadId | undefined {
+  if (!threadId) return undefined;
+  const ref = {
+    environmentId: EnvironmentId.make(target.environmentId),
+    threadId: ThreadId.make(threadId),
+  };
+  const shell = world.thread(ref);
+  return shell &&
+    shell.projectId === target.projectId &&
+    shell.deletedAt === null &&
+    shell.archivedAt === null
+    ? ref.threadId
+    : undefined;
+}
+
+/**
+ * The Settings search that selects the one environment or checkout `scope` names, or null when
+ * the host cannot vouch for it. A refused scope must not fall back to a broader target.
+ */
+export function pluginSettingsSearch(
+  scope: PluginPageScope,
+  world: PluginSettingsWorld,
+): PluginSettingsSearch | null {
+  const { environmentId, projectId, threadId } = scope;
+  if (!environmentId) return {};
+  if (!projectId) return { machine: environmentId };
+  // Group every project as Settings does: it lists one project per checkout, so a duplicate of
+  // another project has no target of its own.
+  for (const group of buildProjectGroups({
+    projects: world.projects,
+    settings: world.grouping,
+    preferredEnvironmentId: world.primaryEnvironmentId,
+  })) {
+    const member = group.members.find(
+      ({ project }) => project.environmentId === environmentId && project.id === projectId,
+    );
+    if (!member) continue;
+    if (member.project.isScratch || member.project.archivedAt != null) return null;
+    const thread = retainedPluginThread({ environmentId, projectId }, threadId, world);
+    return {
+      machine: environmentId,
+      project: group.key,
+      checkout: member.physicalProjectKey,
+      ...(thread && { threadId: thread }),
+    };
+  }
+  return null;
 }

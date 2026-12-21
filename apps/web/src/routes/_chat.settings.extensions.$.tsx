@@ -1,12 +1,41 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
 import { PluginSettingsPage } from "../components/plugins/PluginSettingsPage";
+import { readPluginPageResultKey } from "../components/plugins/pluginPageNavigation";
+
+const readId = (value: unknown) =>
+  typeof value === "string" && value.length > 0 && value.length <= 256 && value.trim() === value
+    ? value
+    : undefined;
 
 export const Route = createFileRoute("/_chat/settings/extensions/$")({
+  // The settings route validates the Settings scope axes. Here are only what a plugin page adds:
+  // the thread and result it was opened from, and the environment and project of a direct link.
+  validateSearch: (raw: Record<string, unknown>) => {
+    const environmentId = readId(raw.environmentId);
+    const projectId = readId(raw.projectId);
+    const threadId = readId(raw.threadId);
+    const resultKey = readPluginPageResultKey(raw.resultKey);
+    return {
+      ...(environmentId && { environmentId: EnvironmentId.make(environmentId) }),
+      ...(projectId && { projectId: ProjectId.make(projectId) }),
+      ...(threadId && { threadId: ThreadId.make(threadId) }),
+      ...(resultKey && { resultKey }),
+    };
+  },
   component: PluginSettingsRoute,
 });
 
 function PluginSettingsRoute() {
   const { _splat } = Route.useParams();
-  return <PluginSettingsPage id={_splat} />;
+  const { environmentId, projectId, threadId, resultKey } = Route.useSearch();
+  return (
+    <PluginSettingsPage
+      id={_splat}
+      threadId={threadId}
+      resultKey={resultKey}
+      direct={projectId ? { ...(environmentId && { environmentId }), projectId } : undefined}
+    />
+  );
 }

@@ -1,7 +1,10 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Navigate, useLocation, useRouter } from "@tanstack/react-router";
 import {
   requiredScopesForServerSettingsPatch,
+  type EnvironmentId,
   type ExtensionSettingValue,
+  type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type { PluginPageSettings } from "@t3tools/plugin-api/ui";
 import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
@@ -10,6 +13,9 @@ import { Suspense, useLayoutEffect, useRef } from "react";
 
 import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { getUiComposition, useUiComposition } from "../../federation/uiComposition";
+import { useClientSettings } from "../../hooks/useSettings";
+import { readThreadShell, useProjects } from "../../state/entities";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -17,17 +23,79 @@ import { useSettingsScope } from "../settings/SettingsScopeContext";
 import type { ScopedSettingsTarget } from "../settings/scopedSettings";
 import { SettingsPageContainer } from "../settings/settingsLayout";
 import { PageUnavailable, PluginPageBoundary } from "./PluginPageSurface";
+import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
 import { pluginPageLink } from "./pluginPageNavigation";
 import {
   acceptsPluginSetting,
   extensionSettingKey,
   pluginSettingsPageLink,
+  pluginSettingsSearch,
   resolvePluginSetting,
+  retainedPluginThread,
   useSettingsPages,
 } from "./pluginPageSettings";
 
+interface PluginSettingsPageProps {
+  readonly id: string | undefined;
+  /** The thread the user came from; it is carried back only while it is still live in the target. */
+  readonly threadId?: ThreadId | undefined;
+  /** The search hit that opened the page. Only a project target may receive it. */
+  readonly resultKey?: string | undefined;
+  /** The environment and project of a direct link, which names a project the Settings axes do not. */
+  readonly direct?:
+    | { readonly environmentId?: EnvironmentId; readonly projectId: ProjectId }
+    | undefined;
+}
+
 /** Renders a registered settings page against the one environment or project the scope selects. */
-export function PluginSettingsPage({ id }: { readonly id: string | undefined }) {
+export function PluginSettingsPage({ direct, ...props }: PluginSettingsPageProps) {
+  return direct ? (
+    <DirectProjectPage {...props} direct={direct} />
+  ) : (
+    <ScopedSettingsPage {...props} />
+  );
+}
+
+/**
+ * A direct link names its project by ID. Settings selects it by group and checkout, so the link is
+ * rewritten to that selection once the host can vouch for the project. It never renders against
+ * the environment alone, where a write would land on a broader target than the link named.
+ */
+function DirectProjectPage({
+  id,
+  threadId,
+  resultKey,
+  direct,
+}: PluginSettingsPageProps & { readonly direct: NonNullable<PluginSettingsPageProps["direct"]> }) {
+  const projects = useProjects();
+  const mode = useClientSettings((settings) => settings.sidebarProjectGroupingMode);
+  const overrides = useClientSettings((settings) => settings.sidebarProjectGroupingOverrides);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // A project without its environment names nothing, and is not read as the environment's own.
+  const search = direct.environmentId
+    ? pluginSettingsSearch(
+        { ...direct, ...(threadId && { threadId }) },
+        {
+          projects,
+          thread: readThreadShell,
+          grouping: {
+            sidebarProjectGroupingMode: mode,
+            sidebarProjectGroupingOverrides: overrides,
+          },
+          primaryEnvironmentId,
+        },
+      )
+    : null;
+  return search && id ? (
+    <Navigate {...pluginSettingsPageLink({ id }, search, resultKey)} replace />
+  ) : (
+    <SettingsPageContainer>
+      <PageUnavailable />
+    </SettingsPageContainer>
+  );
+}
+
+function ScopedSettingsPage({ id, threadId, resultKey }: PluginSettingsPageProps) {
   const page = useSettingsPages().find((entry) => entry.id === id);
   const { targets } = useSettingsScope();
   const target = targets.length === 1 ? targets[0]! : null;
@@ -45,9 +113,17 @@ export function PluginSettingsPage({ id }: { readonly id: string | undefined }) 
         </p>
       ) : null}
       <SettingsPageBody
-        key={JSON.stringify([page.instanceId, page.id, target?.environmentId, target?.projectId])}
+        key={JSON.stringify([
+          page.instanceId,
+          page.id,
+          target?.environmentId,
+          target?.projectId,
+          resultKey,
+        ])}
         page={page}
         target={target}
+        threadId={threadId}
+        resultKey={target?.projectId ? resultKey : undefined}
       />
     </SettingsPageContainer>
   );
@@ -56,12 +132,17 @@ export function PluginSettingsPage({ id }: { readonly id: string | undefined }) 
 function SettingsPageBody({
   page,
   target,
+  threadId,
+  resultKey,
 }: {
   readonly page: RegisteredSettingsPage;
   readonly target: ScopedSettingsTarget | null;
+  readonly threadId: ThreadId | undefined;
+  readonly resultKey: string | undefined;
 }) {
   const registry = useUiComposition();
-  const navigate = useNavigate();
+  const router = useRouter();
+  const href = useLocation({ select: (location) => location.href });
   const persist = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retained plugin callbacks must stop writing once the page or its target is replaced.
@@ -127,27 +208,43 @@ function SettingsPageBody({
     ...(target && { environmentId: target.environmentId }),
     ...(target?.projectId && { projectId: target.projectId }),
   });
-  const openPluginView = async (qualifiedPageId: string) => {
-    if (!isCurrent()) return false;
-    const snapshot = registry.getSnapshot();
-    const sameRelease = (entry: { pluginId: string; instanceId: number }) =>
-      entry.pluginId === page.pluginId && entry.instanceId === page.instanceId;
-    const settingsPage = snapshot.settingsPages.find(
-      (entry) => entry.id === qualifiedPageId && sameRelease(entry),
-    );
-    if (settingsPage) {
-      await navigate(pluginSettingsPageLink(settingsPage));
-      return true;
-    }
-    const navigationPage = snapshot.pages.find(
-      (entry) => entry.id === qualifiedPageId && sameRelease(entry),
-    );
-    if (!navigationPage) return false;
-    await navigate(pluginPageLink(navigationPage, scope));
-    return true;
-  };
+  // Settings own the target. The thread only returns with the user, and only while it is live.
+  const openPluginView = (qualifiedPageId: string) =>
+    openSiblingPage({
+      registry,
+      source: { kind: "settingsPages", entry: page },
+      qualifiedPageId,
+      isOpen: () => mounted.current && router.latestLocation.href === href,
+      currentHref: () => router.latestLocation.href,
+      route: (sibling) => {
+        const world = readPluginSettingsWorld();
+        const thread =
+          target && projectId
+            ? retainedPluginThread(
+                { environmentId: target.environmentId, projectId },
+                threadId,
+                world,
+              )
+            : undefined;
+        const withThread = { ...scope, ...(thread && { threadId: thread }) };
+        if (sibling.kind === "pages") {
+          const link = pluginPageLink(sibling.entry, withThread);
+          return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
+        }
+        // Without one target the page shows no scope, so a sibling keeps the selection as is.
+        const search = target ? pluginSettingsSearch(withThread, world) : undefined;
+        if (search === null) return null;
+        const link = pluginSettingsPageLink(sibling.entry, search);
+        return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
+      },
+    });
   const content = (
-    <page.Component scope={scope} settings={settings} openPluginView={openPluginView} />
+    <page.Component
+      scope={scope}
+      settings={settings}
+      openPluginView={openPluginView}
+      {...(resultKey !== undefined && { resultKey })}
+    />
   );
   return (
     <PluginPageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
