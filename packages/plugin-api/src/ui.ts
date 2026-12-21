@@ -401,8 +401,11 @@ function useComposerFrame() {
   return frame;
 }
 
+// Host controls can render inside a contribution's leased context through `Original` or
+// `parts.Controls`. They are host-owned, so they get the host controller back.
 function ComposerHostControls() {
-  return useComposerFrame().controls;
+  const { controller, controls } = useComposerFrame();
+  return createElement(ComposerControllerProvider, { controller }, controls);
 }
 
 function ComposerActionButton(props: ComposerActionButtonProps) {

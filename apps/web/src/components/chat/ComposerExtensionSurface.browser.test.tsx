@@ -3,6 +3,7 @@ import {
   createComposerController,
   useComposerController,
   type ComposerActions,
+  type ComposerSurfaceProps,
 } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
@@ -18,11 +19,17 @@ it("revokes a removed composer contribution without revoking the host or active 
     contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
   };
   const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };
+  const decorator: UiPluginRelease = {
+    ...release,
+    pluginId: "example/composer-decorator",
+    contributions: [{ localId: "frame", kind: "decorator", order: 0 }],
+  };
   const registry = createComposerUiRegistry({
     format: 1,
     plugins: [
       { enabled: true, release },
       { enabled: true, release: sibling },
+      { enabled: true, release: decorator },
     ],
   });
   const submit = vi.fn(() => true);
@@ -51,14 +58,32 @@ it("revokes a removed composer contribution without revoking the host or active 
   };
   const captured = new Map<string, ComposerActions>();
   const capture = (name: string) =>
-    function Probe() {
+    function Probe({ Original }: Partial<ComposerSurfaceProps>) {
       const { actions } = useComposerController();
       return (
-        <button type="button" onClick={() => captured.set(name, actions)}>
-          {name}
-        </button>
+        <>
+          <button type="button" onClick={() => captured.set(name, actions)}>
+            {name}
+          </button>
+          {Original && <Original />}
+        </>
       );
     };
+  // The decorator's Original renders the host controls inside the decorator's subtree.
+  function HostSend() {
+    const { actions } = useComposerController();
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          captured.set("Host", actions);
+          actions.requestSubmit();
+        }}
+      >
+        Send
+      </button>
+    );
+  }
   const fromCleanup = vi.fn(() => captured.get("Primary")?.appendText("during unload"));
   const primary = {
     uiPlugin: {
@@ -80,6 +105,15 @@ it("revokes a removed composer contribution without revoking the host or active 
       contributions: [{ kind: "toolbar", localId: "action", Component: capture("Sibling") }],
     },
   });
+  const unregisterDecorator = registry.register(decorator, {
+    uiPlugin: {
+      pluginId: decorator.pluginId,
+      releaseId: decorator.releaseId,
+      hostApiVersion: decorator.hostApiVersion,
+      target: "web",
+      contributions: [{ kind: "decorator", localId: "frame", Component: capture("Decorator") }],
+    },
+  });
   const view = (show: boolean) =>
     show ? (
       <ComposerExtensionSurface
@@ -87,9 +121,7 @@ it("revokes a removed composer contribution without revoking the host or active 
         controller={owner.controller}
         ActionButton={ComposerControl}
       >
-        <button type="button" onClick={() => owner.controller.actions.requestSubmit()}>
-          Send
-        </button>
+        <HostSend />
       </ComposerExtensionSurface>
     ) : null;
   // The public composition boundary needs no router or application connection.
@@ -113,15 +145,24 @@ it("revokes a removed composer contribution without revoking the host or active 
   const next = captured.get("Primary")!;
   expect(next).not.toBe(first);
   expect(next.appendText("new registration")).toBe(true);
+  await screen.getByRole("button", { name: "Decorator" }).click();
   await screen.getByRole("button", { name: "Send" }).click();
   expect(submit).toHaveBeenCalledTimes(1);
+
+  // Host controls keep the host controller, not the lease of a contribution they render inside.
+  const host = captured.get("Host")!;
+  const decoratorActions = captured.get("Decorator")!;
+  expect(host).toBe(owner.controller.actions);
+  await act(() => unregisterDecorator());
+  expect(decoratorActions.requestSubmit()).toBe(false);
+  expect(host.requestSubmit()).toBe(true);
 
   // Unmounting the surface revokes every contribution, but not the host's own controller.
   await screen.rerender(view(false));
   expect(next.appendText("after unmount")).toBe(false);
   expect(activeSibling.requestSubmit()).toBe(false);
-  expect(owner.controller.actions.requestSubmit()).toBe(true);
-  expect(submit).toHaveBeenCalledTimes(2);
+  expect(host.requestSubmit()).toBe(true);
+  expect(submit).toHaveBeenCalledTimes(3);
   expect(edit.mock.calls.map(([text]) => text)).toEqual([
     "while registered",
     "still mounted",
