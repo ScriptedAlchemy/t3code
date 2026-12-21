@@ -1,5 +1,6 @@
 import { PreviewTabId, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import type { WorkspaceObservation, WorkspaceResource } from "@t3tools/plugin-api/ui";
+import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
@@ -309,6 +310,36 @@ it("retains the URL label and timestamp of the pixels painted before pause", asy
     status: "refused",
     reason: "stale-observation",
   });
+});
+
+it("reveals the citation on a fresh viewer and keeps a manual scroll across source updates", async () => {
+  const host = createHost();
+  const resource = { kind: "file", ...host.scope, path: "long.txt", line: 250 } as const;
+  const contents = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join("\n");
+  const view = (text: string) => (
+    <StrictMode>
+      <WorkspaceHostContext value={host}>
+        <div className="flex h-100 flex-col">
+          <WorkspaceSourceSnapshot
+            resource={resource}
+            name={resource.path}
+            label="File snapshot"
+            live
+            snapshot={{ text, truncated: false }}
+          />
+        </div>
+      </WorkspaceHostContext>
+    </StrictMode>
+  );
+  await getSyntaxHighlighterPromise("text");
+  await using screen = await render(view(contents));
+  const scroller = () => screen.container.querySelector(".file-preview-virtualizer")!;
+  await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+  scroller().scrollTop = 0;
+  await expect.element(screen.getByText("line 1", { exact: true })).toBeVisible();
+  await screen.rerender(view(`updated\n${contents}`));
+  await expect.element(screen.getByText("updated", { exact: true })).toBeVisible();
+  expect(scroller().scrollTop).toBe(0);
 });
 
 it("captures the exact selection and expands to whole lines only when Quote is invoked", async () => {

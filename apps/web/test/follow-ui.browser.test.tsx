@@ -26,7 +26,7 @@ import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { followRelease } from "@t3tools/plugin-follow/release";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page } from "vite-plus/test/browser";
 
@@ -651,7 +651,7 @@ it("pauses over blank resource space, keyboard inspection and explicit Open", as
 
 it("opens the emitted Follow panel, reveals a source citation, and retains the draft on reopen", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
-  await page.viewport(1360, 900);
+  await page.viewport(1100, 780);
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
   };
@@ -659,7 +659,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   using _unregister = { [Symbol.dispose]: unregister };
   using _composition = { [Symbol.dispose]: installUiComposition(registry) };
   const owner = threadWithHistory("follow-route", 1);
-  const path = "src/long.ts";
+  const path = "/workspace/render/src/long.ts";
   const contents = Array.from(
     { length: 400 },
     (_, index) => `const line${index + 1} = ${index + 1};`,
@@ -736,7 +736,12 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   const container = document.createElement("div");
   container.id = "root";
   container.style.height = "100dvh";
-  await using screen = await render(<AppRoot router={router} />, { container, router: false });
+  await using screen = await render(
+    <StrictMode>
+      <AppRoot router={router} />
+    </StrictMode>,
+    { container, router: false },
+  );
   await expect.element(screen.getByText("Answer 0 for follow-route.")).toBeVisible();
   await act(() => useComposerDraftStore.getState().setPrompt(ref, "Explain this line."));
   const commandsBefore = dispatchedCommands().length;
@@ -751,7 +756,19 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   await openFollow();
   const follow = screen.getByTestId("federated-follow-panel");
   const resource = follow.getByTestId("follow-resource");
-  await expect.element(resource.getByText("const line250 = 250;", { exact: true })).toBeVisible();
+  const expectCitationInView = async () => {
+    const citation = resource.getByText("const line250 = 250;", { exact: true });
+    await expect.element(citation).toBeVisible();
+    await vi.waitFor(() => {
+      const scroller = resource.element().querySelector(".file-preview-virtualizer")!;
+      const viewport = scroller.getBoundingClientRect();
+      const row = citation.element().getBoundingClientRect();
+      expect(scroller.scrollTop).toBeGreaterThan(0);
+      expect(row.top).toBeGreaterThanOrEqual(viewport.top);
+      expect(row.bottom).toBeLessThanOrEqual(viewport.bottom);
+    });
+  };
+  await expectCitationInView();
   await expect.element(follow).toHaveAttribute("data-follow-mode", "following");
 
   await follow.getByTestId("follow-pin").click();
@@ -801,7 +818,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   await expect.element(follow).not.toBeInTheDocument();
   await openFollow();
   await expect.element(follow).toHaveAttribute("data-follow-mode", "following");
-  await expect.element(resource.getByText("const line250 = 250;", { exact: true })).toBeVisible();
+  await expectCitationInView();
   const retained = draft();
   expect(retained.prompt).toBe(prompt);
   expect(retained.prompt).not.toMatch(/line25[01]/);
