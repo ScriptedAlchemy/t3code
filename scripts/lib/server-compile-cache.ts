@@ -7,6 +7,8 @@ import * as NodeV8 from "node:v8";
 import * as NodeZlib from "node:zlib";
 import * as NodeURL from "node:url";
 
+export const MAX_WINDOWS_CACHE_MODULES = 128;
+
 export const runtimeIdentity = () =>
   [
     process.versions.electron,
@@ -164,14 +166,19 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   await import(NodeURL.pathToFileURL(NodePath.join(dist, server)).href);
   NodeModule.flushCompileCache();
   const active = NodeModule.getCompileCacheDir()!;
-  const entries = files
-    .filter((file) => file.endsWith(".mjs"))
-    .flatMap((file) => {
-      const key = cacheKey(active, NodePath.join(dist, file));
-      if (!NodeFS.existsSync(NodePath.join(active, key))) return [];
-      NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
-      return [{ module: `${archive}/apps/server/dist/${file}`, file: key }];
-    });
+  const candidates = [
+    cli,
+    server,
+    ...files.filter((file) => file !== cli && file !== server && file.endsWith(".mjs")).sort(),
+  ];
+  const entries: Array<{ module: string; file: string }> = [];
+  for (const file of candidates) {
+    const key = cacheKey(active, NodePath.join(dist, file));
+    if (!NodeFS.existsSync(NodePath.join(active, key))) continue;
+    NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
+    entries.push({ module: `${archive}/apps/server/dist/${file}`, file: key });
+    if (process.platform === "win32" && entries.length === MAX_WINDOWS_CACHE_MODULES) break;
+  }
   if (![cli, server].every((file) => entries.some((entry) => entry.module.endsWith(`/${file}`))))
     throw new Error("Packaged engine cache key format is unsupported");
   NodeFS.writeFileSync(

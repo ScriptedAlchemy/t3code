@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+
 import { defineConfig, loadEnv, rspack } from "@rsbuild/core";
 import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
 import { pluginReact } from "@rsbuild/plugin-react";
@@ -103,6 +105,14 @@ export default defineConfig(async ({ command }) => {
     },
     resolve: {
       dedupe: ["react", "react-dom"],
+      alias: {
+        "@t3tools/client-runtime/provider-clients$": NodeURL.fileURLToPath(
+          import.meta.resolve("@t3tools/client-runtime/provider-clients"),
+        ),
+        "@t3tools/client-runtime/provider-plugins$": NodeURL.fileURLToPath(
+          import.meta.resolve("@t3tools/client-runtime/provider-plugins"),
+        ),
+      },
     },
     html: {
       template: ({ entryName }) => `./${entryName}.html`,
