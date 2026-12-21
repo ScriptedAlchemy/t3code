@@ -463,7 +463,10 @@ it("shows action feedback only while it describes the contribution's current pre
       </AppAtomRegistryProvider>
     </StrictMode>
   );
-  await using screen = await render(view());
+  const panel = document.createElement("div");
+  panel.dataset.previewPanelMode = "inline";
+  panel.style.width = "480px";
+  await using screen = await render(view(), { container: panel });
   const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
   using _console = { [Symbol.dispose]: () => consoleError.mockRestore() };
   const fixture = await loadHostRemote<{ readRetainedController(): BrowserController | null }>({
@@ -532,6 +535,29 @@ it("shows action feedback only while it describes the contribution's current pre
   expect(await act(() => pending)).toEqual({ status: "dispatched" });
   await expect.element(status).toHaveTextContent("Browser action failed");
 
+  await setOverlay({ controller: "agent" });
+  const agent = retained().getSnapshot();
+  navigation = held();
+  pending = retained().actions.navigate(address);
+  await setOverlay({ loading: true });
+  expect(retained().getSnapshot()).toEqual({ ...agent, control: "human", loading: true });
+  navigation.resolve();
+  expect(await act(() => pending)).toEqual({ status: "dispatched" });
+  await expect.element(status).toHaveTextContent("Sent");
+
+  await setOverlay({ controller: "agent" });
+  navigation = held();
+  pending = retained().actions.navigate(address);
+  await setOverlay({});
+  expect(retained().getSnapshot()).toEqual({ ...agent, control: "human" });
+  await setOverlay({ controller: "agent" });
+  expect(retained().getSnapshot()).toEqual(agent);
+  await siblingFails();
+  navigation.resolve();
+  expect(await act(() => pending)).toEqual({ status: "dispatched" });
+  await expect.element(status).toHaveTextContent("Browser action failed");
+  await setOverlay({});
+
   // A replacement installation reuses instance numbers but not the old feedback.
   const instances = (snapshot = registry.getSnapshot()) =>
     snapshot.browserToolbar.map((entry) => entry.instanceId);
@@ -590,3 +616,187 @@ it("shows action feedback only while it describes the contribution's current pre
   expect(await act(() => shown)).toEqual({ status: "refused", reason: "not-controlling" });
   await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
 });
+
+it.each([
+  { runtime: "desktop", transition: "load" },
+  { runtime: "desktop", transition: "matching-loading" },
+  { runtime: "desktop", transition: "other-loading" },
+  { runtime: "server", transition: "load" },
+  { runtime: "server", transition: "matching-loading" },
+  { runtime: "server", transition: "load-and-reset" },
+  { runtime: "server", transition: "stop" },
+] as const)(
+  "reports delayed $runtime action feedback according to the preview transition ($transition)",
+  async ({ runtime, transition }) => {
+    if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
+    createTestFederationHost();
+    using _environment = installFakeEnvironment([]);
+    const serverEpoch = `availability-${runtime}-${transition}`;
+    const session = runtime === "desktop" ? desktop : { ...desktop, runtime, headless: true };
+    const idle = { _tag: "Idle" } as const;
+    let revision = 0;
+    const publish = (navStatus: PreviewSessionSnapshot["navStatus"]) =>
+      act(() => {
+        reconcilePreviewServerSessions(threadRef, {
+          serverEpoch,
+          revision: ++revision,
+          sessions: [{ ...session, navStatus }],
+        });
+        if (runtime === "desktop") {
+          applyPreviewDesktopState(threadRef, session.tabId, {
+            viewerSize: null,
+            hasWebContents: true,
+            navStatus,
+            canGoBack: true,
+            canGoForward: false,
+            loading: navStatus._tag === "Loading",
+            zoomFactor: 1,
+            pictureInPicture: false,
+            colorScheme: "system",
+            audioMuted: false,
+            audible: false,
+            controller: "human",
+            favicon: null,
+          });
+        }
+      });
+    const stopsLoading = transition === "stop";
+    await publish(stopsLoading ? { _tag: "Loading", url: address, title: "" } : idle);
+    const stream = {
+      navigate: vi.fn((_url: string) => true),
+      reload: vi.fn(() => true),
+      withControl: vi.fn<ServerBrowserHandle["withControl"]>().mockResolvedValue(false),
+      history: noop,
+      stopLoading: noop,
+      viewport: noop,
+      canvas: () => null,
+    } satisfies ServerBrowserHandle;
+    const panel = document.createElement("div");
+    panel.dataset.previewPanelMode = "inline";
+    panel.style.width = "480px";
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <Chrome
+          visible
+          loading={false}
+          stream={stream}
+          onStop={noop}
+          onFloat={noop}
+          onSubmit={noop}
+        />
+      </AppAtomRegistryProvider>,
+      { container: panel },
+    );
+    const fixture = await loadHostRemote<{ readRetainedController(): BrowserController | null }>({
+      ...browserActionRelease.artifacts.web,
+    });
+    const installation = await act(() =>
+      composeUiPlugins(
+        { format: 1, plugins: [{ release: browserActionRelease, enabled: true }] },
+        (release) => loadHostRemote(release.artifacts.web),
+      ),
+    );
+    using _plugins = { [Symbol.dispose]: () => installation.dispose() };
+    const open = screen.getByRole("button", { name: "Open test page" });
+    const reload = screen.getByRole("button", { name: "Reload test page" });
+    const status = screen.getByRole("status");
+    await expect.element(open).toBeEnabled();
+    const controller = fixture.readRetainedController();
+    if (!controller) throw new Error("The emitted toolbar did not receive a controller.");
+    const actionState = () => {
+      const { title: _title, displayUrl: _displayUrl, ...state } = controller.getSnapshot();
+      return state;
+    };
+    const start = actionState();
+    expect(start).toMatchObject({
+      control: runtime === "desktop" ? "human" : "agent",
+      loading: stopsLoading,
+      canNavigate: true,
+      canReload: stopsLoading,
+      disabledReason: null,
+    });
+
+    if (stopsLoading) {
+      await expect.element(reload).toBeEnabled();
+      stream.withControl.mockImplementationOnce(
+        (signal) =>
+          new Promise((resolve) => {
+            signal.addEventListener("abort", () => resolve(false), { once: true });
+          }),
+      );
+      const pending = controller.actions.reload();
+      expect(stream.withControl).toHaveBeenCalledTimes(1);
+      await publish(idle);
+      await expect.element(reload).toBeDisabled();
+      expect(actionState()).toEqual({ ...start, loading: false, canReload: false });
+      expect(await act(() => pending)).toEqual({ status: "refused", reason: "unavailable" });
+      expect(stream.reload).not.toHaveBeenCalled();
+      await expect.element(status).not.toBeInTheDocument();
+      return;
+    }
+
+    await expect.element(reload).toBeDisabled();
+    const navigation = Promise.withResolvers<void>();
+    const grant = Promise.withResolvers<boolean>();
+    const navigate = vi.mocked(previewBridge.navigate);
+    if (runtime === "desktop") navigate.mockReturnValueOnce(navigation.promise);
+    else stream.withControl.mockReturnValueOnce(grant.promise);
+    const pending = controller.actions.navigate(address);
+    if (runtime === "desktop") {
+      expect(navigate).toHaveBeenLastCalledWith(
+        previewRuntimeTabId(threadRef, serverEpoch, session.tabId),
+        address,
+      );
+    } else {
+      expect(stream.withControl).toHaveBeenCalledTimes(1);
+    }
+
+    const beginsLoading = transition === "matching-loading" || transition === "other-loading";
+    await publish(
+      beginsLoading
+        ? {
+            _tag: "Loading",
+            url:
+              transition === "matching-loading" ? address : "https://example.org/other-navigation",
+            title: "",
+          }
+        : desktop.navStatus,
+    );
+    await expect.element(reload).toBeEnabled();
+    expect(actionState()).toEqual({ ...start, loading: beginsLoading, canReload: true });
+    if (transition === "load-and-reset") {
+      await publish(idle);
+      await expect.element(reload).toBeDisabled();
+      expect(actionState()).toEqual(start);
+    }
+
+    if (runtime === "desktop" && transition === "matching-loading") {
+      await expect.element(status).not.toBeInTheDocument();
+      const outcome = await act(() => {
+        navigation.resolve();
+        return pending;
+      });
+      expect(outcome).toEqual({ status: "dispatched" });
+      await expect.element(status).toHaveTextContent("Sent");
+    } else if (runtime === "desktop") {
+      await reload.click();
+      await expect.element(status).toHaveTextContent("Sent");
+      const outcome = await act(() => {
+        navigation.reject(new Error("Renderer crashed"));
+        return pending;
+      });
+      expect(outcome).toEqual({ status: "failed" });
+      await expect.element(status).toHaveTextContent("Sent");
+    } else {
+      const outcome = await act(() => {
+        grant.resolve(false);
+        return pending;
+      });
+      expect(outcome).toEqual({ status: "refused", reason: "not-controlling" });
+      expect(stream.navigate).not.toHaveBeenCalled();
+      await expect.element(status).not.toBeInTheDocument();
+      await open.click();
+      await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
+    }
+  },
+);

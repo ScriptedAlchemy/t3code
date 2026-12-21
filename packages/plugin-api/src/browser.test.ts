@@ -494,6 +494,77 @@ describe("host-owned browser action results", () => {
     expect(run).toHaveBeenCalledTimes(8);
     reinstalled.dispose();
   });
+
+  it.each(["canNavigate", "canReload"] as const)(
+    "drops pending host feedback when %s changes and then recovers",
+    async (availability) => {
+      const gate = Promise.withResolvers<BrowserActionResult>();
+      const failure = { status: "failed" } as const;
+      const owner = createBrowserController(snapshot, {
+        navigate: () => gate.promise,
+        reload: async () => failure,
+      });
+      const reported = vi.fn();
+      const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
+      const pending = actions.navigate(snapshot.displayUrl);
+
+      owner.publish({ ...snapshot, [availability]: false });
+      owner.publish(snapshot);
+
+      gate.resolve(failure);
+      await expect(pending).resolves.toEqual(failure);
+      expect(reported).not.toHaveBeenCalled();
+      await expect(actions.reload()).resolves.toEqual(failure);
+      expect(reported).toHaveBeenCalledExactlyOnceWith(failure, "example/browser/navigate");
+    },
+  );
+
+  it.each([
+    { agentReturns: false, hostReceives: true },
+    { agentReturns: true, hostReceives: false },
+  ])(
+    "keeps feedback across the viewer's takeover only while the agent stays away (agent returns: $agentReturns)",
+    async ({ agentReturns, hostReceives }) => {
+      const gate = Promise.withResolvers<BrowserActionResult>();
+      const dispatched = { status: "dispatched" } as const;
+      const agent = { ...snapshot, control: "agent" } as const;
+      const owner = createBrowserController(agent, {
+        navigate: () => gate.promise,
+        reload: () => gate.promise,
+      });
+      const reported = vi.fn();
+      const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
+      const pending = actions.navigate(snapshot.displayUrl);
+
+      owner.publish({ ...agent, control: "human", loading: true });
+      if (agentReturns) owner.publish(agent);
+
+      gate.resolve(dispatched);
+      await expect(pending).resolves.toEqual(dispatched);
+      expect(reported.mock.calls).toEqual(
+        hostReceives ? [[dispatched, "example/browser/navigate"]] : [],
+      );
+    },
+  );
+
+  it("reports the first native navigation result when its requested address starts loading", async () => {
+    const gate = Promise.withResolvers<BrowserActionResult>();
+    const dispatched = { status: "dispatched" } as const;
+    const idle = { ...snapshot, displayUrl: "", title: "", canReload: false };
+    const owner = createBrowserController(idle, {
+      navigate: () => gate.promise,
+      reload: () => gate.promise,
+    });
+    const reported = vi.fn();
+    const actions = reportBrowserActions(owner.controller, reported, "example/browser/navigate");
+    const pending = actions.navigate("https://EXAMPLE.COM:443");
+
+    owner.publish({ ...idle, displayUrl: "https://example.com/", loading: true, canReload: true });
+
+    gate.resolve(dispatched);
+    await expect(pending).resolves.toEqual(dispatched);
+    expect(reported).toHaveBeenCalledExactlyOnceWith(dispatched, "example/browser/navigate");
+  });
 });
 
 describe("execution host origin rules", () => {
