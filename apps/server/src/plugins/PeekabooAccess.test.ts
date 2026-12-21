@@ -2,7 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
+import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
@@ -71,6 +75,86 @@ it.layer(layer)("Peekaboo access", (it) => {
         const again = yield* restarted.enable(host, Effect.void);
         expect(again).toMatchObject({ level: "full" });
         expect(again.id).not.toBe(full.id);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { action: "enable", restrict: "revoke" },
+    { action: "enable", restrict: "observe" },
+    { action: "raise", restrict: "observe" },
+    { action: "observe", restrict: "revoke" },
+  ] as const)(
+    "supersedes a stalled write and queued enable even if the caller disconnects (%j)",
+    ({ action, restrict }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const saving = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        let stall = false;
+        const access = yield* boot(baseDir).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from, to) =>
+              stall
+                ? Deferred.succeed(saving, undefined).pipe(
+                    Effect.andThen(Deferred.await(finish)),
+                    Effect.andThen(fs.rename(from, to)),
+                  )
+                : fs.rename(from, to),
+          }),
+        );
+        const host = (yield* access.executionHost)!;
+        const enable = access.enable(host, Effect.void);
+        if (action !== "enable") yield* enable;
+        const observe = access.setLevel(observeOnly, Effect.void);
+        if (action === "raise") yield* observe;
+        const change =
+          action === "enable"
+            ? enable
+            : action === "observe"
+              ? observe
+              : access.setLevel(
+                  {
+                    action: "set-level",
+                    level: "full",
+                    environmentId,
+                    executionHost: host.id,
+                    grantId: access.current()!.id,
+                  },
+                  Effect.void,
+                );
+        stall = true;
+        const savingGrant = yield* Effect.forkChild(Effect.result(change));
+        yield* Deferred.await(saving);
+        const queued = yield* Effect.forkChild(Effect.result(enable), { startImmediately: true });
+        const retired = yield* Deferred.make<void>();
+        const retire = Deferred.succeed(retired, undefined).pipe(Effect.asVoid);
+        const restriction =
+          restrict === "observe"
+            ? access.setLevel(observeOnly, retire).pipe(Effect.asVoid)
+            : access.revoke(retire);
+        const restricting = yield* Effect.forkChild(restriction, { startImmediately: true });
+        const cancelling = yield* Effect.forkChild(Fiber.interrupt(restricting), {
+          startImmediately: true,
+        });
+        const during = {
+          level: access.current()?.level,
+          pending: access.pendingRestriction(),
+          retired: yield* Deferred.isDone(retired),
+        };
+        yield* Deferred.succeed(finish, undefined);
+        yield* Fiber.join(cancelling);
+        const level = action === "raise" ? "observe" : undefined;
+        expect(during).toEqual({ level, pending: level ?? "revoke", retired: true });
+        expect(Exit.hasInterrupts(yield* Fiber.await(restricting))).toBe(true);
+        expect((yield* Fiber.join(savingGrant))._tag).toBe("Failure");
+        expect((yield* Fiber.join(queued))._tag).toBe("Failure");
+        expect(access.current()?.level).toBe(level);
+        expect(access.pendingRestriction()).toBeUndefined();
+        const restarted = yield* boot(baseDir);
+        expect(restarted.current()).toEqual(access.current());
+        expect(restarted.pendingRestriction()).toBeUndefined();
       }).pipe(Effect.scoped),
   );
 
@@ -186,6 +270,55 @@ it.layer(layer)("Peekaboo access", (it) => {
         yield* Effect.flip(access.enable(host, Effect.void));
         expect((yield* boot(baseDir)).current()).toBeUndefined();
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps Disable effective through a failed save, installer error and retry", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      let failRemove = true;
+      const access = yield* boot(baseDir).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          remove: (path, options) =>
+            failRemove && path.endsWith("peekaboo-access.json")
+              ? fs.remove(path + ".missing")
+              : fs.remove(path, options),
+        }),
+      );
+      const host = (yield* access.executionHost)!;
+      yield* access.enable(host, Effect.void);
+      const error = new ProviderInstallationError({ problem: "Cannot read companion catalog." });
+      const result = { companions: [], releases: [], canRollback: true, overridden: false };
+      let attempts = 0;
+      const disable = PeekabooAccess.manageCompanions(
+        { action: "disable", pluginId: PEEKABOO_PLUGIN_ID },
+        {
+          access,
+          previews: { endPlugin: () => Effect.void },
+          installer: {
+            manageCompanions: () =>
+              ++attempts === 1 ? Effect.fail(error) : Effect.succeed(result),
+          },
+        },
+      );
+      expect((yield* Effect.flip(disable)).message).toContain("could not be saved");
+      expect(attempts).toBe(0);
+      expect(access.companionDisabled()).toBe(true);
+      expect(access.current()).toBeUndefined();
+      const pending = yield* boot(baseDir);
+      expect(pending.current()).toBeUndefined();
+      expect(pending.pendingRestriction()).toBe("revoke");
+
+      failRemove = false;
+      expect(yield* Effect.flip(disable)).toBe(error);
+      expect(access.pendingRestriction()).toBeUndefined();
+      expect(access.current()).toBeUndefined();
+      yield* Effect.flip(access.enable(host, Effect.void));
+      expect((yield* boot(baseDir)).current()).toBeUndefined();
+      expect(yield* disable).toEqual(result);
+      expect(access.current()).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 

@@ -728,23 +728,32 @@ describe("shared feature preview sessions", () => {
       }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
-  it.effect.each(["revoke", "disable", "rollback"] as const)(
-    "stops native capture during preflight before a slow %s is persisted",
-    (action) =>
+  it.effect.each([
+    { action: "revoke", blocked: "marker" },
+    { action: "disable", blocked: "marker" },
+    { action: "rollback", blocked: "marker" },
+    { action: "revoke", blocked: "raise" },
+    { action: "disable", blocked: "installer" },
+  ] as const)(
+    "retires native frames and capture during preflight while I/O is blocked (%j)",
+    ({ action, blocked }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
         const saving = yield* Deferred.make<void>();
         const finish = yield* Deferred.make<void>();
+        const stall = Deferred.succeed(saving, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+        );
+        let raising = false;
         const access = yield* boot(baseDir, { environmentId }).pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
+            rename: (from, to) =>
+              raising ? stall.pipe(Effect.andThen(fs.rename(from, to))) : fs.rename(from, to),
             writeFileString: (path, text, options) =>
-              path.endsWith("peekaboo-access.json.pending")
-                ? Deferred.succeed(saving, undefined).pipe(
-                    Effect.andThen(Deferred.await(finish)),
-                    Effect.andThen(fs.writeFileString(path, text, options)),
-                  )
+              blocked === "marker" && path.endsWith("peekaboo-access.json.pending")
+                ? stall.pipe(Effect.andThen(fs.writeFileString(path, text, options)))
                 : fs.writeFileString(path, text, options),
           }),
         );
@@ -763,6 +772,9 @@ describe("shared feature preview sessions", () => {
           { action: "enable", environmentId, executionHost: host.id },
           services,
         );
+        if (blocked === "raise") {
+          yield* PeekabooAccess.manage({ action: "set-level", level: "observe" }, services);
+        }
         const entered = yield* Deferred.make<void>();
         const resume = yield* Deferred.make<void>();
         let captures = 0;
@@ -787,10 +799,28 @@ describe("shared feature preview sessions", () => {
         });
         const bound = yield* peekabooRequest(registry, 1);
         const handle = yield* bound.open("window", target);
-        yield* bound.observe(handle);
+        const { observation } = yield* bound.observe(handle);
         const request = registry.peekabooRequests(threadId)!.get(RunId.make("run:1"))!;
         const pending = yield* Effect.forkChild(Effect.result(bound.observe(handle)));
         yield* Deferred.await(entered);
+        raising = blocked === "raise";
+        const raise = raising
+          ? yield* Effect.forkChild(
+              Effect.result(
+                PeekabooAccess.manage(
+                  {
+                    action: "set-level",
+                    level: "full",
+                    environmentId,
+                    executionHost: host.id,
+                    grantId: access.current()!.id,
+                  },
+                  services,
+                ),
+              ),
+            )
+          : undefined;
+        if (raise) yield* Deferred.await(saving);
         const companion = {
           pluginId: PEEKABOO_PLUGIN_ID,
           enabled: true,
@@ -806,29 +836,44 @@ describe("shared feature preview sessions", () => {
                   ...services,
                   installer: {
                     manageCompanions: (input) =>
-                      Effect.succeed({
-                        companions: input.action === "status" ? [companion] : [],
-                        releases: [],
-                        canRollback: true,
-                        overridden: false,
-                      }),
+                      (blocked === "installer" ? stall : Effect.void).pipe(
+                        Effect.as({
+                          companions: input.action === "status" ? [companion] : [],
+                          releases: [],
+                          canRollback: true,
+                          overridden: false,
+                        }),
+                      ),
                   },
                 },
               ).pipe(Effect.asVoid);
-        const changing = yield* Effect.forkChild(change);
+        const changing = yield* Effect.forkChild(change, { startImmediately: true });
         yield* Effect.gen(function* () {
           yield* Deferred.await(saving);
+          expect(access.current()).toBeUndefined();
           yield* Deferred.succeed(resume, undefined);
           expect((yield* Fiber.join(pending))._tag).toBe("Failure");
           expect(captures).toBe(1);
-          expect(access.current()).toBeUndefined();
           expect(yield* Deferred.isDone(request.cancelled)).toBe(true);
           expect(registry.peekabooRequests(threadId)).toBeUndefined();
           expect((yield* snapshot(registry)).sessions[0]).toMatchObject({
             status: "ended",
             observation: null,
           });
+          const frame = { ...handle, environmentId, threadId, mediaId: observation.mediaId };
+          expect((yield* Effect.flip(registry.frame(frame, reader))).code).toBe("ended");
+          const denied = yield* Effect.flip(
+            registry.click(
+              { ...frame, x: 0, y: 0 },
+              {
+                scopes: [AuthNativeInputScope],
+                peekabooSessionId: "agent",
+              },
+            ),
+          );
+          expect(denied).toMatchObject({ code: "forbidden", reason: "access-off" });
         }).pipe(Effect.ensuring(Deferred.succeed(finish, undefined)));
+        if (raise) expect((yield* Fiber.join(raise))._tag).toBe("Failure");
         yield* Fiber.join(changing);
         expect((yield* boot(baseDir, { environmentId })).current()).toBeUndefined();
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
