@@ -18,11 +18,14 @@ import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import { layerBrowserApiCors } from "../http.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import * as FeaturePreviewHttp from "./FeaturePreviewHttp.ts";
 
 const url =
   "https://remote.example/api/plugin-preview/frame?environmentId=environment&threadId=thread&sessionId=session&incarnation=incarnation&wsTicket=private";
+const desktopOrigin = "t3code-dev://app";
+
 function fixture(
   options: {
     scopes?: ReadonlyArray<AuthEnvironmentScope>;
@@ -33,13 +36,18 @@ function fixture(
 ) {
   let captures = 0;
   const audiences: unknown[] = [];
+  const layerConfig = Layer.effect(
+    ServerConfig.ServerConfig,
+    Effect.map(ServerConfig.ServerConfig, (config) => ({
+      ...config,
+      devUrl: new URL("http://127.0.0.1:5733"),
+    })),
+  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-http-" })));
   const layerAuth = EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(ServerEnvironment.layerIdentity),
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-http-" })),
     Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const unexpected = (): never => {
     throw new Error("HTTP viewers can only read frames");
@@ -112,6 +120,9 @@ function fixture(
           }),
         ).pipe(Layer.provide(layerAuth)),
       ),
+      Layer.provide(layerBrowserApiCors),
+      Layer.provide(layerConfig),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
     { disableLogger: true },
   );
@@ -121,16 +132,22 @@ describe("authenticated plugin preview image route", () => {
   it("requires media credentials and read scope before capturing", async () => {
     for (const options of [{ missingCredential: true }, { scopes: [] }]) {
       await using app = fixture(options);
-      const response = await app.handler(new Request(url));
+      const response = await app.handler(new Request(url, { headers: { origin: desktopOrigin } }));
       expect(response.status).toBe(options.missingCredential ? 401 : 403);
+      expect(response.headers.get(PLUGIN_PREVIEW_OBSERVATION_HEADER)).toBeNull();
       expect(app.captures()).toBe(0);
       expect(app.audiences).toEqual(["media"]);
     }
   });
-  it("serves non-cacheable image bytes without adapter receipts", async () => {
+  it("exposes a non-cacheable frame and its observation to the desktop renderer", async () => {
     await using app = fixture();
-    const response = await app.handler(new Request(url));
+    const response = await app.handler(new Request(url, { headers: { origin: desktopOrigin } }));
     expect(response.status).toBe(200);
+    expect(response.headers.get("access-control-allow-origin")).toBe(desktopOrigin);
+    expect(response.headers.get("access-control-allow-credentials")).toBe("true");
+    expect(new Set(response.headers.get("access-control-expose-headers")?.split(/,\s*/))).toEqual(
+      new Set(["etag", PLUGIN_PREVIEW_OBSERVATION_HEADER]),
+    );
     expect(response.headers.get("content-type")).toBe("image/png");
     expect(response.headers.get("cache-control")).toContain("no-store");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
@@ -147,6 +164,11 @@ describe("authenticated plugin preview image route", () => {
     });
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71]));
     expect(JSON.stringify([...response.headers])).not.toContain("receipt");
+
+    const disallowed = await app.handler(
+      new Request(url, { headers: { origin: "https://untrusted.example" } }),
+    );
+    expect(disallowed.headers.get("access-control-allow-origin")).toBeNull();
   });
   it("terminates a pending media response when the authenticated session is revoked", async () => {
     const entered = Promise.withResolvers<void>();
