@@ -17,6 +17,7 @@ import { featureHostCompatibility } from "./featureSharing.ts";
 import { featureResourceDirectory, MAX_FEATURE_SCRIPT_BYTES } from "./featureResources.ts";
 import {
   ArtifactPath,
+  type InstallationMode,
   MAX_METADATA_BYTES,
   ProviderInstallationError,
   WEB_INSTALLED_PREFIX,
@@ -376,7 +377,11 @@ const companionArtifact = (
 });
 
 export const verifyCompanionArtifact = Effect.fn("FeatureInstallation.verifyCompanionArtifact")(
-  function* (directory: string, variant: FeatureCompanionVariant) {
+  function* (
+    directory: string,
+    variant: FeatureCompanionVariant,
+    mode: InstallationMode = "installed",
+  ) {
     const path = yield* Path.Path;
     const fileRoot = path.join(directory, "files");
     yield* requireDirectory(directory);
@@ -389,7 +394,7 @@ export const verifyCompanionArtifact = Effect.fn("FeatureInstallation.verifyComp
       inventoryBytes,
       variant,
     );
-    const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
+    const files = yield* readArtifactFiles(fileRoot, inventory.files, directories, mode);
     yield* verifyCompanionContents(inventory, variant, files);
     const resourceRoot = hasReleaseResources ? path.join(fileRoot, "resources") : undefined;
     return { ...companionArtifact(inventoryBytes, inventory, files), resourceRoot };

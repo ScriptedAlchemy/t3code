@@ -350,10 +350,15 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     Object.freeze({ pluginId, releaseId, hostApiVersion }),
   );
   let closed = false;
+  // Admitted services, tasks and workers become callable together, once every activation and
+  // the context and thread-policy registries are final. Closing also wakes waiting callers.
+  let published = false;
+  const publication = yield* Deferred.make<void>();
   const activationScope = yield* Scope.fork(parentScope, "sequential");
   yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
+    Effect.suspend(() => {
       closed = true;
+      return Deferred.succeed(publication, undefined);
     }),
   );
 
@@ -364,13 +369,61 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         (provider.releaseId !== release.releaseId ||
           provider.hostApiVersion !== release.hostApiVersion),
     );
+  // Plan only from definitions that loaded and match their release. A provider that cannot
+  // load is not a candidate, so it neither satisfies nor makes a dependency ambiguous.
+  const notifications: Array<Effect.Effect<void>> = [];
+  const definitions = new Map<
+    string,
+    {
+      readonly plugin: ReturnType<typeof validateServerFeaturePluginIdentity>;
+      readonly resources: FeatureTaskResources.BoundTaskResources | undefined;
+    }
+  >();
+  for (const { enabled, release } of admitted.plugins) {
+    if (!enabled || conflicts(release) || closed) continue;
+    const loaded = yield* Effect.exit(
+      Effect.gen(function* () {
+        yield* Effect.try({
+          try: () => {
+            validateFeatureReleaseCompatibility(release, {
+              hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+              effectVersion: effectPackageJson.version,
+            });
+            validateNodePluginArtifact(release.artifacts.node);
+          },
+          catch: (cause) => new FeatureActivationError({ cause }),
+        });
+        if (release.state !== undefined) {
+          yield* stateStore.reserve({ format: 1, plugins: [{ enabled, release }] });
+          const retained = yield* stateStore.inspect(release.state.namespace);
+          if (retained !== null && release.state.schemaVersion < retained.minimumReaderVersion) {
+            return yield* new FeatureActivationError({
+              cause: "The selected release cannot read the stored feature state.",
+            });
+          }
+        }
+        const resources = release.resources
+          ? yield* taskResources!
+              .bind(release, release.resources, resourceRoots.get(release.pluginId)!)
+              .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })))
+          : undefined;
+        const module = yield* Effect.tryPromise({
+          try: () => remoteLoader(release),
+          catch: (cause) => new FeatureActivationError({ cause }),
+        });
+        const plugin = yield* Effect.try({
+          try: () => validateServerFeaturePluginIdentity(module, release),
+          catch: (cause) => new FeatureActivationError({ cause }),
+        });
+        return { plugin, resources };
+      }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS)),
+    );
+    if (Exit.isSuccess(loaded)) definitions.set(release.pluginId, loaded.value);
+    else if (Cause.hasInterrupts(loaded.cause)) return yield* Effect.failCause(loaded.cause);
+  }
   const plan = planFeatureDependencies(
     admitted.plugins.map(({ release }) => release),
-    new Set(
-      admitted.plugins.flatMap(({ enabled, release }) =>
-        enabled && !conflicts(release) ? [release.pluginId] : [],
-      ),
-    ),
+    new Set(definitions.keys()),
   );
   const positions = new Map(plan.order.map((id, index) => [id, index]));
   const selectedOrder = new Map(
@@ -420,6 +473,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       }
       continue;
     }
+    const definition = definitions.get(release.pluginId);
+    if (definition === undefined) {
+      catalog.push(Object.freeze({ ...advertised, available: false }));
+      yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
+      continue;
+    }
+    const { plugin, resources } = definition;
     const planned = plan.plugins.find((entry) => entry.pluginId === release.pluginId);
     if (
       !planned ||
@@ -445,41 +505,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       bindings: planned.services,
       activations,
       isCurrent,
+      published: Deferred.await(publication),
     });
     const ready = yield* Deferred.make<void>();
     const candidate = Effect.gen(function* () {
-      yield* Effect.try({
-        try: () => {
-          validateFeatureReleaseCompatibility(release, {
-            hostApiVersion: FEATURE_PLUGIN_API_VERSION,
-            effectVersion: effectPackageJson.version,
-          });
-          validateNodePluginArtifact(release.artifacts.node);
-        },
-        catch: (cause) => new FeatureActivationError({ cause }),
-      });
-      if (release.state !== undefined) {
-        yield* stateStore.reserve({ format: 1, plugins: [{ enabled, release }] });
-        const retained = yield* stateStore.inspect(release.state.namespace);
-        if (retained !== null && release.state.schemaVersion < retained.minimumReaderVersion) {
-          return yield* new FeatureActivationError({
-            cause: "The selected release cannot read the stored feature state.",
-          });
-        }
-      }
-      const resources = release.resources
-        ? yield* taskResources!
-            .bind(release, release.resources, resourceRoots.get(release.pluginId)!)
-            .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })))
-        : undefined;
-      const module = yield* Effect.tryPromise({
-        try: () => remoteLoader(release),
-        catch: (cause) => new FeatureActivationError({ cause }),
-      });
-      const plugin = yield* Effect.try({
-        try: () => validateServerFeaturePluginIdentity(module, release),
-        catch: (cause) => new FeatureActivationError({ cause }),
-      });
       const projectStorage =
         plugin.projectStorage && Option.isSome(storage)
           ? storage.value.bind({
@@ -514,7 +543,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             state,
             projectStorage,
             services: bindings,
-            awaitReady: Deferred.await(ready),
+            awaitReady: Deferred.await(ready).pipe(Effect.andThen(Deferred.await(publication))),
             ...(Option.isSome(evidence) ? { evidence: evidence.value } : {}),
             isCurrent,
           })
@@ -591,6 +620,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         bindEvidence,
         services: bindings,
         isCurrent,
+        isPublished: () => published,
         isOpen: () => !closed && scope.state._tag !== "Closed",
       }).pipe(Scope.provide(scope));
       return {
@@ -622,7 +652,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       activations.set(release.pluginId, result.value);
       tools.push(...result.value.bindingsForTools);
       yield* Deferred.succeed(ready, undefined);
-      yield* result.value.notify;
+      notifications.push(result.value.notify);
       catalog.push(
         Object.freeze({
           ...advertised,
@@ -670,6 +700,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   });
   if (Option.isSome(contexts)) yield* contexts.value.finish;
   if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
+  published = !closed;
+  yield* Deferred.succeed(publication, undefined);
+  for (const notify of notifications) yield* notify;
   if (Option.isSome(continuations)) yield* continuations.value.notifyAvailable;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;

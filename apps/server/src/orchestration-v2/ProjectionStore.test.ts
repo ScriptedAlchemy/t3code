@@ -831,36 +831,39 @@ it.effect("finds the thread behind a provider's native thread id", () =>
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = yield* addRolledBackRecoveryCandidate("native-thread-lookup");
     const now = yield* DateTime.now;
-    yield* store.apply({
-      id: EventId.make("event:native-thread-lookup"),
-      type: "provider-thread.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: ProviderThreadId.make("provider-thread:native-thread-lookup"),
-        appThreadId: threadId,
-        driver,
-        providerInstanceId,
-        providerSessionId: null,
-        ownerNodeId: null,
-        nativeThreadRef: { driver, nativeId: "native-session-1", strength: "strong" },
-        nativeConversationHeadRef: null,
-        lastRunOrdinal: null,
-        handoffIds: [],
-        forkedFrom: null,
-        status: "idle",
-        firstRunOrdinal: 1,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
+    const claude = ProviderDriverKind.make("claudeAgent");
+    for (const [nativeId, refDriver, strength] of [
+      ["native-session-1", driver, "strong"],
+      ["weak", driver, "weak"],
+      ["conflict", claude, "strong"],
+      ["legacy", driver, "strong"],
+    ] as const) {
+      yield* store.apply(
+        providerThreadUpdatedEvent(
+          `event:${nativeId}`,
+          makeProviderThread(threadId, ProviderThreadId.make(`provider-thread:${nativeId}`), now, {
+            nativeThreadRef: { driver: refDriver, nativeId, strength },
+          }),
+        ),
+      );
+    }
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE orchestration_v2_projection_provider_threads
+      SET provider_instance_id = NULL WHERE provider_thread_id = 'provider-thread:legacy'
+    `;
     assert.equal(yield* store.findThreadIdByNativeThreadId("native-session-1"), threadId);
     assert.equal(yield* store.findThreadIdByNativeThreadId("native-session-2"), null);
+    assert.equal((yield* store.findOwnedNativeThreadIds(driver, [])).size, 0);
+    const ids = ["native-session-1", "native-session-2"];
     assert.deepEqual(
-      [...(yield* store.findOwnedNativeThreadIds(["native-session-1", "native-session-2"]))],
-      ["native-session-1"],
+      yield* store.findOwnedNativeThreadIds(driver, ids),
+      new Set(["native-session-1"]),
     );
-    assert.equal((yield* store.findOwnedNativeThreadIds([])).size, 0);
+    assert.deepEqual(
+      yield* store.findOwnedNativeThreadIds(claude, [...ids, "weak", "conflict", "legacy"]),
+      new Set(["weak", "conflict", "legacy"]),
+    );
   }).pipe(
     Effect.provide(
       ProjectionStore.layer.pipe(
