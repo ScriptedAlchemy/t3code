@@ -376,7 +376,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             <div className="group/details-items">
-              <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
               <HostViewSurface
                 surface="thread.details"
                 owner={
@@ -388,7 +387,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   projectName: props.activeProjectName ?? null,
                   workingDirectory: props.gitCwd,
                 }}
-              />
+              >
+                <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
+              </HostViewSurface>
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">

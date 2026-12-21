@@ -63,8 +63,7 @@ export function FoldedSettingsSection({
             </div>
             <CollapsiblePanel>
               <SettingsGroup>
-                {children}
-                <SettingsSectionViews sectionId={id} />
+                <SettingsSectionViews sectionId={id}>{children}</SettingsSectionViews>
               </SettingsGroup>
             </CollapsiblePanel>
           </div>
@@ -100,8 +99,7 @@ export function FoldedSettingsSection({
         ) : null}
         <CollapsiblePanel>
           <div className="border-t border-border/50 *:not-first:border-t *:not-first:border-border/50">
-            {children}
-            <SettingsSectionViews sectionId={id} />
+            <SettingsSectionViews sectionId={id}>{children}</SettingsSectionViews>
           </div>
         </CollapsiblePanel>
       </Collapsible>

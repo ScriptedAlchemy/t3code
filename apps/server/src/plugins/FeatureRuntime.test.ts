@@ -857,7 +857,7 @@ describe("feature activation and operations", () => {
         format: 29,
         pluginId: "example/unsupported",
         contributions: [
-          { kind: "view.decorator", localId: "editor", surface: "file.preview", order: 0 },
+          { kind: "composer.intent.prepare", localId: "prepare", fields: ["text"], order: 0 },
         ],
         operations: [
           { localId: "project-context", version: "1", scope: "project", access: "read" },

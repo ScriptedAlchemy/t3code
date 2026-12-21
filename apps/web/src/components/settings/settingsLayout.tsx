@@ -274,15 +274,24 @@ export function SettingsSection({
         </div>
       )}
       <SettingsGroup data-settings-scroll-target={hideTitle ? "" : undefined} variant={variant}>
-        {children}
-        {sectionProps.id ? <SettingsSectionViews sectionId={sectionProps.id} /> : null}
+        {sectionProps.id ? (
+          <SettingsSectionViews sectionId={sectionProps.id}>{children}</SettingsSectionViews>
+        ) : (
+          children
+        )}
       </SettingsGroup>
     </section>
   );
 }
 
 /** Plugin views for a section, bound to the one environment or project the page edits. */
-export function SettingsSectionViews({ sectionId }: { readonly sectionId: string }) {
+export function SettingsSectionViews({
+  sectionId,
+  children,
+}: {
+  readonly sectionId: string;
+  readonly children: ReactNode;
+}) {
   const context = useOptionalSettingsScope();
   const target =
     context && !context.deviceOnly && context.targets.length === 1 ? context.targets[0] : null;
@@ -291,7 +300,9 @@ export function SettingsSectionViews({ sectionId }: { readonly sectionId: string
       surface="settings.section"
       owner={target ? { environmentId: target.environmentId, projectId: target.projectId } : null}
       data={{ sectionId }}
-    />
+    >
+      {children}
+    </HostViewSurface>
   );
 }
 

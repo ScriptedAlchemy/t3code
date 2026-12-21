@@ -131,7 +131,12 @@ describe("format 29 feature declarations", () => {
       ...declaresWorker,
       contributions: [
         ...declaresWorker.contributions,
-        { kind: "view.decorator", localId: "editor", surface: "file.preview", order: 1 } as const,
+        {
+          kind: "composer.intent.prepare",
+          localId: "prepare",
+          fields: ["text"],
+          order: 1,
+        } as const,
       ],
     };
     expect(decode(unavailable)).toEqual(selection(unavailable));

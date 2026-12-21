@@ -1,16 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import {
-  UiViewSurface,
-  type UiViewData,
-  type UiViewIdentity,
-  type UiViewName,
-} from "@t3tools/plugin-api/ui";
+  AuthOrchestrationReadScope,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { UiViewSurface, type UiViewData, type UiViewName } from "@t3tools/plugin-api/ui";
+import type { ReactNode } from "react";
 
 import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { useUiComposition, useUiCompositionValue } from "~/federation/uiComposition";
 import { useQuietThreadShellSelector } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
+import { useEnvironmentScope } from "~/state/session";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
 /** A thread resolves its own project; settings and other non-thread owners name it directly. */
@@ -18,52 +20,78 @@ export type HostViewOwner =
   | ScopedThreadRef
   | { readonly environmentId: EnvironmentId; readonly projectId: ProjectId | null };
 
-/**
- * Renders the plugin views registered for `surface` whose release is the one this environment
- * currently runs, each with the owner's feature client. Renders nothing for a surface without one.
- */
-export function HostViewSurface<K extends UiViewName>(props: {
+interface ViewProps<K extends UiViewName> {
   readonly surface: K;
-  readonly owner: HostViewOwner | null;
   readonly data: UiViewData[K];
-}) {
-  const { surface, owner } = props;
-  const registered = useUiCompositionValue((snapshot) =>
-    snapshot.views.some((view) => view.surface === surface),
-  );
-  return registered && owner ? (
-    <AdmittedViews surface={surface} owner={owner} data={props.data} />
-  ) : null;
+  readonly children?: ReactNode;
 }
 
-function AdmittedViews<K extends UiViewName>(props: {
-  readonly surface: K;
-  readonly owner: HostViewOwner;
-  readonly data: UiViewData[K];
-}) {
-  const { surface, owner } = props;
-  const registry = useUiComposition();
-  const views = useUiCompositionValue((snapshot) => snapshot.views);
-  const { environmentId } = owner;
+export function useRegisteredView(surface: UiViewName) {
+  return useUiCompositionValue((snapshot) =>
+    snapshot.views.some(
+      (view) => view.surface === surface && (view.kind !== "view.replacement" || view.selected),
+    ),
+  );
+}
+
+export function HostViewSurface<K extends UiViewName>(
+  props: ViewProps<K> & { readonly owner: HostViewOwner | null },
+) {
+  const registered = useRegisteredView(props.surface);
+  return registered && props.owner ? <OwnedView {...props} owner={props.owner} /> : props.children;
+}
+
+function OwnedView<K extends UiViewName>(props: ViewProps<K> & { readonly owner: HostViewOwner }) {
+  const { owner } = props;
   const threadRef = "threadId" in owner ? owner : null;
-  const threadProjectId = useQuietThreadShellSelector(threadRef, (shell) => shell?.projectId);
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const threadProjectId = useQuietThreadShellSelector(threadRef, (shell) =>
+    shell && shell.deletedAt === null && shell.archivedAt === null ? shell.projectId : undefined,
+  );
+  const canReadThread = useEnvironmentScope(
+    threadRef?.environmentId ?? null,
+    AuthOrchestrationReadScope,
+  );
   const projectId = "threadId" in owner ? threadProjectId : owner.projectId;
-  // A thread view waits for its shell: an unknown owner must not bind project services.
-  if (projectId === undefined) return null;
-  const allowView = (view: UiViewIdentity) =>
-    workspaceRuntimeRequestGeneration(config, { environmentId }, view) !== null;
-  if (!views.some((view) => view.surface === surface && allowView(view))) return null;
-  const scope = { environmentId, projectId, threadId: threadRef?.threadId ?? null };
+  if (projectId === undefined || (threadRef && !canReadThread)) return props.children;
   return (
-    <HostFeatureClientProvider key={JSON.stringify(scope)} scope={scope}>
-      <UiViewSurface
-        registry={registry}
-        allowView={allowView}
-        surface={surface}
-        scope={scope}
-        data={props.data}
-      />
-    </HostFeatureClientProvider>
+    <ScopedHostView
+      {...props}
+      scope={{
+        environmentId: owner.environmentId,
+        projectId,
+        threadId: threadRef?.threadId ?? null,
+      }}
+    />
+  );
+}
+
+/** Used once the caller has validated the owner and any data-specific grants. */
+export function ScopedHostView<K extends UiViewName>(
+  props: ViewProps<K> & {
+    readonly scope: {
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId | null;
+      readonly threadId: ScopedThreadRef["threadId"] | null;
+    };
+    readonly contributionsOnly?: boolean | undefined;
+  },
+) {
+  const { scope } = props;
+  const registry = useUiComposition();
+  const config = useAtomValue(serverEnvironment.configValueAtom(scope.environmentId));
+  return (
+    <UiViewSurface
+      {...props}
+      registry={registry}
+      allowView={(view) => workspaceRuntimeRequestGeneration(config, scope, view) !== null}
+      renderView={(view, children) => (
+        <HostFeatureClientProvider
+          key={JSON.stringify([scope, workspaceRuntimeRequestGeneration(config, scope, view)])}
+          scope={scope}
+        >
+          {children}
+        </HostFeatureClientProvider>
+      )}
+    />
   );
 }

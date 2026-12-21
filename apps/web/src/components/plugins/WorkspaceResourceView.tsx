@@ -47,6 +47,7 @@ import ReadOnlySourcePreview, {
 } from "../files/ReadOnlySourcePreview";
 import { useProjectFileQuery } from "../files/projectFilesQueryState";
 import { usePreviewSession } from "../preview/usePreviewSession";
+import { WorkspaceSourceView } from "./WorkspaceSourceActions";
 import { useWorkspaceHost } from "./workspaceHostContext";
 
 interface TextSnapshot {
@@ -101,11 +102,25 @@ function quotedLines(text: string, selection: ReadOnlySourceQuoteSelection): str
     .join("\n");
 }
 
+type SavedSource = Parameters<typeof WorkspaceSourceView>[0]["source"];
+
+function WorkspaceSnapshotPreview({
+  source,
+  ...preview
+}: Parameters<typeof ReadOnlySourcePreview>[0] & { readonly source: SavedSource }) {
+  return (
+    <WorkspaceSourceView source={source} surface="file.preview">
+      <ReadOnlySourcePreview {...preview} />
+    </WorkspaceSourceView>
+  );
+}
+
 export function WorkspaceSourceSnapshot(
   props: WorkspaceResourceViewProps & {
     readonly name: string;
     readonly label: string;
     readonly snapshot: TextSnapshot;
+    readonly source?: SavedSource;
   },
 ) {
   const [held, setHeld] = useState(props.snapshot);
@@ -140,7 +155,8 @@ export function WorkspaceSourceSnapshot(
           <T>Only part of this content is available.</T>
         </p>
       ) : null}
-      <ReadOnlySourcePreview
+      <WorkspaceSnapshotPreview
+        source={props.source ?? null}
         name={props.name}
         text={snapshot.text}
         onQuoteSelection={onQuoteSelection}
@@ -153,6 +169,7 @@ function FileResource(
   props: WorkspaceResourceViewProps & {
     readonly resource: Extract<WorkspaceResource, { kind: "file" }>;
     readonly cwd: string;
+    readonly projectId: ProjectId;
   },
 ) {
   const query = useProjectFileQuery(
@@ -168,12 +185,9 @@ function WorkspaceFileContent({
   ...props
 }: WorkspaceResourceViewProps & {
   readonly resource: Extract<WorkspaceResource, { kind: "file" }>;
-  readonly query: {
-    readonly data: { readonly contents: string; readonly truncated: boolean } | null;
-    readonly isFile: boolean;
-    readonly error: string | null;
-    readonly isPending: boolean;
-  };
+  readonly cwd: string;
+  readonly projectId: ProjectId;
+  readonly query: ReturnType<typeof useProjectFileQuery>;
 }) {
   const gt = useGT();
   const available =
@@ -193,6 +207,20 @@ function WorkspaceFileContent({
         {query.isPending ? gt`Loading file…` : (query.error ?? gt`File unavailable`)}
       </ResourceNotice>
     );
+  const savedFile = query.savedData;
+  const source =
+    savedFile?.contents === held.text && savedFile.truncated === held.truncated
+      ? {
+          threadRef: scopeThreadRef(
+            props.resource.environmentId as EnvironmentId,
+            props.resource.threadId as ThreadId,
+          ),
+          projectId: props.projectId,
+          cwd: props.cwd,
+          savedFile,
+          revealLine: props.resource.line ?? null,
+        }
+      : null;
   return (
     <>
       {props.live === true && !query.isPending && (!query.isFile || query.error) ? (
@@ -202,6 +230,7 @@ function WorkspaceFileContent({
       ) : null}
       <WorkspaceSourceSnapshot
         {...props}
+        source={source}
         name={props.resource.path}
         label={gt`Workspace file snapshot: ${{ path: props.resource.path }}`}
         snapshot={held}
@@ -980,7 +1009,13 @@ function ScopedResource(props: WorkspaceResourceViewProps) {
   switch (resource.kind) {
     case "file":
       return cwd ? (
-        <FileResource {...props} resource={resource} cwd={cwd} />
+        <FileResource
+          key={JSON.stringify([projection.thread.projectId, cwd])}
+          {...props}
+          resource={resource}
+          cwd={cwd}
+          projectId={projection.thread.projectId}
+        />
       ) : (
         <ResourceNotice>
           <T>The source workspace is unavailable.</T>

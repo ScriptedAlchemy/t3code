@@ -36,7 +36,7 @@ import {
 } from "lucide-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
-import { memo, useRef, useState } from "react";
+import { memo, useRef, useState, type ReactNode } from "react";
 
 import {
   COMPOSER_PULL_REQUEST_DRAG_TYPE,
@@ -867,7 +867,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     primaryEnvironmentId,
   };
 
-  const pluginViews = (
+  const withLinkedItemsView = (content: ReactNode) => (
     <HostViewSurface
       surface="thread.linked-items"
       owner={threadRef}
@@ -887,11 +887,13 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           })),
         ],
       }}
-    />
+    >
+      {content}
+    </HostViewSurface>
   );
 
   if (linkCount === 0 && allIssues.length === 0) {
-    return (
+    return withLinkedItemsView(
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />
         <p className="text-sm font-medium">
@@ -907,8 +909,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           <PlusIcon className="size-3.5" />
           <T>Link pull request</T>
         </Button>
-        {pluginViews}
-      </div>
+      </div>,
     );
   }
 
@@ -924,86 +925,89 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           onSort={sortItems}
           onToggleStatus={toggleStatus}
         />
-        <div className="shrink-0 empty:hidden">{pluginViews}</div>
-        <p className="sr-only" role="status">
-          {gt`${plural(
-            {
-              count: visibleCount,
-            },
-            {
-              one: part`${{
-                count: visibleCount,
-              }} linked item`,
-              other: part`${{
-                count: visibleCount,
-              }} linked items`,
-            },
-          )}. Sort order: ${{
-            sort: resolve(SORT_LABELS[sort]),
-          }}.`}
-        </p>
-        {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
+        {withLinkedItemsView(
+          <>
+            <p className="sr-only" role="status">
+              {gt`${plural(
+                {
+                  count: visibleCount,
+                },
+                {
+                  one: part`${{
+                    count: visibleCount,
+                  }} linked item`,
+                  other: part`${{
+                    count: visibleCount,
+                  }} linked items`,
+                },
+              )}. Sort order: ${{
+                sort: resolve(SORT_LABELS[sort]),
+              }}.`}
+            </p>
+            {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
           view are mounted. */}
-        <LegendList<PullRequestListLine>
-          ref={listRef}
-          data={lines}
-          keyExtractor={lineKey}
-          extraData={rowInputs}
-          ListHeaderComponent={
-            issues.length > 0 ? (
-              <>
-                <section aria-label={gt`Linked issues`} className="flex flex-col">
-                  <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                    <T>Issues</T>
-                  </h2>
-                  <ThreadDetailsIssueRows
-                    links={issues}
-                    threadRef={threadRef}
-                    compact={false}
-                    mountScope="linked-items"
-                    onUnlink={canUnlinkIssue ? handleUnlinkIssue : undefined}
-                  />
-                </section>
-                {lines.length > 0 ? (
-                  <h2 className="mt-2 flex min-w-0 items-baseline justify-between gap-3 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-                    <span className="shrink-0">
-                      <T>Pull requests</T>
-                    </span>
+            <LegendList<PullRequestListLine>
+              ref={listRef}
+              data={lines}
+              keyExtractor={lineKey}
+              extraData={rowInputs}
+              ListHeaderComponent={
+                issues.length > 0 ? (
+                  <>
+                    <section aria-label={gt`Linked issues`} className="flex flex-col">
+                      <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                        <T>Issues</T>
+                      </h2>
+                      <ThreadDetailsIssueRows
+                        links={issues}
+                        threadRef={threadRef}
+                        compact={false}
+                        mountScope="linked-items"
+                        onUnlink={canUnlinkIssue ? handleUnlinkIssue : undefined}
+                      />
+                    </section>
+                    {lines.length > 0 ? (
+                      <h2 className="mt-2 flex min-w-0 items-baseline justify-between gap-3 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                        <span className="shrink-0">
+                          <T>Pull requests</T>
+                        </span>
+                        {sharedRepositoryLabel}
+                      </h2>
+                    ) : null}
+                  </>
+                ) : sharedRepositoryLabel !== null ? (
+                  <h2 className="flex min-w-0 px-2 pt-0.5 pb-1 text-xs text-muted-foreground">
                     {sharedRepositoryLabel}
                   </h2>
-                ) : null}
-              </>
-            ) : sharedRepositoryLabel !== null ? (
-              <h2 className="flex min-w-0 px-2 pt-0.5 pb-1 text-xs text-muted-foreground">
-                {sharedRepositoryLabel}
-              </h2>
-            ) : null
-          }
-          ListEmptyComponent={
-            visibleCount === 0 ? (
-              <div className="px-2 py-6 text-center text-sm text-muted-foreground">
-                <T>No matching linked items</T>
-              </div>
-            ) : null
-          }
-          renderItem={({ item: line }) => (
-            <LinkRow
-              line={line}
-              threadRef={threadRef}
-              reference={references.get(line.link) ?? null}
-              speedMode={speedMode}
-              onUnlink={handleUnlink}
-              onSetWatching={supportsWatch ? handleSetWatching : null}
-              onIntent={intendLink}
-              canStartWatch={canStartWatch}
-              showRepository={showRepository}
-              focusDefault={issues.length === 0}
+                ) : null
+              }
+              ListEmptyComponent={
+                visibleCount === 0 ? (
+                  <div className="px-2 py-6 text-center text-sm text-muted-foreground">
+                    <T>No matching linked items</T>
+                  </div>
+                ) : null
+              }
+              renderItem={({ item: line }) => (
+                <LinkRow
+                  line={line}
+                  threadRef={threadRef}
+                  reference={references.get(line.link) ?? null}
+                  speedMode={speedMode}
+                  onUnlink={handleUnlink}
+                  onSetWatching={supportsWatch ? handleSetWatching : null}
+                  onIntent={intendLink}
+                  canStartWatch={canStartWatch}
+                  showRepository={showRepository}
+                  focusDefault={issues.length === 0}
+                />
+              )}
+              estimatedItemSize={44}
+              drawDistance={440}
+              className="min-h-0 flex-1 overscroll-contain p-1.5"
             />
-          )}
-          estimatedItemSize={44}
-          drawDistance={440}
-          className="min-h-0 flex-1 overscroll-contain p-1.5"
-        />
+          </>,
+        )}
         <footer className="flex items-center justify-between gap-1 border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
           {filtered ? (
             <div className="flex min-w-0 flex-wrap items-center gap-1">

@@ -203,7 +203,7 @@ describe("feature UI startup", () => {
       format: 29,
       pluginId: "example/unsupported",
       contributions: [
-        { localId: "unsupported", kind: "view.decorator", surface: "file.preview", order: 0 },
+        { localId: "unsupported", kind: "composer.intent.prepare", fields: ["text"], order: 0 },
       ],
     } satisfies FeaturePluginRelease;
     const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
@@ -507,7 +507,12 @@ describe("feature browser contributions", () => {
       ...traceDecay,
       contributions: [
         ...traceDecay.contributions,
-        { kind: "view.decorator", localId: "editor", surface: "file.preview", order: 1 } as const,
+        {
+          kind: "composer.intent.prepare",
+          localId: "prepare",
+          fields: ["text"],
+          order: 1,
+        } as const,
       ],
     };
     expect(projectBrowserFeatures(select(unsupported)).plugins).toEqual([]);
