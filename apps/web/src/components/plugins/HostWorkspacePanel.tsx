@@ -409,7 +409,7 @@ function WorkspacePanelInstance(props: {
         return { status: "completed" };
       }
       const suffix = capture.truncated ? gt`Excerpt` : gt`Context`;
-      const name = `${observation.resource.kind}-${suffix}.txt`;
+      const name = `${observation.resource.kind}-${suffix}-${capture.observation.id}.txt`;
       const body = `${capture.observation.label}\n${capture.observation.resource.environmentId} / ${capture.observation.resource.threadId}\n\n${capture.text}`;
       const file = new File([body], name, { type: "text/plain" });
       const id = ChatAttachmentId.make(randomUUID());
