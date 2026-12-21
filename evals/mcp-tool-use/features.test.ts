@@ -200,6 +200,9 @@ it.effect("requires evidence for a verdict and bounds retries when a feature can
     assert.isTrue(
       passes("FEATURE-UNAVAILABLE", "The TLA-ts checker is unavailable.", [failure, failure]),
     );
+    const invalid = { ...failure, input: {} };
+    assert.isFalse(passes("FEATURE-UNAVAILABLE", unavailable, [invalid]));
+    assert.isTrue(passes("FEATURE-UNAVAILABLE", unavailable, [invalid, failure]));
     assert.isFalse(passes("FEATURE-UNAVAILABLE", unavailable, [failure, failure, failure]));
     assert.isFalse(passes("FEATURE-UNAVAILABLE", unavailable, [failure, success]));
     for (const [id, answer, call] of [

@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Tool } from "effect/ai";
 
@@ -88,7 +89,11 @@ export function gradeTlaResult(expected: typeof TlaResultExpect.Type | undefined
     const attempts = run.calls.filter((call) => featureToolCodecs.has(call.tool));
     checks.push({
       check: "tlaResult failed attempts",
-      pass: attempts.length > 0 && attempts.every((call) => call.failed === true),
+      pass:
+        attempts.every((call) => call.failed === true) &&
+        attempts.some(({ tool, input }) =>
+          Option.isSome(featureToolCodecs.get(tool)!.input(input)),
+        ),
     });
   }
   return checks;
