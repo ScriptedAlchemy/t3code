@@ -80,7 +80,7 @@ let nativeCalls = 0;
 let pause:
   | { command: string; started: PromiseWithResolvers<void>; resume: PromiseWithResolvers<void> }
   | undefined;
-let confirmed = true;
+let clickResult: "confirmed" | "unverifiable" | "misplaced" = "confirmed";
 let denied = false;
 const cli = async (
   executable: string,
@@ -94,8 +94,8 @@ const cli = async (
     "--json",
   ]);
   NodeAssert.deepEqual(Object.keys(options.env).sort(), ["HOME", "PATH"]);
-  const data = (value: unknown, effect?: string) => ({
-    stdout: JSON.stringify({ success: true, data: value, effect }),
+  const data = (value: unknown) => ({
+    stdout: JSON.stringify({ success: true, data: value }),
   });
   nativeCalls++;
   if (pause && pause.command === args[0]) {
@@ -121,8 +121,8 @@ const cli = async (
       return data({
         target_application_info: { pid: 37 },
         windows: [
-          { window_title: "Other", window_id: 46, bounds: { x: 4, y: 5, width: 1, height: 1 } },
-          { window_title: "Test", window_id: 45, bounds: { x: 4, y: 5, width: 1, height: 1 } },
+          { window_title: "Other", window_id: 46, bounds: { x: -4, y: 5, width: 1, height: 1 } },
+          { window_title: "Test", window_id: 45, bounds: { x: -4, y: 5, width: 1, height: 1 } },
         ],
       });
     case "see": {
@@ -142,7 +142,7 @@ const cli = async (
             coordinates: {
               coordinate_space: "global_display_points",
               logical_bounds: [
-                [4, 5],
+                [-4.5, 5.5],
                 [1, 1],
               ],
               image_size_pixels: { width: 1, height: 1 },
@@ -152,18 +152,64 @@ const cli = async (
         ],
       });
     }
-    case "click":
+    case "click": {
       NodeAssert.equal(args[args.indexOf("--snapshot") + 1], snapshot);
+      NodeAssert.equal(args[args.indexOf("--at") + 1], "0,0");
       clicks++;
-      return data(
-        {
-          deliveryMode: "background",
-          coordinateSpace: "window_relative",
-          targetWindowId: 45,
-          inputCoordinates: { x: 0, y: 0 },
-        },
-        confirmed ? "confirmed" : "unverifiable",
-      );
+      const input = { x: 0, y: 0 };
+      const resolved = { x: -4.5, y: 5.5 };
+      const identity = { pid: 37, window_id: 45, process_start_identity_decimal: "97" };
+      const verified = clickResult !== "unverifiable";
+      const effect = verified ? "confirmed" : "unverifiable";
+      return {
+        stdout: JSON.stringify({
+          success: true,
+          effect,
+          outcome: {
+            state: verified ? "confirmed_change" : "dispatched_unverified",
+            effect,
+            route: "bridge",
+            delivery_mode: "background",
+            delivery_mechanism: verified ? "accessibility_action" : "window_targeted_events",
+            dispatched_unit_count: verified ? 1 : 3,
+            dispatch_state: "dispatched",
+            evidence: verified ? "verified_change" : "delivery_accepted",
+            retry_safety: verified ? "not_applicable" : "unsafe",
+            escalation: verified ? "none" : "observe_before_retry",
+            mutation_dispatched: true,
+            retry_safe: false,
+            requires_fresh_observation: !verified,
+          },
+          target_identity: { ...identity, kind: "window" },
+          target_receipt: { ...identity, process_start_identity: 97 },
+          data: {
+            deliveryMode: "background",
+            clickType: "single",
+            coordinateSpace: "window_relative",
+            targetWindowId: 45,
+            inputCoordinates: input,
+            screenCoordinates: clickResult === "misplaced" ? { x: -4, y: 5 } : resolved,
+            clickLocation: resolved,
+            targetPoint: {
+              source: "coordinates",
+              original: input,
+              resolved,
+              coordinate: {
+                coordinateSpace: "window_relative",
+                input,
+                resolved,
+                targetPID: 37,
+                targetWindow: {
+                  windowID: 45,
+                  title: "Test",
+                  bounds: { ...resolved, width: 1, height: 1 },
+                },
+              },
+            },
+          },
+        }),
+      };
+    }
     default:
       throw new Error("Unexpected native operation");
   }
@@ -547,15 +593,22 @@ const check = Effect.gen(function* () {
     );
     NodeAssert.ok(!(yield* call("t3_feature_preview_click", request)).isError);
     NodeAssert.equal((yield* call("t3_feature_preview_click", request)).isError, true);
-    confirmed = false;
-    const next = read(yield* call("peekaboo_observe", { input: { handle } }), frame);
-    const uncertain = { ...request, mediaId: next.value.observation.mediaId };
-    const result = yield* call("t3_feature_preview_click", uncertain);
-    NodeAssert.ok(result.isError);
-    NodeAssert.ok(
-      result.content.some((part) => part.type === "text" && part.text.includes("input-uncertain")),
-    );
-    NodeAssert.equal((yield* call("t3_feature_preview_click", uncertain)).isError, true);
+    NodeAssert.equal(clicks, 1);
+    for (const response of ["unverifiable", "misplaced"] as const) {
+      clickResult = response;
+      const before: number = clicks;
+      const next = read(yield* call("peekaboo_observe", { input: { handle } }), frame);
+      const uncertain = { ...request, mediaId: next.value.observation.mediaId };
+      const result = yield* call("t3_feature_preview_click", uncertain);
+      NodeAssert.ok(result.isError);
+      NodeAssert.ok(
+        result.content.some(
+          (part) => part.type === "text" && part.text.includes("input-uncertain"),
+        ),
+      );
+      NodeAssert.equal((yield* call("t3_feature_preview_click", uncertain)).isError, true);
+      NodeAssert.equal(clicks, before + 1);
+    }
     const fresh = read(yield* call("peekaboo_observe", { input: { handle } }), frame);
     NodeAssert.notEqual(fresh.value.observation.mediaId, observation.mediaId);
     const outstanding = yield* choose();
@@ -677,7 +730,7 @@ const check = Effect.gen(function* () {
     );
     yield* dispatch();
     const last = yield* observe();
-    NodeAssert.equal(clicks, 2);
+    NodeAssert.equal(clicks, 3);
     yield* registry.revokeThread(threadId);
     yield* Effect.flip(
       previews.frame(

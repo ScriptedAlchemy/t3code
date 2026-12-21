@@ -19,27 +19,84 @@ const target = {
   title: "Notes",
 };
 const snapshot = "ps1_" + "a".repeat(32);
-const fixture = (scale: number, fraction = 0) => {
+const identity = { pid: 37, window_id: 45, process_start_identity_decimal: "9007199254740993" };
+const targetReceipt = {
+  ...identity,
+  process_start_identity: JSON.rawJSON(identity.process_start_identity_decimal),
+};
+const confirmed = {
+  state: "confirmed_change",
+  effect: "confirmed",
+  route: "bridge",
+  delivery_mechanism: "accessibility_action",
+  delivery_mode: "background",
+  dispatched_unit_count: 1,
+  evidence: "verified_change",
+  dispatch_state: "dispatched",
+  retry_safety: "not_applicable",
+  escalation: "none",
+  mutation_dispatched: true,
+  retry_safe: false,
+  requires_fresh_observation: false,
+};
+const fixture = (scale: number, fraction = 0, width = 64 + fraction, height = 48) => {
+  const origin = { x: -50 - fraction, y: 72 + fraction };
+  const input = { x: 23, y: 12 };
+  const resolved = { x: origin.x + input.x, y: origin.y + input.y };
+  const coordinate = {
+    coordinateSpace: "window_relative",
+    input,
+    resolved,
+    targetWindow: { windowID: 45, title: "Test", bounds: { ...origin, width, height } },
+    targetPID: 37,
+    targetApp: "Notes",
+  };
+  const clickResult = {
+    targetWindowId: 45,
+    targetApp: "Notes",
+    deliveryMode: "background",
+    clickType: "single",
+    coordinateSpace: "window_relative",
+    inputCoordinates: input,
+    screenCoordinates: resolved,
+    clickLocation: resolved,
+    targetPoint: { source: "coordinates", original: input, resolved, coordinate },
+  };
+  const response = {
+    success: true,
+    effect: "confirmed",
+    outcome: confirmed,
+    target_identity: { kind: "window", ...identity },
+    target_receipt: targetReceipt,
+    data: clickResult,
+  };
+  const logicalBounds = [
+    [origin.x, origin.y],
+    [width, height],
+  ];
+  const size = { width: Math.round(width * scale), height: Math.round(height * scale) };
   const state = {
-    generation: "9007199254740993",
-    width: 64 + fraction,
-    x: -50 - fraction,
+    generation: identity.process_start_identity_decimal,
+    width,
+    x: origin.x,
     duplicate: false,
     id: 45,
     selected: 45,
     denied: "",
     clicks: 0,
     corrupt: false,
-    confirm: true,
+    response: response as Record<string, unknown>,
+    captureReceipt: targetReceipt,
+    observed: { resolved_kind: "window-id", window_id: 45, bounds: logicalBounds },
+    captureEvidence: {} as Record<string, unknown>,
+    size,
     scale,
   };
-  const size = { width: (64 + fraction) * scale, height: 48 * scale };
   const host: PeekabooHost = {
     platform: "darwin",
     execute: async (args) => {
       const flag = (name: string) => args[args.indexOf(name) + 1];
-      const data = (value: unknown, effect?: string) =>
-        JSON.stringify({ success: true, data: value, effect });
+      const data = (value: unknown) => JSON.stringify({ success: true, data: value });
       switch (args[0]) {
         case "permissions":
           return data({
@@ -59,7 +116,7 @@ const fixture = (scale: number, fraction = 0) => {
             windows: Array.from({ length: state.duplicate ? 2 : 1 }, () => ({
               window_id: state.id,
               window_title: "Test",
-              bounds: { x: Math.trunc(state.x), y: 72, width: Math.trunc(state.width), height: 48 },
+              bounds: { x: Math.trunc(state.x), y: 72, width: Math.trunc(state.width), height },
             })),
           });
         case "see": {
@@ -68,26 +125,29 @@ const fixture = (scale: number, fraction = 0) => {
           const file = flag("--path")!;
           const image = new PNG(size);
           image.data.fill(0);
-          image.data[4 * (12 * scale * size.width + 23 * scale)] = 255;
+          image.data[4 * (Math.round(12 * scale) * size.width + Math.round(23 * scale))] = 255;
           const bytes = PNG.sync.write(image);
           if (state.corrupt) bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1;
           await NodeFSP.writeFile(file, bytes);
-          return data({
-            files: [{ window_id: state.selected, path: file, mime_type: "image/png" }],
-            snapshot_id: snapshot,
-            observations: [
-              {
-                coordinates: {
-                  coordinate_space: "global_display_points",
-                  logical_bounds: [
-                    [-50 - fraction, 72],
-                    [64 + fraction, 48],
-                  ],
-                  scale_factor: state.scale,
-                  image_size_pixels: size,
+          return JSON.stringify({
+            success: true,
+            ...state.captureEvidence,
+            target_receipt: state.captureReceipt,
+            data: {
+              files: [{ window_id: state.selected, path: file, mime_type: "image/png" }],
+              snapshot_id: snapshot,
+              observations: [
+                {
+                  target: state.observed,
+                  coordinates: {
+                    coordinate_space: "global_display_points",
+                    logical_bounds: logicalBounds,
+                    scale_factor: state.scale,
+                    image_size_pixels: size,
+                  },
                 },
-              },
-            ],
+              ],
+            },
           });
         }
         case "click":
@@ -103,15 +163,7 @@ const fixture = (scale: number, fraction = 0) => {
             "--at",
             "23,12",
           ]);
-          return data(
-            {
-              targetWindowId: 45,
-              deliveryMode: "background",
-              coordinateSpace: "window_relative",
-              inputCoordinates: { x: 23, y: 12 },
-            },
-            state.confirm ? "confirmed" : "unverifiable",
-          );
+          return JSON.stringify(state.response);
         default:
           throw new Error("Unexpected command");
       }
@@ -126,7 +178,7 @@ const fixture = (scale: number, fraction = 0) => {
     y = 12,
     authorize: Effect.Effect<void, PluginPreviewError> = Effect.void,
   ) => Effect.scoped(implementation.click({ target, receipt: token, x, y, authorize }));
-  return { state, capture, click, host };
+  return { state, capture, click, host, response };
 };
 
 it.effect.each([1, 2])("delivers the same window-local point from a %ix image", (scale) =>
@@ -152,6 +204,24 @@ it.effect.each([1, 2])("delivers the same window-local point from a %ix image", 
   }),
 );
 
+it.effect.each([1.1, 1.15])("accepts only multiplication roundoff on both axes at %sx", (scale) =>
+  Effect.gen(function* () {
+    const { capture, state } = fixture(scale, 0, 400, 400);
+    const frame = yield* capture();
+    expect(frame.geometry?.pixelScale).toBe(scale);
+    expect(frame.width).toBe(scale === 1.1 ? 440 : 460);
+    expect(frame.height).toBe(frame.width);
+    expect(frame.receipt).toBeDefined();
+    for (const axis of ["width", "height"] as const) {
+      state.size[axis]++;
+      expect(yield* Effect.flip(capture())).toMatchObject({ reason: "invalid-image" });
+      state.size[axis]--;
+    }
+    state.scale += 1e-10;
+    expect(yield* Effect.flip(capture())).toMatchObject({ reason: "invalid-image" });
+  }),
+);
+
 it.effect(
   "keeps the exact Retina snapshot when the list truncates a negative origin and size",
   () =>
@@ -159,7 +229,7 @@ it.effect(
       const { state, capture, click } = fixture(2, 0.5);
       const frame = yield* capture();
       expect(frame.geometry).toMatchObject({
-        origin: { x: -50.5, y: 72 },
+        origin: { x: -50.5, y: 72.5 },
         logicalSize: { width: 64.5, height: 48 },
         pixelScale: 2,
       });
@@ -185,6 +255,110 @@ it.effect(
     }),
 );
 
+it.effect("never confirms contradictory or unverified background click evidence", () =>
+  Effect.gen(function* () {
+    const { state, capture, click, response } = fixture(2, 0.5);
+    const { data, target_identity } = response;
+    const { targetPoint } = data;
+    const { coordinate } = targetPoint;
+    const truncated = { x: -27, y: 84 };
+    const unverified = {
+      ...confirmed,
+      effect: "unverifiable",
+      state: "dispatched_unverified",
+      evidence: "delivery_accepted",
+      retry_safety: "unsafe",
+      escalation: "observe_before_retry",
+      requires_fresh_observation: true,
+    };
+    const refused = {
+      state: "refused",
+      effect: "refused",
+      route: "bridge",
+      evidence: "request_refused",
+      dispatch_state: "none",
+      retry_safety: "safe",
+      escalation: "refresh_target",
+      refusal_reason: "target_unavailable",
+      mutation_dispatched: false,
+      retry_safe: true,
+      requires_fresh_observation: false,
+    };
+    const cases = [
+      { effect: "unverifiable", outcome: unverified },
+      { effect: undefined },
+      { outcome: unverified },
+      { outcome: undefined },
+      {
+        success: false,
+        effect: "refused",
+        outcome: refused,
+        data: null,
+        error: {
+          code: "SNAPSHOT_STALE",
+          message: "Run see again.",
+          retry_safe: true,
+          mutation_dispatched: false,
+        },
+      },
+      { outcome: refused },
+      {
+        outcome: {
+          ...confirmed,
+          state: "confirmed_no_change",
+          evidence: "verified_no_change",
+          dispatch_state: "none",
+          mutation_dispatched: false,
+          delivery_mode: undefined,
+          delivery_mechanism: undefined,
+          dispatched_unit_count: undefined,
+        },
+      },
+      { outcome: { ...confirmed, mutation_dispatched: false } },
+      { outcome: { ...confirmed, dispatch_state: "none" } },
+      { outcome: { ...confirmed, refusal_reason: "target_unavailable" } },
+      { outcome: { ...confirmed, delivery_mode: "foreground" } },
+      { outcome: { ...confirmed, dispatched_unit_count: 2 } },
+      { target_identity: { ...target_identity, pid: 38 } },
+      { target_receipt: { ...targetReceipt, window_id: 46 } },
+      { target_receipt: { ...targetReceipt, process_start_identity: 9007199254740992 } },
+      { data: { ...data, targetWindowId: 46 } },
+      { data: { ...data, inputCoordinates: { x: 24, y: 12 } } },
+      { data: { ...data, screenCoordinates: undefined } },
+      { data: { ...data, clickLocation: undefined } },
+      { data: { ...data, screenCoordinates: truncated } },
+      { data: { ...data, clickLocation: data.inputCoordinates } },
+      { data: { ...data, targetPoint: { ...targetPoint, resolved: truncated } } },
+      ...[
+        { input: truncated },
+        { resolved: truncated },
+        { targetPID: 38 },
+        { targetWindow: { ...coordinate.targetWindow, windowID: 46 } },
+        {
+          targetWindow: {
+            ...coordinate.targetWindow,
+            bounds: { ...coordinate.targetWindow.bounds, x: -50 },
+          },
+        },
+      ].map((change) => ({
+        data: {
+          ...data,
+          targetPoint: { ...targetPoint, coordinate: { ...coordinate, ...change } },
+        },
+      })),
+    ];
+    for (const [index, change] of cases.entries()) {
+      state.response = { ...response, ...change };
+      const frame = yield* capture();
+      expect(yield* Effect.flip(click(frame.receipt!)), JSON.stringify(change)).toMatchObject({
+        code: "input-uncertain",
+        reason: "input-unconfirmed",
+      });
+      expect(state.clicks).toBe(index + 1);
+    }
+  }),
+);
+
 it.effect(
   "refuses changed images, lost targets, stale or revoked input and reports uncertain delivery",
   () =>
@@ -197,6 +371,8 @@ it.effect(
         });
       yield* reject("invalid-point", 64);
       yield* reject("invalid-point", 23, 48);
+      yield* reject("invalid-point", -1);
+      yield* reject("invalid-point", 23, Number.NaN);
       state.width = 78;
       yield* reject("window-changed");
       state.width = 64;
@@ -217,7 +393,7 @@ it.effect(
       yield* TestClock.adjust("11 seconds");
       yield* reject("stale-observation");
       expect(state.clicks).toBe(0);
-      state.confirm = false;
+      state.response = { success: false, error: { code: "SNAPSHOT_STALE" } };
       expect(yield* Effect.flip(click((yield* capture()).receipt!))).toMatchObject({
         code: "input-uncertain",
         reason: "input-unconfirmed",
@@ -234,6 +410,27 @@ it.effect(
       state.selected = 41;
       expect(yield* Effect.flip(capture())).toMatchObject({ reason: "window-lost" });
       state.selected = 45;
+      state.captureReceipt = { ...targetReceipt, pid: 38 };
+      expect(yield* Effect.flip(capture())).toMatchObject({ reason: "window-lost" });
+      state.captureReceipt = targetReceipt;
+      state.captureEvidence = {
+        effect: "refused",
+        outcome: { state: "refused", effect: "refused" },
+      };
+      expect(yield* Effect.flip(capture())).toMatchObject({ reason: "peekaboo-incompatible" });
+      state.captureEvidence = {};
+      const observed = state.observed;
+      state.observed = { ...observed, window_id: 46 };
+      expect(yield* Effect.flip(capture())).toMatchObject({ reason: "window-lost" });
+      state.observed = {
+        ...observed,
+        bounds: [
+          [-50.25, 72],
+          [64, 48],
+        ],
+      };
+      expect(yield* Effect.flip(capture())).toMatchObject({ reason: "window-changed" });
+      state.observed = observed;
       state.scale = 1;
       expect(yield* Effect.flip(capture())).toMatchObject({ reason: "invalid-image" });
       state.scale = 2;

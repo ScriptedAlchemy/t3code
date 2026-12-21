@@ -21,17 +21,34 @@ import { preview } from "./release.ts";
 
 type Failure = typeof NativePreviewFailure.Type;
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
-const json = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      success: Schema.Literal(true),
-      effect: Schema.optionalKey(Schema.String),
-      error: Schema.optionalKey(Schema.Never),
-      data: Schema.Unknown,
-    }),
-  ),
-);
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
+const identity = {
+  pid: positive,
+  process_start_identity_decimal: Schema.String,
+  window_id: positive,
+};
+const envelope = Schema.Struct({
+  success: Schema.Literal(true),
+  effect: Schema.optionalKey(Schema.String),
+  outcome: Schema.optionalKey(Schema.Unknown),
+  target_identity: Schema.optionalKey(
+    Schema.Struct({ ...identity, kind: Schema.Literal("window") }),
+  ),
+  target_receipt: Schema.optionalKey(
+    Schema.Struct({ ...identity, process_start_identity: Schema.BigInt }),
+  ),
+  error: Schema.optionalKey(Schema.Never),
+  data: Schema.Unknown,
+});
+const json = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(envelope, {
+    // The receipt repeats the process generation as a UInt64 beyond JS integer precision.
+    reviver: (key, value: unknown, context) =>
+      key === "process_start_identity" && typeof value === "number" && context?.source
+        ? BigInt(context.source)
+        : value,
+  }),
+);
 const listedBounds = Schema.Struct({
   x: Schema.Int,
   y: Schema.Int,
@@ -69,6 +86,15 @@ const permissions = Schema.Struct({
   permissions: Schema.Array(Schema.Struct({ name: Schema.String, isGranted: Schema.Boolean })),
 });
 const pair = Schema.Tuple([Schema.Finite, Schema.Finite]);
+const rect = Schema.Tuple([pair, pair]);
+const readBounds = ([[x, y], [width, height]]: typeof rect.Type) => ({ x, y, width, height });
+const isObservationOutcome = Schema.is(
+  Schema.Struct({
+    state: Schema.Literals(["confirmed_change", "confirmed_no_change", "dispatched_unverified"]),
+    effect: Schema.Literals(["confirmed", "unverifiable"]),
+    refusal_reason: Schema.optionalKey(Schema.Never),
+  }),
+);
 const snapshot = Schema.String.check(Schema.isPattern(/^ps1_[a-f0-9]{32}$/));
 const captureResult = Schema.Struct({
   files: Schema.Tuple([
@@ -81,9 +107,16 @@ const captureResult = Schema.Struct({
   snapshot_id: snapshot,
   observations: Schema.Tuple([
     Schema.Struct({
+      target: Schema.optionalKey(
+        Schema.Struct({
+          window_id: Schema.optionalKey(positive),
+          bounds: Schema.optionalKey(rect),
+          resolved_kind: Schema.optionalKey(Schema.String),
+        }),
+      ),
       coordinates: Schema.Struct({
         coordinate_space: Schema.Literal("global_display_points"),
-        logical_bounds: Schema.Tuple([pair, pair]),
+        logical_bounds: rect,
         image_size_pixels: Schema.Struct({ width: positive, height: positive }),
         scale_factor: Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(16)),
       }),
@@ -99,12 +132,66 @@ const receipt = Schema.fromJsonString(
     captured: Schema.Finite,
   }),
 );
-const clicked = Schema.Struct({
-  targetWindowId: positive,
-  deliveryMode: Schema.Literal("background"),
-  coordinateSpace: Schema.Literal("window_relative"),
-  inputCoordinates: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }),
-});
+const point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
+const windowRelative = Schema.Literal("window_relative");
+const isClick = Schema.is(
+  Schema.Struct({
+    targetWindowId: positive,
+    deliveryMode: Schema.Literal("background"),
+    clickType: Schema.Literal("single"),
+    clickedElement: Schema.optionalKey(Schema.Never),
+    modifiers: Schema.optionalKey(Schema.Never),
+    coordinateSpace: windowRelative,
+    inputCoordinates: point,
+    screenCoordinates: point,
+    clickLocation: point,
+    targetPoint: Schema.Struct({
+      source: Schema.Literal("coordinates"),
+      elementId: Schema.optionalKey(Schema.Never),
+      original: point,
+      resolved: point,
+      snapshotId: Schema.optionalKey(snapshot),
+      windowAdjustment: Schema.optionalKey(Schema.Never),
+      coordinate: Schema.Struct({
+        coordinateSpace: windowRelative,
+        input: point,
+        resolved: point,
+        targetPID: Schema.optionalKey(positive),
+        targetWindow: Schema.optionalKey(Schema.Struct({ windowID: positive, bounds })),
+      }),
+    }),
+  }),
+);
+// Peekaboo 4.9.12 also reports success for dispatched_unverified. Only the
+// projected action outcome can confirm an exact-window background click.
+const isConfirmedChange = Schema.is(
+  Schema.Struct({
+    state: Schema.Literal("confirmed_change"),
+    effect: Schema.Literal("confirmed"),
+    route: Schema.Literal("bridge"),
+    evidence: Schema.Literal("verified_change"),
+    delivery_mode: Schema.Literal("background"),
+    delivery_mechanism: Schema.Literals([
+      "accessibility_action",
+      "accessibility_value",
+      "window_targeted_events",
+    ]),
+    dispatch_state: Schema.Literal("dispatched"),
+    dispatched_unit_count: positive,
+    mutation_dispatched: Schema.Literal(true),
+    retry_safety: Schema.Literal("not_applicable"),
+    retry_safe: Schema.Literal(false),
+    requires_fresh_observation: Schema.Literal(false),
+    escalation: Schema.Literal("none"),
+    refusal_reason: Schema.optionalKey(Schema.Never),
+  }).check(
+    Schema.makeFilter(
+      (outcome) =>
+        outcome.dispatched_unit_count ===
+        (outcome.delivery_mechanism === "window_targeted_events" ? 3 : 1),
+    ),
+  ),
+);
 
 export interface PeekabooHost {
   readonly platform: string;
@@ -135,6 +222,26 @@ export const localHost: PeekabooHost = {
 const failed = (reason: Failure) => Effect.fail(reason);
 const unrecognized = () => "peekaboo-incompatible" as const;
 const nativeError = (reason: Failure) => new PluginPreviewError({ code: "capture", reason });
+const matchesTarget = (response: typeof envelope.Type, target: PluginPreviewTarget) => {
+  const { target_identity, target_receipt } = response;
+  return (
+    [target_identity, target_receipt].every(
+      (value) =>
+        !value ||
+        (String(value.window_id) === target.targetId &&
+          value.pid + "." + value.process_start_identity_decimal === target.sourceSessionId),
+    ) &&
+    (!target_receipt ||
+      String(target_receipt.process_start_identity) ===
+        target_receipt.process_start_identity_decimal)
+  );
+};
+// The product can be one representable number above or below the integer pixel count.
+const matchesPixels = (size: number, scale: number, pixels: number) =>
+  Math.abs(size * scale - pixels) <= Number.EPSILON * pixels;
+const at = (value: typeof point.Type, x: number, y: number) => value.x === x && value.y === y;
+const matchesBounds = (a: typeof bounds.Type, b: typeof bounds.Type) =>
+  at(a, b.x, b.y) && a.width === b.width && a.height === b.height;
 // Peekaboo 4.9.12 window list uses Swift Int(CGFloat), truncating toward zero.
 // Only the list loses precision. The Bridge checks the original snapshot's exact CGRect at click.
 const matchesList = (exact: typeof bounds.Type, listed: typeof listedBounds.Type) =>
@@ -170,23 +277,22 @@ const readPng = async (file: string, width: number, height: number) => {
 };
 
 export function makePeekaboo(host: PeekabooHost) {
-  const command = <A>(
-    args: string[],
-    schema: Schema.Codec<A, unknown>,
-    failure: Failure = "peekaboo-incompatible",
-  ) =>
+  const execute = (args: string[], failure: Failure) =>
     Effect.tryPromise({
       try: (signal) => host.execute(args, signal),
       catch: (error): Failure =>
         error instanceof Error && "code" in error && error.code === "ENOENT"
           ? "peekaboo-not-installed"
           : failure,
-    }).pipe(
-      Effect.flatMap((output) => json(output).pipe(Effect.mapError(() => failure))),
-      Effect.flatMap(({ data, effect }) =>
-        args[0] === "click" && effect !== "confirmed"
-          ? failed("input-unconfirmed")
-          : Schema.decodeUnknownEffect(schema)(data).pipe(Effect.mapError(unrecognized)),
+    }).pipe(Effect.flatMap((output) => json(output).pipe(Effect.mapError(() => failure))));
+  const command = <A>(
+    args: string[],
+    schema: Schema.Codec<A, unknown>,
+    failure: Failure = "peekaboo-incompatible",
+  ) =>
+    execute(args, failure).pipe(
+      Effect.flatMap(({ data }) =>
+        Schema.decodeUnknownEffect(schema)(data).pipe(Effect.mapError(unrecognized)),
       ),
     );
   const ready = Effect.gen(function* () {
@@ -240,7 +346,7 @@ export function makePeekaboo(host: PeekabooHost) {
     const rows = (yield* windows(target.sourceSessionId)).filter((w) => w.id === target.targetId);
     if (rows.length !== 1) return yield* failed("window-lost");
     const row = rows[0]!;
-    return { bounds: row.bounds, args: ["--pid", row.pid, "--window-id", row.id] };
+    return { bounds: row.bounds, pid: row.pid, args: ["--pid", row.pid, "--window-id", row.id] };
   });
   const capture = Effect.fn("Peekaboo.capture")(function* ({
     target,
@@ -256,21 +362,42 @@ export function makePeekaboo(host: PeekabooHost) {
     );
     const file = NodePath.join(directory, "window.png");
     const captured = yield* Clock.currentTimeMillis;
-    const result = yield* command(
+    const response = yield* execute(
       ["see", ...selected.args, "--no-elements", "--format", "png", "--path", file],
-      captureResult,
       "window-lost",
     );
+    if (!matchesTarget(response, target)) return yield* failed("window-lost");
+    if (response.outcome !== undefined || response.effect !== undefined) {
+      const { effect, outcome } = response;
+      if (
+        !isObservationOutcome(outcome) ||
+        outcome.effect !== effect ||
+        (effect === "unverifiable") !== (outcome.state === "dispatched_unverified")
+      )
+        return yield* failed("peekaboo-incompatible");
+    }
+    const result = yield* Schema.decodeUnknownEffect(captureResult)(response.data).pipe(
+      Effect.mapError(unrecognized),
+    );
     const saved = result.files[0];
-    if (String(saved.window_id) !== target.targetId || saved.path !== file)
+    const { coordinates, target: observed } = result.observations[0];
+    if (
+      String(saved.window_id) !== target.targetId ||
+      saved.path !== file ||
+      (observed?.resolved_kind !== undefined && observed.resolved_kind !== "window-id") ||
+      (observed?.window_id !== undefined && observed.window_id !== saved.window_id)
+    )
       return yield* failed("window-lost");
-    const coordinates = result.observations[0].coordinates;
-    const [[x, y], [width, height]] = coordinates.logical_bounds;
+    const exact = readBounds(coordinates.logical_bounds);
+    const { x, y, width, height } = exact;
     const pixels = coordinates.image_size_pixels;
     const scale = coordinates.scale_factor;
-    const exact = { x, y, width, height };
-    if (!matchesList(exact, selected.bounds)) return yield* failed("window-changed");
-    if (width * scale !== pixels.width || height * scale !== pixels.height)
+    if (
+      (observed?.bounds && !matchesBounds(exact, readBounds(observed.bounds))) ||
+      !matchesList(exact, selected.bounds)
+    )
+      return yield* failed("window-changed");
+    if (!matchesPixels(width, scale, pixels.width) || !matchesPixels(height, scale, pixels.height))
       return yield* failed("invalid-image");
     const bytes = yield* Effect.tryPromise({
       try: () => readPng(file, pixels.width, pixels.height),
@@ -328,18 +455,45 @@ export function makePeekaboo(host: PeekabooHost) {
       yield* authorize;
       const age = (yield* Clock.currentTimeMillis) - frame.captured;
       if (age < 0 || age > 10_000) return yield* failed("stale-observation");
-      const result = yield* command(
+      const response = yield* execute(
         ["click", ...selected.args, "--snapshot", frame.snapshot, "--at", x + "," + y],
-        clicked,
+        "input-unconfirmed",
       ).pipe(
         Effect.mapError((reason) => new PluginPreviewError({ code: "input-uncertain", reason })),
       );
+      const { data, effect, outcome } = response;
+      const uncertain = new PluginPreviewError({
+        code: "input-uncertain",
+        reason: "input-unconfirmed",
+      });
       if (
-        String(result.targetWindowId) !== target.targetId ||
-        result.inputCoordinates.x !== x ||
-        result.inputCoordinates.y !== y
+        effect !== "confirmed" ||
+        !isConfirmedChange(outcome) ||
+        !matchesTarget(response, target) ||
+        !isClick(data)
       )
-        return yield* new PluginPreviewError({ code: "input-uncertain" });
+        return yield* uncertain;
+      const { targetPoint } = data;
+      const { coordinate } = targetPoint;
+      const { targetPID, targetWindow } = coordinate;
+      if (
+        String(data.targetWindowId) !== target.targetId ||
+        (targetPoint.snapshotId !== undefined && targetPoint.snapshotId !== frame.snapshot) ||
+        (targetPID !== undefined && String(targetPID) !== selected.pid) ||
+        (targetWindow &&
+          (targetWindow.windowID !== data.targetWindowId ||
+            !matchesBounds(targetWindow.bounds, frame.bounds))) ||
+        ![data.inputCoordinates, targetPoint.original, coordinate.input].every((p) =>
+          at(p, x, y),
+        ) ||
+        ![
+          data.screenCoordinates,
+          data.clickLocation,
+          targetPoint.resolved,
+          coordinate.resolved,
+        ].every((p) => at(p, frame.bounds.x + x, frame.bounds.y + y))
+      )
+        return yield* uncertain;
     },
     Effect.mapError((error) => (typeof error === "string" ? nativeError(error) : error)),
   );
