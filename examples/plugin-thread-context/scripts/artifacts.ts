@@ -14,15 +14,19 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
+const artifactDirectories = {
+  node: "../dist/federation/node",
+  "context-notes-node": "../dist/context/notes-node",
+  "context-policy-node": "../dist/context/policy-node",
+};
+
 export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
   port = 3103,
-  target: "node" | "context-notes-node" | "context-policy-node" = "node",
+  target: keyof typeof artifactDirectories = "node",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* path.fromFileUrl(
-    new URL(`../dist/federation/${target}`, import.meta.url),
-  );
+  const directory = yield* path.fromFileUrl(new URL(artifactDirectories[target], import.meta.url));
   const root = yield* fs.realPath(directory);
   yield* fs.access(path.join(root, "mf-manifest.json"));
   const withinRoot = (file: string) => {

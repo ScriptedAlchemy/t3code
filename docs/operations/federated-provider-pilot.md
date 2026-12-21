@@ -414,6 +414,8 @@ vp run --filter @t3tools/plugin-thread-context build:context
 node apps/server/scripts/check-feature-context-runtime.ts
 ```
 
+The fixtures build under `examples/plugin-thread-context/dist/context/`. The [paired release](#install-a-paired-release) packer accepts only `node/` and `web/` under `dist/federation/`. If an older build left context fixtures there, move the example’s generated `dist/` aside and rebuild both targets from clean output.
+
 Look for `Verified both Node containers`. The missing policy warning is expected. The check loads both manifests on loopback and uses a temporary SQLite database. It removes each source during preparation and checks the text that reaches a simulated provider. Only the required policy can block delivery. The check also steers a turn and reopens the database with both plugins disabled. Accepted and uncertain messages must stay blocked even if the native target changes.
 
 The check removes its temporary data on exit. It leaves your plugin selection unchanged. To check how an agent discovers a plugin tool, run the [offline feature cases](../../evals/mcp-tool-use/README.md#federated-feature-tools).
