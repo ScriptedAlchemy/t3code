@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { expect, vi } from "vite-plus/test";
@@ -122,6 +123,40 @@ it.effect("refuses a stale feature task immediately before sending a model reque
     );
     expect(failure).toBe(rejected);
     expect(upstream).not.toHaveBeenCalled();
+  }),
+);
+
+it.effect("decodes a feature's whole JSON reply, never one element of an array", () =>
+  Effect.gen(function* () {
+    const scored = Schema.Struct({ label: Schema.String, score: Schema.Int });
+    const array = [
+      { label: "first", score: 87 },
+      { label: "second", score: 12 },
+    ];
+    const plain = JSON.stringify(array);
+    const upstream = vi.fn<typeof fetch>();
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ apiKey: "secret" })),
+    );
+    const run = yield* generators.featureRunner(ID, { admit: Effect.void });
+    const generate = (outputSchema: Schema.Codec<unknown, unknown>, content: string) => {
+      upstream.mockResolvedValueOnce(Response.json({ choices: [{ message: { content } }] }));
+      return run!({ ...request, operation: "generateFeature", outputSchema }).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, upstream),
+        Effect.result,
+      );
+    };
+    const replies = [plain, `Scores:\n\`\`\`json\n${plain}\n\`\`\``, `See [1].\n${plain}`];
+    for (const reply of replies) {
+      expect(yield* generate(Schema.Array(scored), reply)).toEqual(Result.succeed(array));
+      const asObject = yield* generate(scored, reply);
+      expect(Result.isFailure(asObject) && asObject.failure.kind).toBe("invalid-output");
+    }
+    expect(yield* generate(scored, 'Here [1] is {"label":"one","score":1}.')).toEqual(
+      Result.succeed({ label: "one", score: 1 }),
+    );
+    expect(yield* generate(Schema.Array(Schema.Int), "[3, 4]")).toEqual(Result.succeed([3, 4]));
+    expect(upstream).toHaveBeenCalledTimes(replies.length * 2 + 2);
   }),
 );
 
