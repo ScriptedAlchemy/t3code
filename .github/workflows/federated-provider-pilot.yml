@@ -23,6 +23,7 @@ on:
       - apps/server/package.json
       - apps/server/tsconfig.json
       - apps/server/vite.config.ts
+      - apps/server/scripts/check-feature-services-runtime.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
@@ -214,6 +215,7 @@ jobs:
           src/auth/RpcAuthorization.test.ts
           src/feedback/FeedbackReport.test.ts
           src/http.test.ts
+          src/plugins/FeatureServices.integration.test.ts
           src/plugins/FeatureRuntime.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/nodeArtifact.test.ts
@@ -221,6 +223,13 @@ jobs:
           src/provider/ProviderInstanceRegistryHydration.test.ts
           src/provider/providerInstallation.test.ts
           src/usage/UsageService.test.ts
+
+      - name: Verify emitted Node services in both cold load orders
+        timeout-minutes: 3
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:node-services
+          node apps/server/scripts/check-feature-services-runtime.ts --order forward
+          node apps/server/scripts/check-feature-services-runtime.ts --order reverse
 
       - name: Test the shared client catalog
         working-directory: packages/client-runtime
