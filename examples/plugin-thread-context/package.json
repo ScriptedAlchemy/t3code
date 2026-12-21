@@ -7,6 +7,10 @@
       "types": "./src/release.ts",
       "import": "./src/release.ts"
     },
+    "./transaction-metadata": {
+      "types": "./src/transactionMetadata.ts",
+      "import": "./src/transactionMetadata.ts"
+    },
     "./operation": {
       "types": "./src/operation.ts",
       "import": "./src/operation.ts"
@@ -22,7 +26,7 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

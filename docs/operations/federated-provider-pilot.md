@@ -356,7 +356,7 @@ Restart the server and reload the browser after changes. On desktop, fully quit 
 
 Use the environment-based pilot to develop against a running artifact server. An explicit server selection overrides the installed one. An explicit web selection takes effect at build time. Unset `T3CODE_FEATURE_PLUGINS` for both processes to return to the installed selection.
 
-Build the two containers and stage the browser files from the repository root.
+Build the paired releases and stage the browser files from the repository root.
 
 ```sh
 vp run --filter @t3tools/plugin-thread-context build:federation
@@ -396,6 +396,31 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 ```
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
+
+### Publish a notice and recover a command
+
+The transaction example pairs a format 29 Node release with a composer action. It runs alongside Thread Context. The command requires `orchestration:operate` on the connected environment.
+
+Run these checks from the repository root with the workspace dependencies installed.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:federation
+node scripts/stage-feature-federation.ts
+node apps/server/scripts/check-feature-transaction-runtime.ts
+(cd apps/web && vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx)
+```
+
+The Node check loads both releases into the host with temporary SQLite storage. It verifies command replay, rejects a changed payload and a different session, then simulates a lost worker claim. It reopens the database without the plugin and restores the release to finish the task. The browser test uses the emitted UI and simulates a lost reply and a denied confirmation at the RPC boundary.
+
+To try the action, follow the paired release steps above. Select both plugins before you start the web app and server.
+
+```sh
+export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts --transaction)"
+```
+
+In an existing thread, type a draft, attach an image, and choose **Post notice**. Look for **Transaction 1 committed** and **Transaction 1 completed**. The draft and attachment stay in place. If the result is uncertain, choose **Retry notice**. The client reuses the command ID with a fresh request ID. It keeps that ID across thread navigation until confirmation. Reloading the page clears the in-memory ID. To turn off the example, omit `--transaction` and restart both processes with the new selection.
+
+The packaged Linux job uses the same selection at build time. Its matching launch adds `--feature-transaction-smoke` to `--federated-grok --composer-plugins --feature-plugins`. In the `available` artifact directory, inspect `transaction-before.png`, `transaction-after.png`, `feature-transaction.json`, and `feature-transaction-trace.json`. Expect two attributed notices, two journal events, two receipts, revision 2, and one successful task on attempt 1. The missing and mismatched server checks run without the transaction flag.
 
 ### Feature state and recovery
 

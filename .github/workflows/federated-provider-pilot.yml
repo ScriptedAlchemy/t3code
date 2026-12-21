@@ -34,6 +34,10 @@ on:
       - apps/server/src/http.ts
       - apps/server/src/http.test.ts
       - apps/server/scripts/check-feature-federation.ts
+      - apps/server/scripts/check-feature-transaction-runtime.ts
+      - apps/server/src/orchestration-v2/PluginTaskExecution.ts
+      - apps/server/src/orchestration-v2/EffectOutbox.ts
+      - apps/server/src/orchestration-v2/EventSink.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -96,6 +100,7 @@ on:
       - packages/client-runtime/src/state/server.ts
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
+      - packages/client-runtime/src/rpc/featureCommands*
       - packages/client-runtime/src/state/environmentServers.ts
       - packages/client-runtime/stories/RpcSession.story.ts
       - packages/provider-cursor/**
@@ -175,7 +180,7 @@ jobs:
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
           packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context packages/contracts
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
-          scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts
+          scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts scripts/lib/featureTransactionSmokeEvidence.ts
 
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
@@ -294,6 +299,11 @@ jobs:
         run: |
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
+
+      - name: Verify the transaction release, command replay, and durable task recovery
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-transaction-runtime.ts
 
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
@@ -422,7 +432,7 @@ jobs:
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
           ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
-          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts)"
+          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction)"
           {
             printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection"
             printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection"
@@ -484,7 +494,7 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --composer-plugins --feature-plugins --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --federated-grok --grok-server-unavailable --feature-plugins --feature-server-unavailable \

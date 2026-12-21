@@ -19,10 +19,12 @@ export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.a
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* path.fromFileUrl(new URL("../dist/federation/node", import.meta.url));
-  const root = yield* fs.realPath(directory);
-  yield* fs.access(path.join(root, "mf-manifest.json"));
-  const withinRoot = (file: string) => {
+  const directory = yield* path.fromFileUrl(new URL("../dist", import.meta.url));
+  const dist = yield* fs.realPath(directory);
+  const contextRoot = path.join(dist, "federation/node");
+  const transactionRoot = path.join(dist, "transaction/node");
+  yield* fs.access(path.join(contextRoot, "mf-manifest.json"));
+  const withinRoot = (root: string, file: string) => {
     const relative = path.relative(root, file);
     return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
   };
@@ -46,10 +48,13 @@ export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.a
         ) {
           return HttpServerResponse.empty({ status: 400 });
         }
-        const requested = path.resolve(root, `.${decoded.value}`);
-        if (!withinRoot(requested)) return HttpServerResponse.empty({ status: 404 });
+        const transaction = decoded.value.startsWith("/transaction/");
+        const root = transaction ? transactionRoot : contextRoot;
+        const file = transaction ? decoded.value.slice("/transaction".length) : decoded.value;
+        const requested = path.resolve(root, `.${file}`);
+        if (!withinRoot(root, requested)) return HttpServerResponse.empty({ status: 404 });
         const real = yield* fs.realPath(requested).pipe(Effect.option);
-        if (Option.isNone(real) || !withinRoot(real.value))
+        if (Option.isNone(real) || !withinRoot(root, real.value))
           return HttpServerResponse.empty({ status: 404 });
         const info = yield* fs.stat(real.value).pipe(Effect.option);
         if (Option.isNone(info) || info.value.type !== "File")
