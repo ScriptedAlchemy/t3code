@@ -185,6 +185,14 @@ it.effect.each(["completed", "failed"] as const)(
         assert.isEmpty(starts);
         const held = yield* orchestrator.getThreadProjection(accepted.childId);
         assert.strictEqual(held.runs[0]?.status, "starting");
+        const downgraded = yield* activate(routeReplacement, undefined, 11);
+        yield* TestClock.adjust("31 seconds");
+        yield* worker.drain();
+        assert.isEmpty(starts, "Format 11 cannot start a format-12 initial execution");
+        const stillHeld = yield* orchestrator.getThreadProjection(accepted.childId);
+        assert.strictEqual(stillHeld.runs[0]?.status, "starting");
+        assert.deepEqual(stillHeld.runs[0]?.policyWork, held.runs[0]?.policyWork);
+        yield* Scope.close(downgraded, Exit.void);
         yield* activate(routeReplacement, undefined, 21);
         yield* TestClock.adjust("31 seconds");
         yield* worker.drain();
