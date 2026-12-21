@@ -1,7 +1,10 @@
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
 
 import { createWebServiceContainer, type WebServiceContainer } from "./webServices";
+
+/** Null while disconnected or awaiting the mounted owner’s providers. */
+export const WebServiceAdmission = createContext<ReadonlySet<string> | null>(null);
 
 const emptyComposition = createComposerUiRegistry({ format: 1, plugins: [] });
 const emptyServices = createWebServiceContainer([]);

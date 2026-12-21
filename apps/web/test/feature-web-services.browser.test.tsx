@@ -39,12 +39,17 @@ type WebRemote =
 async function install(...releases: FeaturePluginRelease[]) {
   const events: string[] = [];
   const identities = new Set<WebRemote["runtimeIdentity"]>();
+  let provider: WebRemote["runtimeIdentity"] | undefined;
   const installed = await initializeFederatedFeaturePlugins(
     undefined,
     { format: 1, plugins: releases.map((release) => ({ enabled: true, release })) },
     async (release) => {
       const remote = await loadHostRemote<WebRemote>(release.artifacts.web);
       remote.runtimeIdentity.events = events;
+      if (release.pluginId === webServiceProviderIdentity.pluginId) {
+        provider = remote.runtimeIdentity;
+        provider.failNextAcquisition = false;
+      }
       identities.add(remote.runtimeIdentity);
       return remote;
     },
@@ -55,7 +60,14 @@ async function install(...releases: FeaturePluginRelease[]) {
     expect(identity.FeatureServices).toBe(FeatureServices);
     expect(identity.effectGen).toBe(Effect.gen);
   }
-  return { events, [Symbol.dispose]: installed.dispose };
+  return {
+    events,
+    failNextAcquisition() {
+      if (!provider) throw new Error("Missing emitted provider.");
+      provider.failNextAcquisition = true;
+    },
+    [Symbol.dispose]: installed.dispose,
+  };
 }
 
 async function openThread(id: string) {
@@ -95,8 +107,14 @@ it("revokes an emitted service on disconnect and re-acquires it for a replacemen
   await vi.waitFor(() => expect(installed.events.at(-1)).toBe("provider:dispose"));
   await expect(call(view.client())).resolves.toMatchObject({ ok: false, code: "unavailable" });
   await setSession(Object.freeze({}) as RpcSession);
-  await expect(call(view.client())).resolves.toEqual(expected);
+  const reconnected = view.client();
+  await expect(call(reconnected)).resolves.toEqual(expected);
   await expect(call(previous)).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  const replacement = Object.freeze({}) as RpcSession;
+  await setSession(replacement);
+  await expect(call(reconnected)).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  await expect(call(view.client())).resolves.toEqual(expected);
+  await setSession(replacement);
   expect(installed.events).toEqual([
     "provider:activate",
     "consumer:activate",
@@ -105,10 +123,13 @@ it("revokes an emitted service on disconnect and re-acquires it for a replacemen
     "provider:dispose",
     "provider:acquire",
     "call:thread:services",
+    "provider:dispose",
+    "provider:acquire",
+    "call:thread:services",
   ]);
 });
 
-it("loads the provider before the selected consumer and releases its thread on navigation and unmount", async () => {
+it("withdraws the consumer only on a failed thread and reacquires it on navigation", async () => {
   createTestFederationHost();
   const width = window.innerWidth;
   const height = window.innerHeight;
@@ -118,7 +139,8 @@ it("loads the provider before the selected consumer and releases its thread on n
   expect(installed.events).toEqual(["provider:activate", "consumer:activate"]);
   const first = threadWithHistory("service-first", 1);
   const second = threadWithHistory("service-second", 1);
-  using _environment = installFakeEnvironment([first, second]);
+  const failed = threadWithHistory("service-failed", 1);
+  using _environment = installFakeEnvironment([first, failed, second]);
   const router = await openThread(first.id);
   await using screen = await render(<AppRoot router={router} />, {
     container: Object.assign(document.createElement("div"), { id: "root" }),
@@ -130,8 +152,24 @@ it("loads the provider before the selected consumer and releases its thread on n
   await expect.element(action).toBeEnabled();
   await action.click();
   await expect.element(result).toHaveTextContent(`Web: from consumer (${first.id})`);
+  installed.failNextAcquisition();
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${failed.id}` }));
+  const notice = screen.getByTestId("unavailable-extensions");
+  await expect
+    .element(notice)
+    .toHaveTextContent(
+      `The ${webServiceConsumerIdentity.pluginId} extension is unavailable because a plugin providing a service it needs is unavailable.`,
+    );
+  await expect.element(action).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  expect(installed.events.slice(-3)).toEqual([
+    "provider:dispose",
+    "provider:acquire",
+    "provider:dispose",
+  ]);
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
   await expect.element(action).toBeEnabled();
+  await expect.element(notice).not.toBeInTheDocument();
   await action.click();
   await expect.element(result).toHaveTextContent(`Web: from consumer (${second.id})`);
   await screen.unmount();
@@ -141,6 +179,8 @@ it("loads the provider before the selected consumer and releases its thread on n
       "consumer:activate",
       "provider:acquire",
       `call:${first.id}`,
+      "provider:dispose",
+      "provider:acquire",
       "provider:dispose",
       "provider:acquire",
       `call:${second.id}`,
@@ -215,6 +255,16 @@ it("reports withheld extensions above the host controls and removes the notices 
     send.element().getBoundingClientRect().top,
   );
   await expect.element(send).toBeInViewport();
+  const expectReachable = (control: Element) => {
+    const rect = control.getBoundingClientRect();
+    expect(
+      control.contains(
+        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+      ),
+    ).toBe(true);
+  };
+  await expect.element(editor).toMatchTextContent(/still typing/);
+  expectReachable(send.element());
   await send.click();
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
@@ -233,14 +283,28 @@ it("reports withheld extensions above the host controls and removes the notices 
     stop.element().getBoundingClientRect().top,
   );
   await expect.element(stop).toBeInViewport();
+  expectReachable(stop.element());
   await stop.click();
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ type: "thread.stop", threadId: running.id }),
     ),
   );
-  await page.viewport(1100, 780);
-  using _recovered = await act(() => install(consumer, provider));
+  using recovered = await act(() => install(consumer, provider));
   await expect.element(action).toBeEnabled();
+  await expect.element(action).toBeInViewport();
   expect(notice.elements()).toHaveLength(0);
+  expect([window.innerWidth, window.innerHeight]).toEqual([390, 844]);
+  expectReachable(action.element());
+  await action.click();
+  await expect
+    .element(page.getByTestId("federated-web-service-status"))
+    .toHaveTextContent(`Web: from consumer (${running.id})`);
+  expect(recovered.events.filter((event) => event.startsWith("call:"))).toEqual([
+    `call:${running.id}`,
+  ]);
+  expect(
+    dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+  ).toHaveLength(1);
+  expect(dispatchedCommands().filter((command) => command.type === "thread.stop")).toHaveLength(1);
 });

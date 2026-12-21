@@ -1,6 +1,7 @@
 import type { UiUnavailableReason } from "@t3tools/plugin-api/ui-registry";
 import { msg, useMessages, type Msg } from "gt-react";
 
+import { useWithheldWebExtensions, type HostFeatureScope } from "../../federation/featureClient";
 import { useUiCompositionValue } from "../../federation/uiComposition";
 import { ComposerBanner } from "./ComposerBanner";
 
@@ -18,12 +19,26 @@ const unavailableReasonCopy: Record<UiUnavailableReason, (plugin: string) => str
     msg`The ${{ plugin }} extension is unavailable because a plugin providing a service it needs is unavailable.`,
 };
 
-export function UnavailableExtensionsNotice() {
+export function UnavailableExtensionsNotice({
+  scope,
+}: {
+  readonly scope?: HostFeatureScope | null;
+}) {
+  return scope ? <OwnerNotice scope={scope} /> : <Notice />;
+}
+
+function OwnerNotice({ scope }: { readonly scope: HostFeatureScope }) {
+  return <Notice blocked={useWithheldWebExtensions(scope)} />;
+}
+
+function Notice({ blocked }: { readonly blocked?: ReadonlySet<string> | null }) {
   const m = useMessages();
   const diagnostics = useUiCompositionValue((snapshot) => snapshot.diagnostics);
   const withheld = diagnostics.flatMap(({ pluginId, unavailable }) =>
     unavailable === undefined ? [] : [{ pluginId, unavailable }],
   );
+  for (const pluginId of blocked ?? [])
+    withheld.push({ pluginId, unavailable: "unavailable-provider" });
   if (withheld.length === 0) return null;
   return (
     <ComposerBanner.Attachment>

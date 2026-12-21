@@ -63,7 +63,13 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useLocale, useMessages, type M } from "gt-react";
-import { useInsertionEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  useInsertionEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -71,7 +77,7 @@ import { serverEnvironment } from "../state/server";
 import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { createFeatureClientLifetime, type FeatureClientLifetime } from "./featureClientLifetime";
 import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
-import { useUiComposition, getWebServiceContainer } from "./uiComposition";
+import { useUiComposition, getWebServiceContainer, WebServiceAdmission } from "./uiComposition";
 import type { WebServiceContainer, WebServiceOwner } from "./webServices";
 
 /** A project owner has no thread; it admits only `{ type: "project" }` scopes for its project. */
@@ -490,10 +496,43 @@ function createWebServiceClient(
   };
 }
 
+function webServiceOwner(
+  scope: HostFeatureScope,
+  session: RpcSession | null,
+): WebServiceOwner | null {
+  return session === null
+    ? null
+    : {
+        environmentId: EnvironmentId.make(scope.environmentId),
+        projectId: scope.projectId == null ? null : ProjectId.make(scope.projectId),
+        threadId: scope.threadId == null ? null : ThreadId.make(scope.threadId),
+        session,
+      };
+}
+
+function useWithheldServices(container: WebServiceContainer, owner: WebServiceOwner | null) {
+  return useSyncExternalStore(
+    container.subscribe,
+    () => owner && container.withheld(owner),
+    () => null,
+  );
+}
+
+/** Observe the owner without retaining providers on behalf of the notice. */
+export function useWithheldWebExtensions(scope: HostFeatureScope) {
+  const session = useAtomValue(
+    environmentConnectionAtom(connectionAtomRuntime, EnvironmentId.make(scope.environmentId)),
+    connectedSession,
+  );
+  useUiComposition();
+  return useWithheldServices(getWebServiceContainer(), webServiceOwner(scope, session));
+}
+
 /** Holds the owner's web service providers for as long as this connected view stays mounted. */
 function WebServiceScope(props: {
   readonly container: WebServiceContainer;
   readonly owner: WebServiceOwner | null;
+  readonly children?: ReactNode;
 }) {
   const { container, owner } = props;
   const environmentId = owner?.environmentId;
@@ -511,7 +550,8 @@ function WebServiceScope(props: {
       return;
     return container.retain({ environmentId, projectId, threadId, session });
   }, [container, environmentId, projectId, threadId, session]);
-  return null;
+  const withheld = useWithheldServices(container, owner);
+  return <WebServiceAdmission value={withheld}>{props.children}</WebServiceAdmission>;
 }
 
 export function HostFeatureClientProvider(props: {
@@ -550,15 +590,7 @@ export function HostFeatureClientProvider(props: {
         (!canOperate || readEnvironmentScope(environmentId, pluginsCommandScope)) &&
         (!canReadFiles || readEnvironmentScope(environmentId, AuthFilesystemReadScope)),
     );
-    const owner =
-      session === null
-        ? null
-        : {
-            environmentId,
-            projectId: projectId === null ? null : ProjectId.make(projectId),
-            threadId: threadId === null ? null : ThreadId.make(threadId),
-            session,
-          };
+    const owner = webServiceOwner({ environmentId, projectId, threadId }, session);
     const featureClient: FeatureClient = {
       ...createHostFeatureClient(
         { environmentId, projectId, threadId },
@@ -575,13 +607,13 @@ export function HostFeatureClientProvider(props: {
     return {
       lifetime,
       featureClient,
-      container,
-      owner,
       projectSearchLocale,
       environmentId,
       projectId,
       threadId,
       session,
+      container,
+      owner,
       canRead,
       canReadFiles,
       canOperate,
@@ -628,8 +660,9 @@ export function HostFeatureClientProvider(props: {
   }, [lifetime, binding.environmentId]);
   return (
     <FeatureClientProvider client={featureClient}>
-      <WebServiceScope container={binding.container} owner={binding.owner} />
-      {props.children}
+      <WebServiceScope container={binding.container} owner={binding.owner}>
+        {props.children}
+      </WebServiceScope>
     </FeatureClientProvider>
   );
 }

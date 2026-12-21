@@ -122,12 +122,7 @@ describe("UI release selection", () => {
       target: "web",
       contributions: [{ localId: "compact", kind: "replacement", Component: () => null }],
     };
-    expect(validateUiPluginIdentity({ uiPlugin }, release())).toMatchObject({
-      pluginId: "example/layout",
-      releaseId: "v1",
-      target: "web",
-      contributions: [{ localId: "compact", kind: "replacement", Component: expect.any(Function) }],
-    });
+    expect(validateUiPluginIdentity({ uiPlugin }, release())).toBe(uiPlugin);
     expect(() =>
       validateUiPluginIdentity({ uiPlugin: { ...uiPlugin, releaseId: "v2" } }, release()),
     ).toThrow(Error);
@@ -491,9 +486,27 @@ describe("web service declarations", () => {
       plugins: [{ enabled: true, release: provider }],
     });
     expect(selection.plugins[0]?.release.providedServices).toEqual(provider.providedServices);
-    expect(
-      validateUiPluginIdentity(plugin([implementation]), provider).providedServices,
-    ).toHaveLength(1);
+    const remote = plugin([implementation]);
+    const validated = validateUiPluginIdentity(remote, provider);
+    expect(validated.providedServices).toHaveLength(1);
+    expect(validated.providedServices).not.toBe(remote.uiPlugin.providedServices);
+    expect(Object.isFrozen(validated.providedServices)).toBe(true);
+    expect(Object.isFrozen(validated.providedServices![0]!.definition)).toBe(true);
+    expect(() =>
+      validateUiPluginIdentity(
+        { uiPlugin: { ...remote.uiPlugin, providedServices: {} } },
+        provider,
+      ),
+    ).toThrow("invalid provided services");
+    expect(() => validateUiPluginIdentity(remote, release({ contributions: [] }))).toThrow(
+      "different provided service catalog",
+    );
+    expect(() =>
+      validateUiPluginIdentity(
+        plugin([{ ...implementation, token: { ...token("web"), version: "2" } }]),
+        provider,
+      ),
+    ).toThrow("undeclared or incompatible service");
     expect(() => validateUiPluginIdentity(plugin(), provider)).toThrow(
       "A feature exported a different provided service catalog.",
     );

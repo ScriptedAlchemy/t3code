@@ -16,6 +16,7 @@ import {
   type FeatureServiceToken,
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -44,6 +45,7 @@ interface ActivatedService {
 
 interface ScopedWebServices {
   readonly owner: WebServiceOwner;
+  readonly withheld: ReadonlySet<string>;
   readonly activations: ReadonlyMap<string, ReadonlyMap<string, ActivatedService>>;
 }
 
@@ -52,6 +54,9 @@ export interface WebServiceContainer {
   readonly retain: (owner: WebServiceOwner) => () => void;
   /** Settles once a retained owner's acquisition finished, successfully or not. */
   readonly whenAcquired: (owner: WebServiceOwner) => Promise<void>;
+  /** Null until the owner is acquired. Only required consumers of unavailable providers are withheld. */
+  readonly withheld: (owner: WebServiceOwner) => ReadonlySet<string> | null;
+  readonly subscribe: (listener: () => void) => () => void;
   /** Resolves a consumer's declared services against an acquired owner. */
   readonly bind: (owner: WebServiceOwner, pluginId: string) => FeatureServices["Service"];
   /** Closes every owner. Unloading the composition calls this so no provider outlives it. */
@@ -80,23 +85,22 @@ const sanitize =
       Effect.mapError(() => new FeatureServiceError({ reason })),
     );
 
-function scopeFor(token: FeatureServiceToken, owner: WebServiceOwner): FeatureServiceScope | null {
+function scopeFor(
+  token: FeatureServiceToken,
+  caller: FeatureServiceScope,
+): FeatureServiceScope | null {
+  const { environmentId } = caller;
   switch (token.scope) {
     case "environment":
-      return { type: "environment", environmentId: owner.environmentId };
+      return { type: "environment", environmentId };
     case "project":
-      return owner.projectId === null
+      return caller.type === "environment"
         ? null
-        : { type: "project", environmentId: owner.environmentId, projectId: owner.projectId };
+        : { type: "project", environmentId, projectId: caller.projectId };
     case "thread":
-      return owner.threadId === null || owner.projectId === null
-        ? null
-        : {
-            type: "thread",
-            environmentId: owner.environmentId,
-            projectId: owner.projectId,
-            threadId: owner.threadId,
-          };
+      return caller.type === "thread"
+        ? { type: "thread", environmentId, projectId: caller.projectId, threadId: caller.threadId }
+        : null;
   }
 }
 
@@ -138,6 +142,10 @@ export function createWebServiceContainer(
     string,
     { count: number; controller: AbortController; acquired: Promise<unknown> }
   >();
+  const listeners = new Set<() => void>();
+  const publish = () => {
+    for (const listener of listeners) listener();
+  };
   let disposed = false;
 
   const bindScoped = (
@@ -145,6 +153,7 @@ export function createWebServiceContainer(
     pluginId: string,
   ): FeatureServices["Service"] => ({
     resolve: Effect.fn("WebServices.resolve")(function* (localId, token) {
+      if (current.withheld.has(pluginId)) return yield* unavailable();
       const binding = planned.get(pluginId)?.services.find((entry) => entry.localId === localId);
       if (binding === undefined) return yield* new FeatureServiceError({ reason: "undeclared" });
       if (featureServiceKey(binding.token) !== featureServiceKey(token))
@@ -171,8 +180,15 @@ export function createWebServiceContainer(
         invoke: Effect.fn("WebServices.invoke")(function* (value: unknown) {
           if (!isCurrent()) return yield* unavailable();
           const invocation = yield* FeatureServiceInvocation;
-          if (invocation.pluginId !== pluginId) return yield* unavailable();
-          const narrowed = scopeFor(binding.token, current.owner);
+          const caller = invocation.scope;
+          if (
+            invocation.pluginId !== pluginId ||
+            caller.environmentId !== current.owner.environmentId ||
+            (caller.type !== "environment" && caller.projectId !== current.owner.projectId) ||
+            (caller.type === "thread" && caller.threadId !== current.owner.threadId)
+          )
+            return yield* unavailable();
+          const narrowed = scopeFor(binding.token, caller);
           if (narrowed === null) return yield* new FeatureServiceError({ reason: "incompatible" });
           // The consumer's SDK encoded the input; the provider's codecs decode it and encode replies.
           const decoded = yield* decodeInput(value).pipe(sanitize("invalid-input"));
@@ -182,7 +198,7 @@ export function createWebServiceContainer(
             Effect.mapError((cause) => new WebServiceHandlerError({ cause })),
             browserCapabilities,
             Effect.provideService(FeatureServiceInvocation, {
-              scope: narrowed,
+              scope: Object.freeze(narrowed),
               principal: invocation.principal,
               pluginId: identity.pluginId,
               consumerPluginId: pluginId,
@@ -210,21 +226,35 @@ export function createWebServiceContainer(
     }),
   });
 
-  const acquire = (owner: WebServiceOwner) =>
+  const acquire = (owner: WebServiceOwner, signal: AbortSignal) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const key = ownerKey(owner);
         if (disposed || live.has(key)) return;
-        // Providers register finalizers on the owner's scope. An unfinished acquisition that is
-        // interrupted closes the same scope, so resources registered before its wait are released.
         const closeable = yield* Scope.make();
         const activations = new Map<string, Map<string, ActivatedService>>();
-        const scoped: ScopedWebServices = { owner, activations };
-        const activate = Effect.forEach(
-          plugins,
-          (plugin) =>
-            Effect.forEach(plugin.implementations, (implementation) =>
-              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote acquisition failure is sanitized at this boundary.
+        const withheld = new Set<string>();
+        const scoped: ScopedWebServices = { owner, activations, withheld };
+        // Plan order makes a missing required dependency transitive. Optional bindings stay absent.
+        for (const plugin of plugins) {
+          if (
+            plugin.services.some(
+              ({ required, provider }) =>
+                required &&
+                (!provider || !activations.get(provider.pluginId)?.has(provider.localId)),
+            )
+          ) {
+            withheld.add(plugin.pluginId);
+            continue;
+          }
+          if (plugin.implementations.length === 0) continue;
+          // Publish a plugin's handlers together. A failed factory rolls back just that plugin.
+          const resources = yield* Scope.fork(closeable);
+          const services = new Map<string, ActivatedService>();
+          const activate = Effect.forEach(
+            plugin.implementations,
+            (implementation) =>
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Remote acquisition errors stay inside the owner.
               implementation.acquire.pipe(
                 Effect.provideService(FeatureServices, bindScoped(scoped, plugin.pluginId)),
                 browserCapabilities,
@@ -232,25 +262,33 @@ export function createWebServiceContainer(
                 Effect.flatMap((handle) =>
                   typeof handle === "function"
                     ? Effect.sync(() => {
-                        const services = activations.get(plugin.pluginId) ?? new Map();
                         services.set(implementation.localId, {
                           definition: implementation.definition,
                           handle,
                         });
-                        activations.set(plugin.pluginId, services);
                       })
                     : Effect.fail(unavailable()),
                 ),
               ),
-            ),
-          { discard: true },
-        );
-        const acquired = yield* restore(activate).pipe(Scope.provide(closeable), Effect.exit);
-        if (Exit.isFailure(acquired) || disposed || live.has(key)) {
-          yield* Scope.close(closeable, acquired);
+            { discard: true },
+          );
+          const acquired = yield* restore(activate).pipe(Scope.provide(resources), Effect.exit);
+          if (Exit.isFailure(acquired)) {
+            if (Cause.hasInterrupts(acquired.cause)) {
+              yield* Scope.close(closeable, acquired);
+              return;
+            }
+            yield* Scope.close(resources, acquired);
+            continue;
+          }
+          activations.set(plugin.pluginId, services);
+        }
+        if (signal.aborted || disposed || live.has(key)) {
+          yield* Scope.close(closeable, Exit.void);
           return;
         }
         live.set(key, { scoped, closeable });
+        publish();
       }),
     );
 
@@ -258,16 +296,27 @@ export function createWebServiceContainer(
     const entry = live.get(key);
     if (entry === undefined) return Promise.resolve();
     live.delete(key);
+    publish();
     return Effect.runPromise(Scope.close(entry.closeable, Exit.void));
   };
 
   return Object.freeze({
+    withheld: (owner: WebServiceOwner) => live.get(ownerKey(owner))?.scoped.withheld ?? null,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     retain: (owner: WebServiceOwner) => {
+      if (disposed) return () => {};
       const key = ownerKey(owner);
       let lease = leases.get(key);
       if (lease === undefined) {
         const controller = new AbortController();
-        const acquired = Effect.runPromiseExit(acquire(owner), { signal: controller.signal });
+        const acquired = Effect.runPromiseExit(acquire(owner, controller.signal), {
+          signal: controller.signal,
+        });
         lease = { count: 0, controller, acquired };
         leases.set(key, lease);
       }
@@ -294,9 +343,14 @@ export function createWebServiceContainer(
     },
     dispose: async () => {
       disposed = true;
-      for (const lease of leases.values()) lease.controller.abort();
+      const pending = [...leases.values()];
+      for (const lease of pending) lease.controller.abort();
       leases.clear();
-      await Promise.all([...live.keys()].map(close));
+      await Promise.all([
+        ...pending.map((lease) => lease.acquired),
+        ...[...live.keys()].map(close),
+      ]);
+      listeners.clear();
     },
   });
 }

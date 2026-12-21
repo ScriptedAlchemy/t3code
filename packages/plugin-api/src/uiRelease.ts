@@ -29,10 +29,11 @@ export function validateUiPluginIdentity(
   ) {
     throw new Error(`UI remote '${release.pluginId}' has invalid contributions or activation.`);
   }
-  if (plugin.providedServices !== undefined && !Array.isArray(plugin.providedServices))
+  const exported = plugin.providedServices;
+  if (exported !== undefined && !Array.isArray(exported))
     throw new Error(`UI remote '${release.pluginId}' has invalid provided services.`);
   const providedServices = validateFeatureServiceImplementations(
-    plugin.providedServices,
+    exported,
     release.providedServices,
     "web",
   );
@@ -99,5 +100,6 @@ export function validateUiPluginIdentity(
       );
     }
   }
-  return { ...(plugin as unknown as UiPlugin), providedServices };
+  const validated = plugin as unknown as UiPlugin;
+  return exported === undefined ? validated : { ...validated, providedServices };
 }

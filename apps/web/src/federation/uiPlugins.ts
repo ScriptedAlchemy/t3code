@@ -11,9 +11,10 @@ import {
   type BrowserUiPluginSelection,
 } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { createElement, use, type ComponentType, type ElementType } from "react";
 
 import { loadHostRemote } from "./host";
-import { installUiComposition } from "./uiComposition";
+import { installUiComposition, WebServiceAdmission } from "./uiComposition";
 import { createWebServiceContainer, type WebServicePlugin } from "./webServices";
 
 type UiRelease = BrowserUiPluginRelease;
@@ -26,6 +27,16 @@ const loadRemoteUi: RemoteLoader = (release) =>
     entry: release.artifacts.web.entry,
     expose: release.artifacts.web.expose,
   });
+
+// Registration is shared across owners. Only the mounted contribution depends on this session.
+function requireWebServices(pluginId: string, Component: ElementType) {
+  return function ServiceContribution(props: { readonly Original?: ComponentType }) {
+    const withheld = use(WebServiceAdmission);
+    if (withheld === null || withheld.has(pluginId))
+      return props.Original ? createElement(props.Original) : null;
+    return createElement(Component, props);
+  };
+}
 
 async function loadUi(
   release: UiRelease,
@@ -42,7 +53,16 @@ async function loadUi(
         timeout = setTimeout(() => reject(new Error("UI artifact loading timed out.")), 10_000);
       }),
     ]);
-    return { module, plugin: validateUiPluginIdentity(module, release) };
+    const plugin = validateUiPluginIdentity(module, release);
+    // A remote can mutate its exports while another plugin loads or activates.
+    const implementations = release.providedServices?.length ? plugin.providedServices! : [];
+    if (!release.requiredServices?.length) return { module, implementations };
+    const contributions = plugin.contributions.map((entry) =>
+      "Component" in entry
+        ? { ...entry, Component: requireWebServices(release.pluginId, entry.Component) }
+        : entry,
+    );
+    return { module: { uiPlugin: { ...plugin, contributions } }, implementations };
   } finally {
     clearTimeout(timeout);
   }
@@ -123,7 +143,7 @@ export async function composeUiPlugins(
         continue;
       }
       const release = releases.get(pluginId)!;
-      const { module, plugin } = modules.get(pluginId)!;
+      const { module, implementations } = modules.get(pluginId)!;
       try {
         registry.register(release, module);
       } catch (error) {
@@ -135,7 +155,7 @@ export async function composeUiPlugins(
         pluginId,
         releaseId: release.releaseId,
         services: entry.services,
-        implementations: plugin.providedServices ?? [],
+        implementations,
       });
     }
     dispose = installUiComposition(registry, createWebServiceContainer(services));

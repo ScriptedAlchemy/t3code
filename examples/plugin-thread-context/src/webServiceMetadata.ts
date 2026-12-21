@@ -26,6 +26,7 @@ export const runtimeIdentity = {
   FeatureServices,
   effectGen: Effect.gen,
   events: new Array<string>(),
+  failNextAcquisition: false,
 };
 
 export const webThreadLabelService = defineFeatureService({

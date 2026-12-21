@@ -15,6 +15,7 @@ import { expect, it } from "vite-plus/test";
 import { mountServiceClient, setSession } from "../../test/feature-service-client";
 import { render } from "../../test/render";
 import { UnavailableExtensionsNotice } from "../components/chat/ComposerExtensionNotice";
+import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { installUiComposition } from "./uiComposition";
 import { createWebServiceContainer } from "./webServices";
 
@@ -48,7 +49,7 @@ const consumer: UiPluginRelease = {
 };
 
 /** Installs the planned pair. `acquired` may hold the provider mid-acquisition. */
-async function compose(acquired: Effect.Effect<void> = Effect.void) {
+async function compose(acquired: Effect.Effect<void, string> = Effect.void) {
   const events: string[] = [];
   const disposed = Promise.withResolvers<void>();
   let instances = 0;
@@ -122,6 +123,42 @@ it("releases web services on disconnect and acquires fresh providers for the nex
   await expect(call(view.client())).resolves.toEqual({ ok: true, value: "probe:2" });
   await expect(call(first)).resolves.toMatchObject({ ok: false });
   expect(events).toEqual(["acquire:1", "call:1", "dispose:1", "acquire:2", "call:2"]);
+});
+
+it("limits a localized acquisition failure to its owner and clears it on session replacement", async () => {
+  let attempts = 0;
+  const { events, dispose } = await compose(
+    Effect.suspend(() => (++attempts === 1 ? Effect.fail("private cause") : Effect.void)),
+  );
+  using _composition = { [Symbol.dispose]: dispose };
+  await using view = await mountServiceClient();
+  const scope = {
+    environmentId: "environment:web-services",
+    projectId: "project:services",
+    threadId: "thread:services",
+  };
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <UnavailableExtensionsNotice scope={scope} />
+      <UnavailableExtensionsNotice scope={{ ...scope, threadId: "thread:other" }} />
+    </AppAtomRegistryProvider>,
+    { locale: "de", router: false },
+  );
+  const status = screen.getByRole("status");
+  await setSession(Object.freeze({}) as RpcSession);
+  const failed = view.client();
+  await expect(call(failed)).resolves.toMatchObject({ ok: false, code: "unavailable" });
+  await expect
+    .element(status)
+    .toHaveTextContent(
+      "Die Erweiterung example/label-consumer ist nicht verfügbar, weil ein Plugin, das einen von ihr benötigten Dienst bereitstellt, nicht verfügbar ist.",
+    );
+  expect(status.elements()).toHaveLength(1);
+  await setSession(Object.freeze({}) as RpcSession);
+  await expect(call(failed)).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  await expect(call(view.client())).resolves.toEqual({ ok: true, value: "probe:2" });
+  await expect.element(status).not.toBeInTheDocument();
+  expect(events).toEqual(["acquire:1", "dispose:1", "acquire:2", "call:2"]);
 });
 
 it("interrupts a pending acquisition when its last view unmounts", async () => {

@@ -5035,7 +5035,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
-          <UnavailableExtensionsNotice />
+          <UnavailableExtensionsNotice scope={extensionSnapshot} />
           <ComposerBannerStack items={shelfItems} />
           {extensionScope && extensionContext ? (
             <ComposerContextActions scope={extensionScope} draft={extensionContext} />

@@ -30,6 +30,10 @@ export const uiPlugin: UiPlugin = {
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => runtimeIdentity.events.push("provider:dispose")),
         );
+        if (runtimeIdentity.failNextAcquisition) {
+          runtimeIdentity.failNextAcquisition = false;
+          return yield* new FeatureServiceError({ reason: "unavailable" });
+        }
         return (text: string) =>
           Effect.gen(function* () {
             const call = yield* FeatureServiceInvocation;

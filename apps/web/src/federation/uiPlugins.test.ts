@@ -387,3 +387,25 @@ describe("web service dependencies", () => {
     }
   });
 });
+
+it("never acquires a service added to an ordinary remote during activation", async () => {
+  const acquired = vi.fn();
+  const remote = moduleFor(release, () => {
+    Object.assign(remote.uiPlugin, {
+      providedServices: [{ localId: "late", acquire: Effect.sync(acquired) }],
+    });
+  });
+  const installed = await initializeFederatedUiPlugins(selection(), async () => remote);
+  using _installed = { [Symbol.dispose]: installed.dispose };
+  const container = getWebServiceContainer();
+  const owner = {
+    environmentId: EnvironmentId.make("ordinary"),
+    projectId: null,
+    threadId: null,
+    session: {} as RpcSession,
+  };
+  using _lease = { [Symbol.dispose]: container.retain(owner) };
+  await container.whenAcquired(owner);
+  expect(installed.registry.getSnapshot().toolbar).toHaveLength(1);
+  expect(acquired).not.toHaveBeenCalled();
+});
