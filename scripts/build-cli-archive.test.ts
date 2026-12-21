@@ -1,15 +1,29 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import {
+  FEATURE_COMPANION_MANIFEST,
+  readPinnedCompanionVariant,
+  verifyCompanionArtifact,
+} from "@t3tools/plugin-api/feature-installation";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import { writeCompanion } from "../apps/server/src/plugins/featureCompanionFixture.ts";
+import {
+  awaitCliNotarization,
+  signMacArchiveContents,
+  stageFeatureCompanions,
+  stageWebClient,
+} from "./build-cli-archive.ts";
 
 const signedEnv = {
   T3CODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -218,3 +232,164 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
     }).pipe(Effect.scoped),
   );
 });
+
+// Control fixture: a darwin/arm64 companion. No shipped platform is exercised here.
+const makeCompanion = Effect.fn("test.makeCompanion")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-companion-" });
+  const source = path.join(root, "release");
+  const companion = yield* writeCompanion(source);
+  const contentDir = path.join(root, "content");
+  yield* fs.makeDirectory(contentDir);
+  return { ...companion, root, source, contentDir };
+});
+
+it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
+  "build-cli-archive feature companions",
+  (it) => {
+    it.effect("packages only the pinned variant for the archive target", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const companion = yield* makeCompanion();
+        // An unreferenced store entry must not ride along with the verified variant.
+        const decoy = path.join(companion.source, "plugin-artifacts", "installed", "f".repeat(64));
+        yield* fs.makeDirectory(decoy, { recursive: true });
+        yield* fs.writeFileString(path.join(decoy, "inventory.json"), "{}");
+
+        yield* stageFeatureCompanions({
+          contentDir: companion.contentDir,
+          platform: "mac",
+          arch: "arm64",
+          companions: [{ source: companion.source, manifestSha256: companion.pin }],
+        });
+
+        const packaged = path.join(companion.contentDir, "feature-companions", companion.pin);
+        const installed = path.join(packaged, "plugin-artifacts", "installed");
+        assert.deepEqual(yield* fs.readDirectory(installed), [companion.inventorySha256]);
+        const manifest = yield* fs.readFile(path.join(packaged, FEATURE_COMPANION_MANIFEST));
+        const variant = yield* readPinnedCompanionVariant(manifest, companion.pin).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(HostProcess.Architecture, "arm64"),
+        );
+        const artifact = yield* verifyCompanionArtifact(
+          path.join(installed, companion.inventorySha256),
+          variant,
+        );
+        assert.isDefined(artifact.resourceRoot);
+        const engine = path.join(
+          artifact.resourceRoot!,
+          path.relative("resources", companion.resources),
+          "engine.mjs",
+        );
+        assert.equal(Number((yield* fs.stat(engine)).mode) & 0o777, 0o444);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("refuses a wrong target, pin or damaged file and pairs every pin", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const companion = yield* makeCompanion();
+        const stage = (
+          input: Partial<Parameters<typeof stageFeatureCompanions>[0]> & {
+            readonly manifestSha256?: string;
+          },
+        ) =>
+          stageFeatureCompanions({
+            contentDir: companion.contentDir,
+            platform: input.platform ?? "mac",
+            arch: input.arch ?? "arm64",
+            companions: input.companions ?? [
+              {
+                source: companion.source,
+                manifestSha256: input.manifestSha256 ?? companion.pin,
+              },
+            ],
+          }).pipe(Effect.flip);
+
+        for (const [platform, arch] of [
+          ["linux", "x64"],
+          ["mac", "x64"],
+          ["win", "arm64"],
+        ] as const) {
+          const error = yield* stage({ platform, arch });
+          assert.equal(error._tag, "CliArchiveFeatureCompanionError");
+          assert.include(error.message, "No companion variant supports");
+        }
+        const wrongPin = yield* stage({ manifestSha256: "0".repeat(64) });
+        assert.include(wrongPin.message, "differs from the trusted pin");
+        assert.isFalse(yield* fs.exists(path.join(companion.contentDir, "feature-companions")));
+
+        const twice = yield* stage({
+          companions: [
+            { source: companion.source, manifestSha256: companion.pin },
+            { source: companion.source, manifestSha256: companion.pin },
+          ],
+        });
+        assert.include(twice.message, "passed twice");
+
+        const engine = path.join(companion.artifact, "files", companion.resources, "engine.mjs");
+        yield* fs.writeFileString(engine, "export {}");
+        yield* fs.remove(path.join(companion.contentDir, "feature-companions"), {
+          recursive: true,
+        });
+        const damaged = yield* stage({});
+        assert.equal(damaged._tag, "CliArchiveFeatureCompanionError");
+        assert.isFalse(
+          yield* fs.exists(path.join(companion.contentDir, "feature-companions", companion.pin)),
+        );
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("leaves stale federation output out of the archived web client", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-web-" });
+        const source = path.join(root, "client");
+        yield* fs.makeDirectory(path.join(source, "assets"), { recursive: true });
+        yield* fs.makeDirectory(path.join(source, "federation", "fixture"), { recursive: true });
+        yield* fs.writeFileString(path.join(source, "index.html"), "app");
+        yield* fs.writeFileString(path.join(source, "assets", "app.js"), "app");
+        yield* fs.writeFileString(path.join(source, "assets", "app.js.map"), "map");
+        yield* fs.writeFileString(path.join(source, "federation", "fixture", "entry.js"), "x");
+
+        const target = path.join(root, "staged");
+        yield* stageWebClient(source, target);
+        assert.deepEqual((yield* fs.readDirectory(target)).toSorted(), ["assets", "index.html"]);
+        assert.deepEqual(yield* fs.readDirectory(path.join(target, "assets")), ["app.js"]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("does not re-sign native files inside packaged companions", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const content = yield* makeContent();
+        const companionAddon = path.join(content.contentDir, "feature-companions", "a", "x.node");
+        const runtimeAddon = path.join(content.contentDir, "node_modules", "y.node");
+        for (const file of [companionAddon, runtimeAddon]) {
+          yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+          yield* fs.writeFileString(file, "addon");
+        }
+        const stub = stubSpawner(() => ({ exitCode: 0 }));
+        yield* withStubs(
+          signMacArchiveContents({
+            repoRoot: content.root,
+            contentDir: content.contentDir,
+            executablePath: content.executablePath,
+            notarySubmissionFile: Option.none(),
+          }),
+          stub,
+          {},
+        );
+        const signed = stub.calls
+          .filter((argv) => argv[0] === "codesign")
+          .map((argv) => argv.at(-1));
+        assert.deepEqual(signed, [runtimeAddon, content.executablePath]);
+      }).pipe(Effect.scoped),
+    );
+  },
+);

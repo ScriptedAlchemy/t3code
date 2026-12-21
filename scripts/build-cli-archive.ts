@@ -4,6 +4,7 @@
  * may require Node, npm, or a compiler on the machine that unpacks it.
  */
 import { stageProjectMemory } from "./lib/project-memory-build.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -19,6 +20,16 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import {
+  FEATURE_COMPANION_MANIFEST,
+  readPinnedCompanionVariant,
+  verifyCompanionArtifact,
+} from "@t3tools/plugin-api/feature-installation";
+import {
+  MAX_METADATA_BYTES,
+  isProviderInstallationError,
+  readPluginFile,
+} from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -33,6 +44,7 @@ import {
   resolveFffNativeDependencies,
   STAGE_INSTALL_ARGS,
 } from "./build-desktop-artifact.ts";
+import { BUNDLED_FEATURE_COMPANIONS } from "../apps/server/src/plugins/bundledFeatureCompanions.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
 import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
@@ -98,9 +110,19 @@ export class CliArchiveInputMissingError extends Schema.TaggedError<CliArchiveIn
   }
 }
 
+export class CliArchiveFeatureCompanionError extends Schema.TaggedError<CliArchiveFeatureCompanionError>()(
+  "CliArchiveFeatureCompanionError",
+  { source: Schema.String, reason: Schema.String },
+) {
+  override get message(): string {
+    return `Cannot package the feature companion at ${this.source}. ${this.reason}`;
+  }
+}
+
+const nodePlatform = { mac: "darwin", linux: "linux", win: "win32" } as const;
+
 export function cliArchivePlatformKey(platform: BuildPlatform, arch: BuildArch): string {
-  const nodePlatform = platform === "mac" ? "darwin" : platform === "win" ? "win32" : "linux";
-  return `${nodePlatform}-${arch}`;
+  return `${nodePlatform[platform]}-${arch}`;
 }
 
 export function cliArchiveStem(version: string, platform: BuildPlatform, arch: BuildArch): string {
@@ -269,16 +291,101 @@ const removeNestedBinDirectories = Effect.fn("build-cli-archive.removeNestedBinD
   },
 );
 
-const stageWebClient = Effect.fn("stageWebClient")(function* (source: string, target: string) {
+export const stageWebClient = Effect.fn("stageWebClient")(function* (
+  source: string,
+  target: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  yield* fs.copy(source, target);
+  yield* fs.makeDirectory(target, { recursive: true });
+  // Development pilots stage unpinned plugin browser files under federation/. The archive
+  // serves installed companions from their verified copies instead.
+  for (const entry of yield* fs.readDirectory(source)) {
+    if (entry !== "federation") yield* fs.copy(path.join(source, entry), path.join(target, entry));
+  }
   const maps = (yield* fs.readDirectory(target, { recursive: true })).filter((entry) =>
     entry.endsWith(".map"),
   );
   for (const entry of maps) {
     yield* fs.remove(path.join(target, entry), { force: true });
   }
+});
+
+export interface CliFeatureCompanion {
+  readonly source: string;
+  readonly manifestSha256: string;
+}
+
+/**
+ * Copies the verified variant of each pinned companion for the archive target beside the
+ * executable. `t3 plugins feature enable --bundled` installs one only when the operator asks.
+ */
+export const stageFeatureCompanions = Effect.fn("stageFeatureCompanions")(function* (input: {
+  readonly contentDir: string;
+  readonly platform: BuildPlatform;
+  readonly arch: BuildArch;
+  readonly companions: ReadonlyArray<CliFeatureCompanion>;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = path.join(input.contentDir, BUNDLED_FEATURE_COMPANIONS);
+  for (const companion of input.companions) {
+    const source = path.resolve(companion.source);
+    const destination = path.join(root, companion.manifestSha256);
+    if (yield* fs.exists(destination)) {
+      return yield* new CliArchiveFeatureCompanionError({
+        source,
+        reason: "The same manifest SHA-256 was passed twice.",
+      });
+    }
+    yield* stageFeatureCompanion(source, destination, companion.manifestSha256, input).pipe(
+      Effect.mapError((cause) =>
+        isProviderInstallationError(cause)
+          ? new CliArchiveFeatureCompanionError({ source, reason: cause.problem })
+          : cause,
+      ),
+    );
+  }
+}, Effect.provide(NodeCrypto.layerDigest));
+
+const stageFeatureCompanion = Effect.fn("stageFeatureCompanion")(function* (
+  source: string,
+  destination: string,
+  manifestSha256: string,
+  target: { readonly platform: BuildPlatform; readonly arch: BuildArch },
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const manifestBytes = yield* readPluginFile(
+    path.join(source, FEATURE_COMPANION_MANIFEST),
+    MAX_METADATA_BYTES,
+  );
+  // Standalone archives embed the build's Node and link glibc on Linux.
+  const variant = yield* readPinnedCompanionVariant(manifestBytes, manifestSha256).pipe(
+    Effect.provideService(HostProcess.Platform, nodePlatform[target.platform]),
+    Effect.provideService(HostProcess.Architecture, target.arch),
+    Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+  );
+  const relative = path.join("plugin-artifacts", "installed", variant.inventorySha256);
+  const artifact = yield* verifyCompanionArtifact(path.join(source, relative), variant);
+  const staged = path.join(destination, relative);
+  for (const [file, bytes] of artifact.files) {
+    const filePath = path.join(staged, "files", file);
+    yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+    yield* fs.writeFile(filePath, bytes, { flag: "wx", mode: artifact.modes.get(file) ?? 0o444 });
+  }
+  yield* fs.writeFile(path.join(staged, "inventory.json"), artifact.inventoryBytes, {
+    flag: "wx",
+    mode: 0o444,
+  });
+  yield* fs.writeFile(path.join(destination, FEATURE_COMPANION_MANIFEST), manifestBytes, {
+    flag: "wx",
+    mode: 0o444,
+  });
+  yield* verifyCompanionArtifact(staged, variant);
+  yield* Effect.log(
+    `[cli-archive] Packaged ${variant.release.pluginId} ${variant.release.releaseId} (${variant.inventorySha256}).`,
+  );
 });
 
 /** Node links libatomic.so.1, which Ubuntu server and container images lack, so t3 carries its own. */
@@ -450,10 +557,12 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
   const libraries = (yield* fs.readDirectory(input.contentDir, { recursive: true }))
     .filter(
       (entry) =>
-        entry.endsWith(".node") ||
-        entry.endsWith(".dylib") ||
-        entry.endsWith("spawn-helper") ||
-        entry.endsWith("t3-resource-monitor"),
+        // Companion inventories pin the publisher's signed bytes; re-signing would break them.
+        !entry.startsWith(BUNDLED_FEATURE_COMPANIONS + path.sep) &&
+        (entry.endsWith(".node") ||
+          entry.endsWith(".dylib") ||
+          entry.endsWith("spawn-helper") ||
+          entry.endsWith("t3-resource-monitor")),
     )
     .map((entry) => path.join(input.contentDir, entry));
 
@@ -612,6 +721,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
+  readonly featureCompanions: ReadonlyArray<CliFeatureCompanion>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -676,6 +786,12 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(pstackPack, path.join(contentDir, "pstack"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  yield* stageFeatureCompanions({
+    contentDir,
+    platform: input.platform,
+    arch: input.arch,
+    companions: input.featureCompanions,
+  });
   const rustArch = input.arch === "arm64" ? "aarch64" : "x86_64";
   const rustSuffix =
     input.platform === "mac"
@@ -788,8 +904,32 @@ const command = Command.make(
       ),
       Flag.optional,
     ),
+    featureCompanion: Flag.String("feature-companion").pipe(
+      Flag.withDescription(
+        "Companion directory to package for the target. Pair each with --feature-companion-sha256.",
+      ),
+      Flag.atLeast(0),
+    ),
+    featureCompanionSha256: Flag.String("feature-companion-sha256").pipe(
+      Flag.withDescription("Trusted SHA-256 of each companion's federation-artifacts.json."),
+      Flag.atLeast(0),
+    ),
   },
-  (input) => buildCliArchive(input).pipe(Effect.scoped),
+  ({ featureCompanion, featureCompanionSha256, ...input }) =>
+    featureCompanion.length === featureCompanionSha256.length
+      ? buildCliArchive({
+          ...input,
+          featureCompanions: featureCompanion.map((source, index) => ({
+            source,
+            manifestSha256: featureCompanionSha256[index]!,
+          })),
+        }).pipe(Effect.scoped)
+      : Effect.fail(
+          new CliArchiveFeatureCompanionError({
+            source: featureCompanion.join(", "),
+            reason: "Pass one --feature-companion-sha256 for each --feature-companion.",
+          }),
+        ),
 ).pipe(
   Command.withDescription("Package the t3 single-executable into a per-platform archive."),
   Command.withSubcommands([
