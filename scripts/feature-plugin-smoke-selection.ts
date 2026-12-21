@@ -3,14 +3,20 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import { scoringRelease } from "@t3tools/plugin-thread-context/scoring-metadata";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 export function featurePluginSmokeSelection(
   nodeEntry = "http://127.0.0.1:3103/mf-manifest.json",
-  options: { readonly enabled?: boolean; readonly mismatch?: boolean } = {},
+  options: {
+    readonly enabled?: boolean;
+    readonly mismatch?: boolean;
+    readonly scoring?: boolean;
+  } = {},
 ): FeaturePluginSelection {
   const release = threadContextRelease(nodeEntry);
   return {
@@ -29,12 +35,15 @@ export function featurePluginSmokeSelection(
             }
           : release,
       },
+      ...(options.scoring ? [{ enabled: true, release: scoringRelease(nodeEntry) }] : []),
     ],
   };
 }
 
-const command = Command.make("feature-plugin-smoke-selection", {}, () =>
-  Console.log(JSON.stringify(featurePluginSmokeSelection())),
+const command = Command.make(
+  "feature-plugin-smoke-selection",
+  { scoring: Flag.Boolean("scoring").pipe(Flag.withDefault(false)) },
+  ({ scoring }) => Console.log(JSON.stringify(featurePluginSmokeSelection(undefined, { scoring }))),
 );
 
 if (import.meta.main) {

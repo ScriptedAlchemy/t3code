@@ -10,9 +10,24 @@ import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
+import {
+  scoringIdentity,
+  scoringModelSelection,
+} from "@t3tools/plugin-thread-context/scoring-metadata";
 import { chromium, type Browser, type Response as BrowserResponse } from "playwright-core";
 
 import { serveThreadContextArtifacts } from "../examples/plugin-thread-context/scripts/artifacts.ts";
+import {
+  acquireScoringModel,
+  scoringFixtureApiKey,
+  scoringFixtureReply,
+} from "../examples/plugin-thread-context/scripts/scoring-model.ts";
+import {
+  readFeatureScoringSmokeEvidence,
+  type FeatureScoringSmokeSeed,
+} from "./lib/featureScoringSmokeEvidence.ts";
 import { featurePluginSmokeSelection } from "./feature-plugin-smoke-selection.ts";
 
 import {
@@ -45,6 +60,7 @@ const { values } = NodeUtil.parseArgs({
     "provider-release-mismatch": { type: "boolean", default: false },
     "composer-plugins": { type: "boolean", default: false },
     "feature-plugins": { type: "boolean", default: false },
+    "feature-scoring-smoke": { type: "boolean", default: false },
     "feature-server-unavailable": { type: "boolean", default: false },
     "feature-release-mismatch": { type: "boolean", default: false },
   },
@@ -52,7 +68,7 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--composer-plugins] [--feature-plugins [--feature-server-unavailable | --feature-release-mismatch]]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--composer-plugins] [--feature-plugins [--feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]",
   );
 const installedFixture = values["installed-provider-fixture"];
 const remoteFixture = values["remote-provider-fixture"];
@@ -60,7 +76,8 @@ const stockFixture = installedFixture || remoteFixture;
 const checksFixture = stockFixture || values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
 const checksComposer = values["composer-plugins"];
-const checksFeature = values["feature-plugins"];
+const checksScoring = values["feature-scoring-smoke"];
+const checksFeature = values["feature-plugins"] || checksScoring;
 if (checksFeature && !checksFederation) {
   throw new Error("--feature-plugins requires a packaged provider scenario.");
 }
@@ -69,6 +86,12 @@ if (
   !checksFeature
 ) {
   throw new Error("Feature compatibility scenarios require --feature-plugins.");
+}
+if (
+  checksScoring &&
+  (stockFixture || values["feature-server-unavailable"] || values["feature-release-mismatch"])
+) {
+  throw new Error("--feature-scoring-smoke requires matching pilot feature releases.");
 }
 if (checksComposer && !checksFederation) {
   throw new Error("--composer-plugins requires a packaged provider scenario.");
@@ -97,7 +120,8 @@ const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launch-"));
 const t3Home = NodePath.join(home, "t3");
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
-NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
+const databasePath = NodePath.join(t3Home, "userdata/statev2.sqlite");
+NodeFS.copyFileSync(FIXTURE_DB, databasePath);
 const seededAccounts = {
   cursor: {
     driver: "cursor",
@@ -116,13 +140,6 @@ const seededAccounts = {
     },
   },
 };
-if (checksFederation) {
-  NodeFS.writeFileSync(
-    NodePath.join(t3Home, "userdata/settings.json"),
-    JSON.stringify({ providerInstances: seededAccounts }),
-  );
-}
-
 // Packaged builds turn off Electron's Node inspector fuse, so Playwright's `_electron.launch`
 // (which attaches through `--inspect`) never connects. Chromium's DevTools port still works.
 const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
@@ -162,11 +179,52 @@ let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
 const rendererErrors: string[] = [];
+const scoringScope = checksScoring ? await Effect.runPromise(Scope.make()) : undefined;
 const isolatedHome = stockFixture
   ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
   : { args: [], env: {} };
 try {
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
+  const scoringModel = scoringScope
+    ? await Effect.runPromise(acquireScoringModel(0).pipe(Scope.provide(scoringScope)))
+    : undefined;
+  if (checksFederation) {
+    NodeFS.writeFileSync(
+      NodePath.join(t3Home, "userdata/settings.json"),
+      JSON.stringify({
+        providerInstances: seededAccounts,
+        ...(scoringModel && {
+          textGenerators: {
+            [scoringModelSelection.instanceId]: {
+              kind: "openaiCompatible",
+              baseUrl: scoringModel.baseUrl,
+              apiKey: scoringFixtureApiKey,
+              enabled: true,
+            },
+          },
+        }),
+      }),
+    );
+  }
+  let scoringSeed: FeatureScoringSmokeSeed | undefined;
+  if (scoringModel && featureArtifacts) {
+    step = "seeding checkpoint work in the disposable database";
+    const seedOutput = NodePath.join(home, "feature-scoring-seed.json");
+    await NodeUtil.promisify(NodeChildProcess.execFile)(
+      process.execPath,
+      [
+        NodePath.join(import.meta.dirname, "../apps/server/scripts/seed-feature-scoring-smoke.ts"),
+        "--database",
+        databasePath,
+        "--node-entry",
+        featureArtifacts.entry,
+        "--output",
+        seedOutput,
+      ],
+      { timeout: STEP_TIMEOUT_MS },
+    );
+    scoringSeed = JSON.parse(NodeFS.readFileSync(seedOutput, "utf8")) as FeatureScoringSmokeSeed;
+  }
   let installedEntry: string | undefined;
   if (stockFixture) {
     let args: string[];
@@ -250,7 +308,7 @@ try {
                 values["feature-server-unavailable"]
                   ? "http://127.0.0.1:3103/missing.json"
                   : featureArtifacts?.entry,
-                { mismatch: values["feature-release-mismatch"] },
+                { mismatch: values["feature-release-mismatch"], scoring: checksScoring },
               ),
             )
           : undefined,
@@ -500,8 +558,7 @@ try {
         );
       }
 
-      if (checksFeature) {
-        step = "verifying the paired feature artifact and authenticated thread query";
+      const readFeatureAssets = async (expose: string) => {
         const featureManifestUrl = "t3code://app/federation/thread-context/mf-manifest.json";
         const manifest = (await (await requireResponse(featureManifestUrl)).json()) as {
           metaData: { remoteEntry: { path: string; name: string } };
@@ -510,7 +567,7 @@ try {
             assets: { js: { sync: string[] }; css: { sync: string[] } };
           }>;
         };
-        const featureUi = manifest.exposes.find((entry) => entry.path === "./ui");
+        const featureUi = manifest.exposes.find((entry) => entry.path === expose);
         NodeAssert.ok(
           featureUi?.assets.js.sync.length,
           "The feature must load its emitted UI chunks.",
@@ -525,39 +582,12 @@ try {
           NodeAssert.ok(asset.startsWith("t3code://app/federation/thread-context/"));
           await requireResponse(asset);
         }
-        const action = page.getByTestId("federated-thread-context");
-        const editor = page.getByTestId("composer-editor");
-        await action.waitFor({ state: "visible" });
-        const expectedAvailable =
-          !values["feature-server-unavailable"] && !values["feature-release-mismatch"];
-        const before = await editor.textContent();
-        NodeFS.mkdirSync(artifactsDir, { recursive: true });
-        await page.screenshot({ path: NodePath.join(artifactsDir, "feature-before.png") });
-        if (expectedAvailable) {
-          NodeAssert.equal(await action.isEnabled(), true);
-          await action.click();
-          await page
-            .getByTestId("federated-thread-context-status")
-            .filter({ hasText: "Thread context inserted." })
-            .waitFor();
-          NodeAssert.ok((await editor.textContent())?.includes(`Thread: ${THREAD_TITLE}`));
-          NodeAssert.ok((await editor.textContent())?.includes("Project: "));
-          if (before) NodeAssert.ok((await editor.textContent())?.includes(before));
-        } else {
-          NodeAssert.equal(await action.isDisabled(), true);
-          // Incompatible is advertised only after the server admits a live generation;
-          // a broken v2 artifact must not pass by merely disabling the feature.
-          const expectedStatus = values["feature-server-unavailable"]
-            ? "Thread context is unavailable for this environment."
-            : "Thread context needs a matching plugin release on this environment.";
-          const status = page.getByTestId("federated-thread-context-status");
-          await status.filter({ hasText: expectedStatus }).waitFor();
-          NodeAssert.equal(await status.textContent(), expectedStatus);
-          NodeAssert.equal(await editor.textContent(), before);
-        }
-        const layout = await page.waitForFunction(() => {
+        return [featureManifestUrl, ...featureAssets];
+      };
+      const readComposerLayout = async (itemTestId: string) => {
+        const layout = await page.waitForFunction((itemTestId) => {
           const footer = document.querySelector('[data-chat-composer-footer="true"]');
-          const item = document.querySelector('[data-testid="federated-thread-context-item"]');
+          const item = document.querySelector(`[data-testid="${itemTestId}"]`);
           if (!(footer instanceof HTMLElement) || !(item instanceof HTMLElement)) return false;
           const elements = [
             ...Array.from(footer.querySelectorAll("button")).filter(
@@ -596,15 +626,52 @@ try {
             itemBounds.right <= footerBounds.right + 1
             ? { bounds, controlsDoNotOverlap: true }
             : false;
-        });
+        }, itemTestId);
         const layoutEvidence = await layout.jsonValue();
         await layout.dispose();
+        return layoutEvidence;
+      };
+
+      if (checksFeature) {
+        step = "verifying the paired feature artifact and authenticated thread query";
+        const featureAssets = await readFeatureAssets("./ui");
+        const action = page.getByTestId("federated-thread-context");
+        const editor = page.getByTestId("composer-editor");
+        await action.waitFor({ state: "visible" });
+        const expectedAvailable =
+          !values["feature-server-unavailable"] && !values["feature-release-mismatch"];
+        const before = await editor.textContent();
+        NodeFS.mkdirSync(artifactsDir, { recursive: true });
+        await page.screenshot({ path: NodePath.join(artifactsDir, "feature-before.png") });
+        if (expectedAvailable) {
+          NodeAssert.equal(await action.isEnabled(), true);
+          await action.click();
+          await page
+            .getByTestId("federated-thread-context-status")
+            .filter({ hasText: "Thread context inserted." })
+            .waitFor();
+          NodeAssert.ok((await editor.textContent())?.includes(`Thread: ${THREAD_TITLE}`));
+          NodeAssert.ok((await editor.textContent())?.includes("Project: "));
+          if (before) NodeAssert.ok((await editor.textContent())?.includes(before));
+        } else {
+          NodeAssert.equal(await action.isDisabled(), true);
+          // Incompatible is advertised only after the server admits a live generation;
+          // a broken v2 artifact must not pass by merely disabling the feature.
+          const expectedStatus = values["feature-server-unavailable"]
+            ? "Thread context is unavailable for this environment."
+            : "Thread context needs a matching plugin release on this environment.";
+          const status = page.getByTestId("federated-thread-context-status");
+          await status.filter({ hasText: expectedStatus }).waitFor();
+          NodeAssert.equal(await status.textContent(), expectedStatus);
+          NodeAssert.equal(await editor.textContent(), before);
+        }
+        const layoutEvidence = await readComposerLayout("federated-thread-context-item");
         await page.screenshot({ path: NodePath.join(artifactsDir, "feature-after.png") });
         NodeFS.writeFileSync(
           NodePath.join(artifactsDir, "feature-operation.json"),
           JSON.stringify(
             {
-              assets: [featureManifestUrl, ...featureAssets],
+              assets: featureAssets,
               expectedAvailable,
               server: values["feature-server-unavailable"]
                 ? "unavailable"
@@ -625,6 +692,73 @@ try {
         );
         console.log(
           `Packaged feature check passed: ${expectedAvailable ? "federated UI invoked the scoped Node query" : "incompatible server remained unavailable"}.`,
+        );
+      }
+
+      if (checksScoring) {
+        step = "verifying checkpoint scoring through the packaged worker and composer";
+        NodeAssert.ok(scoringModel);
+        NodeAssert.ok(scoringSeed);
+        const action = page.getByRole("button", { name: "Read result score", exact: true });
+        const editor = page.getByTestId("composer-editor");
+        const submit = page.getByRole("button", { name: "Submit message", exact: true });
+        await action.waitFor({ state: "visible" });
+        NodeAssert.equal(await action.isEnabled(), true);
+        const scoringAssets = await readFeatureAssets("./scoring-ui");
+        const draft = await editor.textContent();
+        NodeAssert.ok(draft?.trim());
+        await page.screenshot({ path: NodePath.join(artifactsDir, "scoring-before.png") });
+        const notice = `Result scored: ${scoringFixtureReply.score}/100`;
+        await page.getByText(notice, { exact: true }).waitFor({ state: "visible" });
+        await action.click();
+        const status = page.getByTestId("federated-scoring-status");
+        const reply = `Score ${scoringFixtureReply.score}/100: ${scoringFixtureReply.summary}`;
+        await status.filter({ hasText: reply }).waitFor({ state: "visible" });
+        NodeAssert.equal(await status.textContent(), reply);
+        NodeAssert.equal(await editor.textContent(), draft);
+        NodeAssert.equal(await submit.isVisible(), true);
+        if (checksComposer) {
+          await page
+            .getByRole("img", { name: "retained.png", exact: true })
+            .waitFor({ state: "visible" });
+        }
+        const layout = await readComposerLayout("federated-scoring-item");
+        const requests = scoringModel.requests();
+        NodeAssert.equal(requests.length, 1, "The packaged worker must make one model request.");
+        const [request] = requests;
+        NodeAssert.ok(request);
+        const prompt = request.messages[0].content;
+        NodeAssert.ok(
+          prompt.includes(`<result>
+${scoringSeed.resultText}
+</result>`),
+        );
+        NodeAssert.ok(prompt.includes(scoringSeed.checkpointId));
+        NodeAssert.ok(!prompt.includes(THREAD_MESSAGE), "The request must exclude thread history.");
+        const durable = readFeatureScoringSmokeEvidence(databasePath, scoringSeed);
+        await page.screenshot({ path: NodePath.join(artifactsDir, "scoring-after.png") });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-scoring.json"),
+          JSON.stringify(
+            {
+              identity: scoringIdentity,
+              assets: scoringAssets,
+              seed: scoringSeed,
+              requests,
+              durable,
+              notice,
+              readback: reply,
+              layout,
+              draftRetained: true,
+              attachmentRetained: checksComposer,
+              primaryControlsRetained: true,
+            },
+            null,
+            2,
+          ),
+        );
+        console.log(
+          "Packaged scoring check passed: committed checkpoint evidence scored and read back in the composer.",
         );
       }
 
@@ -881,4 +1015,5 @@ try {
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
   await featureArtifacts?.close();
+  if (scoringScope) await Effect.runPromise(Scope.close(scoringScope, Exit.void));
 }

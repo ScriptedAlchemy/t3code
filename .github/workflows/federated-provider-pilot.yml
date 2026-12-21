@@ -35,6 +35,7 @@ on:
       - apps/server/src/http.test.ts
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/scripts/check-feature-scoring-runtime.ts
+      - apps/server/scripts/seed-feature-scoring-smoke.ts
       - apps/server/src/textGeneration/TextGenerators.ts
       - apps/server/src/textGeneration/textGeneratorDrivers.ts
       - apps/server/src/auth/RpcAuthorization*
@@ -430,7 +431,7 @@ jobs:
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
           ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
-          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts)"
+          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --scoring)"
           {
             printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection"
             printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection"
@@ -492,7 +493,8 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --composer-plugins --feature-plugins --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+              --federated-grok --composer-plugins --feature-plugins --feature-scoring-smoke \
+              --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --federated-grok --grok-server-unavailable --feature-plugins --feature-server-unavailable \

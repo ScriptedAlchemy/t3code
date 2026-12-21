@@ -405,6 +405,8 @@ The release names the text generator `scoring-fixture-http`. Add an OpenAI-compa
 
 The Node check loads the emitted `./scoring` module against a loopback model API with a fixed reply. It verifies that a terminal run waits for its checkpoint and that a repeated capture queues once. Restarting without the artifact keeps queued work, and an edit after the checkpoint never reaches the model. It also checks the identical UI and MCP reads, that a disabled release queues nothing, and Clear during a pending call. The browser check renders the emitted `./scoring-ui` contribution in a narrow composer.
 
+The packaged Linux pilot builds with `node scripts/feature-plugin-smoke-selection.ts --scoring` and runs its matching launch with `--feature-scoring-smoke`. The smoke runner seeds a pending checkpoint task in a disposable copy of the launch database and configures a loopback text generator with a fixture key. The packaged worker must send one request with the committed answer, save 87/100 with trigger and completion receipts, and publish a scoring notice. The composer must read the saved score while keeping the draft, attachment and submit control. Look for `available/feature-scoring.json` and the before and after screenshots in the `federated-provider-packaged-linux` artifact.
+
 ```sh
 vp run --filter @t3tools/plugin-thread-context build:federation
 node scripts/stage-feature-federation.ts
