@@ -16287,5 +16287,34 @@
   "b43ed152123f19ae": "Switch to plan mode",
   "ecba6274d5774fc3": "Switch to default mode",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "One login, one quota: these instances share this limit."
+  "2a756276fa9be701": "One login, one quota: these instances share this limit.",
+  "12a13afce1d1dffe": "Zatrzymaj",
+  "137f33e57951d96e": "Brak sesji podglądu w tym wątku.",
+  "15a6159cfaa28817": "Nie można wyświetlić podglądu",
+  "1e0fe338f70056cc": "Sesja zakończona",
+  "38aed8e11b52c517": "Brak dostępu do podglądu",
+  "8e24e6c7d9263a57": "Podgląd rozłączony",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Pokaż podgląd",
+        "other": ["Pokaż podglądy (", ["count"], ")"]
+      }
+    ]
+  ],
+  "a2f37a9a5a32ee82": "Bieżący obraz",
+  "a6ac50c39421b909": "Zamknij sesje podglądu",
+  "bcb4cd48faa6cf1a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Udostępniono jeden podgląd",
+        "other": [["count"], " udostępnione podglądy"]
+      }
+    ]
+  ],
+  "d4c04d023c4ba0cf": "Sesje podglądu"
 }

@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- This browser transport runs without an Effect runtime.
 import {
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
   PLUGIN_PREVIEW_OBSERVATION_HEADER,
@@ -16,7 +16,8 @@ export type PluginPreviewImageStatus =
   | "forbidden"
   | "ended";
 export interface PluginPreviewImageFrame {
-  readonly blob: Blob;
+  readonly bytes: Uint8Array<ArrayBuffer>;
+  readonly contentType: "image/png" | "image/jpeg";
   readonly observation: PluginPreviewObservation;
 }
 
@@ -50,7 +51,13 @@ async function readFrame(response: Response): Promise<PluginPreviewImageFrame> {
       chunks.push(new Uint8Array(chunk.value));
     }
     if (length === 0) throw new Error("Empty preview frame.");
-    return { blob: new Blob(chunks, { type: contentType }), observation };
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { bytes, contentType, observation };
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
@@ -63,8 +70,10 @@ export function createPluginPreviewImageClient(options: {
   readonly onFrame: (frame: PluginPreviewImageFrame) => void;
   readonly onStatus: (status: PluginPreviewImageStatus) => void;
   readonly onUnauthorized: () => void;
+  readonly fetchFrame?: (url: string, init: RequestInit) => Promise<Response>;
 }) {
   let stopped = false;
+  let terminal = false;
   let generation = 0;
   let pending: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -83,33 +92,27 @@ export function createPluginPreviewImageClient(options: {
     pending = undefined;
   };
   const next = () => {
-    if (stopped || !visible() || pending !== undefined) return;
+    if (stopped || terminal || !visible() || pending !== undefined) return;
     const controller = new AbortController();
     pending = controller;
     const epoch = generation;
-    let retry = true;
     const current = () => !stopped && generation === epoch && !controller.signal.aborted;
     void (async () => {
       try {
-        const response = await fetch(url, {
+        const response = await (options.fetchFrame ?? fetch)(url, {
           signal: controller.signal,
           credentials: options.access.credentials ? "include" : "omit",
           cache: "no-store",
         });
-        if (!current()) return;
-        if (response.status === 401) {
-          retry = false;
-          options.onStatus("forbidden");
-          options.onUnauthorized();
-          return;
-        }
-        if (response.status === 403 || response.status === 404 || response.status === 410) {
-          retry = false;
-          options.onStatus(response.status === 403 ? "forbidden" : "ended");
-          return;
-        }
-        if (!response.ok) {
-          options.onStatus("capture-failed");
+        if (!current() || !response.ok) {
+          void response.body?.cancel().catch(() => undefined);
+          if (!current()) return;
+          const { status } = response;
+          terminal = status === 401 || status === 403 || status === 404 || status === 410;
+          options.onStatus(
+            status === 401 || status === 403 ? "forbidden" : terminal ? "ended" : "capture-failed",
+          );
+          if (status === 401) options.onUnauthorized();
           return;
         }
         let frame: PluginPreviewImageFrame;
@@ -126,16 +129,15 @@ export function createPluginPreviewImageClient(options: {
         if (current()) options.onStatus("disconnected");
       } finally {
         if (pending === controller) pending = undefined;
-        if (current() && retry && visible()) timer = setTimeout(next, 1000);
+        if (current() && !terminal && visible()) timer = setTimeout(next, 1000);
       }
     })();
   };
   const onVisibility = () => {
     cancel();
-    if (visible()) {
-      options.onStatus("connecting");
-      next();
-    }
+    if (terminal) return;
+    options.onStatus("connecting");
+    if (visible()) next();
   };
   visibility?.addEventListener("visibilitychange", onVisibility);
   options.onStatus("connecting");

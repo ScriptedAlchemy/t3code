@@ -4,6 +4,8 @@ import {
   PLUGIN_PREVIEW_OBSERVATION_HEADER,
   ThreadId,
 } from "@t3tools/contracts";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { createPluginPreviewViewerAtoms } from "../state/pluginPreviews.ts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createPluginPreviewImageClient } from "./pluginPreviewImage.ts";
 
@@ -126,5 +128,82 @@ describe("scoped plugin preview image transport", () => {
     expect(callbacks.onFrame).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalledTimes(1);
     client.stop();
+  });
+});
+
+describe("plugin preview viewer lifetime", () => {
+  it.each([
+    [401, "forbidden"],
+    [403, "forbidden"],
+    [404, "ended"],
+    [410, "ended"],
+  ] as const)("removes the rendered frame when HTTP %i closes access", async (status, expected) => {
+    vi.useFakeTimers();
+    const { access, input } = options();
+    const mediaAccess = Atom.make(AsyncResult.success({ ...access, credentials: true }));
+    const dispose = vi.fn();
+    const fetchFrame = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(imageResponse())
+      .mockResolvedValue(new Response(null, { status }));
+    const atom = createPluginPreviewViewerAtoms({
+      access: () => mediaAccess,
+      display: () => ({ image: "rendered-frame", dispose }),
+      fetchFrame,
+    })(input);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(atom);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(registry.get(atom)).toMatchObject({
+        status: "live",
+        frame: { image: "rendered-frame" },
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(registry.get(atom)).toEqual({ status: expected, frame: null });
+      expect(dispose).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fetchFrame).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
+
+  it.each([false, true])("renews once, with recovery=%s on the fresh ticket", async (recover) => {
+    vi.useFakeTimers();
+    const { access, input } = options();
+    let tickets = 0;
+    const mediaAccess = Atom.make(() =>
+      AsyncResult.success({
+        ...access,
+        query: { wsTicket: String(++tickets) },
+      }),
+    );
+    const denied = () => new Response(null, { status: 401 });
+    const fetchFrame = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(denied())
+      .mockResolvedValueOnce(recover ? imageResponse() : denied())
+      .mockResolvedValue(denied());
+    const atom = createPluginPreviewViewerAtoms({
+      access: () => mediaAccess,
+      display: () => ({ image: "rendered-frame" }),
+      fetchFrame,
+    })(input);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(atom);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchFrame).toHaveBeenCalledTimes(2);
+      expect(new URL(String(fetchFrame.mock.calls[1]?.[0])).searchParams.get("wsTicket")).toBe("2");
+      expect(registry.get(atom).status).toBe(recover ? "live" : "forbidden");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fetchFrame).toHaveBeenCalledTimes(recover ? 4 : 2);
+      expect(registry.get(atom)).toEqual({ status: "forbidden", frame: null });
+    } finally {
+      unmount();
+      registry.dispose();
+    }
   });
 });

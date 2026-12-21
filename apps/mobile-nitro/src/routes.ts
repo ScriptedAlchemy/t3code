@@ -167,6 +167,7 @@ export type DetailRoutes = AddProjectRoutes & {
     /** The app's server, for the title before the call loads. */
     readonly title: string;
   };
+  ThreadPluginPreview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   /** The thread's server browser tabs, streamed; `tabId` picks one, else the latest. */
   ThreadBrowserPreview: {
     readonly environmentId: EnvironmentId;

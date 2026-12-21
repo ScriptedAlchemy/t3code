@@ -1,5 +1,20 @@
-import { WS_METHODS } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import {
+  PluginPreviewSessionInput,
+  WS_METHODS,
+  type EnvironmentId,
+  type PluginPreviewObservation,
+  type PluginPreviewSnapshot,
+  type PluginPreviewSession,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import {
+  createPluginPreviewImageClient,
+  type PluginPreviewImageFrame,
+  type PluginPreviewImageStatus,
+} from "../preview/pluginPreviewImage.ts";
+import type { DeviceHubAccess } from "../device/hubAccess.ts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,
@@ -20,4 +35,134 @@ export function createPluginPreviewEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pluginsPreviewStop,
     }),
   };
+}
+
+export const EMPTY_PLUGIN_PREVIEW_SNAPSHOT: PluginPreviewSnapshot = { sessions: [] };
+
+export function createPluginPreviewSnapshotAtom(
+  previews: ReturnType<typeof createPluginPreviewEnvironmentAtoms>,
+  config: (environmentId: EnvironmentId) => Atom.Atom<{ readonly pluginPreviews?: boolean } | null>,
+) {
+  return Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      if (get(config(environmentId))?.pluginPreviews !== true)
+        return AsyncResult.initial<PluginPreviewSnapshot>();
+      return get(previews.watch({ environmentId, input: { environmentId } }));
+    }).pipe(Atom.setIdleTTL(0)),
+  );
+}
+
+export function createThreadPluginPreviewSessionsAtom(
+  snapshot: ReturnType<typeof createPluginPreviewSnapshotAtom>,
+) {
+  return Atom.family((environmentId: EnvironmentId) =>
+    Atom.family((threadId: ThreadId | null) =>
+      Atom.make((get) =>
+        threadId === null
+          ? EMPTY_PLUGIN_PREVIEW_SNAPSHOT.sessions
+          : AsyncResult.getOrElse(
+              get(snapshot(environmentId)),
+              () => EMPTY_PLUGIN_PREVIEW_SNAPSHOT,
+            ).sessions.filter((session) => session.scope.threadId === threadId),
+      ).pipe(
+        Atom.setIdleTTL(0),
+        Atom.withEquality<ReadonlyArray<PluginPreviewSession>>(
+          (a, b) => a.length === b.length && a.every((session, index) => session === b[index]),
+        ),
+      ),
+    ),
+  );
+}
+
+const decodeSessionInput = Schema.decodeUnknownSync(PluginPreviewSessionInput);
+
+export interface PluginPreviewViewerState<T> {
+  readonly frame: { readonly image: T; readonly observation: PluginPreviewObservation } | null;
+  readonly status: PluginPreviewImageStatus;
+}
+
+export function createPluginPreviewViewerAtoms<T>(options: {
+  readonly access: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<DeviceHubAccess, unknown>>;
+  readonly display: (frame: PluginPreviewImageFrame) => {
+    readonly image: T;
+    readonly dispose?: () => void;
+  };
+  readonly fetchFrame?: (url: string, init: RequestInit) => Promise<Response>;
+}) {
+  const empty: PluginPreviewViewerState<T> = { frame: null, status: "connecting" };
+  const idle = Atom.make(empty);
+  const refreshing = new WeakSet<DeviceHubAccess>();
+  const viewer = Atom.family((key: string) =>
+    Atom.make((get): PluginPreviewViewerState<T> => {
+      const input = decodeSessionInput(JSON.parse(key));
+      const accessAtom = options.access(input.environmentId);
+      let state = empty;
+      let client: ReturnType<typeof createPluginPreviewImageClient> | undefined;
+      let dispose: (() => void) | undefined;
+      let retried = false;
+      const clearFrame = () => {
+        dispose?.();
+        dispose = undefined;
+      };
+      const update = (next: PluginPreviewViewerState<T>) => {
+        state = next;
+        get.setSelf(next);
+      };
+      const connect = (access: AsyncResult.AsyncResult<DeviceHubAccess, unknown>) => {
+        client?.stop();
+        clearFrame();
+        state = empty;
+        if (access.waiting || !AsyncResult.isSuccess(access)) {
+          update({
+            ...empty,
+            status: AsyncResult.isFailure(access) ? "disconnected" : "connecting",
+          });
+          return;
+        }
+        client = createPluginPreviewImageClient({
+          input,
+          access: access.value,
+          ...(options.fetchFrame ? { fetchFrame: options.fetchFrame } : {}),
+          onFrame: (frame) => {
+            retried = false;
+            if (state.frame?.observation.mediaId === frame.observation.mediaId) return;
+            const previous = dispose;
+            const rendered = options.display(frame);
+            dispose = rendered.dispose;
+            update({
+              frame: { image: rendered.image, observation: frame.observation },
+              status: "live",
+            });
+            previous?.();
+          },
+          onStatus: (status) => {
+            if (status === "connecting" || status === "forbidden" || status === "ended") {
+              clearFrame();
+              update({ frame: null, status });
+            } else if (state.status !== status) {
+              update({ ...state, status });
+            }
+          },
+          onUnauthorized: () => {
+            if (retried || access.value.credentials) return;
+            retried = true;
+            if (refreshing.has(access.value)) return;
+            refreshing.add(access.value);
+            get.refresh(accessAtom);
+          },
+        });
+      };
+      get.addFinalizer(() => {
+        client?.stop();
+        clearFrame();
+      });
+      get.subscribe(accessAtom, connect);
+      connect(get.once(accessAtom));
+      return state;
+    }).pipe(Atom.setIdleTTL(0)),
+  );
+  return (input: PluginPreviewSessionInput | null) =>
+    input === null ? idle : viewer(JSON.stringify(input));
 }

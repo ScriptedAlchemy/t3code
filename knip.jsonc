@@ -64,6 +64,7 @@
         "src/claude-history-worker.ts!",
         "src/project/knowledge/codeIntelligenceWorkerThread.ts!",
         "scripts/cli.ts",
+        "scripts/check-feature-preview-runtime.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/replay-project-memory.ts",
@@ -227,9 +228,13 @@
     },
     "examples/plugin-thread-context": {
       "includeEntryExports": true,
-      "entry": ["src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}!"],
+      "entry": [
+        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1}.{ts,tsx}!",
+      ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}": ["exports"],
+        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1}.{ts,tsx}": [
+          "exports",
+        ],
       },
     },
     "packages/plugin-follow": {

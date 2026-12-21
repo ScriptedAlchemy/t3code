@@ -15151,5 +15151,34 @@
   "b43ed152123f19ae": "Switch to plan mode",
   "ecba6274d5774fc3": "Switch to default mode",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "Um login, uma cota: estas instâncias compartilham este limite."
+  "2a756276fa9be701": "Um login, uma cota: estas instâncias compartilham este limite.",
+  "12a13afce1d1dffe": "Parar",
+  "137f33e57951d96e": "Não há sessões de prévia nesta conversa.",
+  "15a6159cfaa28817": "Não foi possível exibir a prévia",
+  "1e0fe338f70056cc": "Sessão encerrada",
+  "38aed8e11b52c517": "Acesso à prévia negado",
+  "8e24e6c7d9263a57": "Prévia desconectada",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Ver prévia",
+        "other": ["Ver ", ["count"], " prévias"]
+      }
+    ]
+  ],
+  "a2f37a9a5a32ee82": "Observação atual",
+  "a6ac50c39421b909": "Fechar sessões de prévia",
+  "bcb4cd48faa6cf1a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Uma prévia compartilhada",
+        "other": [["count"], " prévias compartilhadas"]
+      }
+    ]
+  ],
+  "d4c04d023c4ba0cf": "Sessões de prévia"
 }
