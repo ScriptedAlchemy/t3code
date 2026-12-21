@@ -1,4 +1,6 @@
 import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import { browserHostOriginPolicy } from "@t3tools/plugin-api/browser-host-policy";
+import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
 import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
@@ -20,6 +22,7 @@ import { BrowserExtensionSurface } from "~/components/preview/BrowserExtensionSu
 import { PreviewChromeRow } from "~/components/preview/PreviewChromeRow";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "~/components/preview/PreviewMoreMenu";
 import { previewBridge } from "~/components/preview/previewBridge";
+import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { loadHostRemote } from "~/federation/host";
 import { composeUiPlugins } from "~/federation/uiPlugins";
 import {
@@ -1067,5 +1070,102 @@ it.each(["desktop", "server"] as const)(
     await expect.element(scopedAction).toBeVisible();
     await expect.element(reload).not.toBeInTheDocument();
     expect(stream.reload).toHaveBeenCalledTimes(runtime === "server" ? 1 : 0);
+  },
+);
+
+it.each(["desktop", "server"] as const)(
+  "applies the emitted format 29 selection before %s extension navigation",
+  async (runtime) => {
+    if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
+    const nativeNavigate = vi.mocked(previewBridge.navigate);
+    createTestFederationHost();
+    using _environment = installFakeEnvironment([]);
+    const session = runtime === "desktop" ? desktop : { ...desktop, runtime, headless: true };
+    const serverEpoch = "deny-" + runtime;
+    reconcilePreviewServerSessions(threadRef, { serverEpoch, revision: 1, sessions: [session] });
+    if (runtime === "desktop") {
+      applyPreviewDesktopState(threadRef, session.tabId, {
+        viewerSize: null,
+        hasWebContents: true,
+        navStatus: session.navStatus,
+        canGoBack: true,
+        canGoForward: false,
+        loading: false,
+        zoomFactor: 1,
+        pictureInPicture: false,
+        colorScheme: "system",
+        audioMuted: false,
+        audible: false,
+        controller: "human",
+        favicon: null,
+      });
+    }
+
+    const stream = {
+      navigate: vi.fn((_url: string) => true),
+      reload: vi.fn(() => true),
+      withControl: vi.fn<ServerBrowserHandle["withControl"]>(
+        async (signal, run) => !signal.aborted && run(),
+      ),
+      history: noop,
+      stopLoading: noop,
+      viewport: noop,
+      canvas: () => null,
+    } satisfies ServerBrowserHandle;
+    const release = {
+      ...browserActionRelease,
+      format: 29,
+      effectVersion: featureHostCompatibility.effectVersion,
+      operations: [],
+      artifacts: {
+        ...browserActionRelease.artifacts,
+        node: { entry: "file:///fixture/mf-manifest.json", expose: "./feature" },
+      },
+    } satisfies FeaturePluginRelease;
+    const selection = { format: 1, plugins: [{ enabled: true, release }] };
+    const configured = JSON.stringify(selection);
+    const blockedAddress = "https://BLOCKED.example:443/test";
+    expect(browserHostOriginPolicy(configured, undefined).denies(blockedAddress)).toBe(true);
+    const install = await initializeFederatedFeaturePlugins(undefined, configured);
+    using _plugins = { [Symbol.dispose]: install.dispose };
+    const emitted = await loadHostRemote<{ readRetainedController(): BrowserController | null }>(
+      browserActionRelease.artifacts.web,
+    );
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <Chrome
+          visible
+          loading={false}
+          stream={stream}
+          onStop={noop}
+          onFloat={noop}
+          onSubmit={noop}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    const open = screen.getByRole("button", { name: "Open test page" });
+    await expect.element(open).toBeEnabled();
+    await expect.element(screen.getByRole("button", { name: "Browser extensions" })).toBeVisible();
+    const controller = emitted.readRetainedController();
+    if (!controller) throw new Error("The emitted toolbar did not receive a controller.");
+    expect(await controller.actions.navigate(blockedAddress)).toEqual({
+      status: "refused",
+      reason: "navigation-policy",
+    });
+    expect(nativeNavigate).not.toHaveBeenCalled();
+    expect(stream.withControl).not.toHaveBeenCalled();
+    expect(stream.navigate).not.toHaveBeenCalled();
+
+    await open.click();
+    await expect.element(screen.getByRole("status")).toHaveTextContent("Sent");
+    if (runtime === "desktop") {
+      expect(nativeNavigate).toHaveBeenCalledExactlyOnceWith(
+        previewRuntimeTabId(threadRef, serverEpoch, session.tabId),
+        address,
+      );
+    } else {
+      expect(stream.withControl).toHaveBeenCalledOnce();
+      expect(stream.navigate).toHaveBeenCalledExactlyOnceWith(address);
+    }
   },
 );

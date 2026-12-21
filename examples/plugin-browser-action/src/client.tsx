@@ -54,6 +54,7 @@ export const uiPlugin = {
     { localId: "navigate", kind: "browser.toolbar", Component: BrowserAction },
     { localId: "menu-reload", kind: "browser.menu", Component: BrowserMenuReload },
     { localId: "page-title", kind: "browser.panel", Component: BrowserPageTitle },
+    { localId: "deny-test-origin", kind: "browser.navigation.deny" },
   ],
 } satisfies UiPlugin;
 

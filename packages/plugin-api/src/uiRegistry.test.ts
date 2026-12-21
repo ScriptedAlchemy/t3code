@@ -617,3 +617,38 @@ describe("feature browser contribution registration", () => {
     registry.dispose();
   });
 });
+
+describe("selected browser origin rules", () => {
+  it("requires canonical origins and enforces the rule and distribution limits", () => {
+    const origin = (rule: number, index: number) => `https://origin-${rule}-${index}.example`;
+    const rule = (id: number, size: number) =>
+      ({
+        localId: `deny-${id}`,
+        kind: "browser.navigation.deny",
+        order: 0,
+        origins: [
+          origin(id, 0),
+          ...Array.from({ length: size - 1 }, (_, index) => origin(id, index + 1)),
+        ],
+      }) satisfies BrowserUiPluginRelease["contributions"][number];
+    const create = (...contributions: BrowserUiPluginRelease["contributions"]) =>
+      createComposerUiRegistry({
+        format: 1,
+        plugins: [{ enabled: true, release: { ...release(), contributions } }],
+      });
+
+    const maximum = Array.from({ length: 15 }, (_, index) => rule(index + 1, 64));
+    const registry = create(rule(0, 64), ...maximum);
+    expect(registry.deniesPreviewNavigation(origin(15, 63) + "/page")).toBe(true);
+    expect(() => create(rule(0, 64), ...maximum, rule(16, 1))).toThrow("origin limit");
+    expect(() => create(rule(0, 65))).toThrow(/64/);
+    expect(() => create({ ...rule(0, 1), origins: ["https://blocked.example/path"] })).toThrow(
+      "canonical HTTP(S) origin",
+    );
+
+    const allowed = "https://allowed.example/page";
+    expect(registry.deniesPreviewNavigation(allowed)).toBe(false);
+    registry.dispose();
+    expect(registry.deniesPreviewNavigation(allowed)).toBe(true);
+  });
+});

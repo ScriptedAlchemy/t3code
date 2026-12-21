@@ -32,6 +32,7 @@ function fixture(renderer: PreviewExtensionState["renderer"] = "native") {
   };
   const lifetime = new AbortController();
   const listeners = new Set<() => void>();
+  const deniesNavigation = vi.fn((_url: string) => false);
   const onNavigate = vi.fn();
   const actions = createPreviewExtensionActions(binding, () => state, {
     native,
@@ -40,6 +41,7 @@ function fixture(renderer: PreviewExtensionState["renderer"] = "native") {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    deniesNavigation,
     onNavigate,
   });
   return {
@@ -49,6 +51,7 @@ function fixture(renderer: PreviewExtensionState["renderer"] = "native") {
     },
     native,
     stream,
+    deniesNavigation,
     onNavigate,
     binding,
     listeners,
@@ -194,6 +197,34 @@ describe("preview extension host actions", () => {
     expect(await pending).toEqual({ status: "dispatched" });
     expect(f.stream.navigate).toHaveBeenCalledExactlyOnceWith("https://example.com/");
     expect(f.onNavigate).toHaveBeenCalledExactlyOnceWith("https://example.com/");
+    expect(f.listeners.size).toBe(0);
+  });
+
+  it.each(["native", "streamed"] as const)(
+    "refuses a denied origin before using the %s route",
+    async (renderer) => {
+      const f = fixture(renderer);
+      f.deniesNavigation.mockImplementation((url) => url === "https://blocked.example/page");
+      expect(await f.actions.navigate("https://BLOCKED.example:443/page")).toEqual({
+        status: "refused",
+        reason: "navigation-policy",
+      });
+      expect(f.native.navigate).not.toHaveBeenCalled();
+      expect(f.stream.withControl).not.toHaveBeenCalled();
+      expect(f.onNavigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rechecks a queued destination if its selection changes before control arrives", async () => {
+    const f = fixture("streamed");
+    const grant = f.deferControl();
+    const pending = f.actions.navigate("https://blocked.example/");
+    expect(f.stream.withControl).toHaveBeenCalledOnce();
+    f.deniesNavigation.mockReturnValue(true);
+    grant();
+    expect(await pending).toEqual({ status: "refused", reason: "navigation-policy" });
+    expect(f.stream.navigate).not.toHaveBeenCalled();
+    expect(f.onNavigate).not.toHaveBeenCalled();
     expect(f.listeners.size).toBe(0);
   });
 

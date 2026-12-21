@@ -37,7 +37,7 @@ import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { Button } from "~/components/ui/button";
 import { HostFeatureClientProvider } from "~/federation/featureClient";
-import { useUiComposition } from "~/federation/uiComposition";
+import { getUiComposition, useUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { DEFAULT_LOCALE } from "~/i18n/locales";
 import { randomUUID } from "~/lib/utils";
@@ -77,6 +77,10 @@ function bindingKey(
   ]);
 }
 
+export function PreviewNavigationBlockedMessage() {
+  return <T>A browser extension blocked this address</T>;
+}
+
 function ExtensionActionButton(props: BrowserActionButtonProps) {
   return <Button type="button" variant="ghost" size="xs" {...props} />;
 }
@@ -95,7 +99,7 @@ function browserResultMessage(result: BrowserActionResult) {
         case "permission-denied":
           return <T>You don't have permission to control this preview</T>;
         case "navigation-policy":
-          return <T>A browser extension blocked this address</T>;
+          return <PreviewNavigationBlockedMessage />;
         case "invalid-url":
           return <T>That address can't be opened</T>;
         case "stale-target":
@@ -400,6 +404,7 @@ function SelectedBrowserExtensions(props: Parameters<typeof BrowserExtensionSurf
         }
       : null,
     streamed: () => props.serverSurfaceRef.current,
+    deniesNavigation: (url) => getUiComposition().deniesPreviewNavigation(url),
     subscribe,
     onNavigate: props.onNavigate,
   });
