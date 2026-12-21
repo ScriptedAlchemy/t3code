@@ -1,9 +1,21 @@
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { EnvironmentId } from "@t3tools/contracts";
+import {
+  defineFeatureService,
+  FeatureServiceInvocation,
+  FeatureServices,
+  implementFeatureService,
+  resolveFeatureService,
+} from "@t3tools/plugin-api/feature-services";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import type { ComposerIntent } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { getUiComposition } from "./uiComposition";
+import { getUiComposition, getWebServiceContainer } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
 
 const release: UiPluginRelease = {
@@ -228,6 +240,150 @@ describe("UI release startup", () => {
       });
     } finally {
       latest.dispose();
+    }
+  });
+});
+
+describe("web service dependencies", () => {
+  const label = defineFeatureService({
+    id: "example/label",
+    version: "1",
+    scope: "environment",
+    target: "web",
+    input: Schema.String,
+    output: Schema.String,
+    error: Schema.Never,
+  });
+  const token = { id: label.id, version: label.version, scope: label.scope, target: label.target };
+  const provider: UiPluginRelease = {
+    format: 1,
+    pluginId: "example/label-provider",
+    releaseId: "v1",
+    ...uiHostCompatibility,
+    contributions: [],
+    artifacts: { web: { entry: "/federation/provider/mf-manifest.json", expose: "./ui" } },
+    providedServices: [{ localId: "label", token }],
+  };
+  const consumer: UiPluginRelease = {
+    ...release,
+    pluginId: "example/label-consumer",
+    contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
+    requiredServices: [{ localId: "label", token, providers: [provider.pluginId] }],
+  };
+  const modules = (events: string[], failProvider = false) => ({
+    [provider.pluginId]: {
+      uiPlugin: {
+        pluginId: provider.pluginId,
+        releaseId: provider.releaseId,
+        hostApiVersion: provider.hostApiVersion,
+        target: "web",
+        contributions: [],
+        providedServices: [
+          implementFeatureService({
+            localId: "label",
+            definition: label,
+            acquire: Effect.succeed((text: string) => Effect.succeed(`${text}!`)),
+          }),
+        ],
+        activate: () => {
+          events.push("provider:activate");
+          if (failProvider) throw new Error("Provider activation failed.");
+        },
+      },
+    },
+    [consumer.pluginId]: {
+      uiPlugin: {
+        pluginId: consumer.pluginId,
+        releaseId: consumer.releaseId,
+        hostApiVersion: consumer.hostApiVersion,
+        target: "web",
+        contributions: [{ localId: "action", kind: "toolbar", Component: () => null }],
+        activate: (onCleanup: (cleanup: () => void) => void) => {
+          events.push("consumer:activate");
+          onCleanup(() => events.push("consumer:cleanup"));
+        },
+      },
+    },
+  });
+  const compose = (
+    plugins: ReadonlyArray<UiPluginRelease>,
+    events: string[],
+    failProvider = false,
+  ) => {
+    const loaded = modules(events, failProvider);
+    return initializeFederatedUiPlugins(
+      { format: 1, plugins: plugins.map((entry) => ({ enabled: true, release: entry })) },
+      async (entry) => loaded[entry.pluginId as keyof typeof loaded],
+    );
+  };
+  const withheld = () =>
+    getUiComposition()
+      .getSnapshot()
+      .diagnostics.flatMap(({ pluginId, unavailable }) =>
+        unavailable === undefined ? [] : [[pluginId, unavailable]],
+      );
+
+  effectIt.effect.each([
+    ["provider first", [provider, consumer]],
+    ["consumer first", [consumer, provider]],
+  ] as const)("activates providers before consumers (%s)", ([, order]) =>
+    Effect.gen(function* () {
+      const events: string[] = [];
+      const composed = yield* Effect.promise(() => compose(order, events));
+      yield* Effect.addFinalizer(() => Effect.sync(composed.dispose));
+      expect(events).toEqual(["provider:activate", "consumer:activate"]);
+      expect(withheld()).toEqual([]);
+      const owner = {
+        environmentId: EnvironmentId.make("environment"),
+        projectId: null,
+        threadId: null,
+        session: {} as RpcSession,
+      };
+      const container = getWebServiceContainer();
+      const release = container.retain(owner);
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+      yield* Effect.promise(() => container.whenAcquired(owner));
+      const binding = yield* resolveFeatureService("label", label).pipe(
+        Effect.provideService(FeatureServices, container.bind(owner, consumer.pluginId)),
+      );
+      if (binding.status !== "bound") throw new Error("Expected a bound web service");
+      const value = yield* binding.invoke("ready").pipe(
+        Effect.provideService(FeatureServiceInvocation, {
+          scope: { type: "environment", environmentId: owner.environmentId },
+          principal: { sessionId: "web-client" },
+          pluginId: consumer.pluginId,
+          consumerPluginId: consumer.pluginId,
+        }),
+        Effect.scoped,
+      );
+      expect(value).toBe("ready!");
+    }).pipe(Effect.scoped),
+  );
+
+  it("plans a missing required provider before the consumer can activate", async () => {
+    const events: string[] = [];
+    const composed = await compose([consumer], events);
+    try {
+      expect(events).toEqual([]);
+      expect(withheld()).toEqual([[consumer.pluginId, "missing-service"]]);
+      expect(getUiComposition().getSnapshot().toolbar).toEqual([]);
+    } finally {
+      composed.dispose();
+    }
+  });
+
+  it.each([
+    ["provider first", [provider, consumer]],
+    ["consumer first", [consumer, provider]],
+  ] as const)("withholds a consumer whose provider failed to activate (%s)", async (_, order) => {
+    const events: string[] = [];
+    const composed = await compose(order, events, true);
+    try {
+      expect(events).toEqual(["provider:activate"]);
+      expect(withheld()).toEqual([[consumer.pluginId, "unavailable-provider"]]);
+      expect(getUiComposition().getSnapshot().toolbar).toEqual([]);
+    } finally {
+      composed.dispose();
     }
   });
 });

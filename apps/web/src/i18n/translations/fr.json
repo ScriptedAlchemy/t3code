@@ -9680,6 +9680,31 @@
   "c073826b4a985c97": "Aucune commande correspondante.",
   "4d6e99a8f2d89906": "Ouvrir les paramètres des fournisseurs",
   "4a2910e1cc245da8": "Aucun fournisseur disponible",
+  "f1b4cc4ce9a2542b": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car la version de son module n’a pas pu être chargée."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car ses services dépendent les uns des autres en boucle."
+  ],
+  "af830cb34848a8a6": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car plusieurs modules fournissent un service dont elle a besoin."
+  ],
+  "67476a8c4fcb9602": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car aucun module chargé ne fournit un service dont elle a besoin."
+  ],
+  "6b78c3df344af36a": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car un module qui fournit un service dont elle a besoin n’est pas disponible."
+  ],
   "bfe31dadc9126bc6": "L’API Presse-papiers n’est pas disponible pour copier l’ID du fil de feedback Codex.",
   "d76cb55304e8b30c": "Impossible de copier l’ID du fil de feedback Codex dans le presse-papiers.",
   "868c5460ca1ae356": "Impossible de copier l’ID du fil",

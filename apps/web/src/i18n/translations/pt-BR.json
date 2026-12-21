@@ -9658,6 +9658,31 @@
   "c073826b4a985c97": "Nenhum comando correspondente.",
   "4d6e99a8f2d89906": "Abrir configurações do provedor",
   "4a2910e1cc245da8": "Nenhum provedor disponível",
+  "f1b4cc4ce9a2542b": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque não foi possível carregar a versão do plugin dela."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque os serviços dela dependem uns dos outros em um ciclo."
+  ],
+  "af830cb34848a8a6": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque mais de um plugin fornece um serviço de que ela precisa."
+  ],
+  "67476a8c4fcb9602": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque nenhum plugin carregado fornece um serviço de que ela precisa."
+  ],
+  "6b78c3df344af36a": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque um plugin que fornece um serviço de que ela precisa não está disponível."
+  ],
   "bfe31dadc9126bc6": "A API da área de transferência não está disponível ao copiar o ID da thread de feedback do Codex.",
   "d76cb55304e8b30c": "Falha ao copiar o ID da thread de feedback do Codex para a área de transferência.",
   "868c5460ca1ae356": "Não foi possível copiar o ID da thread",

@@ -1,3 +1,4 @@
+import { validateFeatureServiceImplementations } from "./featureServices.ts";
 import type { UiPlugin } from "./ui.ts";
 import type { BrowserUiPluginRelease } from "./uiMetadata.ts";
 
@@ -28,6 +29,13 @@ export function validateUiPluginIdentity(
   ) {
     throw new Error(`UI remote '${release.pluginId}' has invalid contributions or activation.`);
   }
+  if (plugin.providedServices !== undefined && !Array.isArray(plugin.providedServices))
+    throw new Error(`UI remote '${release.pluginId}' has invalid provided services.`);
+  const providedServices = validateFeatureServiceImplementations(
+    plugin.providedServices,
+    release.providedServices,
+    "web",
+  );
   const localIds = new Set<string>();
   for (const contribution of plugin.contributions) {
     if (
@@ -91,5 +99,5 @@ export function validateUiPluginIdentity(
       );
     }
   }
-  return plugin as unknown as UiPlugin;
+  return { ...(plugin as unknown as UiPlugin), providedServices };
 }

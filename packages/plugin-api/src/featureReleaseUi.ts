@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import type { FeatureProvidedService, FeatureServiceDependency } from "./featureServices.ts";
+
 import {
   BrowserUiPluginRelease,
   UiContributionDeclaration,
@@ -220,6 +222,17 @@ export interface FeatureUiReleaseSource {
   readonly artifacts: {
     readonly web?: BrowserUiPluginRelease["artifacts"]["web"] | undefined;
   };
+  readonly providedServices?: ReadonlyArray<FeatureProvidedService> | undefined;
+  readonly requiredServices?: ReadonlyArray<FeatureServiceDependency> | undefined;
+  readonly optionalServices?: ReadonlyArray<FeatureServiceDependency> | undefined;
+}
+
+/** The browser composes only web-target services. Node and native targets stay on their hosts. */
+function webServices<Service extends FeatureProvidedService>(
+  services: ReadonlyArray<Service> | undefined,
+) {
+  const web = services?.filter(({ token }) => token.target === "web") ?? [];
+  return web.length === 0 ? undefined : web;
 }
 
 /**
@@ -230,7 +243,16 @@ export interface FeatureUiReleaseSource {
 export function projectFeatureUiRelease(
   release: FeatureUiReleaseSource,
 ): BrowserUiPluginRelease | undefined {
-  if (release.contributions.length === 0) return undefined;
+  const providedServices = webServices(release.providedServices);
+  const requiredServices = webServices(release.requiredServices);
+  const optionalServices = webServices(release.optionalServices);
+  if (
+    release.contributions.length === 0 &&
+    !providedServices &&
+    !requiredServices &&
+    !optionalServices
+  )
+    return undefined;
   const web = release.artifacts.web;
   if (web === undefined) throw new Error("Browser contributions require a browser artifact.");
   validateFeatureUiContributions(release.pluginId, release.contributions);
@@ -253,6 +275,9 @@ export function projectFeatureUiRelease(
     reactVersion: release.reactVersion,
     contributions,
     artifacts: { web: { entry: web.entry, expose: web.expose } },
+    ...(providedServices && { providedServices }),
+    ...(requiredServices && { requiredServices }),
+    ...(optionalServices && { optionalServices }),
   });
 }
 

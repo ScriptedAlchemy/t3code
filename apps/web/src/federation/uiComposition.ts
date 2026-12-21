@@ -1,8 +1,12 @@
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { useSyncExternalStore } from "react";
 
+import { createWebServiceContainer, type WebServiceContainer } from "./webServices";
+
 const emptyComposition = createComposerUiRegistry({ format: 1, plugins: [] });
+const emptyServices = createWebServiceContainer([]);
 let composition = emptyComposition;
+let services = emptyServices;
 const listeners = new Set<() => void>();
 
 function setComposition(next: ReturnType<typeof createComposerUiRegistry>) {
@@ -20,6 +24,11 @@ function subscribeComposition(listener: () => void) {
 
 export function getUiComposition() {
   return composition;
+}
+
+/** The web services of the installed composition. Replaced and disposed with it. */
+export function getWebServiceContainer(): WebServiceContainer {
+  return services;
 }
 
 function subscribeRegistrySnapshot(listener: () => void) {
@@ -49,12 +58,21 @@ export function useUiComposition() {
   return useSyncExternalStore(subscribeComposition, getUiComposition, getUiComposition);
 }
 
-export function installUiComposition(registry: ReturnType<typeof createComposerUiRegistry>) {
+export function installUiComposition(
+  registry: ReturnType<typeof createComposerUiRegistry>,
+  container: WebServiceContainer = emptyServices,
+) {
   const previous = composition;
+  const previousServices = services;
+  services = container;
   setComposition(registry);
+  if (previousServices !== emptyServices && previousServices !== container)
+    void previousServices.dispose();
   if (previous !== emptyComposition) previous.dispose();
   return () => {
+    if (services === container) services = emptyServices;
     if (composition === registry) setComposition(emptyComposition);
+    void container.dispose();
     registry.dispose();
   };
 }

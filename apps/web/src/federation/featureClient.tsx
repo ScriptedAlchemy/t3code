@@ -35,6 +35,7 @@ import {
   CLIENT_GUARDED_RPC_SCOPES,
   EnvironmentId,
   ProjectId,
+  ThreadId,
   WS_METHODS,
   type ProjectCodeQueryInput,
   type ServerConfig,
@@ -43,12 +44,22 @@ import {
   FeatureClientProvider,
   type FeatureClient,
   type FeatureReadScope,
+  type FeatureResult,
   type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+  resolveFeatureService,
+  type FeatureServiceDefinition,
+} from "@t3tools/plugin-api/feature-services";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useLocale, useMessages, type M } from "gt-react";
@@ -60,6 +71,8 @@ import { serverEnvironment } from "../state/server";
 import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { createFeatureClientLifetime, type FeatureClientLifetime } from "./featureClientLifetime";
 import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
+import { useUiComposition, getWebServiceContainer } from "./uiComposition";
+import type { WebServiceContainer, WebServiceOwner } from "./webServices";
 
 /** A project owner has no thread; it admits only `{ type: "project" }` scopes for its project. */
 export interface HostFeatureScope {
@@ -411,6 +424,96 @@ export function createHostFeatureClient(
   };
 }
 
+const isFeatureServiceError = Schema.is(FeatureServiceError);
+
+/** Calls the mounted owner's web services. Every call ends with the client's lifetime. */
+function createWebServiceClient(
+  container: WebServiceContainer,
+  owner: WebServiceOwner | null,
+  lifetime: FeatureClientLifetime,
+): NonNullable<FeatureClient["service"]> {
+  return async <Input, Output, Error>(
+    pluginId: string,
+    localId: string,
+    definition: FeatureServiceDefinition<Input, Output, Error>,
+    input: Input,
+  ): Promise<FeatureResult<Output, Error>> => {
+    if (owner === null) return { ok: false, code: "unavailable", retryable: true };
+    const admission = lifetime.begin();
+    if (admission === null) return { ok: false, code: "cancelled", retryable: false };
+    try {
+      await container.whenAcquired(owner);
+      if (admission.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
+      const { environmentId, projectId, threadId } = owner;
+      const scope =
+        projectId === null
+          ? { type: "environment" as const, environmentId }
+          : threadId === null
+            ? { type: "project" as const, environmentId, projectId }
+            : { type: "thread" as const, environmentId, projectId, threadId };
+      const request = resolveFeatureService(localId, definition).pipe(
+        Effect.provideService(FeatureServices, container.bind(owner, pluginId)),
+        Effect.flatMap((binding) =>
+          binding.status === "bound"
+            ? binding.invoke(input).pipe(
+                Effect.provideService(FeatureServiceInvocation, {
+                  scope,
+                  // The browser holds no session identity. Server data stays behind the operation RPC.
+                  principal: { sessionId: "web-client" },
+                  pluginId,
+                  consumerPluginId: pluginId,
+                }),
+              )
+            : Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+        ),
+        Effect.scoped,
+        Effect.result,
+      );
+      const exit = await Effect.runPromiseExit(request, { signal: admission.signal });
+      if (admission.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
+      if (Exit.isFailure(exit)) return { ok: false, code: "internal", retryable: false };
+      const result = exit.value;
+      if (Result.isSuccess(result)) return { ok: true, value: result.success };
+      const error = result.failure;
+      if (!isFeatureServiceError(error))
+        return { ok: false, code: "plugin-error", retryable: false, pluginError: error };
+      const code =
+        error.reason === "incompatible" || error.reason === "invalid-input"
+          ? error.reason
+          : error.reason === "undeclared" || error.reason === "unavailable"
+            ? "unavailable"
+            : "internal";
+      return { ok: false, code, retryable: false };
+    } finally {
+      admission.release();
+    }
+  };
+}
+
+/** Holds the owner's web service providers for as long as this connected view stays mounted. */
+function WebServiceScope(props: {
+  readonly container: WebServiceContainer;
+  readonly owner: WebServiceOwner | null;
+}) {
+  const { container, owner } = props;
+  const environmentId = owner?.environmentId;
+  const projectId = owner?.projectId;
+  const threadId = owner?.threadId;
+  const session = owner?.session;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a disconnect releases the owner and a replacement session acquires fresh providers
+  useLayoutEffect(() => {
+    if (
+      environmentId === undefined ||
+      projectId === undefined ||
+      threadId === undefined ||
+      session === undefined
+    )
+      return;
+    return container.retain({ environmentId, projectId, threadId, session });
+  }, [container, environmentId, projectId, threadId, session]);
+  return null;
+}
+
 export function HostFeatureClientProvider(props: {
   readonly scope: HostFeatureScope;
   readonly children?: ReactNode;
@@ -428,6 +531,9 @@ export function HostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, pluginsInvokeScope);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canOperate = useEnvironmentScope(environmentId, pluginsCommandScope);
+  // Re-render when a new composition installs its web service container.
+  useUiComposition();
+  const container = getWebServiceContainer();
   const projectSearchLocale =
     projectId !== null &&
     threadId === null &&
@@ -444,19 +550,33 @@ export function HostFeatureClientProvider(props: {
         (!canOperate || readEnvironmentScope(environmentId, pluginsCommandScope)) &&
         (!canReadFiles || readEnvironmentScope(environmentId, AuthFilesystemReadScope)),
     );
-    const featureClient = createHostFeatureClient(
-      { environmentId, projectId, threadId },
-      session,
-      config,
-      canRead,
-      canReadFiles,
-      lifetime,
-      canOperate,
-      m,
-    );
+    const owner =
+      session === null
+        ? null
+        : {
+            environmentId,
+            projectId: projectId === null ? null : ProjectId.make(projectId),
+            threadId: threadId === null ? null : ThreadId.make(threadId),
+            session,
+          };
+    const featureClient: FeatureClient = {
+      ...createHostFeatureClient(
+        { environmentId, projectId, threadId },
+        session,
+        config,
+        canRead,
+        canReadFiles,
+        lifetime,
+        canOperate,
+        m,
+      ),
+      service: createWebServiceClient(container, owner, lifetime),
+    };
     return {
       lifetime,
       featureClient,
+      container,
+      owner,
       projectSearchLocale,
       environmentId,
       projectId,
@@ -476,6 +596,7 @@ export function HostFeatureClientProvider(props: {
     binding.projectId !== projectId ||
     binding.threadId !== threadId ||
     binding.session !== session ||
+    binding.container !== container ||
     binding.canRead !== canRead ||
     binding.canReadFiles !== canReadFiles ||
     binding.canOperate !== canOperate ||
@@ -505,5 +626,10 @@ export function HostFeatureClientProvider(props: {
       lifetime.dispose();
     };
   }, [lifetime, binding.environmentId]);
-  return <FeatureClientProvider client={featureClient}>{props.children}</FeatureClientProvider>;
+  return (
+    <FeatureClientProvider client={featureClient}>
+      <WebServiceScope container={binding.container} owner={binding.owner} />
+      {props.children}
+    </FeatureClientProvider>
+  );
 }

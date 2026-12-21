@@ -1,6 +1,9 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { projectFeatureUiRelease } from "./featureReleaseUi.ts";
+import { defineFeatureService, implementFeatureService } from "./featureServices.ts";
 import { createComposerUiRegistry } from "./uiRegistry.ts";
 import {
   decodeBrowserUiPluginSelection,
@@ -450,5 +453,84 @@ describe("feature browser projection", () => {
         message,
       );
     }
+  });
+});
+
+describe("web service declarations", () => {
+  const token = (target: "node" | "web") =>
+    ({ id: "example/label", version: "1", scope: "environment", target }) as const;
+  const label = defineFeatureService({
+    ...token("web"),
+    input: Schema.String,
+    output: Schema.String,
+    error: Schema.Never,
+  });
+  const provider = release({
+    contributions: [],
+    providedServices: [{ localId: "label", token: token("web") }],
+  });
+  const plugin = (providedServices?: ReadonlyArray<unknown>) => ({
+    uiPlugin: {
+      pluginId: provider.pluginId,
+      releaseId: provider.releaseId,
+      hostApiVersion: provider.hostApiVersion,
+      target: "web",
+      contributions: [],
+      ...(providedServices && { providedServices }),
+    },
+  });
+  const implementation = implementFeatureService({
+    localId: "label",
+    definition: label,
+    acquire: Effect.succeed((text: string) => Effect.succeed(text)),
+  });
+
+  it("admits a service-only web release and its declared implementation", () => {
+    const selection = decodeUiPluginSelection({
+      format: 1,
+      plugins: [{ enabled: true, release: provider }],
+    });
+    expect(selection.plugins[0]?.release.providedServices).toEqual(provider.providedServices);
+    expect(
+      validateUiPluginIdentity(plugin([implementation]), provider).providedServices,
+    ).toHaveLength(1);
+    expect(() => validateUiPluginIdentity(plugin(), provider)).toThrow(
+      "A feature exported a different provided service catalog.",
+    );
+  });
+
+  it("refuses an empty release and a service for another target", () => {
+    const decode = (entry: UiPluginRelease) =>
+      decodeUiPluginSelection({ format: 1, plugins: [{ enabled: true, release: entry }] });
+    expect(() => decode(release({ contributions: [] }))).toThrow(
+      "declares no contribution or service",
+    );
+    expect(() =>
+      decode(release({ providedServices: [{ localId: "label", token: token("node") }] })),
+    ).toThrow("declares a service for another target");
+  });
+
+  it("projects only web-target services, with or without browser contributions", () => {
+    const projected = projectFeatureUiRelease({
+      ...provider,
+      contributions: [],
+      providedServices: [
+        { localId: "label", token: token("web") },
+        { localId: "server", token: token("node") },
+      ],
+      requiredServices: [{ localId: "other", token: token("node"), providers: ["example/x"] }],
+    });
+    expect(projected).toMatchObject({
+      contributions: [],
+      providedServices: [{ localId: "label", token: token("web") }],
+    });
+    expect(projected).not.toHaveProperty("requiredServices");
+    expect(
+      projectFeatureUiRelease({
+        ...provider,
+        contributions: [],
+        providedServices: [{ localId: "server", token: token("node") }],
+      }),
+    ).toBeUndefined();
   });
 });

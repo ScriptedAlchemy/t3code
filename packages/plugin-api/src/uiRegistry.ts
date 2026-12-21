@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 
+import type { FeatureDependencyUnavailableKind } from "./featureDependencyPlan.ts";
 import type { BrowserSurfaceProps } from "./browser.ts";
 
 import type {
@@ -27,11 +28,15 @@ import {
 import type { UiViewContribution } from "./uiViews.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
 
+/** Why a plugin was withheld, in terms a host can translate without parsing messages. */
+export type UiUnavailableReason = FeatureDependencyUnavailableKind;
+
 export interface UiDiagnostic {
   readonly pluginId: string;
   readonly contributionId?: string;
   readonly stage: "load" | "activation" | "render" | "validation" | "cleanup";
   readonly message: string;
+  readonly unavailable?: UiUnavailableReason;
 }
 
 export interface RegisteredUiComponent {
@@ -139,7 +144,11 @@ export interface ComposerUiRegistrySnapshot {
 
 export interface ComposerUiRegistry {
   readonly register: (release: BrowserUiPluginRelease, module: unknown) => () => void;
-  readonly markUnavailable: (pluginId: string, error: unknown) => void;
+  readonly markUnavailable: (
+    pluginId: string,
+    error: unknown,
+    reason?: UiUnavailableReason,
+  ) => void;
   readonly reportRenderFailure: (contributionId: string, error: unknown) => void;
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
   readonly subscribe: (listener: () => void) => () => void;
@@ -576,13 +585,18 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         throw error;
       }
     },
-    markUnavailable: (pluginId: string, error: unknown) => {
+    markUnavailable: (pluginId: string, error: unknown, reason?: UiUnavailableReason) => {
       if (!selected.has(pluginId)) throw new Error(`UI plugin '${pluginId}' is not selected.`);
       const registration = registrations.get(pluginId);
       registrations.delete(pluginId);
       // Record the load failure before cleanup: a replacement registered from inside
       // cleanup clears this plugin's diagnostics, so the newer load stays healthy.
-      record({ pluginId, stage: "load", message: errorMessage(error) });
+      record({
+        pluginId,
+        stage: "load",
+        message: errorMessage(error),
+        ...(reason === undefined ? {} : { unavailable: reason }),
+      });
       publishAround(() => registration?.cleanup());
     },
     reportRenderFailure: (contributionId: string, error: unknown) => {
