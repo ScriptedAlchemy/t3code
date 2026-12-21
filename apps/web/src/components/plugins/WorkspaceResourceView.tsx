@@ -29,7 +29,7 @@ import {
   type WorkspaceResourceViewProps,
 } from "@t3tools/plugin-api/ui";
 import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toolCallDiff } from "~/lib/toolCallDiff";
@@ -133,18 +133,15 @@ export function WorkspaceSourceSnapshot(
   }
   const snapshot = held;
   const line = props.resource.kind === "file" ? props.resource.line : undefined;
-  const revealedLine = useRef<number | undefined>(undefined);
   const revealLine: FileOptions<unknown, undefined>["onPostRender"] = (_, instance, phase) => {
     if (
-      phase === "unmount" ||
+      phase !== "mount" ||
       line === undefined ||
       line <= 0 ||
       !Number.isInteger(line) ||
-      revealedLine.current === line ||
       !(instance instanceof VirtualizedFile)
     )
       return;
-    revealedLine.current = line;
     instance.scrollToLine(line, "center", () => undefined);
   };
   const [selection, setSelection] = useState<{
