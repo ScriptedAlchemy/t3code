@@ -1509,8 +1509,13 @@ export const layerInstalled = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
-    const { stateDir, featureActivation } = yield* ServerConfig.ServerConfig;
-    const installed = yield* readFeatureInstallation(stateDir, featureActivation).pipe(
+    const { stateDir, featureActivation, packagedPluginDefaults } =
+      yield* ServerConfig.ServerConfig;
+    const installed = yield* readFeatureInstallation(
+      stateDir,
+      featureActivation,
+      packagedPluginDefaults,
+    ).pipe(
       Effect.catch(() =>
         Effect.logWarning("Cannot read installed features. Run t3 plugins feature status.").pipe(
           Effect.as(undefined),

@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import -- Node's typed junction API avoids Windows symlink privileges while keeping the probe isolated.
 
+import { PACKAGED_PLUGIN_DEFAULTS_DIR } from "@t3tools/plugin-api/installation";
+import { stageDesktopPluginDefaults } from "./lib/desktop-plugin-defaults.ts";
+import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { stageProjectMemory } from "./lib/project-memory-build.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
@@ -1014,6 +1017,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   // Self-contained platform packages ship from extraResources, which keeps their real paths and nested node_modules.
   "!**/node_modules/@cursor/sdk-*/**/*",
   "!**/node_modules/@colbymchenry/codegraph-*/**/*",
+  `!apps/desktop/prod-resources/${PACKAGED_PLUGIN_DEFAULTS_DIR}`,
+  `!apps/desktop/prod-resources/${PACKAGED_PLUGIN_DEFAULTS_DIR}/**/*`,
   "!apps/desktop/prod-resources/platform-packages",
   "!apps/desktop/prod-resources/platform-packages/**/*",
   // The installed Claude CLI is supplied explicitly; exclude optional bundled executables, retaining SDK JavaScript.
@@ -2951,6 +2956,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     | undefined,
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
+  pluginDefaultsBundled = false,
 ) {
   const macAppId = yield* Config.String("T3CODE_MACOS_APP_ID").pipe(Config.option);
   const buildConfig: Record<string, unknown> = {
@@ -2994,6 +3000,14 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(pluginDefaultsBundled
+        ? [
+            {
+              from: `apps/desktop/prod-resources/${PACKAGED_PLUGIN_DEFAULTS_DIR}`,
+              to: PACKAGED_PLUGIN_DEFAULTS_DIR,
+            },
+          ]
+        : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -4215,6 +4229,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
+  const pluginDefaults = yield* Config.String("T3CODE_DESKTOP_PLUGIN_DEFAULTS").pipe(Config.option);
+  const pluginDefaultsBundled = Option.isSome(pluginDefaults)
+    ? yield* stageDesktopPluginDefaults({
+        configured: pluginDefaults.value,
+        appPath: stageAppDir,
+        resourcesPath: stageProdResourcesDir,
+        platform:
+          options.platform === "mac" ? "darwin" : options.platform === "win" ? "win32" : "linux",
+        arch: options.arch,
+      }).pipe(Effect.provide(NodeCryptoLayer.layer))
+    : false;
 
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed
@@ -4303,6 +4328,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         : undefined,
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
+      pluginDefaultsBundled,
     ),
     dependencies: stageDependencies,
     devDependencies: {

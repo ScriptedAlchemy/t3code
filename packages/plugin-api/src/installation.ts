@@ -1,6 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   canonicalizeJson,
+  type DesktopPackagedPluginDefaults,
   FeatureInstallPointer,
   LocalFeatureInstallPointer,
   LocalProviderInstallPointer,
@@ -63,7 +64,7 @@ export {
 
 export const WEB_SELECTION_PATH = "/federation/provider-plugins.json";
 
-const MAX_ACTIVATION_BYTES = 2 * MAX_METADATA_BYTES + 1024;
+export const MAX_ACTIVATION_BYTES = 2 * MAX_METADATA_BYTES + 1024;
 export const MAX_INSTALLATION_BYTES = 64 * 1024 * 1024;
 // Keep the former single-companion byte ceiling across all companions in a selection.
 const MAX_COMPANION_SELECTION_BYTES = 512 * 1024 * 1024;
@@ -689,6 +690,58 @@ export const encodeProviderActivation = (active: ProviderInstallPointer, previou
 export const encodeFeatureActivation = (active: FeatureInstallPointer, previous: unknown) =>
   encodeLocalActivation("feature", active, previous);
 
+export const PACKAGED_PLUGIN_DEFAULTS_DIR = "plugin-defaults";
+export const packagedPluginPinFile = (kind: PluginKind) => `t3code-${kind}-defaults.sha256`;
+
+const readPackagedSelection = Effect.fn("PluginInstallation.readPackagedSelection")(
+  function* (kind: PluginKind, locations: DesktopPackagedPluginDefaults) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const digest = yield* Digest.Digest;
+    // This pin is part of the application archive. The distribution in extraResources is verified against it.
+    const pinFile = path.join(
+      locations.appPath,
+      "apps/desktop/dist-electron",
+      packagedPluginPinFile(kind),
+    );
+    const pin = yield* fs.readFileString(pinFile).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
+    if (pin === undefined) return undefined;
+    if (!isSha256(pin)) {
+      return yield* new ProviderInstallationError({
+        problem: `Invalid packaged ${kind} selection pin.`,
+      });
+    }
+    const root = path.join(locations.resourcesPath, PACKAGED_PLUGIN_DEFAULTS_DIR, kind);
+    yield* requireDirectory(root);
+    const bytes = yield* readPluginFile(path.join(root, "selection.json"), MAX_ACTIVATION_BYTES);
+    if ((yield* digest.digestHex(Digest.sha256, bytes)) !== pin) {
+      return yield* new ProviderInstallationError({
+        problem: `Packaged ${kind} selection differs from the application pin.`,
+      });
+    }
+    const pointer = yield* decodeMetadata(`Invalid packaged ${kind} selection.`, () =>
+      parseJson(bytes),
+    );
+    return { root, pointer };
+  },
+  (effect, kind) =>
+    effect.pipe(
+      Effect.mapError((cause) =>
+        isProviderInstallationError(cause)
+          ? cause
+          : new ProviderInstallationError({
+              problem: `Cannot read packaged ${kind} selection.`,
+              cause,
+            }),
+      ),
+    ),
+);
+
 export const readProviderPin = Effect.fn("ProviderInstallation.readPin")(function* (
   stateDir: string,
 ) {
@@ -701,10 +754,31 @@ export const readProviderPin = Effect.fn("ProviderInstallation.readPin")(functio
 
 export const readProviderInstallation = Effect.fn("ProviderInstallation.read")(function* (
   stateDir: string,
-  pin?: ProviderInstallPointer | "none",
+  pin?: ProviderInstallPointer | "none" | "unreadable",
+  packagedDefaults?: DesktopPackagedPluginDefaults,
 ) {
   const pointer = pin === undefined ? yield* readProviderPin(stateDir) : pin;
-  if (pointer === "none") return undefined;
+  if (pointer === "unreadable") {
+    return yield* new ProviderInstallationError({ problem: "Cannot read provider activation." });
+  }
+  if (pointer === "none") {
+    if (packagedDefaults === undefined) return undefined;
+    return yield* Effect.gen(function* () {
+      const packaged = yield* readPackagedSelection("provider", packagedDefaults);
+      if (packaged === undefined) return undefined;
+      const local = yield* decodeMetadata("Invalid packaged provider distribution.", () =>
+        decodeLocalProviderPointer(packaged.pointer, strict),
+      );
+      return (yield* verifyLocalProviderInstallation(packaged.root, local, "installed"))
+        .installation;
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Cannot read packaged provider plugins.", { cause }).pipe(
+          Effect.as(undefined),
+        ),
+      ),
+    );
+  }
   const root = yield* providerInstallationRoot(stateDir);
   yield* requireDirectory(root);
   return (yield* verifyProviderInstallation(root, pointer)).installation;
@@ -857,10 +931,19 @@ export const readFeaturePin = Effect.fn("FeatureInstallation.readPin")(function*
 
 export const readFeatureInstallation = Effect.fn("FeatureInstallation.read")(function* (
   stateDir: string,
-  pin?: FeatureInstallPointer | "none",
+  pin?: FeatureInstallPointer | "none" | "unreadable",
+  packagedDefaults?: DesktopPackagedPluginDefaults,
 ) {
   const pointer = pin === undefined ? yield* readFeaturePin(stateDir) : pin;
-  if (pointer === "none") return undefined;
+  if (pointer === "unreadable") {
+    return yield* new ProviderInstallationError({ problem: "Cannot read feature activation." });
+  }
+  if (pointer === "none") {
+    if (packagedDefaults === undefined) return undefined;
+    const packaged = yield* readPackagedSelection("feature", packagedDefaults);
+    if (packaged === undefined) return undefined;
+    return (yield* verifyFeatureInstallation(packaged.root, packaged.pointer)).installation;
+  }
   const root = yield* featureInstallationRoot(stateDir);
   return (yield* verifyFeatureInstallation(root, pointer)).installation;
 });

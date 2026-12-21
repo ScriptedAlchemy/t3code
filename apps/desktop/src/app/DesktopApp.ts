@@ -224,7 +224,9 @@ const startLocalBackend = Effect.gen(function* () {
     environment.isDevelopment || pilot !== undefined
       ? undefined
       : yield* environment.providerActivation.pipe(
-          Effect.flatMap((pin) => readProviderInstallation(environment.stateDir, pin)),
+          Effect.flatMap((pin) =>
+            readProviderInstallation(environment.stateDir, pin, environment.packagedPluginDefaults),
+          ),
           Effect.map(
             (installed) =>
               installed && {
@@ -242,7 +244,9 @@ const startLocalBackend = Effect.gen(function* () {
     environment.isDevelopment || featurePilot !== undefined
       ? undefined
       : yield* environment.featureActivation.pipe(
-          Effect.flatMap((pin) => readFeatureInstallation(environment.stateDir, pin)),
+          Effect.flatMap((pin) =>
+            readFeatureInstallation(environment.stateDir, pin, environment.packagedPluginDefaults),
+          ),
           Effect.map(
             (installed) =>
               installed && {

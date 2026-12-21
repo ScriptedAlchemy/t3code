@@ -92,6 +92,19 @@ vp run dist:desktop:win
 
 Run `vp run dist:desktop:artifact --help` for `--arch`, `--signed`, and `--keep-stage`.
 
+To ship verified plugin defaults in a custom desktop build, set
+`T3CODE_DESKTOP_PLUGIN_DEFAULTS` to a JSON object. The optional `provider` entry takes
+`source` and `lockSha256` for a local provider distribution. Each entry in the optional
+`features` array takes the same fields plus `kind`. Use `distribution` with
+`pack-feature-plugin` output, or `companion` with a pinned `federation-artifacts.json`
+distribution. Supply digests from your trusted release process.
+
+The desktop and its native backend use these defaults when the corresponding
+user selection is absent. An existing activation, including a disabled
+selection, takes precedence. The existing `T3CODE_PROVIDER_PLUGINS` and
+`T3CODE_FEATURE_PLUGINS` launch overrides take priority, including an empty
+value to opt out of that category.
+
 ### Linux AppImage prerequisites
 
 Build on Linux (the browser-secret helper links against `libsecret`). Install Rust stable (`rustup`), C/C++ build tools, `libsecret` dev headers, `pkg-config`, ImageMagick, and Electron runtime libs (`gtk3`, `nss`, `alsa`, `gbm`):
