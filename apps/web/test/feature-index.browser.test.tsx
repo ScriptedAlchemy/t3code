@@ -21,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as RpcClientError from "effect/rpc/RpcClientError";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -39,9 +39,17 @@ import {
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 
-it("streams the emitted index UI, resumes and resyncs without editing the draft or cancelling work on navigation", async () => {
+it.each([
+  { width: 320, withContext: false },
+  { width: 414, withContext: true },
+])(
+  "keeps composer controls and the draft usable through index recovery and navigation at $width px",
+  exerciseIndex,
+);
+
+async function exerciseIndex({ width, withContext }: { width: number; withContext: boolean }) {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
-  await page.viewport(414, 896);
+  await page.viewport(width, 896);
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
   };
@@ -51,24 +59,25 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
   const installed = await initializeFederatedFeaturePlugins(undefined, {
     format: 1,
     plugins: [
-      { enabled: true, release: context },
+      ...(withContext ? [{ enabled: true, release: context }] : []),
       { enabled: true, release },
     ],
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
-  const first = threadWithHistory("index-first", 1);
-  const second = threadWithHistory("index-second", 1);
+  const first = threadWithHistory(`index-first-${width}`, 1);
+  const second = threadWithHistory(`index-second-${width}`, 1);
+  const contextPlugin = {
+    pluginId: context.pluginId,
+    releaseId: context.releaseId,
+    hostApiVersion: context.hostApiVersion,
+    available: true,
+    generation: "context-browser-generation",
+    operations: context.operations,
+  };
   using _environment = installFakeEnvironment([first, second], {
     featurePlugins: [
-      {
-        pluginId: context.pluginId,
-        releaseId: context.releaseId,
-        hostApiVersion: context.hostApiVersion,
-        available: true,
-        generation: "context-browser-generation",
-        operations: context.operations,
-      },
+      ...(withContext ? [contextPlugin] : []),
       {
         ...indexIdentity,
         available: true,
@@ -226,17 +235,22 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
   const editor = page.getByTestId("composer-editor");
   await page.getByRole("button", { name: "Expand composer" }).click();
   await cdp().send("Input.insertText", { text: "Keep the indexing draft" });
-  await expect.element(page.getByTestId("federated-thread-context")).toBeEnabled();
+  const contextAction = page.getByTestId("federated-thread-context");
+  if (withContext) await expect.element(contextAction).toBeEnabled();
+  else await expect.element(contextAction).not.toBeInTheDocument();
   await expect.element(action).toBeEnabled();
   await expect.element(status).toHaveTextContent("Fixture index ready");
-  const checkActions = () => {
+  const attach = page.getByRole("button", { name: "Attach files", exact: true });
+  const checkActions = async () => {
+    await expect.element(status).toBeVisible();
     for (const locator of [
-      page.getByRole("button", { name: "Attach files", exact: true }),
+      attach,
       page.getByRole("button", { name: "GPT-5.4", exact: true }),
-      page.getByTestId("federated-thread-context"),
+      ...(withContext ? [contextAction] : []),
       action,
       page.getByRole("button", { name: "Submit message", exact: true }),
     ]) {
+      await expect.element(locator).toBeEnabled();
       const button = locator.element();
       const { left, top, width, height } = button.getBoundingClientRect();
       const hit = document.elementFromPoint(left + width / 2, top + height / 2);
@@ -245,8 +259,15 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
         button.getAttribute("aria-label") ?? button.textContent ?? "",
       ).toBe(button);
     }
+    const fileInput = document.querySelector<HTMLInputElement>(
+      'form[data-chat-composer-form] input[type="file"]',
+    );
+    const openPicker = vi.fn((event: Event) => event.preventDefault());
+    fileInput!.addEventListener("click", openPicker, { once: true });
+    await attach.click();
+    expect(openPicker).toHaveBeenCalledOnce();
   };
-  checkActions();
+  await checkActions();
   const original = observations.find(
     (observer) => observer.active && observer.input.scope.threadId === first.id,
   )!;
@@ -273,18 +294,29 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
   expect((await resynced.promise).cursor).toBeUndefined();
   await expect.element(status).toHaveTextContent("Index progress 1/3 files");
   await act(() =>
-    commit(first.id, { epoch: 1, status: "failed", completed: 1, total: 3, symbols: 2 }),
+    commit(first.id, {
+      epoch: 1,
+      status: "failed",
+      failureCode: "integrity",
+      completed: 1,
+      total: 3,
+      symbols: 2,
+    }),
   );
   await expect.element(status).toHaveTextContent("Index failed. Start again to retry.");
-  await expect.element(action).toHaveTextContent("Retry index");
-  await expect.element(action).toBeEnabled();
+  await expect.element(action).toHaveAccessibleName("Retry index");
+  await checkActions();
   await action.click();
-  await expect.element(action).toHaveTextContent("Confirm index action");
-  checkActions();
-  await action.click();
-  await expect.element(action).toHaveTextContent("Confirm index action");
-  await expect.element(action).toBeEnabled();
-  await action.click();
+  const confirm = async () => {
+    await expect.element(action).toHaveAccessibleName("Confirm index action");
+    await checkActions();
+    await action.click();
+  };
+  await confirm();
+  await expect
+    .element(status)
+    .toHaveTextContent("Confirm the previous index action before starting another.");
+  await confirm();
   expect(commands[2]?.commandId).toBe(commands[1]?.commandId);
   expect(commands[3]?.commandId).toBe(commands[1]?.commandId);
   await expect.element(action).toHaveTextContent("Cancel index");
@@ -292,7 +324,7 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
     commit(first.id, { epoch: 2, status: "completed", completed: 3, total: 3, symbols: 7 }),
   );
   await expect.element(status).toHaveTextContent("Indexed 3/3 files · 7 symbols");
-  checkActions();
+  await checkActions();
   await expect.element(editor).toMatchTextContent(/Keep the indexing draft/);
   await expect.element(editor).toHaveFocus();
   await expect
@@ -339,4 +371,4 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
   await screen.unmount();
   await last.closed;
   expect(commands).toHaveLength(6);
-});
+}

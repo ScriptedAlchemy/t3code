@@ -9,8 +9,20 @@
 
 @media (width < 640px) {
   .actions {
-    max-inline-size: 11rem;
+    /* Leave room for Attach, the model picker and Send in the same row. */
+    max-inline-size: clamp(7.5rem, 100vi - 12.5rem, 11rem);
     gap: 0.25rem;
+  }
+}
+
+@media (width < 24rem) {
+  .actions > * > button {
+    max-inline-size: 100%;
+    block-size: auto;
+    min-block-size: 1.75rem;
+    white-space: normal;
+    text-wrap: balance;
+    line-height: 1.25;
   }
 }
 
