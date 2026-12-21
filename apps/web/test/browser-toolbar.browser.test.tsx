@@ -1,5 +1,7 @@
 import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
+import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import {
   BrowserParts,
   useBrowserController,
@@ -7,7 +9,7 @@ import {
   type BrowserSnapshot,
   type UiPlugin,
 } from "@t3tools/plugin-api/ui";
-import { StrictMode, useRef } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -27,7 +29,12 @@ import {
 } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 
-import { ENVIRONMENT_ID, installFakeEnvironment } from "./fakeEnvironment";
+import {
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 
@@ -61,6 +68,7 @@ function Chrome({
   loading,
   stream,
   streamControl = "agent",
+  panelContainer = null,
   onStop,
   onFloat,
   onSubmit,
@@ -69,6 +77,7 @@ function Chrome({
   loading: boolean;
   stream: ServerBrowserHandle;
   streamControl?: BrowserSnapshot["control"];
+  panelContainer?: HTMLDivElement | null;
   onStop: () => void;
   onFloat: () => void;
   onSubmit: (url: string) => void;
@@ -110,6 +119,7 @@ function Chrome({
       extensionActions={
         session ? (
           <BrowserExtensionSurface
+            panelContainer={panelContainer}
             threadRef={threadRef}
             session={session}
             serverEpoch={state.serverEpoch}
@@ -798,5 +808,264 @@ it.each([
       await open.click();
       await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
     }
+  },
+);
+
+const extensionSlots = {
+  ...browserActionRelease,
+  pluginId: "t3/browser-extension-slots",
+  contributions: [
+    { localId: "menu", kind: "browser.menu", order: 0 },
+    { localId: "panel", kind: "browser.panel", order: 0 },
+    { localId: "broken-menu", kind: "browser.menu", order: 20 },
+    { localId: "broken-panel", kind: "browser.panel", order: 20 },
+  ],
+} as const;
+const readPage = { localId: "read", scope: "thread", access: "read", version: "1" } as const;
+const slotFeature = {
+  pluginId: extensionSlots.pluginId,
+  releaseId: extensionSlots.releaseId,
+  hostApiVersion: featureHostCompatibility.hostApiVersion,
+};
+const slotScope = { ...threadRef, projectId: PROJECT_ID };
+
+function useSlotClient() {
+  const client = useFeatureClient();
+  const own = client.availability(slotFeature, readPage, slotScope);
+  const other = client.availability(slotFeature, readPage, {
+    ...slotScope,
+    threadId: "another-thread",
+  });
+  return own.available && !other.available && other.code === "invalid-scope";
+}
+
+function ScopedMenuAction() {
+  const scoped = useSlotClient();
+  const { actions, snapshot } = useBrowserController();
+  return (
+    <BrowserParts.ActionButton disabled={!snapshot.canReload} onClick={() => void actions.reload()}>
+      {scoped ? "Scoped menu action" : "Missing menu scope"}
+    </BrowserParts.ActionButton>
+  );
+}
+
+function ScopedPanel() {
+  return <p>{useSlotClient() ? "Scoped panel" : "Missing panel scope"}</p>;
+}
+
+function BrokenSlot(): never {
+  throw new Error("Test browser extension slot render failure");
+}
+
+const extensionSlotsModule = {
+  uiPlugin: {
+    ...extensionSlots,
+    target: "web",
+    contributions: [
+      { localId: "menu", kind: "browser.menu", Component: ScopedMenuAction },
+      { localId: "panel", kind: "browser.panel", Component: ScopedPanel },
+      { localId: "broken-menu", kind: "browser.menu", Component: BrokenSlot },
+      { localId: "broken-panel", kind: "browser.panel", Component: BrokenSlot },
+    ],
+  } satisfies UiPlugin,
+};
+
+it.each(["desktop", "server"] as const)(
+  "composes the emitted menu and panel on a %s preview",
+  async (runtime) => {
+    if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
+    const nativeReload = vi.mocked(previewBridge.refresh);
+    createTestFederationHost();
+    using _environment = installFakeEnvironment([threadWithHistory(threadRef.threadId, 1)], {
+      featurePlugins: [
+        { ...slotFeature, generation: "active", available: true, operations: [readPage] },
+      ],
+    });
+    const serverEpoch = "slots-" + runtime;
+    const session = runtime === "desktop" ? desktop : { ...desktop, runtime, headless: true };
+    let revision = 0;
+    const showPage = (navStatus: PreviewSessionSnapshot["navStatus"]) =>
+      act(() => {
+        reconcilePreviewServerSessions(threadRef, {
+          serverEpoch,
+          revision: ++revision,
+          sessions: [{ ...session, navStatus }],
+        });
+        if (runtime === "desktop") {
+          applyPreviewDesktopState(threadRef, session.tabId, {
+            viewerSize: null,
+            hasWebContents: true,
+            navStatus,
+            canGoBack: true,
+            canGoForward: false,
+            loading: false,
+            zoomFactor: 1,
+            pictureInPicture: false,
+            colorScheme: "system",
+            audioMuted: false,
+            audible: false,
+            controller: "human",
+            favicon: null,
+          });
+        }
+      });
+    await showPage({ _tag: "Idle" });
+
+    const stream = {
+      navigate: vi.fn((_url: string) => true),
+      reload: vi.fn(() => true),
+      withControl: vi.fn<ServerBrowserHandle["withControl"]>(async (signal, run) => {
+        return !signal.aborted && run();
+      }),
+      history: noop,
+      stopLoading: noop,
+      viewport: noop,
+      canvas: () => null,
+    } satisfies ServerBrowserHandle;
+    const onSubmit = vi.fn();
+    function PreviewWithPanels() {
+      const [panelContainer, setPanelContainer] = useState<HTMLDivElement | null>(null);
+      return (
+        <>
+          <Chrome
+            visible
+            loading={false}
+            stream={stream}
+            panelContainer={panelContainer}
+            onStop={noop}
+            onFloat={noop}
+            onSubmit={onSubmit}
+          />
+          <div ref={setPanelContainer} data-testid="extension-panel-outlet" />
+        </>
+      );
+    }
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <PreviewWithPanels />
+      </AppAtomRegistryProvider>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Browser extensions" });
+    const panel = page.getByRole("region", { name: "Browser extension panels" });
+    const status = screen.getByRole("status");
+    const reload = page.getByRole("menuitem", { name: "Reload test page" });
+    const scopedAction = page.getByRole("menuitem", { name: "Scoped menu action" });
+    const install = (enabled: boolean) =>
+      act(() =>
+        composeUiPlugins(
+          {
+            format: 1,
+            plugins: enabled
+              ? [
+                  { release: browserActionRelease, enabled },
+                  { release: extensionSlots, enabled },
+                ]
+              : [{ release: browserActionRelease, enabled }],
+          },
+          (release) =>
+            release.pluginId === extensionSlots.pluginId
+              ? Promise.resolve(extensionSlotsModule)
+              : loadHostRemote(release.artifacts.web),
+        ),
+      );
+    using _disabled = { [Symbol.dispose]: (await install(false)).dispose };
+    await expect.element(trigger).not.toBeInTheDocument();
+    await expect.element(panel).not.toBeInTheDocument();
+
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    using _console = { [Symbol.dispose]: () => consoleError.mockRestore() };
+    const installed = await install(true);
+    using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+
+    await trigger.click();
+    await expect.element(reload).toHaveAttribute("aria-disabled", "true");
+    expect(nativeReload).not.toHaveBeenCalled();
+    expect(stream.withControl).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(trigger).toHaveFocus();
+
+    const focusReload = async () => {
+      await userEvent.keyboard("{Enter}");
+      await expect.element(scopedAction).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(reload).toHaveFocus();
+    };
+    await showPage(desktop.navStatus);
+    await focusReload();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status).toHaveTextContent("Sent");
+    await expect.element(trigger).toHaveFocus();
+    if (runtime === "desktop") {
+      expect(nativeReload).toHaveBeenCalledExactlyOnceWith(
+        previewRuntimeTabId(threadRef, serverEpoch, session.tabId),
+      );
+      expect(stream.withControl).not.toHaveBeenCalled();
+    } else {
+      expect(stream.withControl).toHaveBeenCalledTimes(1);
+      expect(stream.reload).toHaveBeenCalledTimes(1);
+      expect(nativeReload).not.toHaveBeenCalled();
+    }
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    const togglePanel = async (name: string) => {
+      await focusReload();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(page.getByRole("menuitem", { name })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(trigger).toHaveFocus();
+    };
+    await togglePanel("Show extension panels");
+    await expect.element(panel).toBeVisible();
+    expect(panel.element().parentElement).toBe(
+      screen.getByTestId("extension-panel-outlet").element(),
+    );
+    await expect.element(panel.getByText("Example", { exact: true })).toBeVisible();
+    expect(Array.from(panel.element().children, (child) => child.textContent)).toEqual([
+      "Scoped panel",
+      "Example",
+    ]);
+    await showPage({ _tag: "Success", url: address, title: "New browser title" });
+    await expect.element(panel.getByText("New browser title")).toBeVisible();
+    await togglePanel("Hide extension panels");
+    await expect.element(panel).not.toBeInTheDocument();
+    await togglePanel("Show extension panels");
+    await expect.element(panel.getByText("New browser title")).toBeVisible();
+    expect(installed.registry.getSnapshot().diagnostics).toEqual(
+      expect.arrayContaining(
+        ["broken-menu", "broken-panel"].map((localId) =>
+          expect.objectContaining({
+            contributionId: extensionSlots.pluginId + "/" + localId,
+            stage: "render",
+          }),
+        ),
+      ),
+    );
+
+    const grant = Promise.withResolvers<void>();
+    if (runtime === "server") {
+      stream.withControl.mockImplementationOnce(async (signal, run) => {
+        await grant.promise;
+        return !signal.aborted && run();
+      });
+      await focusReload();
+      await userEvent.keyboard("{Enter}");
+      expect(stream.withControl).toHaveBeenCalledTimes(2);
+      expect(stream.reload).toHaveBeenCalledTimes(1);
+    }
+    await act(() =>
+      installed.registry.markUnavailable(
+        browserActionRelease.pluginId,
+        new Error("Fixture removed"),
+      ),
+    );
+    await act(() => grant.resolve());
+    await expect.element(panel.getByText("New browser title")).not.toBeInTheDocument();
+    await expect.element(panel.getByText("Scoped panel")).toBeVisible();
+    await expect.element(status).not.toBeInTheDocument();
+    await trigger.click();
+    await expect.element(scopedAction).toBeVisible();
+    await expect.element(reload).not.toBeInTheDocument();
+    expect(stream.reload).toHaveBeenCalledTimes(runtime === "server" ? 1 : 0);
   },
 );
