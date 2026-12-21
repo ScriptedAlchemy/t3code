@@ -18,8 +18,9 @@ export const stageFeatureFederation = Effect.fn("stageFeatureFederation")(functi
   const name = threadPolicy ? "thread-policy-web" : "thread-context";
   const source = path.join(
     root,
-    "examples/plugin-thread-context/dist/federation",
-    threadPolicy ? name : "web",
+    "examples/plugin-thread-context/dist",
+    threadPolicy ? "thread-policy" : "federation",
+    "web",
   );
   yield* fs.stat(path.join(source, "mf-manifest.json"));
   const parent = path.join(root, "apps/web/public/federation");

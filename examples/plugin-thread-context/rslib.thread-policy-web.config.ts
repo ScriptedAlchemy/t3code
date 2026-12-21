@@ -14,7 +14,7 @@ export default defineConfig({
       output: {
         target: "web",
         assetPrefix: "auto",
-        distPath: { root: "./dist/federation/thread-policy-web" },
+        distPath: { root: "./dist/thread-policy/web" },
         autoExternal: false,
       },
     },
