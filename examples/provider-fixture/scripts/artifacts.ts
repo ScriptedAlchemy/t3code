@@ -1,4 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Owns the loopback HTTP server used by artifact and packaged-app checks.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
@@ -65,4 +68,16 @@ export async function serveFixtureArtifacts(port = 0) {
         server.closeAllConnections();
       }),
   };
+}
+
+// The same matrix checker runs on older hosts that expose this Promise-based fixture API.
+export async function stageFixtureDistribution(
+  store: string,
+  releaseId: "fixture-v1" | "fixture-v2",
+) {
+  const { stageFixtureDistribution: pack } =
+    await import("../../../scripts/provider-plugin-smoke-selection.ts");
+  return Effect.runPromise(
+    pack(store, releaseId).pipe(Effect.provide([NodeServices.layer, NodeCrypto.layer])),
+  );
 }

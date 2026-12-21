@@ -25,8 +25,10 @@ import * as Schema from "effect/Schema";
 import { Argument, Command } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { serveFixtureArtifacts } from "../../../examples/provider-fixture/scripts/artifacts.ts";
-import { stageFixtureDistribution } from "../../../scripts/provider-plugin-smoke-selection.ts";
+import {
+  serveFixtureArtifacts,
+  stageFixtureDistribution,
+} from "../../../examples/provider-fixture/scripts/artifacts.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
@@ -245,7 +247,7 @@ const checkInstallation = Effect.fn("checkProviderFederation.installation")(func
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-installed-provider-" });
   const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
   const stage = (id: "fixture-v1" | "fixture-v2") =>
-    stageFixtureDistribution(path.join(baseDir, id), id);
+    Effect.promise(() => stageFixtureDistribution(path.join(baseDir, id), id));
   const first = yield* stage("fixture-v1");
   const second = yield* stage("fixture-v2");
   yield* Effect.gen(function* () {
@@ -405,8 +407,11 @@ const matrix = Command.make(
       yield* Effect.gen(function* () {
         const installer = yield* ProviderPluginInstaller.ProviderPluginInstaller;
         if (phase === "create" || phase === "upgrade") {
-          const store = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-distribution-" });
-          const distribution = yield* stageFixtureDistribution(store, releaseId);
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-distribution-" });
+          const store = path.join(root, "store");
+          const distribution = yield* Effect.promise(() =>
+            stageFixtureDistribution(store, releaseId),
+          );
           yield* installer.install(store, distribution.lockSha256);
           yield* fs.writeFileString(receipt, distribution.lockSha256, { flag: "wx" });
         } else if (phase === "rollback") {
