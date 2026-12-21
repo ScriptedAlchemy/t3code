@@ -8,7 +8,6 @@ import {
   transactionIdentity,
 } from "./transactionMetadata.ts";
 import styles from "./thread-context.module.css";
-import notice from "./transaction.module.css";
 
 const outstanding = new Map<string, string>();
 
@@ -75,8 +74,10 @@ function ThreadNotice({
       if (result.ok) {
         outstanding.delete(owner);
         setFeedback(result.replayed ? "Already posted." : `Notice ${result.value.count} posted.`);
-      } else if (result.uncertain || previous !== undefined) {
-        setFeedback(result.code === "forbidden" ? "No access." : "May be saved.");
+      } else if (result.uncertain) {
+        setFeedback("May be saved.");
+      } else if (previous !== undefined) {
+        setFeedback(result.code === "forbidden" ? "No access." : "Could not confirm.");
       } else {
         outstanding.delete(owner);
         setFeedback("Notice rejected.");
@@ -91,24 +92,20 @@ function ThreadNotice({
 
   const verb = recovering ? "Retry" : "Post";
   return (
-    <div className={`${styles.action} ${notice.action}`} data-testid="federated-transaction-item">
+    <div className={styles.action} data-testid="federated-transaction-item">
       <ComposerParts.ActionButton
         data-testid="federated-transaction"
         aria-label={busy ? "Posting notice" : `${verb} notice`}
         disabled={busy || !canEdit || unavailable}
         onClick={() => void publish()}
       >
-        <span className={notice.label}>
+        <span className={styles.label}>
           {busy ? "…" : verb}
-          {!busy && <span className={notice.suffix}> notice</span>}
+          {!busy && <span className={styles.detail}> notice</span>}
         </span>
       </ComposerParts.ActionButton>
       {message !== null && (
-        <span
-          className={`${styles.status} ${notice.status}`}
-          role="status"
-          data-testid="federated-transaction-status"
-        >
+        <span className={styles.status} role="status" data-testid="federated-transaction-status">
           {message}
         </span>
       )}

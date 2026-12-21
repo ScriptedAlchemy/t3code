@@ -404,13 +404,14 @@ The transaction example pairs a format 29 Node release with a composer action. I
 Run these checks from the repository root with the workspace dependencies installed.
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:federation
+vp run --concurrency-limit 1 --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow build:federation
 node scripts/stage-feature-federation.ts
+node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-transaction-runtime.ts
 (cd apps/web && vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx)
 ```
 
-The Node check loads both releases into the host with temporary SQLite storage. It verifies command replay, rejects a changed payload and a different session, then simulates a lost worker claim. It reopens the database without the plugin and restores the release to finish the task. The browser test uses the emitted UI and simulates a lost reply and a denied confirmation at the RPC boundary.
+The Node check loads both releases into the host with temporary SQLite storage. It verifies command replay, rejects a changed payload and a different session, then simulates a lost worker claim. It reopens the database without the plugin and restores the release to finish the task. The browser test loads the emitted default and compact composer controls. It checks that Attach still works with a focused draft and an image, then simulates a lost reply, denied access and a command conflict before a successful retry.
 
 To try the action, follow the paired release steps above. Select both plugins before you start the web app and server.
 
