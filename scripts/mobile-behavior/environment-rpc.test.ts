@@ -1,6 +1,8 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -13,7 +15,7 @@ import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 
-import { makeEnvironmentRpcSocket } from "./environment-rpc.ts";
+import { ENVIRONMENT_RPC_PROTOCOL_OPTIONS, makeEnvironmentRpcSocket } from "./environment-rpc.ts";
 
 const origin = "http://127.0.0.1:5733";
 const bearer = "owned-fixture-session";
@@ -21,12 +23,16 @@ const group = RpcGroup.make(
   Rpc.make("mutate", { payload: { value: Schema.String }, success: Schema.String }),
 );
 
-const fixture = Effect.fn("environmentRpc.fixture")(function* () {
+const fixture = Effect.fn("environmentRpc.fixture")(function* (
+  protocolOptions: Parameters<typeof RpcClient.layerProtocolSocket>[0] = { pingInterval: "1 hour" },
+) {
   const clock = yield* Clock.Clock;
   const connected = yield* Queue.unbounded<void>();
   const disconnected = yield* Queue.unbounded<void>();
   const requests = yield* Queue.unbounded<string>();
-  const state = { validSession: true, answer: true };
+  const state = { validSession: true, answer: true, silent: false };
+  // A stalled server reads nothing and writes nothing until it resumes.
+  const stalled: Array<() => void> = [];
   const received: string[] = [];
   const tickets = new Map<string, number>();
   const http = HttpClient.make((request) => {
@@ -81,20 +87,19 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* () {
           id?: string;
           payload?: { value: string };
         };
+        const reply = (frame: unknown) => {
+          const deliver = () => emit("message", { data: JSON.stringify(frame) });
+          if (state.silent) stalled.push(deliver);
+          else deliver();
+        };
         if (request._tag === "Ping") {
-          emit("message", { data: JSON.stringify({ _tag: "Pong" }) });
+          reply({ _tag: "Pong" });
         } else if (request._tag === "Request") {
           const value = request.payload!.value;
           received.push(value);
           Queue.offerUnsafe(requests, value);
           if (state.answer)
-            emit("message", {
-              data: JSON.stringify({
-                _tag: "Exit",
-                requestId: request.id,
-                exit: { _tag: "Success", value },
-              }),
-            });
+            reply({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value } });
         }
       },
     };
@@ -124,7 +129,7 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* () {
     Effect.provideService(Socket.WebSocketConstructor, constructor),
   );
   const context = yield* Layer.build(
-    RpcClient.layerProtocolSocket({ pingInterval: "1 hour" }).pipe(
+    RpcClient.layerProtocolSocket(protocolOptions).pipe(
       Layer.provide(Layer.succeed(Socket.Socket, socket)),
       Layer.provide(RpcSerialization.layerJson),
       Layer.provide(
@@ -144,7 +149,11 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* () {
   const first = yield* nextDial;
   expect(first.open()).toBe(true);
   yield* Queue.take(connected);
-  return { state, received, requests, connected, disconnected, client, first, nextDial };
+  const resume = () => {
+    state.silent = false;
+    for (const deliver of stalled.splice(0)) deliver();
+  };
+  return { state, received, requests, connected, disconnected, client, first, nextDial, resume };
 });
 
 it.effect("reconnects after the five-minute ticket window and dispatches each mutation once", () =>
@@ -210,6 +219,49 @@ it.effect("does not bypass session revocation when the socket reconnects", () =>
       expect(error._tag).toBe("RpcClientError");
       expect(error.message).not.toContain(bearer);
       expect(peer.received).toEqual(["authorized"]);
+    }),
+  ),
+);
+
+const stalledMutation = Effect.fn("environmentRpc.stalledMutation")(function* (
+  protocolOptions: Parameters<typeof RpcClient.layerProtocolSocket>[0],
+  stall: Duration.Input,
+) {
+  const peer = yield* fixture(protocolOptions);
+  peer.state.silent = true;
+  const pending = yield* peer.client
+    .mutate({ value: "launch" })
+    .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+  expect(yield* Queue.take(peer.requests)).toBe("launch");
+  yield* TestClock.adjust(stall);
+  peer.resume();
+  return { exit: yield* Fiber.join(pending), peer };
+});
+
+it.effect("keeps an in-flight mutation through a server stall the app client tolerates", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { exit, peer } = yield* stalledMutation(ENVIRONMENT_RPC_PROTOCOL_OPTIONS, "12 seconds");
+      expect(exit).toStrictEqual(Exit.succeed("launch"));
+      expect(yield* Queue.size(peer.disconnected)).toBe(0);
+      expect(peer.received).toEqual(["launch"]);
+    }),
+  ),
+);
+
+it.effect("still fails an in-flight mutation when the server stays silent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      for (const [options, stall] of [
+        // Effect's five-second default is the hosted iOS seeding failure.
+        [{}, "12 seconds"],
+        [ENVIRONMENT_RPC_PROTOCOL_OPTIONS, "21 seconds"],
+      ] as const) {
+        const { exit } = yield* stalledMutation(options, stall);
+        expect(Exit.isFailure(exit)).toBe(true);
+        const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+        expect(String(error)).toContain("SocketReadError");
+      }
     }),
   ),
 );

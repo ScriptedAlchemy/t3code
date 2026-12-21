@@ -489,6 +489,112 @@ export const dismissAndroidDevMenu = Effect.fn("device.dismissAndroidDevMenu")(f
   if (close.length === 1) yield* device.press(`@${close[0]!.ref}`);
 });
 
+type Rect = NonNullable<AxNode["rect"]>;
+
+export type AndroidRowLocation =
+  | { readonly _tag: "Ready"; readonly node: AxNode }
+  | { readonly _tag: "Scroll"; readonly container: Rect; readonly direction: "down" | "up" }
+  | { readonly _tag: "Unavailable"; readonly reason: string };
+
+const isScrollView = (node: AxNode) => node.type?.endsWith("ScrollView") === true;
+const contains = (outer: Rect, x: number, y: number) =>
+  x >= outer.x && x < outer.x + outer.width && y >= outer.y && y < outer.y + outer.height;
+
+/**
+ * Android's accessibility tree omits rows outside a scroll view's viewport and clips rows at its
+ * edge, and floating buttons draw over the list. A row is ready only when it lies strictly inside
+ * its scroll view and no later, unrelated hittable node covers its center.
+ */
+export function locateAndroidRow(nodes: ReadonlyArray<AxNode>, label: string): AndroidRowLocation {
+  const byIndex = new Map(
+    nodes.flatMap((node) => (node.index === undefined ? [] : [[node.index, node]])),
+  );
+  const ancestors = (node: AxNode) => {
+    const chain: AxNode[] = [];
+    for (let parent = node.parentIndex; parent !== undefined;) {
+      const next = byIndex.get(parent);
+      if (!next) break;
+      chain.push(next);
+      parent = next.parentIndex;
+    }
+    return chain;
+  };
+  const rows = nodes.filter(
+    (node) =>
+      node.label === label &&
+      (node.type === "android.widget.Button" || node.kind === "button") &&
+      node.rect !== undefined,
+  );
+  if (rows.length > 1)
+    return { _tag: "Unavailable", reason: `${rows.length} rows are labelled "${label}".` };
+  const row = rows[0];
+  const scrollable = nodes.filter(
+    (node) => isScrollView(node) && node.hittable === true && node.rect !== undefined,
+  );
+  const container = (row ? ancestors(row).find(isScrollView) : undefined) ?? scrollable.at(-1);
+  if (!container?.rect) return { _tag: "Unavailable", reason: "No scrollable list is visible." };
+  const viewport = container.rect;
+  if (!row) return { _tag: "Scroll", container: viewport, direction: "down" };
+  const rect = row.rect!;
+  if (rect.y <= viewport.y) return { _tag: "Scroll", container: viewport, direction: "up" };
+  if (rect.y + rect.height >= viewport.y + viewport.height)
+    return { _tag: "Scroll", container: viewport, direction: "down" };
+  const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  const related = new Set([row, ...ancestors(row)]);
+  const covered = nodes.some(
+    (node) =>
+      node.hittable === true &&
+      node.rect !== undefined &&
+      (node.index ?? -1) > (row.index ?? Number.MAX_SAFE_INTEGER) &&
+      !related.has(node) &&
+      !ancestors(node).includes(row) &&
+      contains(node.rect, center.x, center.y),
+  );
+  if (covered) return { _tag: "Scroll", container: viewport, direction: "down" };
+  return { _tag: "Ready", node: row };
+}
+
+/** Scrolls the row's list a bounded number of times until `locateAndroidRow` finds it ready. */
+export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
+  device: Pick<Device, "nodes" | "swipe">,
+  label: string,
+  maxSwipes = 6,
+) {
+  let previous: string | undefined;
+  for (let swipes = 0; ; swipes++) {
+    const nodes = yield* device.nodes;
+    const location = locateAndroidRow(nodes, label);
+    if (location._tag === "Ready") return location.node;
+    const visible = nodes.flatMap((node) =>
+      node.label &&
+      node.rect &&
+      location._tag === "Scroll" &&
+      contains(location.container, node.rect.x, node.rect.y)
+        ? [`${node.label}@${node.rect.y}`]
+        : [],
+    );
+    const signature = visible.join("|");
+    const stuck = signature === previous;
+    if (location._tag === "Unavailable" || stuck || swipes >= maxSwipes)
+      return yield* new DeviceError({
+        message:
+          `Android row "${label}" was not revealed after ${swipes} swipe(s)` +
+          `${location._tag === "Unavailable" ? `: ${location.reason}` : stuck ? "; the list stopped moving" : ""}. ` +
+          `Visible: ${visible.map((entry) => entry.slice(0, entry.lastIndexOf("@"))).join(", ")}`,
+      });
+    previous = signature;
+    // Drag on the left quarter, clear of floating action buttons; an upward drag scrolls down.
+    const { x, y, width, height } = location.container;
+    const lower = Math.round(y + height * 0.75);
+    const upper = Math.round(y + height * 0.25);
+    yield* device.swipe(
+      Math.round(x + width / 4),
+      location.direction === "down" ? lower : upper,
+      location.direction === "down" ? upper : lower,
+    );
+  }
+});
+
 export const dismissIosDevMenu = Effect.fn("device.dismissIosDevMenu")(function* (
   device: Pick<Device, "nodes" | "press" | "run">,
 ) {

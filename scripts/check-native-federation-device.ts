@@ -34,6 +34,7 @@ import {
   prepareIosNativeInteraction,
   pressIosNavigationBack,
   pressIosMenuItem,
+  revealAndroidRow,
   type Device,
   type ProbeState,
 } from "./mobile-behavior/device.ts";
@@ -288,6 +289,17 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
   };
 });
 
+const waitForNativePages = Effect.fn("nativeDevice.waitForNativePages")(function* (device: Device) {
+  for (let attempt = 0; ; attempt++) {
+    const { pages } = yield* nativeReceipt(device);
+    if (pages.length === 2 && pages.every((page) => page.status === "available")) return;
+    if (attempt >= 120)
+      return yield* new DeviceError({
+        message: `The native registry pages never became available: ${JSON.stringify(pages)}`,
+      });
+    yield* Effect.sleep("500 millis");
+  }
+});
 const waitText = (device: Device, text: string) =>
   device.run(["wait", "text", text, "60000"], 90_000);
 const press = (device: Device, label: string) =>
@@ -582,6 +594,12 @@ const main = Command.make(
 
       yield* openLink("settings", { label: "Federated notes", enabled: true });
       yield* device.waitFor("Settings", (state) => state.route?.name === "Settings");
+      if (flags.platform === "android") {
+        // The Extensions section follows Code, below a phone's fold. Its rows exist only once both
+        // registry pages resolve, and Android exposes only on-screen rows to accessibility.
+        yield* waitForNativePages(device);
+        yield* revealAndroidRow(device, "Federated notes");
+      }
       yield* waitButton(device, "Federated notes", true);
       yield* press(device, "Federated notes");
       yield* waitText(device, NESTED);

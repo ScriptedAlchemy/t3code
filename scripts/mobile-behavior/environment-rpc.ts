@@ -8,3 +8,10 @@ export const makeEnvironmentRpcSocket = (origin: string, token: string) =>
     `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}`,
     { headers: { authorization: `Bearer ${token}` } },
   );
+
+/**
+ * Effect's default drops the socket, and fails every in-flight call, after five silent seconds.
+ * A busy hosted runner's server can stall that long while it launches a thread, so allow the same
+ * 15 seconds as the app's own client (`PING_TIMEOUT` in client-runtime's rpc/protocol.ts).
+ */
+export const ENVIRONMENT_RPC_PROTOCOL_OPTIONS = { pingTimeout: "15 seconds" } as const;

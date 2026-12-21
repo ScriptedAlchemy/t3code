@@ -20,6 +20,7 @@ import {
   prepareIosNativeInteraction,
   pressIosNavigationBack,
   pressIosMenuItem,
+  revealAndroidRow,
   type AxNode,
 } from "./device.ts";
 
@@ -721,5 +722,161 @@ it.effect.each([
     yield* dismissIosDevMenu(device);
     expect(device.state.menuOpen).toBe(true);
     expect(device.selectors).toEqual([]);
+  }),
+);
+
+// Shaped after the hosted Pixel snapshot: a list viewport from y=365 to y=2756, a New thread
+// button floating over its lower right, and rows outside the viewport absent from the tree.
+const androidSettingsFixture = (
+  labels: ReadonlyArray<string>,
+  initialOffset = 0,
+  fabRect = { x: 883, y: 2504, width: 501, height: 196 },
+) => {
+  const viewport = { x: 0, y: 365, width: 1440, height: 2391 };
+  const rowHeight = 172;
+  const padding = 49;
+  const max = Math.max(0, padding * 2 + labels.length * rowHeight - viewport.height);
+  expect(initialOffset).toBeLessThanOrEqual(max);
+  const state = { offset: initialOffset, swipes: [] as Array<[number, number, number]> };
+  const nodes = Effect.sync((): AxNode[] => {
+    const list: AxNode = {
+      index: 1,
+      type: "android.widget.ScrollView",
+      hittable: true,
+      visibleToUser: true,
+      rect: viewport,
+    };
+    const rows = labels.flatMap((label, position): AxNode[] => {
+      const top = viewport.y + padding + position * rowHeight - state.offset;
+      const bottom = top + rowHeight;
+      const clippedTop = Math.max(top, viewport.y);
+      const clippedBottom = Math.min(bottom, viewport.y + viewport.height);
+      if (clippedBottom <= clippedTop) return [];
+      const rect = { x: 61, y: clippedTop, width: 1318, height: clippedBottom - clippedTop };
+      const index = 10 + position * 2;
+      return [
+        {
+          index,
+          parentIndex: 1,
+          type: "android.widget.Button",
+          label,
+          enabled: true,
+          hittable: true,
+          rect,
+        },
+        { index: index + 1, parentIndex: index, type: "android.widget.TextView", label, rect },
+      ];
+    });
+    const fab: AxNode = {
+      index: 1_000,
+      type: "android.widget.Button",
+      label: "New thread",
+      hittable: true,
+      rect: fabRect,
+    };
+    return [list, ...rows, fab];
+  });
+  return {
+    state,
+    nodes,
+    swipe: (x: number, y1: number, y2: number) =>
+      Effect.sync(() => {
+        state.swipes.push([x, y1, y2]);
+        state.offset = Math.min(max, Math.max(0, state.offset + (y1 - y2)));
+        return "";
+      }),
+  };
+};
+
+const settingsRows = [
+  "Environments, 1",
+  "General",
+  "Appearance",
+  "Thread rows",
+  "Chat",
+  "Navigation tabs",
+  "Keyboard",
+  "Voice",
+  "Providers",
+  "Threads",
+  "Scheduled tasks",
+  "Projects",
+  "Source control & issues",
+  "Worktrees",
+  "Federated notes",
+  "Maintenance",
+  "Labs",
+  "About",
+  "Archive",
+];
+
+it.effect("scrolls an Android Settings row below the fold into an uncovered position", () =>
+  Effect.gen(function* () {
+    const device = androidSettingsFixture(settingsRows);
+    const before = yield* device.nodes;
+    expect(before.some((node) => node.label === "Federated notes")).toBe(false);
+    const row = yield* revealAndroidRow(device, "Federated notes");
+    expect(row.type).toBe("android.widget.Button");
+    expect(device.state.swipes.length).toBeGreaterThan(0);
+    // Drags stay on the list and clear of the floating button.
+    for (const [x, y1, y2] of device.state.swipes) {
+      expect(x).toBeLessThan(883);
+      expect(Math.min(y1, y2)).toBeGreaterThan(365);
+      expect(Math.max(y1, y2)).toBeLessThan(2756);
+    }
+    const { y, height } = row.rect!;
+    expect(y).toBeGreaterThan(365);
+    expect(y + height).toBeLessThan(2756);
+    expect(y + height / 2 < 2504 || y + height / 2 > 2700).toBe(true);
+  }),
+);
+
+it.effect("does not scroll an Android row that is already ready", () =>
+  Effect.gen(function* () {
+    const device = androidSettingsFixture(["Federated notes", "Labs"]);
+    yield* revealAndroidRow(device, "Federated notes");
+    expect(device.state.swipes).toEqual([]);
+  }),
+);
+
+it.effect("scrolls back up to an Android row above the viewport", () =>
+  Effect.gen(function* () {
+    // Chat (row 4) is clipped against the top edge.
+    const device = androidSettingsFixture(settingsRows, 49 + 4 * 172 + 100);
+    yield* revealAndroidRow(device, "Chat");
+    expect(device.state.swipes.length).toBe(1);
+    const [[, y1, y2]] = device.state.swipes as [[number, number, number]];
+    expect(y2).toBeGreaterThan(y1);
+  }),
+);
+
+it.effect.each([
+  { name: "beside", fab: undefined, swipes: 0 },
+  { name: "over the center of", fab: { x: 0, y: 2504, width: 1440, height: 196 }, swipes: 1 },
+])("presses or moves an Android row with a floating button $name it", ({ fab, swipes }) =>
+  Effect.gen(function* () {
+    // Federated notes (row 14) centered at y=2600, level with New thread.
+    const device = androidSettingsFixture(settingsRows, 365 + 49 + 14 * 172 + 86 - 2600, fab);
+    const start = yield* device.nodes;
+    const covered = start.find(
+      (node) => node.label === "Federated notes" && node.type === "android.widget.Button",
+    );
+    expect(covered?.rect?.y).toBeLessThan(2600);
+    expect(covered!.rect!.y + covered!.rect!.height).toBeGreaterThan(2600);
+    yield* revealAndroidRow(device, "Federated notes");
+    expect(device.state.swipes.length).toBe(swipes);
+  }),
+);
+
+it.effect("fails with the visible rows when the list ends without the Android row", () =>
+  Effect.gen(function* () {
+    const device = androidSettingsFixture(
+      settingsRows.filter((label) => label !== "Federated notes"),
+    );
+    const error = yield* revealAndroidRow(device, "Federated notes").pipe(Effect.flip);
+    expect(error.message).toContain('Android row "Federated notes" was not revealed');
+    expect(error.message).toContain("the list stopped moving");
+    expect(error.message).toContain("Archive");
+    expect(device.state.swipes.length).toBeLessThanOrEqual(6);
   }),
 );
