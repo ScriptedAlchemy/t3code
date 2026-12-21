@@ -655,6 +655,98 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
     );
 
+    it.effect("keeps a working provider when another pin shares a damaged inventory", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const first = yield* writeProvider("example/first");
+        const second = yield* writeProvider("example/second");
+        const consumer = yield* writeServiceCompanion({
+          pluginId: "example/consumer",
+          requiredServices: [{ ...declaration, providers: [first.pluginId, second.pluginId] }],
+        });
+        const plugins = [first, consumer, second];
+        for (const plugin of plugins) yield* service.stage(plugin.source, plugin.pin);
+        const entries = plugins.map(({ pin }) => ({ format: 2, lockSha256: pin, enabled: true }));
+        const root = path.join(stateDir, "feature-artifacts");
+        const activation = path.join(root, "activation.json");
+        const active = { format: 2, entries };
+        const previous = { format: 2, entries: entries.slice(0, 2) };
+        const saved = JSON.stringify({ format: 1, active, previous });
+        yield* fs.writeFileString(activation, saved);
+        const entry = path.join(
+          root,
+          "installed",
+          second.inventorySha256,
+          "files/node/remoteEntry.js",
+        );
+        yield* fs.remove(entry);
+        const before = yield* service.status();
+        expect(before?.plugins.map((plugin) => plugin.enabled)).toEqual([true, true, false]);
+
+        const repin = yield* writeServiceCompanion({
+          pluginId: second.pluginId,
+          providedServices: [declaration],
+          requiredServices: [{ ...declaration, providers: [first.pluginId] }],
+        });
+        const missing = yield* writeServiceCompanion({
+          pluginId: second.pluginId,
+          requiredServices: [{ ...declaration, providers: ["example/absent"] }],
+        });
+        for (const candidate of [missing, repin, second]) {
+          expect(candidate.inventorySha256).toBe(second.inventorySha256);
+          yield* service.enable(candidate.source, candidate.pin).pipe(Effect.flip);
+          expect(yield* fs.readFileString(activation)).toBe(saved);
+          expect(yield* fs.exists(entry)).toBe(false);
+          expect(yield* (yield* installer(stateDir)).status()).toEqual(before);
+        }
+        yield* service.stage(repin.source, repin.pin);
+        expect(yield* fs.exists(entry)).toBe(false);
+        expect(yield* (yield* installer(stateDir)).status()).toEqual(before);
+        expect((yield* service.rollback()).unavailable).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("isolates an interrupted repin and retries with the same inventory", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const original = yield* writeProvider("example/provider");
+        const replacement = yield* writeServiceCompanion({ pluginId: original.pluginId });
+        expect(replacement.inventorySha256).toBe(original.inventorySha256);
+        yield* service.enable(original.source, original.pin);
+        const root = path.join(stateDir, "feature-artifacts");
+        const activation = path.join(root, "activation.json");
+        const saved = yield* fs.readFileString(activation);
+        const entry = path.join(
+          root,
+          "installed",
+          original.inventorySha256,
+          "files/node/remoteEntry.js",
+        );
+        yield* fs.remove(entry);
+        const before = yield* service.status();
+        const blocked = path.join(root, "locks", replacement.pin + ".json");
+        yield* fs.makeDirectory(blocked);
+        yield* service.enable(replacement.source, replacement.pin).pipe(Effect.flip);
+        expect(yield* fs.readFileString(activation)).toBe(saved);
+        expect(yield* fs.exists(entry)).toBe(false);
+        const restarted = yield* installer(stateDir);
+        expect(yield* restarted.status()).toEqual(before);
+
+        yield* fs.remove(blocked, { recursive: true });
+        const repaired = yield* restarted.enable(replacement.source, replacement.pin);
+        expect(repaired).toMatchObject({ lockSha256: replacement.pin, unavailable: [] });
+        yield* fs.remove(replacement.source, { recursive: true });
+        expect(yield* (yield* installer(stateDir)).status()).toEqual(repaired);
+        expect(yield* restarted.enable(replacement.source, replacement.pin)).toEqual(repaired);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect.each(["new", "wider"])("rejects a %s ambiguity on enable and rollback", (kind) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
