@@ -195,9 +195,11 @@ function ExtensionOwner(props: {
 }) {
   const [owner] = useState(() => {
     let lifetime = new AbortController();
+    const actionSignal = (contribution?: AbortSignal) =>
+      contribution ? AbortSignal.any([lifetime.signal, contribution]) : lifetime.signal;
     const controller = createBrowserController(props.snapshot, {
-      navigate: (url) => props.actions.navigate(url, lifetime.signal),
-      reload: () => props.actions.reload(lifetime.signal),
+      navigate: (url, contribution) => props.actions.navigate(url, actionSignal(contribution)),
+      reload: (contribution) => props.actions.reload(actionSignal(contribution)),
     });
     return {
       ...controller,

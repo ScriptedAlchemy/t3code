@@ -53,6 +53,16 @@ export interface BrowserActions {
   readonly reload: () => Promise<BrowserActionResult>;
 }
 
+interface HostBrowserActions {
+  readonly navigate: (
+    absoluteHttpUrl: string,
+    signal?: AbortSignal,
+  ) => Promise<BrowserActionResult>;
+  readonly reload: (signal?: AbortSignal) => Promise<BrowserActionResult>;
+}
+
+const hostBrowserActions = new WeakMap<BrowserController, HostBrowserActions>();
+
 export interface BrowserController {
   readonly getSnapshot: () => BrowserSnapshot;
   readonly subscribe: (listener: () => void) => () => void;
@@ -88,7 +98,10 @@ function sameTarget(a: BrowserTarget, b: BrowserTarget) {
   );
 }
 
-export function createBrowserController(initialSnapshot: BrowserSnapshot, actions: BrowserActions) {
+export function createBrowserController(
+  initialSnapshot: BrowserSnapshot,
+  actions: HostBrowserActions,
+) {
   let published = freezeSnapshot(initialSnapshot);
   let snapshot = published;
   let active = true;
@@ -108,6 +121,11 @@ export function createBrowserController(initialSnapshot: BrowserSnapshot, action
       return failed;
     }
   };
+  const dispatch: HostBrowserActions = Object.freeze({
+    navigate: (url: string, signal?: AbortSignal) =>
+      invoke(snapshot.canNavigate, () => actions.navigate(url, signal)),
+    reload: (signal?: AbortSignal) => invoke(snapshot.canReload, () => actions.reload(signal)),
+  });
   const controller: BrowserController = Object.freeze({
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => {
@@ -116,11 +134,9 @@ export function createBrowserController(initialSnapshot: BrowserSnapshot, action
         listeners.delete(listener);
       };
     },
-    actions: Object.freeze({
-      navigate: (url: string) => invoke(snapshot.canNavigate, () => actions.navigate(url)),
-      reload: () => invoke(snapshot.canReload, actions.reload),
-    }),
+    actions: dispatch,
   });
+  hostBrowserActions.set(controller, dispatch);
   return Object.freeze({
     controller,
     publish: (next: BrowserSnapshot) => {
@@ -174,6 +190,19 @@ export function scopeBrowserController(
   entry: RegisteredBrowserComponent,
 ): BrowserController {
   const current = () => isCurrentBrowserContribution(registry, entry.id, entry.instanceId);
+  const dispatch: HostBrowserActions = hostBrowserActions.get(controller) ?? controller.actions;
+  const invoke = async (action: (signal: AbortSignal) => Promise<BrowserActionResult>) => {
+    if (!current()) return inactive;
+    const lifetime = new AbortController();
+    const unsubscribe = registry.subscribe(() => {
+      if (!current()) lifetime.abort();
+    });
+    try {
+      return await action(lifetime.signal);
+    } finally {
+      unsubscribe();
+    }
+  };
   let source = controller.getSnapshot();
   let enabled = current();
   let snapshot = enabled ? source : inactiveSnapshot(source);
@@ -197,9 +226,8 @@ export function scopeBrowserController(
       };
     },
     actions: Object.freeze({
-      navigate: (url: string) =>
-        current() ? controller.actions.navigate(url) : Promise.resolve(inactive),
-      reload: () => (current() ? controller.actions.reload() : Promise.resolve(inactive)),
+      navigate: (url: string) => invoke((signal) => dispatch.navigate(url, signal)),
+      reload: () => invoke((signal) => dispatch.reload(signal)),
     }),
   });
 }
