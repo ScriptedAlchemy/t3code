@@ -107,10 +107,9 @@ export function createPageRequestAction(host: PluginPageActionHost): OpenRuntime
       isCurrent: () =>
         !controller.signal.aborted && host.pageIsCurrent() && route.atOrigin() && isCurrent(),
       reveal: (request, stillPending) => {
-        // Opening the route unmounts the page, which must not cancel this request.
-        if (navigation.current === controller) navigation.current = null;
-        // Chosen once: the focused document and the cross-window result both follow it.
         const popout = host.popout(target);
+        // Only route navigation unmounts the page. A pop-out still belongs to its live opener.
+        if (!popout && navigation.current === controller) navigation.current = null;
         const destination = pageRequestDestination({ popout, view: host.view });
         const focus = host.startFocus();
         return focusRuntimeRequest({
@@ -118,7 +117,7 @@ export function createPageRequestAction(host: PluginPageActionHost): OpenRuntime
           request,
           destination,
           focus: host.focus,
-          signal: focus.signal,
+          signal: AbortSignal.any([controller.signal, focus.signal]),
           isCurrent,
           open: () => {
             if (popout) host.revealPopout(target);

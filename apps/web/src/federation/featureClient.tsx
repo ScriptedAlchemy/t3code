@@ -17,7 +17,7 @@ import {
   resolveFeatureSubscription,
   watchFeatureSubscription,
 } from "@t3tools/client-runtime/rpc/feature-subscriptions";
-import { requestInSession, type RpcSession } from "@t3tools/client-runtime/rpc";
+import { requestInSession, subscribe, type RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   createThreadPolicyTransports,
   readFeatureThreadPolicy,
@@ -61,6 +61,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useLocale, useMessages, type M } from "gt-react";
 import {
@@ -375,50 +376,82 @@ export function createHostFeatureClient(
     supportsProjectCode(config, environmentId)
       ? {
           checkoutDescription: m(msg("Search the project's current checkout.")),
-          search: async (text, signal) => {
+          search: async (text, signal, onRefresh) => {
             const query = text.trim();
-            const hasCapability = () =>
-              supportsProjectCode(
-                appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
-                environmentId,
-              );
+            const readConfig = () =>
+              appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+            const hasCapability = () => supportsProjectCode(readConfig(), environmentId);
             if (!query || !hasCapability() || signal.aborted) return null;
-            const pending = lifetime.begin(signal);
-            if (pending === null) return null;
             const method = WS_METHODS.projectCodeQuery;
             const input = {
               projectId: ProjectId.make(projectId),
               query: { operation: "search", text: query, limit: 10 },
             } satisfies ProjectCodeQueryInput;
-            const request = runEnvironmentCommand(
-              environmentId,
-              requestInSession(session, method, input),
-              { method, input },
-            ).pipe(provideAtomRuntime(appAtomRegistry, connectionAtomRuntime));
-            const result = await Effect.runPromiseExit(request, { signal: pending.signal });
-            pending.release();
-            if (
-              pending.signal.aborted ||
-              !lifetime.isActive() ||
-              !hasCapability() ||
-              Exit.isFailure(result)
-            ) {
-              return null;
-            }
-            const { coverage, index, matches } = result.value;
-            if (coverage.state === "unavailable") {
-              return index?.state === "unindexed" || index?.state === "indexing"
-                ? { symbols: [], indexNotice: projectCodeIndexBadge(index, m).detail }
-                : null;
-            }
-            return {
-              symbols: matches.map(({ symbol: { name, kind, path, startLine } }) => ({
-                name,
-                kind,
-                path,
-                startLine,
-              })),
+            // `undefined` means the read was cancelled and must not be shown.
+            const read = async (parent: AbortSignal) => {
+              const pending = lifetime.begin(parent);
+              if (pending === null) return undefined;
+              const request = runEnvironmentCommand(
+                environmentId,
+                requestInSession(session, method, input),
+                { method, input },
+              ).pipe(provideAtomRuntime(appAtomRegistry, connectionAtomRuntime));
+              const result = await Effect.runPromiseExit(request, { signal: pending.signal });
+              pending.release();
+              if (pending.signal.aborted || !lifetime.isActive() || !hasCapability()) {
+                return undefined;
+              }
+              if (Exit.isFailure(result)) return null;
+              const { coverage, index, matches } = result.value;
+              if (coverage.state === "unavailable") {
+                return index?.state === "unindexed" || index?.state === "indexing"
+                  ? { symbols: [], indexNotice: projectCodeIndexBadge(index, m).detail }
+                  : null;
+              }
+              return {
+                symbols: matches.map(({ symbol: { name, kind, path, startLine } }) => ({
+                  name,
+                  kind,
+                  path,
+                  startLine,
+                })),
+              };
             };
+            const watch =
+              onRefresh !== undefined &&
+              readConfig()?.environment.capabilities.projectCodeIndexEvents === true
+                ? lifetime.begin(signal)
+                : null;
+            // Watch from the start so the build the first read starts cannot publish unseen, and
+            // apply refreshes only after the first answer.
+            const firstRead = Promise.withResolvers<void>();
+            if (watch !== null && onRefresh !== undefined) {
+              const indexMethod = WS_METHODS.projectCodeSubscribeIndex;
+              const target = { projectId: input.projectId };
+              const refreshes = subscribe(indexMethod, target).pipe(
+                // A bare re-read signal would start the build that just ended, as in projectCode.query.
+                Stream.filter(
+                  (event) => event.outcome !== "published" || event.generation !== null,
+                ),
+                Stream.runForEach(() =>
+                  Effect.promise(async () => {
+                    await firstRead.promise;
+                    const next = await read(watch.signal);
+                    if (next !== undefined) onRefresh(next);
+                  }),
+                ),
+              );
+              void Effect.runPromiseExit(
+                runEnvironmentCommand(environmentId, refreshes, {
+                  method: indexMethod,
+                  input: target,
+                }).pipe(provideAtomRuntime(appAtomRegistry, connectionAtomRuntime)),
+                { signal: watch.signal },
+              ).then(watch.release);
+            }
+            const first = await read(signal);
+            firstRead.resolve();
+            return first ?? null;
           },
         }
       : undefined;
@@ -573,8 +606,12 @@ function WebServiceScope(props: {
 
 export function HostFeatureClientProvider(props: {
   readonly scope: HostFeatureScope;
+  /** A contribution's registration. Withdrawing it revokes the client before React unmounts it. */
+  readonly isCurrent?: (() => boolean) | undefined;
+  readonly subscribe?: ((listener: () => void) => () => void) | undefined;
   readonly children?: ReactNode;
 }) {
+  const { isCurrent, subscribe } = props;
   const m = useMessages();
   const locale = useLocale();
   const projectId = props.scope.projectId ?? null;
@@ -600,6 +637,7 @@ export function HostFeatureClientProvider(props: {
     // Downgrades and disconnects revoke this client before the replacement render commits.
     const lifetime = createFeatureClientLifetime(
       () =>
+        isCurrent?.() !== false &&
         connectedSession(readConnection(environmentId)) === session &&
         (!canRead || readEnvironmentScope(environmentId, pluginsInvokeScope)) &&
         (!canOperate || readEnvironmentScope(environmentId, pluginsCommandScope)) &&
@@ -622,6 +660,8 @@ export function HostFeatureClientProvider(props: {
     return {
       lifetime,
       featureClient,
+      isCurrent,
+      subscribe,
       projectSearchLocale,
       environmentId,
       projectId,
@@ -638,6 +678,8 @@ export function HostFeatureClientProvider(props: {
   };
   const [binding, setBinding] = useState(bind);
   if (
+    binding.isCurrent !== isCurrent ||
+    binding.subscribe !== subscribe ||
     binding.projectSearchLocale !== projectSearchLocale ||
     binding.environmentId !== environmentId ||
     binding.projectId !== projectId ||
@@ -651,7 +693,7 @@ export function HostFeatureClientProvider(props: {
     binding.plugins !== config?.featurePlugins
   )
     setBinding(bind());
-  const { featureClient, lifetime } = binding;
+  const { featureClient, lifetime, subscribe: watchRegistration } = binding;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke the previous client's requests before replacement consumers run layout effects
   useInsertionEffect(() => lifetime.dispose, [lifetime]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- own cancellation through Strict Mode disconnect and reconnect, and on paired-session loss
@@ -666,13 +708,14 @@ export function HostFeatureClientProvider(props: {
         revoke,
       ),
       appAtomRegistry.subscribe(environmentSession.sessionStateAtom(binding.environmentId), revoke),
+      watchRegistration?.(revoke),
     ];
     revoke();
     return () => {
-      for (const stop of stops) stop();
+      for (const stop of stops) stop?.();
       lifetime.dispose();
     };
-  }, [lifetime, binding.environmentId]);
+  }, [lifetime, binding.environmentId, watchRegistration]);
   return (
     <FeatureClientProvider client={featureClient}>
       <WebServiceScope container={binding.container} owner={binding.owner}>

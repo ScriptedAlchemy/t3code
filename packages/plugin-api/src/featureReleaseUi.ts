@@ -6,6 +6,7 @@ import {
   BrowserUiPluginRelease,
   UiContributionDeclaration,
   UiContextCodecDeclaration,
+  UiViewKind,
   UiViewName,
   settingsPageFields,
   sidebarCollectionFields,
@@ -27,8 +28,6 @@ const orderFields = {
   before: Schema.optionalKey(Schema.Array(ContributionId)),
   after: Schema.optionalKey(Schema.Array(ContributionId)),
 };
-
-const UiViewKind = Schema.Literals(["view.contribution", "view.decorator", "view.replacement"]);
 
 const ComposerIntentField = Schema.Literals(["text", "dispatchMode"]);
 const pageTitle = Schema.String.check(
@@ -181,6 +180,8 @@ export function projectBrowserUiContribution(
     case "navigation.page":
     case "workspace.panel":
       return { ...ordering(contribution), kind: contribution.kind, title: contribution.title };
+    case "view.decorator":
+    case "view.replacement":
     case "view.contribution":
       return { ...ordering(contribution), kind: contribution.kind, surface: contribution.surface };
     case "composer.context.codec":

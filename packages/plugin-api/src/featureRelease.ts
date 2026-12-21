@@ -235,7 +235,9 @@ export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 
 export const PackableFeatureSelection = Schema.Union([
   FeaturePluginSelection,
-  UiPluginSelection.mapFields(Struct.omit(["selectedReplacement", "selectedEditor"])),
+  UiPluginSelection.mapFields(
+    Struct.omit(["selectedReplacement", "selectedEditor", "selectedViews"]),
+  ),
 ]);
 
 export const BrowserFeatureRelease = Schema.Struct({

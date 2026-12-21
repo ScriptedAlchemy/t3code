@@ -1,3 +1,12 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  TurnItemId,
+  WS_METHODS,
+  type OrchestrationV2GetTurnItemInput,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   WorkspacePanelSurface,
   createActivityController,
@@ -15,12 +24,28 @@ import {
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { followRelease } from "@t3tools/plugin-follow/release";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import * as Effect from "effect/Effect";
+import { StrictMode, useEffect, useState, useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp } from "vite-plus/test/browser";
+import { cdp, page } from "vite-plus/test/browser";
 
-import { Button } from "~/components/ui/button";
 import "~/index.css";
+import { AppRoot } from "~/AppRoot";
+import "~/components/ChatView";
+import { Button } from "~/components/ui/button";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { installUiComposition } from "~/federation/uiComposition";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { fileContextReference } from "~/lib/composerContextRecords";
+import { getRouter } from "~/router";
+import {
+  ENVIRONMENT_ID,
+  answerRpc,
+  dispatchedCommands,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "./fakeEnvironment";
 import { act, render } from "./render";
 import { createTestFederationHost } from "./federationHost";
 
@@ -622,4 +647,188 @@ it("pauses over blank resource space, keyboard inspection and explicit Open", as
   await expect.element(root).toHaveAttribute("data-follow-mode", "paused");
   await act(() => owner.publish(activity([first, second, third])));
   await expect.element(view).toHaveTextContent("src/later-file.ts");
+});
+
+it("opens the emitted Follow panel, reveals a source citation, and retains the draft on reopen", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1100, 780);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
+  };
+  const { registry, unregister } = await loadFollow(10);
+  using _unregister = { [Symbol.dispose]: unregister };
+  using _composition = { [Symbol.dispose]: installUiComposition(registry) };
+  const owner = threadWithHistory("follow-route", 1);
+  const path = "/workspace/render/src/long.ts";
+  const contents = Array.from(
+    { length: 400 },
+    (_, index) => `const line${index + 1} = ${index + 1};`,
+  ).join("\n");
+  const workItem = {
+    threadId: owner.id,
+    runId: owner.runs[0]!.id,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    status: "completed",
+    startedAt: owner.runs[0]!.requestedAt,
+    completedAt: owner.runs[0]!.requestedAt,
+    updatedAt: owner.runs[0]!.requestedAt,
+  } as const;
+  const change = {
+    ...workItem,
+    id: TurnItemId.make("follow-diff"),
+    type: "file_change",
+    title: "Recorded edit",
+    ordinal: 2,
+    fileName: path,
+  } satisfies OrchestrationV2TurnItem;
+  const command = {
+    ...workItem,
+    id: TurnItemId.make("follow-command"),
+    type: "command_execution",
+    title: "Run verification",
+    ordinal: 3,
+    input: "echo summary",
+    outputOmitted: true,
+  } satisfies OrchestrationV2TurnItem;
+  const search = {
+    ...workItem,
+    id: TurnItemId.make("follow-search"),
+    type: "file_search",
+    title: "Find line 250",
+    ordinal: 4,
+    results: [{ fileName: path, line: 250 }],
+  } satisfies OrchestrationV2TurnItem;
+  const ref = { environmentId: ENVIRONMENT_ID, threadId: owner.id };
+  using _environment = installFakeEnvironment([
+    { ...owner, items: [...owner.items, change, command, search] },
+  ]);
+  const readDetail = vi.fn(({ threadId, itemId }: OrchestrationV2GetTurnItemInput) =>
+    Effect.succeed({
+      item:
+        threadId !== owner.id
+          ? null
+          : itemId === change.id
+            ? {
+                ...change,
+                diffStr: "@@ -1 +1 @@\n-before edit\n+after recorded edit",
+              }
+            : itemId === command.id
+              ? { ...command, outputOmitted: false, output: "verification output" }
+              : null,
+    }),
+  );
+  using _detail = answerRpc(ORCHESTRATION_V2_WS_METHODS.getTurnItem, readDetail);
+  using _file = answerRpc(WS_METHODS.projectsReadFile, () =>
+    Effect.succeed({ relativePath: path, contents, byteLength: contents.length, truncated: false }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${owner.id}`] }),
+  );
+  await router.load();
+  const container = document.createElement("div");
+  container.id = "root";
+  container.style.height = "100dvh";
+  await using screen = await render(
+    <StrictMode>
+      <AppRoot router={router} />
+    </StrictMode>,
+    { container, router: false },
+  );
+  await expect.element(screen.getByText("Answer 0 for follow-route.")).toBeVisible();
+  await act(() => useComposerDraftStore.getState().setPrompt(ref, "Explain this line."));
+  const commandsBefore = dispatchedCommands().length;
+  const menu = screen.getByRole("button", { name: "Add panel surface", exact: true });
+  const openFollow = async () => {
+    if (menu.query() === null) {
+      await screen.getByRole("button", { name: "Toggle right panel", exact: true }).click();
+    }
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Follow", exact: true }).click();
+  };
+  await openFollow();
+  const follow = screen.getByTestId("federated-follow-panel");
+  const resource = follow.getByTestId("follow-resource");
+  const expectCitationInView = async () => {
+    const citation = resource.getByText("const line250 = 250;", { exact: true });
+    await expect.element(citation).toBeVisible();
+    await vi.waitFor(() => {
+      const scroller = resource.element().querySelector(".file-preview-virtualizer")!;
+      const viewport = scroller.getBoundingClientRect();
+      const row = citation.element().getBoundingClientRect();
+      expect(scroller.scrollTop).toBeGreaterThan(0);
+      expect(row.top).toBeGreaterThanOrEqual(viewport.top);
+      expect(row.bottom).toBeLessThanOrEqual(viewport.bottom);
+    });
+  };
+  await expectCitationInView();
+  await expect.element(follow).toHaveAttribute("data-follow-mode", "following");
+
+  await follow.getByTestId("follow-pin").click();
+  await expect.element(follow).toHaveAttribute("data-follow-mode", "pinned");
+  const attach = follow.getByTestId("follow-attach");
+  const draft = () => useComposerDraftStore.getState().getComposerDraft(ref)!;
+  await attach.click();
+  await attach.click();
+  expect(draft().files).toHaveLength(1);
+  expect(draft().prompt).toContain("Explain this line.");
+  expect(dispatchedCommands().slice(commandsBefore)).toEqual([]);
+
+  for (const number of [250, 251]) {
+    const identifier = `line${number}`;
+    const line = resource.getByText(`const ${identifier} = ${number};`, { exact: true }).element();
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let selected = walker.nextNode();
+    while (selected && !selected.textContent?.includes(identifier)) selected = walker.nextNode();
+    if (!selected) throw new Error(`Missing identifier ${identifier}`);
+    const offset = selected.textContent!.indexOf(identifier);
+    await act(() => {
+      document
+        .getSelection()!
+        .setBaseAndExtent(selected, offset, selected, offset + identifier.length);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await attach.click();
+    await expect
+      .element(follow.getByTestId("follow-attachment-status"))
+      .toHaveTextContent("Attached to draft");
+  }
+  const prompt = draft().prompt;
+  expect(draft().files).toHaveLength(3);
+
+  await follow.getByRole("button", { name: "Recorded edit", exact: true }).click();
+  await expect.element(resource.getByText("after recorded edit", { exact: false })).toBeVisible();
+  expect(readDetail).toHaveBeenCalledWith(
+    expect.objectContaining({ threadId: owner.id, itemId: change.id }),
+  );
+  await follow.getByRole("button", { name: "Run verification", exact: true }).click();
+  await expect.element(resource.getByText("verification output", { exact: true })).toBeVisible();
+  expect(readDetail).toHaveBeenCalledWith(
+    expect.objectContaining({ threadId: owner.id, itemId: command.id }),
+  );
+
+  await screen.getByRole("button", { name: "Close Follow", exact: true }).click();
+  await expect.element(follow).not.toBeInTheDocument();
+  await openFollow();
+  await expect.element(follow).toHaveAttribute("data-follow-mode", "following");
+  await expectCitationInView();
+  const retained = draft();
+  expect(retained.prompt).toBe(prompt);
+  expect(retained.prompt).not.toMatch(/line25[01]/);
+  expect(collectComposerContextReferences(retained.prompt)).toMatchObject(
+    retained.files.map(fileContextReference),
+  );
+  expect(await Promise.all(retained.files.map(({ file }) => file?.text()))).toEqual(
+    [contents, "line250", "line251"].map(
+      (text) => `Workspace file snapshot: ${path}\n${ENVIRONMENT_ID} / ${owner.id}\n\n${text}`,
+    ),
+  );
+  expect(dispatchedCommands().slice(commandsBefore)).toEqual([]);
 });

@@ -85,7 +85,7 @@ export function validateUiPluginIdentity(
         throw new Error("A UI remote has an incompatible context codec.");
       continue;
     }
-    if (declared.kind === "view.contribution" && contribution.surface !== declared.surface)
+    if ("surface" in declared && contribution.surface !== declared.surface)
       throw new Error("A UI remote changed its declared view surface.");
     if (
       declared.kind === "workspace.panel" &&

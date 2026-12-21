@@ -113,10 +113,6 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const local = yield* makeLocalHistory;
   const projection = yield* ProjectionStore.ProjectionStoreV2;
-  const ownedNativeIds: OwnedNativeIds = (nativeIds) =>
-    projection
-      .findOwnedNativeThreadIds(nativeIds)
-      .pipe(Effect.mapError((cause) => new ExternalHistoryError({ reason: "unavailable", cause })));
   const home = yield* HostProcess.HomeDirectory;
   const environment = yield* HostProcess.Environment;
   const catalogLock = yield* Semaphore.make(1);
@@ -446,10 +442,18 @@ const make = Effect.gen(function* () {
         (input.includeArchived && !source.info.capabilities.archived))
     )
       return yield* new ExternalHistoryError({ reason: "unsupported" });
-    if (source._tag === "local")
-      return yield* input.operation === "search"
-        ? local.search(source.store, input, ownedNativeIds)
-        : local.read(source.store, input);
+    if (source._tag === "local") {
+      if (input.operation === "read") return yield* local.read(source.store, input);
+      const driver = source.info.provider;
+      if (driver === undefined) return yield* new ExternalHistoryError({ reason: "unavailable" });
+      const ownedNativeIds: OwnedNativeIds = (nativeIds) =>
+        projection
+          .findOwnedNativeThreadIds(driver, nativeIds)
+          .pipe(
+            Effect.mapError((cause) => new ExternalHistoryError({ reason: "unavailable", cause })),
+          );
+      return yield* local.search(source.store, input, ownedNativeIds);
+    }
     if (input.operation === "search") return yield* nativeSearch(source, input);
     const result = yield* source.native
       .readSource({

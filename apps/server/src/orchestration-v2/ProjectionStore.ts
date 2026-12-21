@@ -937,8 +937,8 @@ export interface ProjectionStoreV2Shape {
   readonly findThreadIdByNativeThreadId: (
     nativeThreadId: string,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
-  /** Which of these provider session ids belong to a T3 thread, in one scan of provider threads. */
   readonly findOwnedNativeThreadIds: (
+    driver: OrchestrationV2ProviderThread["driver"],
     nativeThreadIds: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlySet<string>, ProjectionStoreV2Error>;
   readonly hasProviderThread: (
@@ -14161,15 +14161,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     );
 
     const findOwnedNativeThreadIds = Effect.fn("ProjectionStore.findOwnedNativeThreadIds")(
-      function* (nativeThreadIds: ReadonlyArray<string>) {
+      function* (
+        driver: OrchestrationV2ProviderThread["driver"],
+        nativeThreadIds: ReadonlyArray<string>,
+      ) {
         if (nativeThreadIds.length === 0) return new Set<string>();
         const rows = yield* sql<{ readonly native_id: string }>`
-          SELECT DISTINCT native_id
-          FROM (
-            SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id
-            FROM orchestration_v2_projection_provider_threads
-          )
+          SELECT DISTINCT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id
+          FROM orchestration_v2_projection_provider_threads
           WHERE native_id IN (SELECT value FROM json_each(${encodeIdList(nativeThreadIds)}))
+            AND (
+              driver <> ${driver}
+              AND driver = json_extract(payload_json, '$.driver')
+              AND driver = json_extract(payload_json, '$.nativeThreadRef.driver')
+              AND provider_instance_id = json_extract(payload_json, '$.providerInstanceId')
+              AND json_extract(payload_json, '$.nativeThreadRef.strength') = 'strong'
+            ) IS NOT TRUE
         `;
         return new Set(rows.map((row) => row.native_id));
       },

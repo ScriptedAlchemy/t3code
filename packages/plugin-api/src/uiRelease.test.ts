@@ -281,6 +281,57 @@ describe("feature browser projection", () => {
     expect(() => decodeUiPluginSelection(selection)).toThrow();
   });
 
+  it("projects typed view composition and ignores replacements selected for another surface", () => {
+    const contributions = [
+      ...traceDecayContributions,
+      { kind: "view.decorator", localId: "frame", surface: "file.preview", order: 30 },
+      { kind: "view.replacement", localId: "preview", surface: "file.preview", order: 31 },
+    ] as const;
+    const projected = projectFeatureUiRelease({ ...traceDecayFeature, contributions });
+    expect(projected?.contributions).toEqual(contributions);
+    const selection = {
+      format: 1,
+      plugins: [{ enabled: true, release: projected }],
+      selectedViews: {
+        "file.preview": "tracedecay/workspace/preview",
+        "timeline.message": "tracedecay/workspace/preview",
+        "file.preview.actions": "tracedecay/workspace/file-relationships",
+      },
+    };
+    expect(decodeBrowserUiPluginSelection(selection).selectedViews).toEqual({
+      "file.preview": "tracedecay/workspace/preview",
+    });
+    expect(() => decodeUiPluginSelection(selection)).toThrow();
+
+    const module = traceDecayModule();
+    const withViews = {
+      uiPlugin: {
+        ...module.uiPlugin,
+        contributions: [
+          ...module.uiPlugin.contributions,
+          ...contributions
+            .slice(-2)
+            .map((declaration) => ({ ...declaration, Component: () => null })),
+        ],
+      },
+    };
+    if (!projected) throw new Error("Missing projection");
+    expect(validateUiPluginIdentity(withViews, projected)).toBe(withViews.uiPlugin);
+    expect(() =>
+      validateUiPluginIdentity(
+        {
+          uiPlugin: {
+            ...withViews.uiPlugin,
+            contributions: withViews.uiPlugin.contributions.map((entry) =>
+              entry.localId === "preview" ? { ...entry, surface: "timeline.message" } : entry,
+            ),
+          },
+        },
+        projected,
+      ),
+    ).toThrow("changed its declared view surface");
+  });
+
   it("omits host-only page fields and returns nothing without browser contributions", () => {
     expect(
       projectFeatureUiRelease({
@@ -399,14 +450,23 @@ describe("feature browser projection", () => {
   });
 
   it.each([
-    [{ kind: "composer.intent.prepare", localId: "prepare", fields: ["text"], order: 0 }],
     [{ kind: "view.decorator", surface: "file.preview", localId: "decorate", order: 0 }],
     [{ kind: "view.replacement", surface: "file.preview", localId: "replace", order: 0 }],
-  ] as const)("refuses a release with a kind the browser cannot register: %j", (contribution) => {
+  ] as const)("projects a supported view declaration: %j", (contribution) => {
+    const contributions = [...traceDecayContributions, contribution];
+    expect(projectFeatureUiRelease({ ...traceDecayFeature, contributions })?.contributions).toEqual(
+      contributions,
+    );
+  });
+
+  it("refuses a whole release when a declaration has an unrecognized kind", () => {
     expect(() =>
       projectFeatureUiRelease({
         ...traceDecayFeature,
-        contributions: [...traceDecayContributions, contribution],
+        contributions: [
+          ...traceDecayContributions,
+          { kind: "example.future-view" as "toolbar", localId: "future", order: 0 },
+        ],
       }),
     ).toThrow("cannot register");
   });

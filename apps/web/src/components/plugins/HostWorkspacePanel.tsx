@@ -351,7 +351,11 @@ function WorkspacePanelInstance(props: {
   };
   const attachObservation = useStableCallback(
     (observation: WorkspaceObservation): WorkspaceActionResult => {
-      if (!resourceAllowed(observation.resource))
+      if (!isCurrent()) return { status: "refused", reason: "inactive" };
+      const sources = activitySources();
+      const canAttachResource = (resource: WorkspaceResource) =>
+        resource.environmentId === environmentId && sources.includes(resource.threadId);
+      if (!canAttachResource(observation.resource))
         return { status: "refused", reason: "scope-mismatch" };
       const sourceRef = scopeThreadRef(
         observation.resource.environmentId as EnvironmentId,
@@ -368,12 +372,11 @@ function WorkspacePanelInstance(props: {
         scope,
         connection: currentConnection,
         canAttach:
-          readEnvironmentScope(props.threadRef.environmentId, AuthOrchestrationOperateScope) &&
-          (!(observation.resource.kind === "preview" || observation.resource.kind === "device") ||
-            readEnvironmentScope(props.threadRef.environmentId, AuthOrchestrationReadScope)) &&
+          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+          readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
           (observation.resource.kind !== "file" ||
-            readEnvironmentScope(props.threadRef.environmentId, AuthFilesystemReadScope)),
-        resourceAllowed,
+            readEnvironmentScope(environmentId, AuthFilesystemReadScope)),
+        resourceAllowed: canAttachResource,
       });
       if ("status" in capture) return capture;
       if (capture.image) {
@@ -406,7 +409,7 @@ function WorkspacePanelInstance(props: {
         return { status: "completed" };
       }
       const suffix = capture.truncated ? gt`Excerpt` : gt`Context`;
-      const name = `${observation.resource.kind}-${suffix}.txt`;
+      const name = `${observation.resource.kind}-${suffix}-${capture.observation.id}.txt`;
       const body = `${capture.observation.label}\n${capture.observation.resource.environmentId} / ${capture.observation.resource.threadId}\n\n${capture.text}`;
       const file = new File([body], name, { type: "text/plain" });
       const id = ChatAttachmentId.make(randomUUID());
@@ -686,7 +689,7 @@ function WorkspacePanelInstance(props: {
       value={{
         scope,
         connection,
-        canCapture: canOperate && connection !== null,
+        canCapture: canOperate && canReadScreens && connection !== null,
         canReadFiles,
         canReadScreens,
         captures,
