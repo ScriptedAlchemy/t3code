@@ -106,6 +106,8 @@ on:
       - packages/plugin-composer-layout/**
       - packages/plugin-draft-action/**
       - packages/plugin-follow/**
+      - packages/plugin-memory-plan/**
+      - apps/server/src/project/knowledge/recall*.ts
       - packages/plugin-tla-ts/**
       - packages/plugin-tracedecay-search/**
       - examples/plugin-thread-context/**
@@ -173,12 +175,20 @@ jobs:
         run: >-
           vp exec effect-tsgo vp check --no-fmt
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
-          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context packages/contracts
+          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-memory-plan packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context packages/contracts
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-memory-plan --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
+
+      - name: Run automatic recall through the built Node container
+        env:
+          T3CODE_TEST_KEEP_PROVIDER_ENV: "1"
+          T3CODE_PROJECT_MEMORY_PLAN: ${{ github.workspace }}/packages/plugin-memory-plan/dist/federation/remoteEntry.cjs
+        run: >-
+          vp test run apps/server/src/project/knowledge/ProjectKnowledge.test.ts
+          -t 'recall does not score with the holographic kernel|recall preserves trust order|automatic recall requires human support'
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation

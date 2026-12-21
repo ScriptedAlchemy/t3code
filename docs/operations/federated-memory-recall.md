@@ -2,6 +2,19 @@
 
 The server uses its built-in planner unless the operator sets `T3CODE_PROJECT_MEMORY_PLAN` to the absolute path of a trusted local Module Federation Node container (`.cjs`). This runs code with the server's privileges. Keep the entire build in a directory controlled by the operator and outside project workspaces. The selection applies to all projects on that server. Each call handles one project's candidates.
 
+## Run the default planner as a separate plugin
+
+T3 bundles the [default recall planner](../../packages/plugin-memory-plan/src/recall.ts). To try a change without rebuilding the server, run these commands from the repository root after `vp i`.
+
+```sh
+vp run --filter @t3tools/plugin-memory-plan build:federation
+RECALL_DIR="$(mktemp -d)"
+cp -R packages/plugin-memory-plan/dist/federation/. "$RECALL_DIR/"
+export T3CODE_PROJECT_MEMORY_PLAN="$RECALL_DIR/remoteEntry.cjs"
+```
+
+Start the server from that shell. The plugin needs only the files copied into `$RECALL_DIR`. When you customize the ranking, the server still enforces the eligibility rules it shipped with. Unset `T3CODE_PROJECT_MEMORY_PLAN` and restart to use the bundled planner again.
+
 ## Build the TraceDecay planner
 
 Set `TRACEDECAY_ROOT` to an absolute path to a trusted TraceDecay checkout. From the T3 Code root after `vp i`, run the following to build a separate container. The web workspace supplies Rspack. The build reads only the planner module from TraceDecay and needs no feature runtime or artifact server.
