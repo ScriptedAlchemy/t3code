@@ -33,6 +33,11 @@ const seen = (png: Uint8Array = good, stdout?: string): FakeStep => ({
   stdout: stdout ?? fakeSeeReply({ windowId: WINDOW, logical, scale: 2 }),
   png,
 });
+const withTargetBounds = (capture: FakeStep, bounds: unknown): FakeStep => {
+  const reply = JSON.parse(capture.stdout!) as { data: { observations: [{ target?: unknown }] } };
+  reply.data.observations[0].target = { window_id: WINDOW, bounds };
+  return { ...capture, stdout: JSON.stringify(reply) };
+};
 const clicked = (x = 12, y = 34): FakeStep => ({
   stdout: fakeClickReply({ windowId: WINDOW, x, y }),
 });
@@ -470,7 +475,13 @@ describe("clickPeekabooWindow", () => {
       const result = fakeClickResult({ windowId: WINDOW, x: 20, y: 30, origin });
       result.outcome.delivery_mechanism = "window_targeted_events";
       result.outcome.dispatched_unit_count = 3;
-      const before = seen(good, fakeSeeReply({ windowId: WINDOW, logical, scale: 2, origin }));
+      const before = withTargetBounds(
+        seen(good, fakeSeeReply({ windowId: WINDOW, logical, scale: 2, origin })),
+        [
+          [origin.x, origin.y],
+          [logical.width, logical.height],
+        ],
+      );
       await fake.script({
         window: [listed, listed],
         see: [replyWith(before, { effect: "unverifiable", outcome: captureDispatch }), seen()],
@@ -511,7 +522,18 @@ describe("clickPeekabooWindow", () => {
       await fake.script({
         window: [listed, listed],
         see: [seen(), seen()],
-        click: [replyWith(clicked(), { effect: projection.effect, outcome: projection })],
+        click: [
+          replyWith(clicked(), {
+            effect: projection.effect,
+            outcome: projection,
+            data: {
+              ...confirmed.data,
+              screenCoordinates: undefined,
+              targetPoint: undefined,
+              clickType: undefined,
+            },
+          }),
+        ],
       });
       const result = await clickPeekabooWindow(select(fake.executable), "12,34", darwin);
       expect(result.effect).toBe(projection.effect);
@@ -555,6 +577,21 @@ describe("clickPeekabooWindow", () => {
     }));
 
   it.each([
+    [
+      "a conflicting target width",
+      withTargetBounds(seen(), [
+        [10, 20],
+        [10, 200],
+      ]),
+    ],
+    [
+      "a conflicting target origin",
+      withTargetBounds(seen(), [
+        [10, 20.5],
+        [320, 200],
+      ]),
+    ],
+    ["a malformed CGRect", withTargetBounds(seen(), [[10, 20], [320]])],
     [
       "refused evidence",
       replyWith(seen(), {
@@ -750,6 +787,10 @@ describe("clickPeekabooWindow", () => {
     [
       "three accessibility actions",
       replyWith(unverified, { outcome: { ...dispatched, dispatched_unit_count: 3 } }),
+    ],
+    [
+      "a receipt missing clickLocation",
+      replyWith(clicked(), { data: { ...confirmed.data, clickLocation: undefined } }),
     ],
     [
       "a conflicting click location",
