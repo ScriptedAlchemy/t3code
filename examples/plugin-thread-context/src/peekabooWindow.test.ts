@@ -70,6 +70,12 @@ const noChange = {
   escalation: "none",
 };
 const captureDispatch = { ...dispatched, delivery_mechanism: "capture_pipeline" };
+const bridgeEvents = {
+  ...confirmed.outcome,
+  route: "bridge",
+  delivery_mechanism: "window_targeted_events",
+  dispatched_unit_count: 3,
+};
 const replyWith = (step: FakeStep, fields: Readonly<Record<string, unknown>>): FakeStep => ({
   ...step,
   stdout: JSON.stringify({ ...(JSON.parse(step.stdout!) as Record<string, unknown>), ...fields }),
@@ -237,6 +243,14 @@ describe("capturePeekabooWindow", () => {
       {
         name: "listing fails",
         script: { window: [{ exit: 1, stdout: "{}" }], see: [seen()] },
+        failure: "window-lost",
+        calls: 1,
+      },
+      {
+        name: "a read-only window list claims a dispatch",
+        script: {
+          window: [replyWith(listed, { effect: "unverifiable", outcome: captureDispatch })],
+        },
         failure: "window-lost",
         calls: 1,
       },
@@ -474,6 +488,43 @@ describe("clickPeekabooWindow", () => {
       ]);
     }));
 
+  it.each([
+    ["Bridge window events", bridgeEvents],
+    [
+      "Bridge accessibility",
+      { ...dispatched, route: "bridge", delivery_mechanism: "accessibility_value" },
+    ],
+    [
+      "local accessibility without a count",
+      { ...confirmed.outcome, dispatched_unit_count: undefined },
+    ],
+    [
+      "local events without a count",
+      {
+        ...dispatched,
+        delivery_mechanism: "window_targeted_events",
+        dispatched_unit_count: undefined,
+      },
+    ],
+  ] as const)("re-observes one valid click via %s", (_, projection) =>
+    withFake(async (fake) => {
+      await fake.script({
+        window: [listed, listed],
+        see: [seen(), seen()],
+        click: [replyWith(clicked(), { effect: projection.effect, outcome: projection })],
+      });
+      const result = await clickPeekabooWindow(select(fake.executable), "12,34", darwin);
+      expect(result.effect).toBe(projection.effect);
+      expect((await fake.calls()).map((call) => call.args[0])).toEqual([
+        "window",
+        "see",
+        "click",
+        "window",
+        "see",
+      ]);
+    }),
+  );
+
   it("observes an unverifiable background dispatch once without claiming success", () =>
     withFake(async (fake) => {
       const after = syntheticPng(641, 401);
@@ -509,6 +560,39 @@ describe("clickPeekabooWindow", () => {
       replyWith(seen(), {
         effect: "confirmed",
         outcome: { ...noChange, evidence: "request_refused" },
+      }),
+    ],
+    [
+      "missing no-change evidence",
+      replyWith(seen(), {
+        effect: "confirmed",
+        outcome: { ...noChange, evidence: undefined },
+      }),
+    ],
+    ["unpaired capture effect", replyWith(seen(), { effect: "confirmed" })],
+    [
+      "missing capture mechanism",
+      replyWith(seen(), {
+        effect: "unverifiable",
+        outcome: { ...captureDispatch, delivery_mechanism: undefined },
+      }),
+    ],
+    [
+      "click mechanism on a capture",
+      replyWith(seen(), { effect: "unverifiable", outcome: dispatched }),
+    ],
+    [
+      "foreground capture",
+      replyWith(seen(), {
+        effect: "unverifiable",
+        outcome: { ...captureDispatch, delivery_mode: "foreground" },
+      }),
+    ],
+    [
+      "dispatch on a read-only Bridge observation",
+      replyWith(seen(), {
+        effect: "unverifiable",
+        outcome: { ...captureDispatch, route: "bridge" },
       }),
     ],
     [
@@ -548,14 +632,14 @@ describe("clickPeekabooWindow", () => {
       replyWith(seen(), { target_identity: { ...identity, window_id: WINDOW + 1 } }),
     ],
     [
-      "one pixel",
+      "a one-pixel error",
       seen(
         syntheticPng(641, 400),
         fakeSeeReply({ windowId: WINDOW, logical, scale: 2, pixels: { width: 641, height: 400 } }),
       ),
     ],
     [
-      "fractional height",
+      "a mismatched fractional height",
       seen(
         good,
         fakeSeeReply({
@@ -566,7 +650,7 @@ describe("clickPeekabooWindow", () => {
         }),
       ),
     ],
-  ] as const)("rejects a mismatched %s before dispatch", (_, observation) =>
+  ] as const)("rejects a capture with %s before dispatch", (_, observation) =>
     withFake(async (fake) => {
       await fake.script({ window: [listed], see: [observation], click: [clicked()] });
       await expect(
@@ -632,6 +716,31 @@ describe("clickPeekabooWindow", () => {
       "no dispatch evidence",
       replyWith(unverified, { outcome: { ...dispatched, evidence: undefined } }),
     ],
+    [
+      "a confirmation without a mechanism",
+      replyWith(clicked(), { outcome: { ...confirmed.outcome, delivery_mechanism: undefined } }),
+    ],
+    [
+      "an unverified dispatch without a mechanism",
+      replyWith(unverified, { outcome: { ...dispatched, delivery_mechanism: undefined } }),
+    ],
+    [
+      "Bridge window events without a count",
+      replyWith(clicked(), { outcome: { ...bridgeEvents, dispatched_unit_count: undefined } }),
+    ],
+    [
+      "a Bridge accessibility action without a count",
+      replyWith(unverified, {
+        outcome: { ...dispatched, route: "bridge", dispatched_unit_count: undefined },
+      }),
+    ],
+    ...["route", "retry_safety", "escalation", "retry_safe", "requires_fresh_observation"].map(
+      (field) =>
+        [
+          `a dispatch without ${field}`,
+          replyWith(unverified, { outcome: { ...dispatched, [field]: undefined } }),
+        ] as const,
+    ),
     [
       "one window event",
       replyWith(unverified, {
