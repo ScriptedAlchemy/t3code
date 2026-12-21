@@ -33,6 +33,7 @@ const layer = Layer.mergeAll(
 
 const p1 = ProjectId.make("evidence-prune:p1");
 const p2 = ProjectId.make("evidence-prune:p2");
+const p3 = ProjectId.make("evidence-prune:p3");
 const threadId = ThreadId.make("evidence-prune:moving");
 
 const writeThread = Effect.fn("test.writeThread")(function* (
@@ -123,6 +124,43 @@ it.effect.each([false, true])(
       yield* prune();
       assert.equal(yield* events.prunedThroughSequence, returnedFloor);
       assert.deepEqual(yield* remainingSequences(), [created, returnedFloor]);
+    }).pipe(Effect.provide(Layer.fresh(layer))),
+);
+
+it.effect.each([false, true])(
+  "reports the previous project after pruning between two thread moves (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+      const thread = makeThread(threadId, yield* DateTime.now, { projectId: p1 });
+      yield* writeThread("moves:create", "thread.created", thread);
+      yield* writeThread("moves:to-p2", "thread.metadata-updated", { ...thread, projectId: p2 });
+      const floor = yield* writeThread("moves:pin", "thread.pinned", { ...thread, projectId: p2 });
+      yield* prune();
+      yield* TestClock.adjust("1 day");
+      yield* prune();
+      assert.equal(yield* events.prunedThroughSequence, floor);
+
+      const toP3 = yield* writeThread("moves:to-p3", "thread.metadata-updated", {
+        ...thread,
+        projectId: p3,
+      });
+      const membership = Effect.fn("test.membership")(function* (projectId: ProjectId) {
+        const page = yield* events.readProjectChanges({
+          projectId,
+          afterSequence: floor,
+          throughSequence: toP3,
+          limit: 10,
+          includeExecutionInvalidations: true,
+        });
+        assert.isFalse(page.resync);
+        return page.items.map((item) => item.membership);
+      });
+      assert.deepEqual(yield* membership(p2), ["removed"]);
+      assert.deepEqual(yield* membership(p1), []);
+      assert.deepEqual(yield* membership(p3), ["present"]);
     }).pipe(Effect.provide(Layer.fresh(layer))),
 );
 
