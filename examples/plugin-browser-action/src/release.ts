@@ -7,6 +7,10 @@ export const browserActionRelease = {
   format: 1,
   ...browserActionIdentity,
   reactVersion: reactPackageJson.version,
-  contributions: [{ localId: "navigate", kind: "browser.toolbar", order: 10 }],
+  contributions: [
+    { localId: "navigate", kind: "browser.toolbar", order: 10 },
+    { localId: "menu-reload", kind: "browser.menu", order: 10 },
+    { localId: "page-title", kind: "browser.panel", order: 10 },
+  ],
   artifacts: { web: { entry: "/mf-manifest.json", expose: "./ui" } },
 } as const satisfies BrowserUiPluginRelease;
