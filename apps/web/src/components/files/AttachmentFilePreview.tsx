@@ -56,7 +56,7 @@ import { useQuietThreadProjection, useThreadStatus } from "~/state/entities";
 import { environmentSession, useEnvironmentScope } from "~/state/session";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
-import { HostViewSurface } from "../plugins/HostViewSurface";
+import { HostViewSurface, useRegisteredView } from "../plugins/HostViewSurface";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { PreviewImage } from "./PreviewImage";
@@ -116,7 +116,8 @@ function ThreadAttachmentSource(props: {
   text: string;
   children: ReactNode;
 }) {
-  const ref = props.attachment?.threadRef ?? null;
+  const registered = useRegisteredView("file.preview");
+  const ref = registered ? (props.attachment?.threadRef ?? null) : null;
   const thread = useQuietThreadProjection(ref);
   const status = useThreadStatus(ref);
   const canRead = useEnvironmentScope(ref?.environmentId ?? null, AuthOrchestrationReadScope);

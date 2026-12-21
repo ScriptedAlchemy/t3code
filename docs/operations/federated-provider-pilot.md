@@ -273,6 +273,8 @@ A feature can declare a `view.contribution`, `view.decorator`, or `view.replacem
 
 A custom build can select one replacement per surface through `selectedViews` in `VITE_T3CODE_UI_PLUGINS`, for example `{"file.preview": "example/review/source"}`. The host falls back to the built-in view when the selected replacement is unavailable or fails to render. A preview extension receives source only while the current environment admits its release and the host can verify the file and its owner.
 
+In read-only workspace previews, `file.preview` supplies a checkout-relative `path`. In thread attachment previews, `path` is the uploaded file's display name and carries no checkout location. The editable file panel (`FilePreviewPanel`) accepts additive `file.preview` contributions and `file.preview.actions` with saved source. The host owns the editor and its draft.
+
 ## Install a browser-only plugin
 
 The feature installer also accepts one browser-only release. The [PR Lens instructions](../../packages/plugin-pr-lens/README.md#install-on-a-stock-host) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.

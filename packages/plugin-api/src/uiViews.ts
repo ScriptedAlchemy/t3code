@@ -29,8 +29,9 @@ interface MessageViewData {
 }
 
 interface FilePreviewViewData {
+  /** Checkout-relative path for workspace files. Thread attachments supply their display name. */
   readonly path: string;
-  /** Saved source bytes. Present only for views the host's `allowView` admitted. */
+  /** Source text from the saved workspace file or the admitted thread attachment. */
   readonly text: string;
   readonly initialLine: number | null;
 }

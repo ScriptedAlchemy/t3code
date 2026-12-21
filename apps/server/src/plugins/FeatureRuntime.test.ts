@@ -854,11 +854,8 @@ describe("feature activation and operations", () => {
       const stateStore = yield* FeatureStateStore.FeatureStateStore;
       const unsupported = {
         ...release,
-        format: 29,
+        format: 28,
         pluginId: "example/unsupported",
-        contributions: [
-          { kind: "composer.intent.prepare", localId: "prepare", fields: ["text"], order: 0 },
-        ],
         operations: [
           { localId: "project-context", version: "1", scope: "project", access: "read" },
         ],
