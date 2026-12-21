@@ -105,23 +105,16 @@ export interface PluginSettingsWorld {
   readonly primaryEnvironmentId: EnvironmentId | null;
 }
 
-/** The thread to carry only while it is a live thread of exactly this project. */
 export function retainedPluginThread(
-  target: { readonly environmentId: string; readonly projectId: string },
-  threadId: string | undefined,
-  world: Pick<PluginSettingsWorld, "thread">,
+  target: { readonly environmentId: string; readonly projectId: string | null },
+  shell: EnvironmentThreadShell | null,
 ): ThreadId | undefined {
-  if (!threadId) return undefined;
-  const ref = {
-    environmentId: EnvironmentId.make(target.environmentId),
-    threadId: ThreadId.make(threadId),
-  };
-  const shell = world.thread(ref);
   return shell &&
-    shell.projectId === target.projectId &&
+    shell.environmentId === target.environmentId &&
+    (target.projectId === null || shell.projectId === target.projectId) &&
     shell.deletedAt === null &&
     shell.archivedAt === null
-    ? ref.threadId
+    ? shell.id
     : undefined;
 }
 
@@ -135,7 +128,15 @@ export function pluginSettingsSearch(
 ): PluginSettingsSearch | null {
   const { environmentId, projectId, threadId } = scope;
   if (!environmentId) return {};
-  if (!projectId) return { machine: environmentId };
+  const shell = threadId
+    ? world.thread({
+        environmentId: EnvironmentId.make(environmentId),
+        threadId: ThreadId.make(threadId),
+      })
+    : null;
+  const thread = retainedPluginThread({ environmentId, projectId: projectId ?? null }, shell);
+  const search = { machine: environmentId, ...(thread && { threadId: thread }) };
+  if (!projectId) return search;
   // Group every project as Settings does: it lists one project per checkout, so a duplicate of
   // another project has no target of its own.
   for (const group of buildProjectGroups({
@@ -148,13 +149,7 @@ export function pluginSettingsSearch(
     );
     if (!member) continue;
     if (member.project.isScratch || member.project.archivedAt != null) return null;
-    const thread = retainedPluginThread({ environmentId, projectId }, threadId, world);
-    return {
-      machine: environmentId,
-      project: group.key,
-      checkout: member.physicalProjectKey,
-      ...(thread && { threadId: thread }),
-    };
+    return { ...search, project: group.key, checkout: member.physicalProjectKey };
   }
   return null;
 }

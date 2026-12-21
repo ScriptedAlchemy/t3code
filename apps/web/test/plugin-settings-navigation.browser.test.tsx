@@ -258,7 +258,7 @@ it("opens the sibling settings page for the project and returns to the same thre
     threadId: thread.id,
   });
   const settingsProps = lastProps(preferencesProps);
-  expect(settingsProps.scope).toEqual({ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID });
+  expect(settingsProps.scope).toEqual(scope);
   expect(settingsProps.settings!.get("example")).toEqual({ value: false, source: "default" });
 
   await expect(settingsProps.settings!.set("example", true)).resolves.toBe(true);
@@ -268,6 +268,25 @@ it("opens the sibling settings page for the project and returns to the same thre
   await expect.element(page.getByRole("heading", { name: "Draft validation guide" })).toBeVisible();
   expect(router.state.location.pathname).toBe(`/extensions/${guideId}`);
   expect(router.state.location.search).toEqual(scope);
+});
+
+it("carries a live thread without inferring a project write target", async () => {
+  const origin = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+  const { app, router, guideProps, preferencesProps, patches } = await mountApp({
+    guideScope: origin,
+  });
+  await using _app = app;
+  await expect(act(() => lastProps(guideProps).openPluginView(preferencesId))).resolves.toBe(true);
+  await expect.element(settingsHeading()).toBeVisible();
+  expect(router.state.location.search).toEqual({ machine: ENVIRONMENT_ID, threadId: thread.id });
+  const prefs = lastProps(preferencesProps);
+  expect(prefs.scope).toEqual(origin);
+  await expect(prefs.settings!.set("example", true)).resolves.toBe(true);
+  expect(patches).toEqual([
+    { extensionSettings: { [JSON.stringify([preferencesId, "example", null])]: true } },
+  ]);
+  await expect(act(() => prefs.openPluginView(guideId))).resolves.toBe(true);
+  expect(router.state.location.search).toEqual(origin);
 });
 
 it("opens the environment target for an environment-wide page and unscoped Settings stays unscoped", async () => {
@@ -354,6 +373,10 @@ it("keeps a direct link to an unknown or unspecified project from reaching any t
   const { app, router, preferencesProps, patches } = await mountApp({ guideScope: false });
   await using _app = app;
   for (const search of [
+    `environmentId=${ENVIRONMENT_ID}&projectId=`,
+    `environmentId=${ENVIRONMENT_ID}&projectId=%20${PROJECT_ID}`,
+    `environmentId=${ENVIRONMENT_ID}&projectId=42`,
+    `environmentId=${ENVIRONMENT_ID}&projectId=${"x".repeat(257)}`,
     `environmentId=${ENVIRONMENT_ID}&projectId=missing`,
     `environmentId=other-env&projectId=${PROJECT_ID}`,
     `projectId=${PROJECT_ID}`,
@@ -398,10 +421,7 @@ it("opens plain and keyed search hits on settings pages, one key per hit, on the
     threadId: thread.id,
   });
   expect(lastProps(preferencesProps).resultKey).toBeUndefined();
-  expect(lastProps(preferencesProps).scope).toEqual({
-    environmentId: ENVIRONMENT_ID,
-    projectId: PROJECT_ID,
-  });
+  expect(lastProps(preferencesProps).scope).toEqual(scope);
 
   const seen: Array<string | undefined> = [];
   for (const [index, title] of [/^First keyed hit/, /^Second keyed hit/].entries()) {
@@ -432,6 +452,7 @@ it("opens settings hits of a settings-only release and drops them when it unload
   expect(lastProps(tuningProps).scope).toEqual({
     environmentId: ENVIRONMENT_ID,
     projectId: PROJECT_ID,
+    threadId: thread.id,
   });
   expect(router.state.location.search).toMatchObject({
     machine: ENVIRONMENT_ID,
@@ -463,10 +484,7 @@ it("opens a plugin Settings row on the palette's project and thread, and not aft
     machine: ENVIRONMENT_ID,
     threadId: thread.id,
   });
-  expect(lastProps(preferencesProps).scope).toEqual({
-    environmentId: scope.environmentId,
-    projectId: scope.projectId,
-  });
+  expect(lastProps(preferencesProps).scope).toEqual(scope);
   expect(registry.getSnapshot().settingsPages.map((entry) => entry.id)).toContain(preferencesId);
 
   await act(unload);

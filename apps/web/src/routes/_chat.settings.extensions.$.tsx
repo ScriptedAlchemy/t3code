@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
+import { PageUnavailable } from "../components/plugins/PluginPageSurface";
 import { PluginSettingsPage } from "../components/plugins/PluginSettingsPage";
 import { readPluginPageResultKey } from "../components/plugins/pluginPageNavigation";
 
@@ -18,10 +19,16 @@ export const Route = createFileRoute("/_chat/settings/extensions/$")({
     const threadId = readId(raw.threadId);
     const resultKey = readPluginPageResultKey(raw.resultKey);
     return {
-      ...(environmentId && { environmentId: EnvironmentId.make(environmentId) }),
-      ...(projectId && { projectId: ProjectId.make(projectId) }),
-      ...(threadId && { threadId: ThreadId.make(threadId) }),
-      ...(resultKey && { resultKey }),
+      ...(Object.hasOwn(raw, "environmentId") && {
+        environmentId: environmentId ? EnvironmentId.make(environmentId) : null,
+      }),
+      ...(Object.hasOwn(raw, "projectId") && {
+        projectId: projectId ? ProjectId.make(projectId) : null,
+      }),
+      ...(Object.hasOwn(raw, "threadId") && {
+        threadId: threadId ? ThreadId.make(threadId) : undefined,
+      }),
+      ...(Object.hasOwn(raw, "resultKey") && { resultKey }),
     };
   },
   component: PluginSettingsRoute,
@@ -30,6 +37,7 @@ export const Route = createFileRoute("/_chat/settings/extensions/$")({
 function PluginSettingsRoute() {
   const { _splat } = Route.useParams();
   const { environmentId, projectId, threadId, resultKey } = Route.useSearch();
+  if (projectId === null || environmentId === null) return <PageUnavailable />;
   return (
     <PluginSettingsPage
       id={_splat}

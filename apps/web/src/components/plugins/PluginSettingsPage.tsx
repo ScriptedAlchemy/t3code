@@ -14,7 +14,7 @@ import { Suspense, useLayoutEffect, useRef } from "react";
 import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { getUiComposition, useUiComposition } from "../../federation/uiComposition";
 import { useClientSettings } from "../../hooks/useSettings";
-import { readThreadShell, useProjects } from "../../state/entities";
+import { readThreadShell, useProjects, useQuietThreadShell } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
@@ -204,11 +204,13 @@ function SettingsPageBody({
     set: write,
     reset: (fieldId: string) => write(fieldId, null),
   };
-  const scope = Object.freeze({
+  const threadRef = target && threadId ? { environmentId: target.environmentId, threadId } : null;
+  const shell = useQuietThreadShell(threadRef);
+  const thread = target && retainedPluginThread(target, shell);
+  const scope = {
     ...(target && { environmentId: target.environmentId }),
-    ...(target?.projectId && { projectId: target.projectId }),
-  });
-  // Settings own the target. The thread only returns with the user, and only while it is live.
+    ...(projectId && { projectId }),
+  };
   const openPluginView = (qualifiedPageId: string) =>
     openSiblingPage({
       registry,
@@ -218,15 +220,9 @@ function SettingsPageBody({
       currentHref: () => router.latestLocation.href,
       route: (sibling) => {
         const world = readPluginSettingsWorld();
-        const thread =
-          target && projectId
-            ? retainedPluginThread(
-                { environmentId: target.environmentId, projectId },
-                threadId,
-                world,
-              )
-            : undefined;
-        const withThread = { ...scope, ...(thread && { threadId: thread }) };
+        const current =
+          target && threadRef && retainedPluginThread(target, world.thread(threadRef));
+        const withThread = { ...scope, ...(current && { threadId: current }) };
         if (sibling.kind === "pages") {
           const link = pluginPageLink(sibling.entry, withThread);
           return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
@@ -240,7 +236,7 @@ function SettingsPageBody({
     });
   const content = (
     <page.Component
-      scope={scope}
+      scope={Object.freeze({ ...scope, ...(thread && { threadId: thread }) })}
       settings={settings}
       openPluginView={openPluginView}
       {...(resultKey !== undefined && { resultKey })}

@@ -22,7 +22,6 @@ import {
   pluginSettingsPageLink,
   pluginSettingsSearch,
   resolvePluginSetting,
-  retainedPluginThread,
   type PluginSettingsWorld,
 } from "./pluginPageSettings";
 
@@ -189,16 +188,16 @@ describe("scoped Settings target for a plugin page", () => {
       expect(search).toMatchObject({ machine: environmentId });
       expect(search).not.toHaveProperty("threadId");
     }
+    expect(pluginSettingsSearch({ environmentId, threadId }, world(projects))).toEqual({
+      machine: environmentId,
+      threadId,
+    });
     expect(
-      retainedPluginThread({ environmentId, projectId: alpha.id }, "other-thread", world(projects)),
-    ).toBeUndefined();
+      pluginSettingsSearch({ environmentId: otherEnvironmentId, threadId }, world(projects)),
+    ).toEqual({ machine: otherEnvironmentId });
     expect(
-      retainedPluginThread(
-        { environmentId: "env-b", projectId: alpha.id },
-        threadId,
-        world(projects),
-      ),
-    ).toBeUndefined();
+      pluginSettingsSearch({ environmentId, threadId: "other-thread" }, world(projects)),
+    ).toEqual({ machine: environmentId });
   });
 
   it("emits a search only when it has a scope to carry", () => {
