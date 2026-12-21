@@ -198,7 +198,7 @@ export const plan = (
   result: null,
 });
 
-const route = (
+export const route = (
   input: FeatureThreadRoutingInput,
   retainedTarget?: ThreadPolicyWorkTarget,
   initialExecutionKey?: string,

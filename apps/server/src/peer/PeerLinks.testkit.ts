@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   type AuthMcpClientAccess,
   type ExecutionEnvironmentDescriptor,
+  type ManagedPolicySummary,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -90,6 +91,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
   tools: Layer.Layer<never, E, R>,
   /** More of its HTTP routes, whose handlers get the same auth and settings. */
   routes: Layer.Layer<never, E2, R2> = Layer.empty,
+  /** The managed policy its `/mcp` reads, as after a restart under it. Pairing keeps the default. */
+  mcpPolicy?: ManagedPolicySummary,
 ) =>
   Effect.gen(function* () {
     const descriptor = yield* Ref.make(initial);
@@ -137,6 +140,9 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       McpHttpServer.layerMcpTransport(tools.pipe(Layer.provide(layerModelEvaluations))).pipe(
         Layer.provide(McpSessionRegistryTestkit.layer),
         Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+        Layer.provide(
+          mcpPolicy === undefined ? Layer.empty : ServerSettings.layerTest({}, mcpPolicy),
+        ),
       ),
       routes,
     ).pipe(

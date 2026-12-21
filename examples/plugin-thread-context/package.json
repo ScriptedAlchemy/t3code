@@ -7,6 +7,18 @@
       "types": "./src/release.ts",
       "import": "./src/release.ts"
     },
+    "./service-metadata": {
+      "types": "./src/serviceMetadata.ts",
+      "import": "./src/serviceMetadata.ts"
+    },
+    "./service-consumer-server": {
+      "types": "./src/serviceConsumerServer.ts",
+      "import": "./src/serviceConsumerServer.ts"
+    },
+    "./service-provider-server": {
+      "types": "./src/serviceProviderServer.ts",
+      "import": "./src/serviceProviderServer.ts"
+    },
     "./thread-routing-metadata": {
       "types": "./src/threadRoutingMetadata.ts",
       "import": "./src/threadRoutingMetadata.ts"
@@ -25,6 +37,7 @@
     }
   },
   "scripts": {
+    "build:node-services": "rslib build --config rslib.node-services.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
     "build:thread-routing": "rslib build --config rslib.thread-routing-node.config.ts",
