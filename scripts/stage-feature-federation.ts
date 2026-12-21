@@ -9,9 +9,7 @@ import * as Path from "effect/Path";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 
-export const stageFeatureFederation = Effect.fn("stageFeatureFederation")(function* (
-  index: boolean,
-) {
+const stageFeatureArtifacts = Effect.fn("stageFeatureFederation")(function* (index: boolean) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* path.fromFileUrl(new URL("../", import.meta.url));
@@ -33,11 +31,14 @@ export const stageFeatureFederation = Effect.fn("stageFeatureFederation")(functi
     yield* fs.rename(staged, destination);
     yield* Console.log(`Staged ${name} under the application's asset origin.`);
   }
-}, Effect.scoped);
+});
+
+export const stageFeatureFederation = (index = false) =>
+  Effect.scoped(stageFeatureArtifacts(index));
 
 const command = Command.make(
   "stage-feature-federation",
-  { index: Flag.Boolean("index") },
+  { index: Flag.Boolean("index").pipe(Flag.withDefault(false)) },
   ({ index }) => stageFeatureFederation(index),
 ).pipe(Command.withDescription("Stage the Thread Context UI and optionally Index Progress."));
 
