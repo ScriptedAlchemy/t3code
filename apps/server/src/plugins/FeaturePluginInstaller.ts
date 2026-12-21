@@ -27,7 +27,8 @@ import {
   verifyFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
 import {
-  featureDependencyUnavailableKind,
+  type FeatureDependencyUnavailableReason,
+  type PlannedFeatureService,
   planFeatureDependencies,
 } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
@@ -85,17 +86,13 @@ function checkDependencies(verified: Effect.Success<ReturnType<typeof verifyFeat
   const { plugins } = projectServerFeatures(verified.installation.selection);
   const enabled = plugins.flatMap(({ enabled, release }) => (enabled ? [release] : []));
   const plan = planFeatureDependencies(enabled, new Set(enabled.map(({ pluginId }) => pluginId)));
-  const dependencyFailures = plan.plugins.flatMap((plugin) => {
-    const { pluginId, unavailable, conflicts, services } = plugin;
+  const dependencyFailures = plan.plugins.flatMap(({ pluginId, unavailable, services }) => {
     if (!unavailable) return [];
     const index = verified.installation.selection.plugins.findIndex(
       ({ release }) => release.pluginId === pluginId,
     );
     const lockSha256 = verified.entries[index]!.lockSha256;
-    const missing = services.flatMap(({ required, provider, localId }) =>
-      required && !provider ? [localId] : [],
-    );
-    return [{ pluginId, reason: unavailable, lockSha256, missing, conflicts }];
+    return [{ pluginId, reason: unavailable, lockSha256, services }];
   });
   return { ...verified, dependencyFailures };
 }
@@ -183,6 +180,25 @@ export class FeaturePluginInstaller extends Context.Service<
   }
 >()("t3/plugins/FeaturePluginInstaller") {}
 
+function newDependencyFailure(
+  services: ReadonlyArray<PlannedFeatureService>,
+  previous: ReadonlyArray<PlannedFeatureService>,
+): FeatureDependencyUnavailableReason | undefined {
+  for (const { localId, required, matches, provider, cyclic } of services) {
+    const before = previous.find((service) => service.localId === localId)!;
+    if (matches.length > 1) {
+      if (matches.some((id) => !before.matches.includes(id))) return `ambiguous-service:${localId}`;
+      continue;
+    }
+    const [match] = matches;
+    if (cyclic && (!before.cyclic || match !== before.matches[0])) return "dependency-cycle";
+    if (!required || provider || before.matches.length === 0) continue;
+    if (match === undefined) return `missing-service:${localId}`;
+    if (before.provider || !before.matches.includes(match))
+      return `unavailable-provider:${localId}`;
+  }
+}
+
 const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable")(function* (
   verified: Verified,
   current?: Verified,
@@ -191,16 +207,12 @@ const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable"
   if (unavailable) {
     return yield* new ProviderInstallationError({ problem: unavailable.reason });
   }
-  for (const { pluginId, lockSha256, reason, missing, conflicts } of verified.dependencyFailures) {
+  for (const { pluginId, lockSha256, reason, services } of verified.dependencyFailures) {
     const existing = current?.dependencyFailures.find(
       (failure) => failure.lockSha256 === lockSha256,
     );
-    const lost = existing && missing.find((id) => !existing.missing.includes(id));
-    const conflict = conflicts.find((issue) => !existing?.conflicts.includes(issue));
-    if (existing && lost === undefined && conflict === undefined) continue;
-    const kind = featureDependencyUnavailableKind(reason);
-    const loss = kind === "unavailable-provider" ? kind : "missing-service";
-    const problem = conflict ?? (lost === undefined ? reason : `${loss}:${lost}`);
+    const problem = existing ? newDependencyFailure(services, existing.services) : reason;
+    if (!problem) continue;
     return yield* new ProviderInstallationError({
       problem: `Feature plugin '${pluginId}' has an unavailable service dependency (${problem}).`,
     });
