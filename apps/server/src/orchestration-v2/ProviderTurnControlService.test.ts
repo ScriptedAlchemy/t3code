@@ -13,6 +13,7 @@ import { claudeProvider, disabledLayer, makeFixture } from "../pstack/PstackPack
 import * as ServerSettings from "../serverSettings.ts";
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -46,6 +47,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
+import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
@@ -160,11 +162,13 @@ function layerProjectionStore(
 function layerSessions(
   liveSessionId: ProviderSessionId,
   runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+  exact?: { readonly generation: string },
 ) {
   return Layer.succeed(
     ProviderSessionManager.ProviderSessionManagerV2,
     ProviderSessionManager.ProviderSessionManagerV2.of({
-      getExactInterruptRuntime: () => Effect.succeedNone,
+      getExactInterruptRuntime: () =>
+        exact === undefined ? Effect.succeedNone : Effect.succeedSome({ runtime, ...exact }),
       holdForTurnStart: (_input, effect) => effect,
       shutdown: Effect.void,
       checkCompatible: () => Effect.void,
@@ -1272,4 +1276,224 @@ it.effect.each(pluginSteerCases)(
       assert.equal(Exit.isSuccess(exit), mode === "already-delivered");
       if (mode === "already-delivered") assert.equal(deliveries.length, 0);
     }),
+);
+
+it.effect.each([
+  "current",
+  "missing-marker",
+  "new-runtime",
+  "changed-before-native",
+  "timeout",
+] as const)("delivers an accepted exact interrupt only to its captured runtime: %s", (change) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:exact-interrupt-control");
+    const providerSessionId = ProviderSessionId.make("session:exact-interrupt-control");
+    const providerThread: OrchestrationV2ProviderThread = {
+      id: ProviderThreadId.make("provider-thread:exact-interrupt-control"),
+      driver,
+      providerInstanceId,
+      providerSessionId,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+      nativeConversationHeadRef: null,
+      status: "active",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const target: PolicyOwnedInterruptTarget = {
+      requestId: TurnItemId.make("request:exact-interrupt-control"),
+      sourceCommandId: CommandId.make("command:exact-interrupt-control"),
+      runId: RunId.make("run:exact-interrupt-control"),
+      messageId: MessageId.make("message:exact-interrupt-control"),
+      attemptId: RunAttemptId.make("attempt:exact-interrupt-control"),
+      providerThreadId: providerThread.id,
+      providerTurnId: ProviderTurnId.make("turn:exact-interrupt-control"),
+      providerSessionId,
+      nativeThreadId: "native-thread",
+      nativeTurnId: "native-turn",
+      runtimeGeneration: "generation-1",
+      policyWork: {
+        parentThreadId: ThreadId.make("parent:exact-interrupt-control"),
+        parentRunId: RunId.make("parent-run:exact-interrupt-control"),
+        taskId: NodeId.make("task:exact-interrupt-control"),
+        key: "followup",
+        queuedOrdinal: 1,
+        commandId: CommandId.make("enqueue:exact-interrupt-control"),
+        owner: {
+          pluginId: "example/policy",
+          domainId: "work",
+          kindLocalId: "review",
+          kindContractVersion: "1",
+          bindingRevision: 1,
+          key: "child",
+        },
+      },
+    };
+    const nodeId = NodeId.make("node:exact-interrupt-control");
+    const context: ProjectionStore.PolicyOwnedInterruptContext = {
+      run: {
+        id: target.runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: target.providerThreadId,
+        userMessageId: target.messageId,
+        rootNodeId: nodeId,
+        activeAttemptId: target.attemptId,
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+        policyWork: target.policyWork,
+        delegatedTaskId: target.policyWork.taskId,
+      },
+      attempt: {
+        id: target.attemptId,
+        runId: target.runId,
+        attemptOrdinal: 1,
+        rootNodeId: nodeId,
+        providerInstanceId,
+        providerThreadId: target.providerThreadId,
+        providerTurnId: target.providerTurnId,
+        nativeThreadId: target.nativeThreadId,
+        reason: "initial",
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+      providerThread,
+      providerTurn: {
+        id: target.providerTurnId,
+        providerThreadId: target.providerThreadId,
+        nodeId,
+        runAttemptId: target.attemptId,
+        nativeTurnRef: { driver, nativeId: target.nativeTurnId, strength: "strong" },
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    };
+    let current = change !== "missing-marker";
+    const nativeCalls: Array<{
+      runId: RunId;
+      attemptId: RunAttemptId;
+      providerTurnId: ProviderTurnId;
+      nativeThreadId: string;
+      nativeTurnId: string;
+    }> = [];
+    const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
+      instanceId: providerInstanceId,
+      driver,
+      providerSessionId,
+      providerSession: {
+        id: providerSessionId,
+        driver,
+        providerInstanceId,
+        status: "running",
+        cwd: "/workspace",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        extensionStatuses: [],
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+      events: Stream.empty,
+      ensureThread: () => Effect.die("unused"),
+      resumeThread: () => Effect.die("unused"),
+      forkThread: () => Effect.die("unused"),
+      startTurn: () => Effect.die("unused"),
+      steerTurn: () => Effect.die("unused"),
+      interruptTurn: () => Effect.die("Exact delivery must not use generic Stop."),
+      respondToRuntimeRequest: () => Effect.die("unused"),
+      readThreadSnapshot: () => Effect.die("unused"),
+      rollbackThread: () => Effect.die("unused"),
+      exactInterrupt: {
+        canInterrupt: () => Effect.succeed(true),
+        interrupt: (input) =>
+          Effect.gen(function* () {
+            if (change === "changed-before-native") current = false;
+            if (!(yield* input.isCurrent)) return "stale" as const;
+            nativeCalls.push({
+              runId: input.runId,
+              attemptId: input.attemptId,
+              providerTurnId: input.providerTurnId,
+              nativeThreadId: input.nativeThreadId,
+              nativeTurnId: input.nativeTurnId,
+            });
+            if (change === "timeout")
+              return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                driver,
+                providerThreadId: target.providerThreadId,
+                providerTurnId: target.providerTurnId,
+                timeoutMs: 10,
+              });
+            return "interrupted" as const;
+          }),
+      },
+    };
+    const settled = {
+      ...context,
+      message: undefined,
+      providerTurn: { ...context.providerTurn, status: "interrupted" as const },
+      attempt: { ...context.attempt, status: "interrupted" as const },
+    };
+    const layerControl = ProviderTurnControlService.layer.pipe(
+      Layer.provide(Layer.mock(ProjectKnowledge.ProjectKnowledge)({})),
+      Layer.provide(disabledLayer),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getPolicyOwnedInterruptContext: () => Effect.succeed(current ? context : undefined),
+            getProviderControlContext: () => Effect.succeed(settled),
+          }),
+          layerSessions(providerSessionId, runtime, {
+            generation: change === "new-runtime" ? "generation-2" : "generation-1",
+          }),
+          Layer.mock(EventSink.EventSinkV2)({ latestSequence: () => Effect.succeed(0) }),
+          McpAppModelContext.layerEmpty,
+        ),
+      ),
+    );
+    const result = yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      return yield* control.interruptExact({ threadId, target });
+    }).pipe(Effect.provide(layerControl), Effect.result);
+    assert.deepEqual(
+      nativeCalls,
+      change === "current" || change === "timeout"
+        ? [
+            {
+              runId: target.runId,
+              attemptId: target.attemptId,
+              providerTurnId: target.providerTurnId,
+              nativeThreadId: "native-thread",
+              nativeTurnId: "native-turn",
+            },
+          ]
+        : [],
+    );
+    if (change === "timeout") {
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure")
+        assert.isTrue(
+          result.failure._tag === "ProviderTurnControlError" && result.failure.unresponsive,
+        );
+    } else {
+      assert.equal(result._tag, "Success");
+      if (result._tag === "Success")
+        assert.equal(result.success, change === "current" ? "interrupted" : "stale");
+    }
+  }),
 );

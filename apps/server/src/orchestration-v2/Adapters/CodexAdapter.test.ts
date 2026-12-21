@@ -2009,6 +2009,82 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["interrupted", "completed", "timeout"] as const)(
+    "interrupts only the captured native turn and waits for confirmation (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const recorded = yield* Deferred.make<string>();
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: `exact-interrupt-${outcome}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, prompt, controller }) =>
+              controller
+                .emitItem({
+                  threadId,
+                  turnId,
+                  phase: "started",
+                  item: {
+                    type: "userMessage",
+                    id: turnId,
+                    content: [{ type: "text", text: prompt, text_elements: [] }],
+                  },
+                })
+                .pipe(Effect.andThen(Deferred.succeed(recorded, turnId)), Effect.asVoid),
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              outcome === "timeout"
+                ? Effect.void
+                : controller.completeTurn({ threadId, turnId, status: outcome }),
+          },
+        });
+        const turn = yield* thread.startTurn("Work on the captured execution.");
+        const started = yield* turn.awaitStarted();
+        const nativeTurnId = yield* Deferred.await(recorded);
+        const exact = harness.session.exactInterrupt;
+        if (exact === undefined) return yield* Effect.die("Codex must support exact interruption");
+        const target = {
+          threadId: turn.input.threadId,
+          runId: turn.runId,
+          attemptId: turn.attemptId,
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: started.id,
+          nativeThreadId: nativeThreadId(),
+          nativeTurnId,
+          isCurrent: Effect.succeed(true),
+        };
+        const requests = () =>
+          controller
+            .requests()
+            .filter((r) => r.method === "turn/interrupt")
+            .map((r) => r.params);
+        assert.isTrue(yield* exact.canInterrupt(target));
+        assert.isFalse(
+          yield* exact.canInterrupt({ ...target, attemptId: RunAttemptId.make("replacement") }),
+        );
+        assert.equal(
+          yield* exact.interrupt({ ...target, isCurrent: Effect.succeed(false) }),
+          "stale",
+        );
+        assert.equal(yield* exact.interrupt({ ...target, nativeTurnId: "other-turn" }), "stale");
+        assert.isEmpty(requests());
+        if (outcome === "timeout") {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const pending = yield* exact.interrupt(target).pipe(Effect.flip, Effect.forkScoped);
+            yield* TestClock.adjust("10 seconds");
+            assert.equal((yield* Fiber.join(pending))._tag, "ProviderAdapterInterruptTimeoutError");
+          }
+          assert.isFalse(harness.events().some((event) => event.type === "turn.terminal"));
+        } else {
+          assert.equal(
+            yield* exact.interrupt(target),
+            outcome === "interrupted" ? "interrupted" : "stale",
+          );
+          assert.equal((yield* turn.awaitTerminal()).status, outcome);
+          assert.equal(yield* exact.interrupt(target), "stale");
+        }
+        assert.deepEqual(requests(), [{ threadId: nativeThreadId(), turnId: nativeTurnId }]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("samples a next-prompt suggestion only when enabled for the turn", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
