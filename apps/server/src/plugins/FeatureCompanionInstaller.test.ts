@@ -570,7 +570,47 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
       }).pipe(Effect.scoped),
     );
 
-    it.effect("rejects a second ambiguity on a saved pin during enable and rollback", () =>
+    it.effect("keeps a blocked provider replaceable only by a compatible release", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const root = yield* writeProvider("example/root");
+        const middle = yield* writeServiceCompanion({
+          pluginId: "example/middle",
+          providedServices: [declaration],
+          requiredServices: [{ ...declaration, providers: [root.pluginId] }],
+        });
+        const consumer = yield* writeServiceCompanion({
+          pluginId: "example/consumer",
+          requiredServices: [{ ...declaration, providers: [middle.pluginId] }],
+        });
+        const incompatible = yield* writeServiceCompanion({
+          pluginId: middle.pluginId,
+          providedServices: [{ ...declaration, token: { ...declaration.token, version: "2" } }],
+        });
+        for (const plugin of [root, middle, consumer])
+          yield* service.enable(plugin.source, plugin.pin);
+        const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+        for (const disableRoot of [false, true]) {
+          if (disableRoot) yield* service.disable(root.pluginId);
+          const before = yield* fs.readFileString(activation);
+          const failure = yield* service
+            .enable(incompatible.source, incompatible.pin)
+            .pipe(Effect.flip);
+          expect(failure.message).toContain("missing-service:service");
+          expect(yield* fs.readFileString(activation)).toBe(before);
+        }
+        const restarted = yield* installer(stateDir);
+        expect((yield* restarted.rollback()).unavailable).toEqual([]);
+        yield* restarted.disable(root.pluginId);
+        const repair = yield* writeProvider(middle.pluginId);
+        expect((yield* restarted.enable(repair.source, repair.pin)).unavailable).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect.each(["new", "wider"])("rejects a %s ambiguity on enable and rollback", (kind) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -582,7 +622,14 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         const consumer = yield* writeServiceCompanion({
           pluginId: "example/consumer",
           optionalServices: [
-            { ...declaration, localId: "new", providers: [first.pluginId, third.pluginId] },
+            {
+              ...declaration,
+              localId: "next",
+              providers:
+                kind === "new"
+                  ? [first.pluginId, third.pluginId]
+                  : [first.pluginId, second.pluginId, third.pluginId],
+            },
             { ...declaration, localId: "existing", providers: [first.pluginId, second.pluginId] },
           ],
         });
@@ -590,17 +637,21 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         for (const plugin of plugins) yield* service.stage(plugin.source, plugin.pin);
         const entries = plugins.map(({ pin }) => ({ format: 2, lockSha256: pin, enabled: true }));
         const activation = path.join(stateDir, "feature-artifacts", "activation.json");
-        const saved = JSON.stringify({
-          format: 1,
-          active: { format: 2, entries: entries.slice(0, 3) },
-          previous: { format: 2, entries },
-        });
+        const active = { format: 2, entries: entries.slice(0, 3) };
+        const previous = { format: 2, entries };
+        const saved = JSON.stringify({ format: 1, active, previous });
         yield* fs.writeFileString(activation, saved);
         for (const operation of [service.enable(third.source, third.pin), service.rollback()]) {
           const failure = yield* operation.pipe(Effect.flip);
-          expect(failure.message).toContain("ambiguous-service:new");
+          expect(failure.message).toContain("ambiguous-service:next");
           expect(yield* fs.readFileString(activation)).toBe(saved);
         }
+        yield* fs.writeFileString(
+          activation,
+          JSON.stringify({ format: 1, active: previous, previous: active }),
+        );
+        expect((yield* service.rollback()).unavailable).toHaveLength(1);
+        expect((yield* service.disable(second.pluginId)).unavailable).toEqual([]);
       }).pipe(Effect.scoped),
     );
 
