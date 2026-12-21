@@ -150,9 +150,14 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.updatedAt).toEqual(projection.updatedAt);
   });
 
-  it.each(["thread.metadata-updated", "thread.pull-request-synced", "thread.visited"] as const)(
-    "keeps the selected policy when %s carries an older snapshot",
-    (type) => {
+  it.each([
+    ["thread.metadata-updated", "older"],
+    ["thread.metadata-updated", "absent"],
+    ["thread.pull-request-synced", "older"],
+    ["thread.visited", "older"],
+  ] as const)(
+    "keeps the selected policy on %s when the snapshot policy is %s",
+    (type, snapshot) => {
       const selectedAt = DateTime.add(now, { minutes: 1 });
       const updatedAt = DateTime.add(now, { minutes: 2 });
       const occurredAt = DateTime.add(now, { minutes: 3 });
@@ -172,7 +177,9 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         ...emptyProjection.thread,
         title: "Updated",
         updatedAt,
-        policy: threadPolicySummaryOf(BUILTIN_CHAT_POLICY_BINDING),
+        ...(snapshot === "older"
+          ? { policy: threadPolicySummaryOf(BUILTIN_CHAT_POLICY_BINDING) }
+          : {}),
       };
       const next = applyOrchestrationV2ProjectionEvent(bound, {
         id: EventId.make("background-sync"),
