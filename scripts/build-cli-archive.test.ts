@@ -1,12 +1,16 @@
+import * as NodeZlib from "node:zlib";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { canonicalizeJson } from "@t3tools/contracts";
 import {
   FEATURE_COMPANION_MANIFEST,
   readPinnedCompanionVariant,
   verifyCompanionArtifact,
 } from "@t3tools/plugin-api/feature-installation";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -23,6 +27,7 @@ import {
   signMacArchiveContents,
   stageFeatureCompanions,
   stageWebClient,
+  writeCliTarball,
 } from "./build-cli-archive.ts";
 
 const signedEnv = {
@@ -245,6 +250,71 @@ const makeCompanion = Effect.fn("test.makeCompanion")(function* () {
   return { ...companion, root, source, contentDir };
 });
 
+/** Re-pins the control fixture with its worker declared executable, beside 0o444 assets. */
+const declareExecutableWorker = Effect.fn("test.declareExecutableWorker")(function* (
+  companion: Effect.Success<ReturnType<typeof makeCompanion>>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const sha256 = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
+  const inventory = JSON.parse(
+    yield* fs.readFileString(path.join(companion.artifact, "inventory.json")),
+  );
+  for (const file of inventory.files) {
+    if (file.path.endsWith("/engine.mjs")) file.mode = 0o555;
+  }
+  const inventoryBytes = new TextEncoder().encode(canonicalizeJson(inventory));
+  const inventorySha256 = yield* sha256(inventoryBytes);
+  const artifact = path.join(path.dirname(companion.artifact), inventorySha256);
+  yield* fs.rename(companion.artifact, artifact);
+  yield* fs.writeFile(path.join(artifact, "inventory.json"), inventoryBytes);
+  const manifestPath = path.join(companion.source, FEATURE_COMPANION_MANIFEST);
+  const manifest = JSON.parse(yield* fs.readFileString(manifestPath));
+  const variant = manifest.variants[0];
+  variant.inventorySha256 = inventorySha256;
+  variant.release.artifacts.web.entry = variant.release.artifacts.web.entry.replace(
+    companion.inventorySha256,
+    inventorySha256,
+  );
+  const manifestBytes = new TextEncoder().encode(canonicalizeJson(manifest));
+  yield* fs.writeFile(manifestPath, manifestBytes);
+  const declared = new Map<string, number>(
+    inventory.files.map((file: { path: string; mode: number }) => [file.path, file.mode]),
+  );
+  return { ...companion, artifact, inventorySha256, pin: yield* sha256(manifestBytes), declared };
+});
+
+/** Every member and its mode as a portable extractor sees them; Apple's tar hides `._` members. */
+function tarMembers(gzipped: Uint8Array) {
+  const tar = NodeZlib.gunzipSync(gzipped);
+  const field = (start: number, length: number) =>
+    tar
+      .subarray(start, start + length)
+      .toString("utf8")
+      .replace(/\0.*$/s, "");
+  const members = new Map<string, number>();
+  // bsdtar carries long paths in pax headers, GNU tar in long-name records.
+  let longPath: string | undefined;
+  for (let offset = 0; offset + 512 <= tar.length && tar[offset] !== 0;) {
+    const size = Number.parseInt(field(offset + 124, 12).trim() || "0", 8);
+    const type = field(offset + 156, 1);
+    const body = tar.subarray(offset + 512, offset + 512 + size).toString("utf8");
+    if (type === "x") {
+      longPath = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(body)?.[1];
+    } else if (type === "L") {
+      longPath = body.replace(/\0.*$/s, "");
+    } else if (type !== "g") {
+      const prefix = field(offset + 345, 155);
+      const name = longPath ?? (prefix ? `${prefix}/${field(offset, 100)}` : field(offset, 100));
+      members.set(name.replace(/\/$/, ""), Number.parseInt(field(offset + 100, 8).trim(), 8));
+      longPath = undefined;
+    }
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  return members;
+}
+
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
   "build-cli-archive feature companions",
   (it) => {
@@ -340,6 +410,58 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         assert.isFalse(
           yield* fs.exists(path.join(companion.contentDir, "feature-companions", companion.pin)),
         );
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("archives declared companion modes and no AppleDouble members", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const companion = yield* declareExecutableWorker(yield* makeCompanion());
+        // A release machine's umask must not change the modes the inventory pins.
+        yield* Effect.acquireRelease(
+          Effect.sync(() => process.umask(0o077)),
+          (previous) => Effect.sync(() => process.umask(previous)),
+        );
+        yield* stageFeatureCompanions({
+          contentDir: companion.contentDir,
+          platform: "mac",
+          arch: "arm64",
+          companions: [{ source: companion.source, manifestSha256: companion.pin }],
+        });
+        const packaged = path.join("content", "feature-companions", companion.pin);
+        const artifact = path.join(packaged, "plugin-artifacts", "installed");
+        const files = path.join(artifact, companion.inventorySha256, "files");
+        const mac = (yield* HostProcess.Platform) === "darwin";
+        if (mac) {
+          // Stands in for com.apple.provenance, which macOS adds to files written by the build.
+          yield* spawner.string(
+            ChildProcess.make("xattr", ["-w", "com.example.t3", "fixture", files], {
+              cwd: companion.root,
+            }),
+          );
+        }
+        const archivePath = path.join(companion.root, "t3.tar.gz");
+        yield* writeCliTarball({
+          stageRoot: companion.root,
+          stem: "content",
+          archivePath,
+          platform: mac ? "mac" : "linux",
+        });
+
+        const members = tarMembers(yield* fs.readFile(archivePath));
+        const sidecars = [...members.keys()].filter((name) => path.basename(name).startsWith("._"));
+        assert.deepEqual(sidecars, []);
+        const modes = (entries: Iterable<string>) =>
+          new Map([...entries].map((entry) => [entry, (members.get(entry) ?? 0) & 0o7777]));
+        const expected = new Map([
+          ...[...companion.declared].map(([file, mode]) => [path.join(files, file), mode] as const),
+          [path.join(artifact, companion.inventorySha256, "inventory.json"), 0o444],
+          [path.join(packaged, FEATURE_COMPANION_MANIFEST), 0o444],
+        ]);
+        assert.include([...companion.declared.values()], 0o555);
+        assert.deepEqual(modes(expected.keys()), expected);
       }).pipe(Effect.scoped),
     );
 

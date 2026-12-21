@@ -369,22 +369,48 @@ const stageFeatureCompanion = Effect.fn("stageFeatureCompanion")(function* (
   const relative = path.join("plugin-artifacts", "installed", variant.inventorySha256);
   const artifact = yield* verifyCompanionArtifact(path.join(source, relative), variant);
   const staged = path.join(destination, relative);
+  // The umask masks creation modes, so set each declared mode explicitly afterwards.
+  const writeExact = (filePath: string, bytes: Uint8Array, mode: number) =>
+    fs
+      .writeFile(filePath, bytes, { flag: "wx", mode })
+      .pipe(Effect.andThen(fs.chmod(filePath, mode)));
   for (const [file, bytes] of artifact.files) {
     const filePath = path.join(staged, "files", file);
     yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
-    yield* fs.writeFile(filePath, bytes, { flag: "wx", mode: artifact.modes.get(file) ?? 0o444 });
+    yield* writeExact(filePath, bytes, artifact.modes.get(file) ?? 0o444);
   }
-  yield* fs.writeFile(path.join(staged, "inventory.json"), artifact.inventoryBytes, {
-    flag: "wx",
-    mode: 0o444,
-  });
-  yield* fs.writeFile(path.join(destination, FEATURE_COMPANION_MANIFEST), manifestBytes, {
-    flag: "wx",
-    mode: 0o444,
-  });
+  yield* writeExact(path.join(staged, "inventory.json"), artifact.inventoryBytes, 0o444);
+  yield* writeExact(path.join(destination, FEATURE_COMPANION_MANIFEST), manifestBytes, 0o444);
   yield* verifyCompanionArtifact(staged, variant);
   yield* Effect.log(
     `[cli-archive] Packaged ${variant.release.pluginId} ${variant.release.releaseId} (${variant.inventorySha256}).`,
+  );
+});
+
+export const writeCliTarball = Effect.fn("writeCliTarball")(function* (input: {
+  readonly stageRoot: string;
+  readonly stem: string;
+  readonly archivePath: string;
+  readonly platform: Exclude<BuildPlatform, "win">;
+}) {
+  yield* runCommand(
+    ChildProcess.make(
+      "tar",
+      [
+        // npm rejects Linux hardlink entries; macOS pnpm clones and bsdtar lacks this flag.
+        ...(input.platform === "linux" ? ["--hard-dereference"] : []),
+        "-czf",
+        input.archivePath,
+        "-C",
+        input.stageRoot,
+        input.stem,
+      ],
+      // macOS tar otherwise stores extended attributes such as com.apple.provenance as
+      // AppleDouble `._` members. Other extractors write them out as files, and companion
+      // verification then refuses them as undeclared entries.
+      { env: { COPYFILE_DISABLE: "1" }, extendEnv: true },
+    ),
+    "tar (gzip)",
   );
 });
 
@@ -865,18 +891,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       "tar (zip)",
     );
   } else {
-    // npm rejects Linux hardlink entries; macOS pnpm clones and bsdtar lacks this flag.
-    yield* runCommand(
-      ChildProcess.make("tar", [
-        ...(input.platform === "linux" ? ["--hard-dereference"] : []),
-        "-czf",
-        archivePath,
-        "-C",
-        stageRoot,
-        stem,
-      ]),
-      "tar (gzip)",
-    );
+    yield* writeCliTarball({ stageRoot, stem, archivePath, platform: input.platform });
   }
   const stat = yield* fs.stat(archivePath);
   yield* Effect.log(`[cli-archive] Wrote ${archivePath} (${String(stat.size)} bytes).`);
