@@ -397,6 +397,19 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
 
+### Check thread routing and delegated work
+
+Run the format 29 Node fixture from the repository root. It serves its own artifact on loopback and uses a temporary SQLite database. The check closes both resources on exit.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:thread-routing
+node apps/server/scripts/check-thread-routing-runtime.ts
+```
+
+The review policy uses `after-message-plan` to add a `related-work.create` intent. Its domain declares no public commands. The host commits both start requests with the domain event and receipts. The child uses built-in chat. The check leaves provider and continuation workers off.
+
+Expect an unavailable-plugin warning when the check reopens the database without the remote. The accepted command still replays and Stop remains available. The host skips routing for a stale follow-up. The next release records a new review. Look for `Thread routing passed` at the end.
+
 ### Feature state and recovery
 
 Use release format 2 for a stateful feature and format 1 for a stateless feature. The selection itself stays at format 1. Each enabled stateful feature reserves a namespace for its plugin ID on the connected environment. The host stores one JSON document of up to 256 KiB per namespace. The thread-context example saves its project label in version 1 and adds a thread label in version 2.

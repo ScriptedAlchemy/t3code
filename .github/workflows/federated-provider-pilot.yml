@@ -34,6 +34,10 @@ on:
       - apps/server/src/http.ts
       - apps/server/src/http.test.ts
       - apps/server/scripts/check-feature-federation.ts
+      - apps/server/scripts/check-thread-routing-runtime.ts
+      - apps/server/src/orchestration-v2/ThreadRouting.integration.test.ts
+      - apps/server/src/orchestration-v2/Orchestrator.ts
+      - apps/server/src/orchestration-v2/EventSink.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -298,6 +302,14 @@ jobs:
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
+
+      - name: Verify policy routing and atomic delegated work
+        timeout-minutes: 5
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:thread-routing
+          node apps/server/scripts/check-thread-routing-runtime.ts
+          cd apps/server
+          vp test run --maxWorkers=1 src/orchestration-v2/ThreadRouting.integration.test.ts
 
       - name: Verify the emitted vault, settings, and real credential consumer
         timeout-minutes: 3

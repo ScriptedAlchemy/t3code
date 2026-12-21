@@ -227,9 +227,13 @@
     },
     "examples/plugin-thread-context": {
       "includeEntryExports": true,
-      "entry": ["src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}!"],
+      "entry": [
+        "src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}!",
+        "src/threadRoutingServer*.ts!",
+      ],
       "ignoreIssues": {
         "src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}": ["exports"],
+        "src/threadRoutingServer*.ts": ["exports"],
       },
     },
     "packages/plugin-follow": {
