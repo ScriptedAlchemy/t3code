@@ -6,7 +6,10 @@ import {
   reportBrowserActions,
   scopeBrowserController,
   type BrowserActionResult,
+  type BrowserActions,
+  type BrowserController,
   type BrowserSnapshot,
+  type BrowserTargetObservation,
 } from "./browser.ts";
 import {
   blockedNavigationMessage,
@@ -199,6 +202,75 @@ describe("browser controller ownership", () => {
     owner.dispose();
   });
 
+  it("keeps one delivery outstanding when the target changes while an observer runs", async () => {
+    // Enough microtask turns for any queued or chained delivery to run.
+    const drain = async () => {
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    };
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    const unregister = registry.register(release, module);
+    // The host hands control to another viewer before its reload settles.
+    const reload = vi.fn(async () => {
+      owner.publish({ ...snapshot, control: "other" });
+      return { status: "dispatched" } as const;
+    });
+    const owner = createBrowserController(snapshot, { reload, navigate: reload });
+    const target = scopeBrowserController(
+      owner.controller,
+      registry,
+      registry.getSnapshot().browserToolbar[0]!,
+    );
+    const gates: Array<PromiseWithResolvers<void>> = [];
+    const listener = vi.fn((_event: BrowserTargetObservation) => {
+      if (gates.length === 0) void target.actions.reload();
+      gates.push(Promise.withResolvers<void>());
+      return gates.at(-1)!.promise;
+    });
+    const stop = observeBrowserTarget(target, listener);
+    owner.publish({ ...snapshot, control: "agent" });
+    await drain();
+    expect(reload).toHaveBeenCalledTimes(1);
+    owner.publish({ ...snapshot, control: "other", loading: true });
+    await drain();
+    expect(listener.mock.calls).toEqual([[expect.objectContaining({ control: "agent" })]]);
+    gates[0]!.resolve();
+    await drain();
+    expect(listener.mock.calls.map(([event]) => event)).toEqual([
+      expect.objectContaining({ control: "agent" }),
+      expect.objectContaining({ control: "other", loading: true }),
+    ]);
+
+    owner.publish({ ...snapshot, control: "none" });
+    unregister();
+    gates[1]!.resolve();
+    await drain();
+    expect(listener).toHaveBeenCalledTimes(2);
+    stop();
+
+    const sync = vi.fn();
+    const stopSync = observeBrowserTarget(owner.controller, sync);
+    owner.publish({ ...snapshot, control: "agent" });
+    await drain();
+    owner.publish(snapshot);
+    await drain();
+    expect(sync.mock.calls.map(([event]) => event.control)).toEqual(["agent", "human"]);
+    stopSync();
+
+    const rejected = Promise.withResolvers<void>();
+    const failing = vi.fn(() => rejected.promise);
+    observeBrowserTarget(owner.controller, failing);
+    owner.publish({ ...snapshot, loading: true });
+    await drain();
+    owner.publish(snapshot);
+    rejected.reject(new Error("observer failed"));
+    await drain();
+    owner.publish({ ...snapshot, control: "other" });
+    await drain();
+    expect(failing).toHaveBeenCalledTimes(1);
+    registry.dispose();
+    owner.dispose();
+  });
+
   it("bounds listener registrations and isolates failing observers", async () => {
     const action = vi.fn(async () => ({ status: "dispatched" }) as const);
     const owner = createBrowserController(snapshot, { reload: action, navigate: action });
@@ -297,12 +369,18 @@ describe("browser controller ownership", () => {
 });
 
 describe("host-owned browser action results", () => {
+  const unscoped = (actions: BrowserActions): BrowserController => ({
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    actions,
+  });
+
   it("reports every action result to the host, whatever the plugin does with it", async () => {
     const results: Array<{ result: BrowserActionResult; contributionId: string }> = [];
     const navigate = vi.fn(async () => ({ status: "dispatched" }) as const);
     const reload = vi.fn(async () => ({ status: "refused", reason: "not-controlling" }) as const);
     const actions = reportBrowserActions(
-      { navigate, reload },
+      unscoped({ navigate, reload }),
       (result, contributionId) => results.push({ result, contributionId }),
       "example/browser/navigate",
     );
@@ -321,17 +399,100 @@ describe("host-owned browser action results", () => {
   it("reports a plugin action that throws as a failure instead of losing it", async () => {
     const results: Array<BrowserActionResult> = [];
     const actions = reportBrowserActions(
-      {
+      unscoped({
         navigate: async () => {
           throw new Error("plugin crashed");
         },
         reload: async () => ({ status: "dispatched" }) as const,
-      },
+      }),
       (result) => results.push(result),
       "example/browser/navigate",
     );
     await expect(actions.navigate("https://example.com/")).rejects.toThrow("plugin crashed");
     expect(results).toEqual([{ status: "failed" }]);
+  });
+
+  it("reports only results that still describe the contribution's preview", async () => {
+    const dispatched = { status: "dispatched" } as const;
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    let unregister = registry.register(release, module);
+    let gate = Promise.withResolvers<void>();
+    const run = vi.fn(async () => {
+      await gate.promise;
+      return dispatched;
+    });
+    const idle: BrowserSnapshot = { ...snapshot, control: "none" };
+    const owner = createBrowserController(idle, { navigate: run, reload: run });
+    const reported: BrowserActionResult[] = [];
+    const scoped = () => {
+      const entry = registry.getSnapshot().browserToolbar[0]!;
+      const controller = scopeBrowserController(owner.controller, registry, entry);
+      return reportBrowserActions(controller, (result) => reported.push(result), entry.id);
+    };
+    const finish = async (pending: Promise<BrowserActionResult>, change = () => {}) => {
+      change();
+      gate.resolve();
+      gate = Promise.withResolvers<void>();
+      return pending;
+    };
+    let actions = scoped();
+    // Taking control and starting to load are what the action itself does.
+    const takeover = () => owner.publish({ ...idle, control: "human", loading: true });
+    expect(await finish(actions.reload(), takeover)).toEqual(dispatched);
+    expect(reported).toEqual([dispatched]);
+
+    const otherViewer = () => owner.publish({ ...snapshot, control: "other" });
+    expect(await finish(actions.reload(), otherViewer)).toEqual(dispatched);
+    owner.publish(snapshot);
+    const handedBack = () => {
+      otherViewer();
+      owner.publish(snapshot);
+    };
+    expect(await finish(actions.reload(), handedBack)).toEqual(dispatched);
+    const revoked = () =>
+      owner.publish({
+        ...snapshot,
+        canNavigate: false,
+        canReload: false,
+        disabledReason: "permission-denied",
+      });
+    expect(await finish(actions.navigate("https://example.com/"), revoked)).toEqual(dispatched);
+    owner.publish(snapshot);
+    expect(reported).toHaveLength(1);
+
+    const retained = actions;
+    const replace = () => {
+      unregister();
+      unregister = registry.register(release, module);
+    };
+    expect(await finish(retained.reload(), replace)).toEqual(dispatched);
+    expect(await retained.reload()).toEqual({ status: "refused", reason: "inactive" });
+    expect(reported).toHaveLength(1);
+    actions = scoped();
+    expect(await finish(actions.reload())).toEqual(dispatched);
+    expect(reported).toEqual([dispatched, dispatched]);
+
+    const reinstalled = createComposerUiRegistry({
+      format: 1,
+      plugins: [{ enabled: true, release }],
+    });
+    const reinstall = () => {
+      registry.dispose();
+      reinstalled.register(release, module);
+    };
+    expect(await finish(actions.reload(), reinstall)).toEqual(dispatched);
+    expect(reported).toHaveLength(2);
+
+    const next = scopeBrowserController(
+      owner.controller,
+      reinstalled,
+      reinstalled.getSnapshot().browserToolbar[0]!,
+    );
+    actions = reportBrowserActions(next, (result) => reported.push(result), "example/browser");
+    expect(await finish(actions.reload(), owner.dispose)).toEqual(dispatched);
+    expect(reported).toHaveLength(2);
+    expect(run).toHaveBeenCalledTimes(8);
+    reinstalled.dispose();
   });
 });
 

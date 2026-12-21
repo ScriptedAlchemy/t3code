@@ -9,6 +9,7 @@ import {
 import {
   BrowserExtensionSurface as PublicBrowserExtensionSurface,
   createBrowserController,
+  observeBrowserTarget,
   type BrowserActionButtonProps,
   type BrowserActionResult,
   type BrowserSnapshot,
@@ -18,7 +19,14 @@ import {
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useLocale } from "gt-react";
-import { useId, useLayoutEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 
 import { createPortal } from "react-dom";
 import { Ellipsis } from "lucide-react";
@@ -29,7 +37,7 @@ import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { Button } from "~/components/ui/button";
 import { HostFeatureClientProvider } from "~/federation/featureClient";
-import { getUiComposition, useUiComposition } from "~/federation/uiComposition";
+import { useUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { DEFAULT_LOCALE } from "~/i18n/locales";
 import { randomUUID } from "~/lib/utils";
@@ -99,6 +107,25 @@ function browserResultMessage(result: BrowserActionResult) {
   }
 }
 
+type UiComposition = ReturnType<typeof useUiComposition>;
+
+/** Feedback belongs to the contribution instance, in one installed composition, that acted. */
+interface ActionFeedback {
+  readonly result: BrowserActionResult;
+  readonly registry: UiComposition;
+  readonly contributionId: string;
+  readonly instanceId: number;
+}
+
+function contributionInstance(
+  { browserToolbar, browserMenu, browserPanels }: ReturnType<UiComposition["getSnapshot"]>,
+  contributionId: string,
+) {
+  return [...browserToolbar, ...browserMenu, ...browserPanels].find(
+    (entry) => entry.id === contributionId,
+  )?.instanceId;
+}
+
 function ExtensionMenuItem(props: BrowserActionButtonProps) {
   return <MenuItem {...props} />;
 }
@@ -108,14 +135,25 @@ function PreviewExtensionSlots(props: {
   readonly scope: BrowserContributionScope;
   readonly panelContainer?: HTMLDivElement | null | undefined;
 }) {
-  const registry = getUiComposition();
-  const { browserMenu, browserPanels } = useSyncExternalStore(
+  const registry = useUiComposition();
+  const composition = useSyncExternalStore(
     registry.subscribe,
     registry.getSnapshot,
     registry.getSnapshot,
   );
+  const { browserMenu, browserPanels } = composition;
   const [panelOpen, setPanelOpen] = useState(false);
-  const [result, setResult] = useState<BrowserActionResult | null>(null);
+  const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a renderer, control, loading or availability change outdates the feedback shown before it
+  useEffect(
+    () => observeBrowserTarget(props.controller, () => setFeedback(null)),
+    [props.controller],
+  );
+  const result =
+    feedback?.registry === registry &&
+    contributionInstance(composition, feedback.contributionId) === feedback.instanceId
+      ? feedback.result
+      : null;
   const panelId = useId();
   const locale = useLocale() ?? DEFAULT_LOCALE;
   const gt = useGT();
@@ -128,7 +166,10 @@ function PreviewExtensionSlots(props: {
     onError: (error: unknown, contributionId: string) => {
       console.error("A browser extension failed to render.", { contributionId, error });
     },
-    onResult: setResult,
+    onResult: (result: BrowserActionResult, contributionId: string) => {
+      const instanceId = contributionInstance(registry.getSnapshot(), contributionId);
+      if (instanceId !== undefined) setFeedback({ result, registry, contributionId, instanceId });
+    },
   };
   const hasPanels = props.panelContainer != null && browserPanels.length > 0;
   return (
