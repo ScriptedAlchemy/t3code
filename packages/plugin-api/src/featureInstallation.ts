@@ -14,7 +14,7 @@ import {
 } from "./featureRelease.ts";
 import type { FeatureProjectWorkerResource } from "./featureProjectWorkers.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
-import { featureResourceDirectory } from "./featureResources.ts";
+import { featureResourceDirectory, MAX_FEATURE_SCRIPT_BYTES } from "./featureResources.ts";
 import {
   ArtifactPath,
   MAX_METADATA_BYTES,
@@ -206,10 +206,22 @@ function validateFeatureInventory(inventory: FeatureInventory, variant: FeatureC
   const files = new Map(inventory.files.map((file) => [file.path, file]));
   const workers = "projectWorkers" in release ? (release.projectWorkers ?? []) : [];
   const resources = workers.flatMap((worker) => worker.resources ?? []);
+  const helpers = release.resources ?? [];
   const releaseResourceTarget =
     "resources/" + featureResourceDirectory(release.pluginId, release.releaseId);
-  if (resources.length > 0 && targets.resources !== releaseResourceTarget) {
-    throw new Error("Worker resources must be in their release directory.");
+  if ((resources.length > 0 || helpers.length > 0) && targets.resources !== releaseResourceTarget) {
+    throw new Error("Feature resources must be in their release directory.");
+  }
+  for (const helper of helpers) {
+    const file = files.get(`${targets.resources}/${helper.path}`);
+    if (
+      !helper.platforms.includes(platform) ||
+      !helper.architectures.includes(architecture) ||
+      file?.sha256 !== helper.sha256 ||
+      file.size > MAX_FEATURE_SCRIPT_BYTES
+    ) {
+      throw new Error("Task resource differs from its declaration or target.");
+    }
   }
   for (const resource of resources) {
     const file = files.get(`${targets.resources}/${resource.path}`);

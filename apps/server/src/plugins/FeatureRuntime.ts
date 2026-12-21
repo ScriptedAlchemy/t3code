@@ -67,6 +67,7 @@ import * as Stream from "effect/Stream";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureTaskResources from "./FeatureTaskResources.ts";
 import { serveInstalledNode } from "./installedNodeArtifacts.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { IssueService } from "../issue/IssueService.ts";
@@ -258,6 +259,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const domainCommit = yield* Effect.serviceOption(DomainCommit);
   const tasks = yield* Effect.serviceOption(TaskRegistry);
   const resourceRoots = yield* FeatureResourceRoots;
+  const taskResources = Option.getOrUndefined(
+    yield* Effect.serviceOption(FeatureTaskResources.FeatureTaskResources),
+  );
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const unavailableCapability = (release: FeaturePluginRelease) => {
@@ -280,6 +284,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       Option.isNone(evidence)
     )
       return "Feature evidence is unavailable.";
+    if (release.resources && (!taskResources || !resourceRoots.has(release.pluginId)))
+      return "Verified task resources are unavailable.";
     if (release.projectWorkers) {
       if (Option.isNone(projectWorkers)) return "Project workers are unavailable.";
       for (const worker of release.projectWorkers) {
@@ -461,6 +467,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           });
         }
       }
+      const resources = release.resources
+        ? yield* taskResources!
+            .bind(release, release.resources, resourceRoots.get(release.pluginId)!)
+            .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })))
+        : undefined;
       const module = yield* Effect.tryPromise({
         try: () => remoteLoader(release),
         catch: (cause) => new FeatureActivationError({ cause }),
@@ -571,6 +582,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
       }
       const contributions = yield* registerFeatureContributions({
+        ...(resources && { resources }),
         release,
         plugin,
         generation,
@@ -688,6 +700,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       return yield* failure("unavailable");
     // Admission and every delivery recheck scope: the journal can outlive its thread.
     const authorize = Effect.fnUntraced(function* () {
+      if (!principal.scopes.includes(AuthOrchestrationReadScope))
+        return yield* failure("forbidden");
       if (closed || !registration.isCurrent()) return yield* failure("unavailable");
       if (request.scope.environmentId !== environmentId) return yield* failure("invalid-scope");
       const project = yield* projects
@@ -1547,6 +1561,7 @@ export const layer = Layer.unwrap(
       providerCatalog.providerPlugins ?? [],
     ).pipe(
       Layer.provide(FeatureStateStore.layer),
+      Layer.provide(FeatureTaskResources.layer),
       Layer.provide(
         Layer.succeed(
           FeatureResourceRoots,
