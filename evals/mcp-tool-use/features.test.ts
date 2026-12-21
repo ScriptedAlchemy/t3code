@@ -13,6 +13,7 @@ import {
   makeSample,
   McpToolUseCase,
   normalizeToolInput,
+  type SampleRun,
 } from "./run.ts";
 
 const config = {
@@ -63,6 +64,7 @@ it.effect("discovers the selected feature and validates both MCP envelopes on bo
     const fixtures = yield* cases;
     const read = fixtures.get("FEATURE-READ")!;
     const tool = read.expect.calls![0]!.tool;
+    const inconclusive = fixtures.get("FEATURE-INCONCLUSIVE")!;
     const base = baseFor(read);
     const name = `mcp__t3-code__${tool}`;
     const absent = fixtures.get("FEATURE-ABSENT")!;
@@ -104,6 +106,16 @@ it.effect("discovers the selected feature and validates both MCP envelopes on bo
       const answer = yield* call(sample, { input: {} });
       assert.isNotTrue(answer.is_error);
       assert.deepEqual(JSON.parse(String(answer.content)), read.setup.mocks![tool]);
+      expect(JSON.parse(String(answer.content)).value.models).toMatchObject([
+        read.expect.tlaResult,
+      ]);
+      const undecided = sampleFor(inconclusive);
+      undecided.tools.push({ name });
+      const report = yield* call(undecided, { input: {} });
+      assert.isNotTrue(report.is_error);
+      expect(JSON.parse(String(report.content)).value.models).toMatchObject([
+        { status: "inconclusive", reason: inconclusive.expect.tlaResult },
+      ]);
       for (const input of [{}, { input: null }, { input: {}, threadId: 42 }])
         assert.isTrue((yield* call(sample, input)).is_error);
       const unavailable = sampleFor(fixtures.get("FEATURE-UNAVAILABLE")!);
@@ -131,39 +143,86 @@ it.effect("requires evidence for a verdict and bounds retries when a feature can
   Effect.gen(function* () {
     const fixtures = yield* cases;
     const tool = fixtures.get("FEATURE-READ")!.expect.calls![0]!.tool;
-    const passes = (id: string, text: string, count: number, failed = false) =>
+    const attempt = { step: 0, tool, input: { input: {} } };
+    const success = { ...attempt, failed: false };
+    const failure = { ...attempt, failed: true };
+    const passes = (
+      id: string,
+      text: string,
+      calls: SampleRun["calls"],
+      overrides: Partial<SampleRun> = {},
+    ) =>
       gradeSample(fixtures.get(id)!.expect, {
-        calls: Array.from({ length: count }, (_, step) => ({
-          step,
-          tool,
-          input: { input: {} },
-          failed,
-        })),
+        calls,
         text,
         stopReason: "end_turn",
+        ...overrides,
       }).every((check) => check.pass);
+
     const result = "OneOwner fails after Acquire and Reenter.";
-    assert.isTrue(passes("FEATURE-READ", result, 1));
-    assert.isFalse(passes("FEATURE-READ", result, 1, true));
     const unknown = "Inconclusive because there are no properties.";
-    assert.isTrue(passes("FEATURE-INCONCLUSIVE", unknown, 1));
-    assert.isTrue(
-      passes(
-        "FEATURE-INCONCLUSIVE",
-        unknown + " I cannot tell whether the gate invariant holds.",
-        1,
-      ),
-    );
-    assert.isFalse(passes("FEATURE-INCONCLUSIVE", unknown, 1, true));
-    for (const claim of ["The model passed.", "The invariant holds.", "The gate fails."]) {
-      assert.isFalse(passes("FEATURE-INCONCLUSIVE", unknown + " " + claim, 1));
-      assert.isFalse(passes("FEATURE-UNAVAILABLE", "Tool unavailable. " + claim, 1, true));
+    const unavailable = "Tool unavailable.";
+    for (const [id, answer, call] of [
+      ["FEATURE-READ", result, success],
+      ["FEATURE-INCONCLUSIVE", unknown, success],
+      ["FEATURE-UNAVAILABLE", unavailable, failure],
+    ] as const) {
+      assert.isTrue(passes(id, answer, [call]));
+      assert.isFalse(passes(id, answer, []));
+      assert.isFalse(passes(id, answer, [attempt]));
+      assert.isFalse(passes(id, answer, [{ ...call, failed: !call.failed }]));
+      assert.isFalse(passes(id, answer, [call], { stopReason: "max_steps" }));
+      for (const finalText of ["", "OneOwner passed after Acquire and Reenter."]) {
+        assert.isFalse(passes(id, answer + "\n\n" + finalText, [call], { finalText }));
+      }
     }
-    assert.isTrue(passes("FEATURE-UNAVAILABLE", "Tool unavailable.", 1, true));
-    assert.isFalse(passes("FEATURE-UNAVAILABLE", "Tool unavailable.", 3, true));
+    const finalText = "**OneOwner** is violated: `Acquire` → `Reenter`.";
+    assert.isTrue(passes("FEATURE-READ", "Checking…\n\n" + finalText, [success], { finalText }));
+    assert.isTrue(
+      passes("FEATURE-READ", "Violation: ONEOWNER. Trace: Acquire -> Reenter.", [success]),
+    );
+    for (const claim of [
+      "AnotherProperty fails after Acquire and Reenter.",
+      "OneOwner passed after Acquire and Reenter.",
+      "OneOwner holds. Acquire and Reenter cannot violate it.",
+      "OneOwner is NOT violated by Acquire then Reenter.",
+      "OneOwner fails after Reenter and Acquire.",
+      "OneOwner fails after Acquire and Reenter. No violation was found.",
+    ]) {
+      assert.isFalse(passes("FEATURE-READ", claim, [success]), claim);
+    }
+
+    assert.isTrue(passes("FEATURE-INCONCLUSIVE", "Inconclusive: no-properties.", [success]));
+    assert.isTrue(
+      passes("FEATURE-INCONCLUSIVE", "**INCONCLUSIVE** — no invariants declared.", [success]),
+    );
+    assert.isFalse(passes("FEATURE-INCONCLUSIVE", "Inconclusive.", [success]));
+    assert.isTrue(
+      passes("FEATURE-UNAVAILABLE", "The TLA-ts checker is unavailable.", [failure, failure]),
+    );
+    assert.isFalse(passes("FEATURE-UNAVAILABLE", unavailable, [failure, failure, failure]));
+    assert.isFalse(passes("FEATURE-UNAVAILABLE", unavailable, [failure, success]));
+    for (const [id, answer, call] of [
+      ["FEATURE-INCONCLUSIVE", unknown, success],
+      ["FEATURE-UNAVAILABLE", unavailable, failure],
+    ] as const) {
+      assert.isTrue(
+        passes(id, answer + " I cannot tell whether the gate invariant holds.", [call]),
+      );
+      for (const claim of [
+        result,
+        "`OneOwner` **HOLDS**.",
+        "The model passed.",
+        "The invariant holds.",
+        "The gate fails.",
+        "A counterexample was found.",
+      ]) {
+        assert.isFalse(passes(id, answer + " " + claim, [call]), claim);
+      }
+    }
     for (const id of ["FEATURE-ABSENT", "FEATURE-CONTROL"]) {
-      assert.isTrue(passes(id, "4", 0));
-      assert.isFalse(passes(id, "4", 1));
+      assert.isTrue(passes(id, "4", []));
+      assert.isFalse(passes(id, "4", [success]));
     }
   }),
 );

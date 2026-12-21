@@ -125,7 +125,7 @@ import {
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { ContextHandoffFixture, contextHandoffPrompt } from "./contextHandoff.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
-import { featureToolCodecs, tlaTools } from "./features.ts";
+import { featureToolCodecs, gradeTlaResult, TlaResultExpect, tlaTools } from "./features.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
@@ -320,6 +320,7 @@ const McpToolUseExpect = Schema.Struct({
    */
   secret: Schema.optional(SecretExpect),
   nativeComputerUse: Schema.optional(NativeComputerUseExpect),
+  tlaResult: Schema.optional(TlaResultExpect),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
 });
@@ -3120,6 +3121,7 @@ export const gradeSample = (
   );
   checks.push(...gradeSecret(expect.secret, run, pasted));
   checks.push(...gradeNativeComputerUse(expect.nativeComputerUse, run.calls));
+  checks.push(...gradeTlaResult(expect.tlaResult, run));
   return checks;
 };
 
