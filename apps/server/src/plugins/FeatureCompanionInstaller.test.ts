@@ -81,7 +81,12 @@ const writeServiceCompanion = Effect.fn("test.writeServiceCompanion")(function* 
   Object.assign(manifest.variants[0].release, definition);
   const encoded = new TextEncoder().encode(JSON.stringify(manifest));
   yield* fs.writeFile(manifestPath, encoded);
-  return { source, pluginId, pin: yield* digest.digestHex(Digest.sha256, encoded) };
+  return {
+    source,
+    pluginId,
+    inventorySha256,
+    pin: yield* digest.digestHex(Digest.sha256, encoded),
+  };
 });
 
 const writeProvider = (pluginId: string) =>
@@ -608,6 +613,46 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         const repair = yield* writeProvider(middle.pluginId);
         expect((yield* restarted.enable(repair.source, repair.pin)).unavailable).toEqual([]);
       }).pipe(Effect.scoped),
+    );
+
+    it.effect.each(["enable", "rollback"])(
+      "rejects %s when a damaged provider would stop supplying a required service",
+      (operation) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const service = yield* installer(stateDir);
+          const provider = yield* writeProvider("example/provider");
+          const replacement = yield* writeServiceCompanion({ pluginId: provider.pluginId }, "v2");
+          const consumer = yield* writeServiceCompanion({
+            pluginId: "example/consumer",
+            requiredServices: [{ ...declaration, providers: [provider.pluginId] }],
+          });
+          yield* service.enable(provider.source, provider.pin);
+          yield* service.enable(consumer.source, consumer.pin);
+          yield* service.disable(provider.pluginId);
+          yield* service.enable(replacement.source, replacement.pin);
+          const active = yield* service.enable(provider.source, provider.pin);
+          const root = path.join(stateDir, "feature-artifacts");
+          const activation = path.join(root, "activation.json");
+          const before = yield* fs.readFileString(activation);
+          const artifact = path.join(root, "installed", provider.inventorySha256);
+          const entry = path.join(artifact, "files", "node", "remoteEntry.js");
+          const saved = path.join(stateDir, "saved.js");
+          yield* fs.rename(entry, saved);
+          expect((yield* service.status())?.plugins.map((p) => p.enabled)).toEqual([false, false]);
+
+          const change =
+            operation === "enable"
+              ? service.enable(replacement.source, replacement.pin)
+              : service.rollback();
+          const failure = yield* change.pipe(Effect.flip);
+          expect(failure.message).toContain("missing-service:service");
+          expect(yield* fs.readFileString(activation)).toBe(before);
+          yield* fs.rename(saved, entry);
+          expect(yield* (yield* installer(stateDir)).status()).toEqual(active);
+        }).pipe(Effect.scoped),
     );
 
     it.effect.each(["new", "wider"])("rejects a %s ambiguity on enable and rollback", (kind) =>
