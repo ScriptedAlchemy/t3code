@@ -3,12 +3,14 @@ import * as NodeModule from "node:module";
 const require = NodeModule.createRequire(
   new URL("../../../apps/mobile/package.json", import.meta.url),
 );
-const [entry, runtimeVersion, platform = "ios"] = process.argv.slice(2);
+const [entry, runtimeVersion, platform = "ios", variant] = process.argv.slice(2);
 if (!entry || !runtimeVersion)
   throw new Error(
-    "Usage: node selection.mjs <native manifest URL> <installed runtimeVersion> [ios|android]",
+    "Usage: node selection.mjs <native manifest URL> <installed runtimeVersion> [ios|android] [--server-read]",
   );
 if (platform !== "ios" && platform !== "android") throw new Error("Expected ios or android.");
+if (variant !== undefined && variant !== "--server-read")
+  throw new Error("Expected --server-read.");
 console.log(
   JSON.stringify({
     format: 1,
@@ -29,6 +31,7 @@ console.log(
             "navigation.pages.v1",
             "navigation.sheets.v1",
             "composer.tokens.v1",
+            ...(variant ? ["server.read.v1"] : []),
           ],
           pages: [
             {

@@ -15,6 +15,7 @@ import { AsyncResult } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { uuidv4 } from "../lib/uuid";
 import { appAtomRegistry } from "../state/atom-registry";
+import { serverEnvironment } from "../state/server";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { createNativeServerReadSession } from "./serverReadSession";
 
@@ -30,7 +31,8 @@ export function bindNativeServerRead(
       dispose: () => {},
     };
   const connection = environmentConnectionAtom(connectionAtomRuntime, environmentId);
-  const config = environmentSession.initialConfigValueAtom(environmentId);
+  // The live catalog, not the connect-time snapshot, so a same-session release change cancels reads.
+  const config = serverEnvironment.configValueAtom(environmentId);
   const permission = environmentSession.sessionStateAtom(environmentId);
   // Mount once per active route: the first tap must see the host's grant, not an unmounted atom.
   const unmount = [

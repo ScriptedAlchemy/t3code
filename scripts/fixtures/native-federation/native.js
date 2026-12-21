@@ -1,7 +1,19 @@
 import { defineNativePlugin, useNativePage } from "@t3tools/plugin-api/native";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { createElement, useEffect, useState } from "react";
 import { Pressable, Text, View, useColorScheme } from "react-native";
+
+// Answered by the Node release with this plugin's identity; `selection.mjs --server-read` grants it.
+const readProjectNote = {
+  localId: "project-note",
+  version: "1",
+  scope: "project",
+  access: "read",
+  input: Schema.Struct({}),
+  output: Schema.NullOr(Schema.String),
+  error: Schema.Never,
+};
 
 function NoteButton({ title, onPress, disabled = false }) {
   const dark = useColorScheme() === "dark";
@@ -24,6 +36,7 @@ function Notes({ parameters }) {
   const page = useNativePage();
   const foreground = useColorScheme() === "dark" ? "#f5f5f5" : "#1a1a1a";
   const [label, setLabel] = useState("");
+  const [projectNote, setProjectNote] = useState("");
   useEffect(() => {
     let mounted = true;
     void import("./label").then((module) => {
@@ -40,6 +53,16 @@ function Notes({ parameters }) {
       <Text style={{ color: foreground }}>
         {page.scope.threadId ?? "Open this page from a thread to insert context."}
       </Text>
+      <NoteButton
+        title="Read project note"
+        disabled={!page.scope.projectId}
+        onPress={async () => {
+          const result = await page.readServer(readProjectNote, {});
+          if (result.ok) setProjectNote(result.value ?? "No project note");
+          else if (result.code !== "cancelled") setProjectNote(`Project read: ${result.code}`);
+        }}
+      />
+      {projectNote ? <Text style={{ color: foreground }}>{projectNote}</Text> : null}
       <NoteButton
         title="Open note sheet"
         onPress={() => page.openPage("note", { note: "Keep this native route" })}
