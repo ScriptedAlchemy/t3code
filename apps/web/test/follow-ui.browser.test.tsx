@@ -24,6 +24,7 @@ import {
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { followRelease } from "@t3tools/plugin-follow/release";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -36,6 +37,7 @@ import { Button } from "~/components/ui/button";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { installUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { fileContextReference } from "~/lib/composerContextRecords";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -754,28 +756,35 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
 
   await follow.getByTestId("follow-pin").click();
   await expect.element(follow).toHaveAttribute("data-follow-mode", "pinned");
-  await follow.getByTestId("follow-attach").click();
-  const draft = () => useComposerDraftStore.getState().getComposerDraft(ref);
-  expect(draft()?.files).toHaveLength(1);
-  expect(await draft()?.files[0]?.file?.text()).toContain(contents);
-  expect(draft()?.prompt).toContain("Explain this line.");
+  const attach = follow.getByTestId("follow-attach");
+  const draft = () => useComposerDraftStore.getState().getComposerDraft(ref)!;
+  await attach.click();
+  await attach.click();
+  expect(draft().files).toHaveLength(1);
+  expect(draft().prompt).toContain("Explain this line.");
   expect(dispatchedCommands().slice(commandsBefore)).toEqual([]);
 
-  const line = resource.getByText("const line250 = 250;", { exact: true }).element();
-  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-  let selected = walker.nextNode();
-  while (selected && !selected.textContent?.includes("line250")) selected = walker.nextNode();
-  if (!selected) throw new Error("Missing identifier in cited line");
-  const offset = selected.textContent!.indexOf("line250");
-  await act(() => {
-    document
-      .getSelection()!
-      .setBaseAndExtent(selected, offset, selected, offset + "line250".length);
-    document.dispatchEvent(new Event("selectionchange"));
-  });
-  await follow.getByTestId("follow-attach").click();
-  expect(draft()?.files).toHaveLength(2);
-  expect(await draft()?.files[1]?.file?.text()).toMatch(/\n\nline250$/);
+  for (const number of [250, 251]) {
+    const identifier = `line${number}`;
+    const line = resource.getByText(`const ${identifier} = ${number};`, { exact: true }).element();
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let selected = walker.nextNode();
+    while (selected && !selected.textContent?.includes(identifier)) selected = walker.nextNode();
+    if (!selected) throw new Error(`Missing identifier ${identifier}`);
+    const offset = selected.textContent!.indexOf(identifier);
+    await act(() => {
+      document
+        .getSelection()!
+        .setBaseAndExtent(selected, offset, selected, offset + identifier.length);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await attach.click();
+    await expect
+      .element(follow.getByTestId("follow-attachment-status"))
+      .toHaveTextContent("Attached to draft");
+  }
+  const prompt = draft().prompt;
+  expect(draft().files).toHaveLength(3);
 
   await follow.getByRole("button", { name: "Recorded edit", exact: true }).click();
   await expect.element(resource.getByText("after recorded edit", { exact: false })).toBeVisible();
@@ -793,6 +802,16 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   await openFollow();
   await expect.element(follow).toHaveAttribute("data-follow-mode", "following");
   await expect.element(resource.getByText("const line250 = 250;", { exact: true })).toBeVisible();
-  expect(draft()?.files).toHaveLength(2);
+  const retained = draft();
+  expect(retained.prompt).toBe(prompt);
+  expect(retained.prompt).not.toMatch(/line25[01]/);
+  expect(collectComposerContextReferences(retained.prompt)).toMatchObject(
+    retained.files.map(fileContextReference),
+  );
+  expect(await Promise.all(retained.files.map(({ file }) => file?.text()))).toEqual(
+    [contents, "line250", "line251"].map(
+      (text) => `Workspace file snapshot: ${path}\n${ENVIRONMENT_ID} / ${owner.id}\n\n${text}`,
+    ),
+  );
   expect(dispatchedCommands().slice(commandsBefore)).toEqual([]);
 });
