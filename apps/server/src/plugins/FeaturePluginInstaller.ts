@@ -26,7 +26,10 @@ import {
   verifyFeatureArtifact,
   verifyFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
-import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
+import {
+  featureDependencyUnavailableKind,
+  planFeatureDependencies,
+} from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   InstalledFeatureSelection,
   projectServerFeatures,
@@ -74,9 +77,28 @@ const decodeCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(Companion
   onExcessProperty: "error",
 });
 
-type Verified = Effect.Success<ReturnType<typeof verifyFeatureInstallation>>;
+type Verified = ReturnType<typeof checkDependencies>;
 type Activation = Effect.Success<ReturnType<typeof readFeatureActivation>>;
 type Distribution = Effect.Success<ReturnType<typeof readFeatureDistribution>>;
+
+function checkDependencies(verified: Effect.Success<ReturnType<typeof verifyFeatureInstallation>>) {
+  const { plugins } = projectServerFeatures(verified.installation.selection);
+  const enabled = plugins.flatMap(({ enabled, release }) => (enabled ? [release] : []));
+  const plan = planFeatureDependencies(enabled, new Set(enabled.map(({ pluginId }) => pluginId)));
+  const dependencyFailures = plan.plugins.flatMap(({ pluginId, unavailable, services }) => {
+    if (!unavailable) return [];
+    const index = verified.installation.selection.plugins.findIndex(
+      ({ release }) => release.pluginId === pluginId,
+    );
+    const missing = services.flatMap(({ required, provider, localId }) =>
+      required && !provider ? [localId] : [],
+    );
+    return [
+      { pluginId, reason: unavailable, lockSha256: verified.entries[index]!.lockSha256, missing },
+    ];
+  });
+  return { ...verified, dependencyFailures };
+}
 
 const describe = (verified: Verified, canRollback: boolean) => ({
   canRollback,
@@ -87,11 +109,17 @@ const describe = (verified: Verified, canRollback: boolean) => ({
     verified.entries,
     (plugin, entry) => ({
       ...plugin,
+      enabled:
+        plugin.enabled &&
+        !verified.dependencyFailures.some(({ pluginId }) => pluginId === plugin.release.pluginId),
       lockSha256: entry.lockSha256,
       companion: entry.format === 2,
     }),
   ),
-  unavailable: verified.installation.unavailable,
+  unavailable: [
+    ...verified.installation.unavailable,
+    ...verified.dependencyFailures.map(({ pluginId, reason }) => ({ pluginId, reason })),
+  ],
 });
 type Status = ReturnType<typeof describe>;
 
@@ -155,26 +183,31 @@ export class FeaturePluginInstaller extends Context.Service<
   }
 >()("t3/plugins/FeaturePluginInstaller") {}
 
-const requireComplete = Effect.fn("FeaturePluginInstaller.requireComplete")(function* (
-  verified: Pick<Verified, "installation">,
+const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable")(function* (
+  verified: Verified,
+  current?: Verified,
 ) {
   const unavailable = verified.installation.unavailable[0];
   if (unavailable) {
     return yield* new ProviderInstallationError({ problem: unavailable.reason });
   }
-});
-
-const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable")(function* (
-  verified: Verified,
-) {
-  yield* requireComplete(verified);
-  const { plugins } = projectServerFeatures(verified.installation.selection);
-  const enabled = plugins.flatMap(({ enabled, release }) => (enabled ? [release] : []));
-  const plan = planFeatureDependencies(enabled, new Set(enabled.map(({ pluginId }) => pluginId)));
-  const refused = plan.plugins.find(({ unavailable }) => unavailable !== undefined);
-  if (refused) {
+  for (const { pluginId, lockSha256, reason, missing } of verified.dependencyFailures) {
+    const existing = current?.dependencyFailures.find(
+      (failure) => failure.lockSha256 === lockSha256,
+    );
+    const lost = existing && missing.find((id) => !existing.missing.includes(id));
+    const kind = featureDependencyUnavailableKind(reason);
+    if (
+      existing &&
+      lost === undefined &&
+      (existing.reason === reason || kind === "missing-service" || kind === "unavailable-provider")
+    ) {
+      continue;
+    }
+    const problem =
+      lost !== undefined && kind === "missing-service" ? `missing-service:${lost}` : reason;
     return yield* new ProviderInstallationError({
-      problem: `Feature plugin '${refused.pluginId}' has an unavailable service dependency (${refused.unavailable}).`,
+      problem: `Feature plugin '${pluginId}' has an unavailable service dependency (${problem}).`,
     });
   }
 });
@@ -214,7 +247,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     root,
     encodeFeatureActivation,
   );
-  const inspect = (pointer: unknown) => verifyFeatureInstallation(root, pointer);
+  const inspect = (pointer: unknown) =>
+    verifyFeatureInstallation(root, pointer).pipe(Effect.map(checkDependencies));
 
   const acquireCompanion = Effect.fn("FeaturePluginInstaller.acquireCompanion")(function* (
     source: string,
@@ -313,13 +347,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       const existing =
         current ?? (yield* inspect(pointer).pipe(Effect.orElseSucceed(() => undefined)));
       if (existing?.installation.unavailable.length === 0) {
-        yield* requireActivatable(existing);
+        yield* requireActivatable(existing, current);
         return describe(existing, previous !== undefined);
       }
     }
     if (distribution) yield* stageDistribution(distribution, verifyFeatureArtifact);
     const installed = yield* inspect(pointer);
-    yield* requireActivatable(installed);
+    yield* requireActivatable(installed, current);
     if (!unchanged) {
       const selected = selectionPointer(
         installed.entries,
@@ -441,12 +475,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         if (entries.every((entry, index) => entry === current.entries[index])) {
           return describe(current, activation.previous !== undefined);
         }
-        const editor = current.installation.selection.selectedEditor;
+        const editor = current.pointer.format === 2 ? current.pointer.selectedEditor : undefined;
         const owner = editor?.slice(0, editor.lastIndexOf("/"));
         const disabled = yield* inspect(
           selectionPointer(entries, pluginId && pluginId !== owner ? editor : undefined),
         );
-        yield* requireComplete(disabled);
         yield* activate(disabled.pointer, current.pointer);
         return describe(disabled, true);
       }),
@@ -493,7 +526,9 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           });
         }
         const previous = yield* inspect(activation.previous);
-        yield* requireActivatable(previous);
+        const current =
+          previous.dependencyFailures.length > 0 ? yield* inspect(activation.active) : undefined;
+        yield* requireActivatable(previous, current);
         yield* activate(previous.pointer, activation.active);
         return describe(previous, true);
       }),
