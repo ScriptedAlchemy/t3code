@@ -729,8 +729,8 @@ const layerBase: Layer.Layer<
           continuations === undefined ? [] : yield* continuations.prepare(storedEvents);
         const activeRuns = new Map(
           storedEvents.flatMap(({ event }) =>
-            (event.type === "run.created" || event.type === "run.updated") &&
-            event.payload.policyWork !== undefined &&
+            ((event.type === "run.created" && event.payload.policyWork !== undefined) ||
+              event.type === "run.updated") &&
             ["preparing", "starting", "running"].includes(event.payload.status)
               ? [[event.payload.id, event.payload] as const]
               : [],
@@ -742,12 +742,17 @@ const layerBase: Layer.Layer<
             : yield* sql<{
                 readonly run_id: RunId;
                 readonly status: OrchestrationV2Run["status"];
-              }>`SELECT run_id, status
+                readonly owned: number;
+              }>`SELECT run_id, status, json_type(payload_json, '$.policyWork') IS NOT NULL AS owned
           FROM orchestration_v2_projection_runs WHERE run_id IN ${sql.in([...activeRuns.keys()])}`;
         const previous = new Map(previousRuns.map((run) => [run.run_id, run]));
         const startingPolicyRuns = [...activeRuns.values()].filter((run) => {
           const current = previous.get(run.id);
-          return current === undefined || current.status === "queued";
+          // A delayed update may omit the ownership that the projection keeps on this run.
+          return (
+            (run.policyWork !== undefined || current?.owned === 1) &&
+            (current === undefined || current.status === "queued")
+          );
         });
         const removals = new Map<ProjectId, string>();
         let start = 0;

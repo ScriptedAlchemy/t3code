@@ -395,10 +395,23 @@ export function applyOrchestrationV2ProjectionEvent(
       // Lifecycle updates carry the run as it was when the turn started. What the run returned
       // is written by its own event, and an update without it must not take it away.
       const known = base.runs.find((run) => run.id === event.payload.id);
-      const run =
-        event.payload.output === undefined && known?.output !== undefined
-          ? { ...event.payload, output: known.output }
-          : event.payload;
+      // Only creation and explicit release change ownership. Lifecycle events may carry
+      // a stale owner or omit it, and a different thread or message cannot inherit it.
+      let run = event.payload;
+      if (known !== undefined) {
+        const { policyWork: _policyWork, ...unowned } = run;
+        run = {
+          ...unowned,
+          ...(known.threadId === run.threadId &&
+          known.userMessageId === run.userMessageId &&
+          known.policyWork !== undefined
+            ? { policyWork: known.policyWork }
+            : {}),
+          ...(run.output === undefined && known.output !== undefined
+            ? { output: known.output }
+            : {}),
+        };
+      }
       const next = { ...base, runs: upsertEntity(base.runs, run) };
       const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
       const wasQueued = known?.status === "queued";

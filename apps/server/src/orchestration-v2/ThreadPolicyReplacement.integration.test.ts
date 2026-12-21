@@ -441,6 +441,50 @@ it.effect(
     }).pipe(Effect.provide(layerRuntime("reconnect-approval")), Effect.scoped),
 );
 
+it.effect.each(["parent", "child"] as const)(
+  "rejects a delayed promotion without explicit ownership after %s Stop",
+  (stop) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* activate(undefined, undefined, 10);
+      yield* createProject();
+      const parent = create("stop-fence");
+      yield* orchestrator.dispatch(parent);
+      const [task] = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents;
+      if (!task?.childThreadId) return yield* Effect.die("Expected an owned child");
+      const threadId = task.childThreadId;
+      yield* orchestrator.dispatch(send(parent.threadId, "stop-fence:enqueue", "enqueue"));
+      const execution = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.policyWork?.key === "follow-up",
+      );
+      if (execution?.status !== "queued") return yield* Effect.die("Expected a queued execution");
+      const { policyWork: _owner, ...stale } = execution;
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId: stop === "parent" ? parent.threadId : threadId,
+        commandId: CommandId.make("stop-fence:stop"),
+      });
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const error = yield* sink
+        .write({
+          events: [
+            {
+              id: EventId.make("stop-fence:delayed"),
+              type: "run.updated",
+              threadId,
+              runId: execution.id,
+              occurredAt: yield* DateTime.now,
+              payload: { ...stale, status: "starting" },
+            },
+          ],
+        })
+        .pipe(Effect.flip);
+      assert.include(error.cause, { _tag: "ThreadPolicyRefusal", reason: "stale-decision" });
+      assert.deepEqual(yield* orchestrator.getThreadProjection(threadId), before);
+    }).pipe(Effect.provide(layerRuntime("stop-fence")), Effect.scoped),
+);
+
 it.effect("returns busy for a settled policy execution while its child task remains open", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
