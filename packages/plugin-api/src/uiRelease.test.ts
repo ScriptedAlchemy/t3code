@@ -401,7 +401,6 @@ describe("feature browser projection", () => {
   });
 
   it.each([
-    [{ kind: "composer.intent.prepare", localId: "prepare", fields: ["text"], order: 0 }],
     [{ kind: "view.decorator", surface: "file.preview", localId: "decorate", order: 0 }],
     [{ kind: "view.replacement", surface: "file.preview", localId: "replace", order: 0 }],
   ] as const)("refuses a release with a kind the browser cannot register: %j", (contribution) => {

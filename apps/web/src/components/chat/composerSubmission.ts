@@ -104,16 +104,18 @@ export function submitComposerDraft(
     extension?: ComposerExtensionValidation | undefined;
     // Image compression can complete between the last render and dispatch.
     readAttachmentCount?: () => number;
+    validateAtDispatch?: boolean;
   },
 ): { validationMessage: string | null; didDispatch: boolean } {
-  const validationMessage =
-    getComposerSubmissionValidationMessage(options, options.resolve) ??
-    getComposerExtensionValidationMessage(
-      options,
-      options.extension,
-      options.readAttachmentCount,
-      options.resolve,
-    );
+  const validationMessage = options.validateAtDispatch
+    ? null
+    : (getComposerSubmissionValidationMessage(options, options.resolve) ??
+      getComposerExtensionValidationMessage(
+        options,
+        options.extension,
+        options.readAttachmentCount,
+        options.resolve,
+      ));
   if (validationMessage) {
     options.event?.preventDefault();
     return { validationMessage, didDispatch: false };

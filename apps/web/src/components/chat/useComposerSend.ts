@@ -1,3 +1,7 @@
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { captureComposerPreparation } from "./composerPreparation";
+import { getComposerSubmissionValidationMessage } from "./composerSubmission";
 import { prepareComposerContext } from "./composerContextAction";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
@@ -513,6 +517,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
+    preparation = captureComposerPreparation(environmentId, composerTargetKey(composerDraftTarget)),
   ) => {
     e?.preventDefault();
     // What the user pressed send on; uploads below can take a while, and a redirect must not
@@ -969,7 +974,8 @@ export function useComposerSend(input: ComposerSendInput) {
       : promptAtSend;
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
-    const promptForSend = extension?.command ?? withReplyReference(draftPrompt, replyTo);
+    const sourcePrompt = extension?.command ?? withReplyReference(draftPrompt, replyTo);
+    let promptForSend = sourcePrompt;
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (warnStrandedKnowledgeContext(sendCtx.knowledgeContexts)) return;
     if (queuedRunEdit.isEditing) {
@@ -1007,6 +1013,64 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    const changedPreparationMessage = () =>
+      m(msg("Draft changed while preparing this message. Review it and send again."));
+    let preparedIsCurrent: (() => boolean) | undefined;
+    if (preparation) {
+      const source = sendCtx.composerSnapshot;
+      if (
+        !source ||
+        !isCurrentRouteThread() ||
+        preparation.environmentId !== environmentId ||
+        source.environmentId !== environmentId ||
+        preparation.draftKey !== composerTargetKey(composerDraftTarget) ||
+        source.draftKey !== preparation.draftKey ||
+        !preparation.isCurrent()
+      ) {
+        setThreadError(activeThread.id, changedPreparationMessage());
+        return;
+      }
+      const prepared = preparation.prepare({
+        snapshot: {
+          ...source,
+          projectId: activeThread.projectId,
+          threadId: activeThread.id,
+          text: sourcePrompt,
+          attachmentCount: composerImages.length + composerFiles.length + (extension ? 1 : 0),
+        },
+        dispatchMode,
+        submissionTarget: "provider-turn",
+      });
+      if (prepared.decision === "reject") {
+        setThreadError(activeThread.id, prepared.message);
+        return;
+      }
+      const validationMessage = getComposerSubmissionValidationMessage(
+        {
+          prompt: prepared.intent.snapshot.text,
+          submissionTarget: "provider-turn",
+        },
+        m,
+      );
+      if (validationMessage !== null) {
+        setThreadError(activeThread.id, validationMessage);
+        return;
+      }
+      const validation = preparation.validate(prepared.intent);
+      if (validation.decision === "reject") {
+        setThreadError(activeThread.id, validation.message);
+        return;
+      }
+      preparedIsCurrent = () =>
+        isCurrentRouteThread() && preparation.isCurrent() && prepared.isCurrent();
+      if (!preparedIsCurrent()) {
+        setThreadError(activeThread.id, changedPreparationMessage());
+        return;
+      }
+      promptForSend = prepared.intent.snapshot.text;
+      dispatchMode = prepared.intent.dispatchMode ?? dispatchMode;
+      if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
+    }
     const {
       trimmedPrompt: trimmed,
       sendableTerminalContexts: sendableComposerTerminalContexts,
@@ -1031,7 +1095,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerReviewComments.length === 0 &&
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0
-        ? parseCodexFeedbackCommand(trimmed)
+        ? parseCodexFeedbackCommand(sourcePrompt.trim())
         : null;
     if (feedbackCommand && multipleModelSelections === null) {
       if (!isServerThread || activeThread.activeProviderThreadId === null) {
@@ -1095,7 +1159,11 @@ export function useComposerSend(input: ComposerSendInput) {
       composerThreadContexts.length === 0 &&
       composerEnvironmentContexts.length === 0 &&
       replyTo === null;
-    if (freshSessionAvailable && composerHoldsOnlyText && isClearComposerCommand(trimmed)) {
+    if (
+      freshSessionAvailable &&
+      composerHoldsOnlyText &&
+      isClearComposerCommand(sourcePrompt.trim())
+    ) {
       armFreshSession(routeThreadKey);
       clearComposerDraftContent(composerDraftTarget);
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
@@ -1194,7 +1262,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     const standaloneSlashCommand =
       sendInteractionModeEnabled && composerHoldsOnlyText
-        ? parseStandaloneComposerSlashCommand(trimmed)
+        ? parseStandaloneComposerSlashCommand(sourcePrompt.trim())
         : null;
     if (standaloneSlashCommand && multipleModelSelections === null) {
       handleInteractionModeChange(standaloneSlashCommand);
@@ -1244,10 +1312,11 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContexts,
       replyTo,
     });
-    // A refused send restores the selection, never an unbound command in the editor.
-    const sendSnapshot = extension
-      ? { ...turnSnapshot, draftText: draftAtSend.prompt }
-      : turnSnapshot;
+    // Retry restores the user-owned text, even if the outgoing intent or command differed.
+    const sendSnapshot =
+      extension || preparedIsCurrent
+        ? { ...turnSnapshot, draftText: extension ? draftAtSend.prompt : draftPrompt }
+        : turnSnapshot;
     const {
       files: composerFilesSnapshot,
       attachments: composerAttachmentsSnapshot,
@@ -1482,6 +1551,7 @@ export function useComposerSend(input: ComposerSendInput) {
       .getState()
       .getComposerDraft(composerDraftTarget);
     const draftChangedDuringPreparation = () => {
+      if (preparedIsCurrent && !preparedIsCurrent()) return true;
       if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
         return true;
       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -1706,7 +1776,8 @@ export function useComposerSend(input: ComposerSendInput) {
         !declined ||
         draftChanged ||
         approvalArrived ||
-        currentRouteThreadKeyRef.current !== routeThreadKey
+        currentRouteThreadKeyRef.current !== routeThreadKey ||
+        (preparedIsCurrent && !preparedIsCurrent())
       ) {
         sendInFlightRef.current = false;
         setDockedDraftHeroThreadKey((currentThreadKey) =>
@@ -1766,7 +1837,10 @@ export function useComposerSend(input: ComposerSendInput) {
         createdAt: messageCreatedAt,
         attachmentsPromise: turnAttachmentsPromise,
         usesAttachmentUploads: turnUsesAttachmentUploads,
-        readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
+        readFileBlockReason: () =>
+          preparedIsCurrent && !preparedIsCurrent()
+            ? changedPreparationMessage()
+            : readLiveAttachmentCapabilities().fileBlockReason,
         buildOutgoingMessageContext,
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
@@ -1857,6 +1931,7 @@ export function useComposerSend(input: ComposerSendInput) {
 
     const turnAttachmentsResult = await settlePromise(async () => {
       const turnAttachments = await turnAttachmentsPromise;
+      if (preparedIsCurrent && !preparedIsCurrent()) throw new Error(changedPreparationMessage());
       if (preparedContext && (!preparedContext.current() || !isCurrentRouteThread()))
         throw new Error(unavailableContext());
       const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
@@ -1899,6 +1974,9 @@ export function useComposerSend(input: ComposerSendInput) {
 
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
+    if (failure === null && preparedIsCurrent && !preparedIsCurrent()) {
+      failure = AsyncResult.failure(Cause.die(new Error(changedPreparationMessage())));
+    }
     if (failure === null && turnAttachmentsResult._tag === "Success") {
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       const bootstrap =
@@ -2291,8 +2369,21 @@ export function useComposerSend(input: ComposerSendInput) {
     if (ready && draftReady) return onSendLatest(...args);
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
-  const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
-    args[0]?.preventDefault();
+  const onSendWithRouting = async (
+    event?: Parameters<typeof onSend>[0],
+    mode?: ComposerDispatchMode,
+    intent?: ComposerSubmissionIntent,
+    annotation?: Parameters<typeof onSend>[3],
+  ) => {
+    const args = [
+      event,
+      mode,
+      intent,
+      annotation,
+      undefined,
+      captureComposerPreparation(environmentId, composerTargetKey(composerDraftTarget)),
+    ] as const;
+    event?.preventDefault();
     const workspaceDefault =
       draftId && !sendInFlightRef.current ? readPendingWorkspaceDefault(draftId) : null;
     if (workspaceDefault === null) return sendWithEnvironmentRefresh(...args);
