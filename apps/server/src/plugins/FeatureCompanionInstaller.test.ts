@@ -453,6 +453,40 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
     );
 
+    it.effect("preserves the active pin when a replacement requires an unselected service", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const digest = yield* Digest.Digest;
+        const source = yield* fs.makeTempDirectoryScoped();
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const initial = yield* writeCompanion(source, { hosted: true });
+        const active = yield* service.enable(source, initial.pin);
+        const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+        const before = yield* fs.readFileString(activation);
+
+        yield* writeCompanion(source, { nodeOnly: true, releaseId: "needs-service" });
+        const manifestPath = path.join(source, "federation-artifacts.json");
+        const manifest = JSON.parse(yield* fs.readFileString(manifestPath));
+        manifest.variants[0].release.requiredServices = [
+          {
+            localId: "service",
+            token: { id: "example.service", version: "1", scope: "project", target: "node" },
+            providers: ["example/provider"],
+          },
+        ];
+        const bytes = new TextEncoder().encode(JSON.stringify(manifest));
+        const pin = yield* digest.digestHex(Digest.sha256, bytes);
+        yield* fs.writeFile(manifestPath, bytes);
+
+        const failure = yield* service.enable(source, pin).pipe(Effect.flip);
+        expect(failure.message).toContain("missing-service:service");
+        expect(yield* fs.readFileString(activation)).toBe(before);
+        expect(yield* (yield* installer(stateDir)).status()).toEqual(active);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect(
       "enables only host-approved HTTPS pins and rolls back with verified offline files",
       () =>

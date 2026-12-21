@@ -26,7 +26,11 @@ import {
   verifyFeatureArtifact,
   verifyFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
-import { InstalledFeatureSelection } from "@t3tools/plugin-api/feature-release";
+import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
+import {
+  InstalledFeatureSelection,
+  projectServerFeatures,
+} from "@t3tools/plugin-api/feature-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -157,6 +161,21 @@ const requireComplete = Effect.fn("FeaturePluginInstaller.requireComplete")(func
   const unavailable = verified.installation.unavailable[0];
   if (unavailable) {
     return yield* new ProviderInstallationError({ problem: unavailable.reason });
+  }
+});
+
+const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable")(function* (
+  verified: Verified,
+) {
+  yield* requireComplete(verified);
+  const { plugins } = projectServerFeatures(verified.installation.selection);
+  const enabled = plugins.flatMap(({ enabled, release }) => (enabled ? [release] : []));
+  const plan = planFeatureDependencies(enabled, new Set(enabled.map(({ pluginId }) => pluginId)));
+  const refused = plan.plugins.find(({ unavailable }) => unavailable !== undefined);
+  if (refused) {
+    return yield* new ProviderInstallationError({
+      problem: `Feature plugin '${refused.pluginId}' has an unavailable service dependency (${refused.unavailable}).`,
+    });
   }
 });
 
@@ -294,12 +313,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       const existing =
         current ?? (yield* inspect(pointer).pipe(Effect.orElseSucceed(() => undefined)));
       if (existing?.installation.unavailable.length === 0) {
+        yield* requireActivatable(existing);
         return describe(existing, previous !== undefined);
       }
     }
     if (distribution) yield* stageDistribution(distribution, verifyFeatureArtifact);
     const installed = yield* inspect(pointer);
-    yield* requireComplete(installed);
+    yield* requireActivatable(installed);
     if (!unchanged) {
       const selected = selectionPointer(
         installed.entries,
@@ -473,7 +493,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           });
         }
         const previous = yield* inspect(activation.previous);
-        yield* requireComplete(previous);
+        yield* requireActivatable(previous);
         yield* activate(previous.pointer, activation.active);
         return describe(previous, true);
       }),
