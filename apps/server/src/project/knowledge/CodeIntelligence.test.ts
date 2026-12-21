@@ -12,6 +12,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeCryptoEffect from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
   OrchestrationV2AppThread,
@@ -47,7 +48,7 @@ import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 import * as CodeIntelligence from "./CodeIntelligence.ts";
 import { indexRootFor, linkCheckoutSources } from "./codeIndexLayout.ts";
-import { pinPublishedGeneration } from "./codeIndexLocks.ts";
+import * as CodeIndexLocks from "./codeIndexLocks.ts";
 import { rankListing } from "./codeIntelligenceWorker.ts";
 import * as FileHistory from "./FileHistory.ts";
 
@@ -1461,6 +1462,33 @@ it.effect("removes a checkout's index while a build is in flight", () =>
   ),
 );
 
+it.effect("keeps an index rebuilt while legacy cleanup is in flight", () =>
+  withFixture((fixture) =>
+    Effect.gen(function* () {
+      const gate = buildGate();
+      const { removeCheckoutIndex, refresh, indexRoot } = yield* checkoutService(
+        fixture.root,
+        () => ["src/defs.ts"],
+        { beforeLegacyCommand: gate.beforeBuildCommand },
+      );
+      assert.deepInclude(yield* refresh(), { _tag: "Published" });
+      const held = yield* gate.holdNext;
+      const removal = yield* removeCheckoutIndex(fixture.root).pipe(Effect.forkScoped);
+      yield* Deferred.await(held.entered);
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          NodePath.join(fixture.root, "src/defs.ts"),
+          "export function rebuilt() {}\n",
+        ),
+      );
+      assert.deepInclude(yield* refresh(), { _tag: "Published" });
+      yield* Deferred.succeed(held.release, undefined);
+      yield* Fiber.join(removal);
+      assert.equal(yield* indexedSymbolCount(indexRoot(fixture.root), "rebuilt"), 1);
+    }),
+  ),
+);
+
 it.effect("keeps a generation a reader pins while removing the rest of the index", () =>
   withFixture((fixture) =>
     Effect.gen(function* () {
@@ -1470,7 +1498,7 @@ it.effect("keeps a generation a reader pins while removing the rest of the index
       );
       const root = indexRoot(fixture.root);
       assert.deepEqual(yield* refresh(), { _tag: "Published", generation: 1 });
-      const pin = yield* Effect.sync(() => pinPublishedGeneration(root));
+      const pin = yield* Effect.sync(() => CodeIndexLocks.pinPublishedGeneration(root));
       assert.equal(pin.generation, 1);
 
       yield* removeCheckoutIndex(fixture.root);
@@ -1804,7 +1832,7 @@ it.effect("removes the index folders an older version left in the checkout", () 
   ),
 );
 
-it.effect("finds and removes an older version's folders in a checkout with no index yet", () =>
+it.effect("removes an older version's folders from a checkout with no index yet", () =>
   withFixture((fixture) =>
     Effect.gen(function* () {
       const control = NodePath.join(fixture.root, ".codegraph-t3");
@@ -1812,18 +1840,17 @@ it.effect("finds and removes an older version's folders in a checkout with no in
         fixture.root,
         () => ["src/defs.ts"],
       );
-      assert.isFalse(yield* hasCheckoutIndex(fixture.root));
       yield* Effect.promise(async () => {
         await NodeFSP.mkdir(control);
         await NodeFSP.writeFile(NodePath.join(control, "published"), "1");
       });
       assert.isFalse(NodeFS.existsSync(indexRoot(fixture.root)));
-      assert.isTrue(yield* hasCheckoutIndex(fixture.root));
+      // Only T3's own index counts; the checkout itself is read in the analysis process.
+      assert.isFalse(yield* hasCheckoutIndex(fixture.root));
 
       // Settling a thread takes this path, so a worktree nothing rebuilds is still cleaned up.
       yield* removeCheckoutIndex(fixture.root);
       assert.isFalse(NodeFS.existsSync(control));
-      assert.isFalse(yield* hasCheckoutIndex(fixture.root));
       assert.isTrue(NodeFS.existsSync(NodePath.join(fixture.root, "src/defs.ts")));
     }),
   ),
@@ -1848,7 +1875,14 @@ it.effect("clears an older version's folders from checkouts and leaves their ind
         });
       });
 
-      yield* removeLegacyIndexes([broken, fixture.root]);
+      // A permission prompt in the server process would block every HTTP request.
+      const localScan = vi.spyOn(CodeIndexLocks, "hasLegacyIndexFiles");
+      try {
+        yield* removeLegacyIndexes([broken, fixture.root]);
+        assert.strictEqual(localScan.mock.calls.length, 0);
+      } finally {
+        localScan.mockRestore();
+      }
 
       assert.isFalse(NodeFS.existsSync(control));
       assert.isTrue(yield* hasCheckoutIndex(fixture.root));
@@ -1889,6 +1923,30 @@ it.effect("leaves a linked .codegraph-t3 and its target alone", () =>
       assert.isTrue(NodeFS.lstatSync(control).isSymbolicLink());
       assert.equal(yield* Effect.promise(() => NodeFSP.readFile(victim, "utf8")), "untouched");
       assert.isTrue(NodeFS.existsSync(NodePath.join(fixture.worktree, "src/work.ts")));
+    }),
+  ),
+);
+
+it.effect("retries an unreadable legacy folder on the next build", (context) =>
+  withFixture((fixture) =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return context.skip();
+      const control = NodePath.join(fixture.root, ".codegraph-t3");
+      const { refresh } = yield* checkoutService(fixture.root, () => ["src/defs.ts"]);
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(control);
+        await NodeFSP.writeFile(NodePath.join(control, "published"), "1");
+        await NodeFSP.chmod(control, 0);
+      });
+      try {
+        if (NodeFS.existsSync(NodePath.join(control, "published"))) return context.skip();
+        assert.deepEqual(yield* refresh(), { _tag: "Published", generation: 1 });
+      } finally {
+        yield* Effect.promise(() => NodeFSP.chmod(control, 0o700));
+      }
+      yield* editDefinition(fixture.root, "second");
+      assert.deepEqual(yield* refresh(), { _tag: "Published", generation: 2 });
+      assert.isFalse(NodeFS.existsSync(control));
     }),
   ),
 );
@@ -2007,6 +2065,28 @@ it.effect("sweeps indexes for checkouts that are gone or no longer known", () =>
         "export function workOnly() { return 2; }\n",
       );
       assertClearedIndex(orphanRoot);
+    }),
+  ),
+);
+
+it.effect("keeps a known checkout's index while its parent is inaccessible", (context) =>
+  withFixture((fixture) =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return context.skip();
+      const checkout = NodePath.join(fixture.root, "src");
+      const { refresh, removeOrphanedIndexes, hasCheckoutIndex } = yield* checkoutService(
+        checkout,
+        () => ["defs.ts"],
+      );
+      assert.deepInclude(yield* refresh(), { _tag: "Published" });
+      yield* Effect.promise(() => NodeFSP.chmod(fixture.root, 0));
+      try {
+        if (NodeFS.existsSync(checkout)) return context.skip();
+        yield* removeOrphanedIndexes(() => true);
+      } finally {
+        yield* Effect.promise(() => NodeFSP.chmod(fixture.root, 0o700));
+      }
+      assert.isTrue(yield* hasCheckoutIndex(checkout));
     }),
   ),
 );
