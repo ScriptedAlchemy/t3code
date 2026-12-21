@@ -64,6 +64,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { RelativeTime } from "~/components/RelativeTime";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import {
@@ -866,6 +867,29 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     primaryEnvironmentId,
   };
 
+  const pluginViews = (
+    <HostViewSurface
+      surface="thread.linked-items"
+      owner={threadRef}
+      data={{
+        items: [
+          ...links.map((link) => ({
+            id: `${link.host}/${link.repository}#${link.number}`,
+            title: link.snapshot?.title ?? `${link.repository}#${link.number}`,
+            kind: "pull-request" as const,
+            url: link.url,
+          })),
+          ...allIssues.map((issue) => ({
+            id: `${issue.tracker}/${issue.host}/${issue.scope}/${issue.key}`,
+            title: issue.title,
+            kind: "issue" as const,
+            url: issue.url,
+          })),
+        ],
+      }}
+    />
+  );
+
   if (linkCount === 0 && allIssues.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
@@ -883,6 +907,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           <PlusIcon className="size-3.5" />
           <T>Link pull request</T>
         </Button>
+        {pluginViews}
       </div>
     );
   }
@@ -899,6 +924,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           onSort={sortItems}
           onToggleStatus={toggleStatus}
         />
+        <div className="shrink-0 empty:hidden">{pluginViews}</div>
         <p className="sr-only" role="status">
           {gt`${plural(
             {

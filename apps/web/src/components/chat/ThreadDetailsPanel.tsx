@@ -60,6 +60,7 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -376,6 +377,18 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           <>
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
+              <HostViewSurface
+                surface="thread.details"
+                owner={
+                  props.isServerThread
+                    ? activeThreadRef
+                    : { environmentId: props.environmentId, projectId: props.projectId }
+                }
+                data={{
+                  projectName: props.activeProjectName ?? null,
+                  workingDirectory: props.gitCwd,
+                }}
+              />
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">

@@ -7,7 +7,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
-import { UiViewSurface, type UiViewIdentity } from "@t3tools/plugin-api/ui";
+import { UiViewSurface, type UiViewIdentity, type UiViewName } from "@t3tools/plugin-api/ui";
 import { isHostPath } from "@t3tools/shared/path";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -23,6 +23,10 @@ import { livePluginWorktree } from "./pluginPageNavigation";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
 const noThread = Atom.make(null);
+
+/** Both surfaces receive the saved workspace file, so they share one admission. */
+const isSavedSourceSurface = (surface: UiViewName) =>
+  surface === "file.preview" || surface === "file.preview.actions";
 
 interface SourceActionsProps {
   readonly threadRef: ScopedThreadRef;
@@ -40,7 +44,7 @@ export function WorkspaceSourceActions(props: SourceActionsProps) {
     registry.getSnapshot,
     registry.getSnapshot,
   );
-  if (!views.some((view) => view.surface === "file.preview.actions")) return null;
+  if (!views.some((view) => isSavedSourceSurface(view.surface))) return null;
   return <RegisteredSourceActions registry={registry} views={views} {...props} />;
 }
 
@@ -74,7 +78,7 @@ function RegisteredSourceActions({
   const allowView = (view: UiViewIdentity) =>
     workspaceRuntimeRequestGeneration(config, { environmentId }, view) !== null;
   if (
-    !views.some((view) => view.surface === "file.preview.actions" && allowView(view)) ||
+    !views.some((view) => isSavedSourceSurface(view.surface) && allowView(view)) ||
     !connected ||
     !canRead ||
     !canReadFiles ||
@@ -109,6 +113,13 @@ function RegisteredSourceActions({
         ])}
         scope={scope}
       >
+        <UiViewSurface
+          registry={registry}
+          allowView={allowView}
+          surface="file.preview"
+          scope={scope}
+          data={{ path, text: contents, initialLine: revealLine }}
+        />
         <UiViewSurface
           registry={registry}
           allowView={allowView}

@@ -36,6 +36,7 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -111,6 +112,16 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
+        <HostViewSurface
+          surface="timeline.message"
+          owner={ctx.threadRef}
+          data={{
+            messageId: row.message.id,
+            role: "assistant",
+            text: messageText,
+            streaming: Boolean(row.message.streaming),
+          }}
+        />
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (
@@ -184,6 +195,11 @@ export function SentMessageTimelineRow({
           onImageExpand={ctx.onImageExpand}
         />
       </AssistantCitationSource>
+      <HostViewSurface
+        surface="timeline.message"
+        owner={ctx.threadRef}
+        data={{ messageId: row.id, role: "assistant", text: row.text, streaming: false }}
+      />
     </div>
   );
 }
@@ -317,6 +333,16 @@ function AssistantMessageMeta({
           {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
         </SharedTooltipTrigger>
       )}
+      <HostViewSurface
+        surface="timeline.actions"
+        owner={ctx.threadRef}
+        data={{
+          messageId: message.id,
+          role: "assistant",
+          text: message.text,
+          streaming: Boolean(message.streaming),
+        }}
+      />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { projectIconTintClassName } from "../../projectIconColors";
@@ -1435,6 +1436,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ) : null}
     </span>
   );
+  // Admitted plugin views follow the title as their own row items.
+  const titleWithViews = (
+    <>
+      {title}
+      {isRenaming ? null : (
+        <HostViewSurface
+          surface="sidebar.thread"
+          owner={threadRef}
+          data={{ title: thread.title, active: props.isActive }}
+        />
+      )}
+    </>
+  );
 
   const prBadgeShape = useSharedThreadPullRequestBadge(
     thread.environmentId,
@@ -1729,7 +1743,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
-            {title}
+            {titleWithViews}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -1977,7 +1991,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline ? projectFavicon : null}
             {draftIndicator}
-            {title}
+            {titleWithViews}
             {outline ? (
               // The title keeps most of the line: a long machine name truncates first.
               <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">

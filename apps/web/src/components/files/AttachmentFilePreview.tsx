@@ -47,6 +47,7 @@ import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { PreviewImage } from "./PreviewImage";
@@ -436,7 +437,20 @@ export function AttachmentFilePreview(props: {
         </ScrollArea>
       </RenderedMarkdownFind>
     ) : (
-      <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
+      <>
+        <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
+        {/* Only a thread's own uploaded file; drafts and media files have no thread owner yet. */}
+        {props.threadRef &&
+        props.asset &&
+        "attachmentId" in props.asset &&
+        props.asset.environmentId === props.threadRef.environmentId ? (
+          <HostViewSurface
+            surface="file.preview"
+            owner={props.threadRef}
+            data={{ path: props.name, text: content.text, initialLine: null }}
+          />
+        ) : null}
+      </>
     )
   ) : kind === "archive" || kind === "sqlite" ? (
     <BinaryFilePreview

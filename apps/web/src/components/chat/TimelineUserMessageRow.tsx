@@ -38,6 +38,7 @@ import {
   isVideoAttachment,
 } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 import {
   ArrowRightIcon,
   CalendarClockIcon,
@@ -1005,6 +1006,12 @@ function UserTimelineRow({
   // Touch shows actions all the time, and narrow lanes have no room beside the
   // bubble, so both keep the actions on their own line.
   const floatActions = row.groupedWithNext === true && !coarsePointer;
+  const viewData = {
+    messageId: row.message.id,
+    role: "user",
+    text: plainText,
+    streaming: Boolean(row.message.streaming),
+  } as const;
   const messageActions = (
     <div
       className={cn(
@@ -1064,6 +1071,7 @@ function UserTimelineRow({
             messageId={row.message.id}
           />
         ) : null}
+        <HostViewSurface surface="timeline.actions" owner={ctx.threadRef} data={viewData} />
       </div>
     </div>
   );
@@ -1326,6 +1334,7 @@ function UserTimelineRow({
           </div>
         ) : null}
       </div>
+      <HostViewSurface surface="timeline.message" owner={ctx.threadRef} data={viewData} />
       <UserMessageProjectedStatus row={row} />
       {note ? (
         <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
