@@ -267,7 +267,7 @@ const seed = Effect.fn("ScoringSmokeSeed.write")(function* (nodeEntry: string) {
   } satisfies FeatureScoringSmokeSeed;
 });
 
-const seedFeatureScoringSmoke = Effect.fn("seedFeatureScoringSmoke")(function* (
+export const seedFeatureScoringSmoke = Effect.fn("seedFeatureScoringSmoke")(function* (
   filename: string,
   nodeEntry: string,
 ) {

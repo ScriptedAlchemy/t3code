@@ -36,7 +36,6 @@ import {
   scoringDomain,
   scoringIdentity,
   scoringModelSelection,
-  scoringRelease,
 } from "@t3tools/plugin-thread-context/scoring-metadata";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Console from "effect/Console";
@@ -64,6 +63,9 @@ import {
   scoringFixtureApiKey,
   scoringFixtureReply,
 } from "../../../examples/plugin-thread-context/scripts/scoring-model.ts";
+import { featurePluginSmokeSelection } from "../../../scripts/feature-plugin-smoke-selection.ts";
+import { readFeatureScoringSmokeEvidence } from "../../../scripts/lib/featureScoringSmokeEvidence.ts";
+import { seedFeatureScoringSmoke } from "./seed-feature-scoring-smoke.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
@@ -96,7 +98,7 @@ class ScoringProofError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ScoringProofError", { stage: Schema.String, cause: Schema.Defect() }) {}
 
-const assert = (stage: string, check: () => void) =>
+const assert = <A>(stage: string, check: () => A) =>
   Effect.try({ try: check, catch: (cause) => new ScoringProofError({ stage, cause }) });
 const decodeMcpResult = Schema.decodeUnknownEffect(Schema.fromJsonString(PluginOperationResult));
 const decodeScoringState = Schema.decodeUnknownEffect(ScoringState);
@@ -336,8 +338,8 @@ const gitCapture = Layer.mock(CheckpointService.CheckpointServiceV2)({
 function runtimeLayer(
   filename: string,
   selection: FeaturePluginSelection,
-  loader: FeatureRuntime.FeatureRemoteLoader,
   baseUrl: string,
+  options: { loader?: FeatureRuntime.FeatureRemoteLoader; baseDir?: string },
 ) {
   const generators = TextGenerators.layer.pipe(
     Layer.provide(
@@ -372,7 +374,7 @@ function runtimeLayer(
     Layer.provideMerge(FeatureHostLayers.layerProjects),
     Layer.provideMerge(FeatureHostLayers.layerEvents),
   );
-  const features = FeatureRuntime.layerFromSelection(selection, loader).pipe(
+  const features = FeatureRuntime.layerFromSelection(selection, options.loader).pipe(
     Layer.provideMerge(host),
   );
   const capture = CheckpointCaptureService.layer.pipe(
@@ -383,16 +385,20 @@ function runtimeLayer(
     Layer.provideMerge(
       Layer.mergeAll(FeatureStateStore.layer, ProjectStore.layer, ProjectionStore.layer),
     ),
+    Layer.provide(
+      options.baseDir
+        ? ServerEnvironment.layerIdentity
+        : Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+    ),
     Layer.provide(SecureRandom.layerWebCrypto),
-    Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "scoring-proof-" })),
+    Layer.provide(
+      ServerConfig.layerTest("/fixture", options.baseDir ?? { prefix: "scoring-proof-" }),
+    ),
     Layer.provide(VcsProcess.layer),
     Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
     Layer.provide(NodeCrypto.layer),
-    Layer.provide(
-      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-        getEnvironmentId: Effect.succeed(environmentId),
-      }),
-    ),
   );
 }
 
@@ -489,12 +495,90 @@ const checkUiAndMcp = Effect.fn("ScoringProof.checkUiAndMcp")(function* (target:
   });
 });
 
+const checkPackagedScoring = Effect.fn("ScoringProof.packaged")(function* (
+  selection: FeaturePluginSelection,
+  scoringEntry: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-launch-" });
+  const baseDir = path.join(home, "t3");
+  const filename = path.join(baseDir, "userdata/statev2.sqlite");
+  const fixture = yield* path.fromFileUrl(
+    new URL("../../../scripts/fixtures/desktop-launch/statev2.sqlite", import.meta.url),
+  );
+  yield* fs.makeDirectory(path.dirname(filename), { recursive: true });
+  yield* fs.copyFile(fixture, filename);
+  const seed = yield* seedFeatureScoringSmoke(filename, scoringEntry);
+  const model = yield* acquireScoringModel(0);
+  yield* Effect.gen(function* () {
+    const runtime = yield* FeatureRuntime.FeatureRuntime;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const count = yield* worker.drain();
+    const active = (pluginId: string) =>
+      assert("packaged-activation", () => {
+        const plugin = runtime.catalog.find((entry) => entry.pluginId === pluginId);
+        NodeAssert.ok(plugin?.available && plugin.generation, `${pluginId} must be active`);
+        return {
+          pluginId,
+          releaseId: plugin.releaseId,
+          hostApiVersion: plugin.hostApiVersion,
+          generation: plugin.generation,
+        };
+      });
+    const context = yield* active("t3/thread-context");
+    const scoring = yield* active(scoringIdentity.pluginId);
+    const durable = yield* assert("packaged-checkpoint-recovery", () => {
+      NodeAssert.equal(count, 1);
+      const requests = model.requests();
+      NodeAssert.equal(requests.length, 1);
+      const prompt = requests[0]!.messages[0].content;
+      NodeAssert.ok(prompt.includes(seed.checkpointId));
+      NodeAssert.ok(prompt.includes(seed.resultText));
+      return readFeatureScoringSmokeEvidence(filename, seed);
+    });
+    const scope = {
+      environmentId: EnvironmentId.make(seed.environmentId),
+      projectId: ProjectId.make(seed.projectId),
+      threadId: ThreadId.make(seed.threadId),
+    };
+    const invoke = (plugin: typeof context, operationId: string) =>
+      runtime.invoke(
+        {
+          ...plugin,
+          operationId,
+          operationVersion: "1",
+          requestId: `packaged-${operationId}`,
+          scope,
+          input: {},
+        },
+        { ...principal, scopes: [AuthOrchestrationReadScope] },
+      );
+    const score = yield* invoke(scoring, "result");
+    const thread = yield* invoke(context, "thread-context");
+    yield* assert("packaged-readback", () => {
+      NodeAssert.deepStrictEqual(score.value, { result: durable.completion.receipt.value });
+      NodeAssert.partialDeepStrictEqual(thread.value, {
+        ...scope,
+        threadTitle: "Release launch check",
+      });
+    });
+  }).pipe(Effect.provide(runtimeLayer(filename, selection, model.baseUrl, { baseDir })));
+  yield* Console.log(
+    `Both packaged plugins served reads. One request scored ${scoringFixtureReply.score}/100 with trigger and completion receipts, a scored event and a notice.`,
+  );
+}, Effect.scoped);
+
 type RemoteModule = typeof import("../../../examples/plugin-thread-context/src/scoringServer.ts");
 type Gate = { started: Deferred.Deferred<void>; finish: Deferred.Deferred<void> };
 
 const checkFeatureScoringRuntime = Effect.gen(function* () {
   const artifact = yield* acquireThreadContextArtifacts(0);
-  const release = scoringRelease(artifact.entry);
+  const packaged = featurePluginSmokeSelection(artifact.entry, { scoring: true });
+  const { release } = yield* Effect.fromNullishOr(
+    packaged.plugins.find(({ release }) => release.pluginId === scoringIdentity.pluginId),
+  );
+  yield* checkPackagedScoring(packaged, release.artifacts.node.entry);
   const selection = (enabled: boolean): FeaturePluginSelection => ({
     format: 1,
     plugins: [{ enabled, release }],
@@ -531,7 +615,7 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
       Effect.mapError((cause) => new ScoringProofError({ stage: "artifact", cause })),
     );
   const session = (enabled: boolean, load = loader) =>
-    Layer.fresh(runtimeLayer(filename, selection(enabled), load, model.baseUrl));
+    Layer.fresh(runtimeLayer(filename, selection(enabled), model.baseUrl, { loader: load }));
   const first = fixture("first");
   const absent = fixture("absent");
   const disabled = fixture("disabled");
