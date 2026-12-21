@@ -387,7 +387,7 @@ Both artifacts run as trusted code. Acquire resources inside activation or invoc
 The Node check installs the server-only TLA-ts plugin and verifies a counterexample from its packaged worker. It also packages and installs both thread-context releases alongside a provider fixture. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-tla-ts build:federation
+vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tla-ts build:federation
 node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-federation.ts
 cd apps/web
@@ -396,6 +396,16 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 ```
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
+
+### Project worker evidence
+
+Workers that declare canonical project evidence can read inactive threads without a client opening them. T3 owns the transcripts, thread relationships and linked pull requests. Keep source references in derived indexes and hydrate through scoped host reads. A move or deletion invalidates evidence selected through the old project. Use the query page’s whole-thread revision when reading all chunks of a record.
+
+Capture the project cursor before enumerating current worktrees. When a page reports `resync-required`, rebuild derived sources before saving the replacement cursor. Drain pages through the fixed watermark, including empty intermediate pages. Once caught up, use the interruptible wake hint and resume from the last cursor. Catch-up scans bounded windows of the shared application log per worker, and coalesced wake hints may concern unrelated activity. Measure that scanning cost when choosing concurrency across many projects.
+
+Linked PR detail, activity and checks are separate observations from the host’s provider service. Each can be unavailable, stale or truncated. A changed link, workspace or worker lifetime invalidates in-flight results. Attribute code to explicit Git revisions, since the provider may omit the exact base SHA or return checks from a different head.
+
+The Node check above loads the emitted Thread Context container, binds the scoped host service over temporary SQLite, reads a canonical message across chunks, and resumes from the original cursor after a committed edit. The federation workflow also runs the host evidence, linked-PR race, worker lifecycle and project-change suites. Those tests use controlled provider responses.
 
 ### Feature state and recovery
 
