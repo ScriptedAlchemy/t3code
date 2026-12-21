@@ -47,6 +47,17 @@ interface CdpCommand {
   readonly sessionId?: string;
 }
 
+interface BindingClaim {
+  confirmed: boolean;
+  pending: number;
+}
+
+interface Binding {
+  readonly owners: Map<string, BindingClaim>;
+  /** Whether the tab accepted an add for the name since the relay last released it. */
+  accepted: boolean;
+}
+
 const isCommand = (value: unknown): value is CdpCommand =>
   typeof value === "object" &&
   value !== null &&
@@ -158,11 +169,17 @@ export function createCdpRelayConnection(
   const extraNetworkEnabled = new Set<string>();
   const extraRuntimeEnabled = new Set<string>();
   // Chromium sends a binding's calls only to the session that added it; the shared debugger sends them to all.
-  const bindingsBySession = new Map<string, Set<string>>();
-  // Counts each owner's removals per name, so an add that was still pending then does not claim it.
-  const bindingReleases = new Map<string, number>();
-  const bindingRevision = (sessionId: string, name: string) =>
-    bindingReleases.get(`${sessionId}\0${name}`) ?? 0;
+  // The tab holds one binding per name for every session, so each name tracks the sessions that
+  // claim it and whether the tab accepted it. A release drops an owner's claim, so an add still
+  // pending then cannot revive it.
+  const bindings = new Map<string, Binding>();
+  const bindingFor = (name: string) => {
+    const entry = bindings.get(name) ?? { owners: new Map(), accepted: false };
+    bindings.set(name, entry);
+    return entry;
+  };
+  const releaseBinding = (name: string) =>
+    target.send("Runtime.removeBinding", { name }, undefined).catch(() => undefined);
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -246,11 +263,18 @@ export function createCdpRelayConnection(
           sessions.delete(sessionId);
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
-          bindingsBySession.delete(sessionId);
+          const released: Array<Promise<unknown>> = [];
+          for (const [name, binding] of bindings) {
+            if (!binding.owners.delete(sessionId) || binding.owners.size > 0) continue;
+            // The session was the name's last owner, so a later session must not inherit it.
+            bindings.delete(name);
+            released.push(releaseBinding(name));
+          }
           unackedFrames.delete(sessionId);
           skippedFrames.delete(sessionId);
           releaseHeldFramesWithoutHolders();
           target.sessionDetached?.(sessionId);
+          await Promise.all(released);
         }
         return {};
       }
@@ -284,24 +308,62 @@ export function createCdpRelayConnection(
     if (child === undefined && typeof binding === "string") {
       const sessionId = command.sessionId!;
       if (command.method === "Runtime.addBinding") {
-        // Record ownership only once the tab accepted it, and not if the owner let go meanwhile.
-        const attempt = bindingRevision(sessionId, binding);
-        return target
-          .send(command.method, command.params ?? {}, undefined, owner)
-          .then((result) => {
-            if (sessions.has(sessionId) && bindingRevision(sessionId, binding) === attempt) {
-              const names = bindingsBySession.get(sessionId) ?? new Set<string>();
-              bindingsBySession.set(sessionId, names.add(binding));
-            }
+        const entry = bindingFor(binding);
+        const claim = entry.owners.get(sessionId) ?? { confirmed: false, pending: 0 };
+        entry.owners.set(sessionId, claim);
+        claim.pending += 1;
+        // Calls route to an owner only once the tab accepted its add, and not if it let go meanwhile.
+        return target.send(command.method, command.params ?? {}, undefined, owner).then(
+          (result) => {
+            claim.pending -= 1;
+            const latest = bindings.get(binding);
+            if (latest === undefined) return result;
+            latest.accepted = true;
+            if (latest.owners.get(sessionId) === claim) claim.confirmed = true;
             return result;
-          });
+          },
+          (cause: unknown) => {
+            claim.pending -= 1;
+            const latest = bindings.get(binding);
+            if (
+              latest !== undefined &&
+              latest.owners.get(sessionId) === claim &&
+              !claim.confirmed &&
+              claim.pending === 0
+            ) {
+              latest.owners.delete(sessionId);
+              if (latest.owners.size === 0) {
+                bindings.delete(binding);
+                // An owner that let go while this add was pending left the tab's binding to it.
+                if (latest.accepted) void releaseBinding(binding);
+              }
+            }
+            throw cause;
+          },
+        );
       }
       if (command.method === "Runtime.removeBinding") {
-        bindingsBySession.get(sessionId)?.delete(binding);
-        bindingReleases.set(`${sessionId}\0${binding}`, bindingRevision(sessionId, binding) + 1);
-        // The tab holds one binding per name for every session, so it keeps the name while another owns it.
-        for (const names of bindingsBySession.values())
-          if (names.has(binding)) return Promise.resolve({});
+        const entry = bindings.get(binding);
+        const claim = entry?.owners.get(sessionId);
+        // The tab's binding is not this session's to remove unless it holds or awaits it.
+        if (entry === undefined || claim === undefined) return Promise.resolve({});
+        entry.owners.delete(sessionId);
+        // Another owner, confirmed or still awaiting its add, keeps the tab's binding.
+        if (entry.owners.size > 0) return Promise.resolve({});
+        bindings.delete(binding);
+        return target
+          .send(command.method, command.params ?? {}, undefined, owner)
+          .catch((cause) => {
+            // The tab kept the name, so the owner keeps it too and can retry.
+            if (sessions.has(sessionId)) {
+              const restored = bindingFor(binding);
+              restored.accepted ||= entry.accepted;
+              const replacement = restored.owners.get(sessionId);
+              if (replacement === undefined) restored.owners.set(sessionId, claim);
+              else replacement.confirmed ||= claim.confirmed;
+            }
+            throw cause;
+          });
       }
     }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.
@@ -472,7 +534,7 @@ export function createCdpRelayConnection(
           : undefined;
       for (const [id, kind] of sessions) {
         if (kind !== "page") continue;
-        if (binding !== undefined && !bindingsBySession.get(id)?.has(binding)) continue;
+        if (binding !== undefined && !bindings.get(binding)?.owners.get(id)?.confirmed) continue;
         if (id !== PAGE_SESSION_ID) {
           if (EXTRA_PAGE_NETWORK_EVENTS.has(method) && !extraNetworkEnabled.has(id)) continue;
           if (EXTRA_PAGE_RUNTIME_EVENTS.has(method) && !extraRuntimeEnabled.has(id)) continue;
