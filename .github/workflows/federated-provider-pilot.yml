@@ -37,6 +37,8 @@ on:
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
+      - apps/server/src/mcp/toolkits/features/**
+      - apps/server/src/peer/PeerForwarding*
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
       - apps/server/src/persistence/FederationMigrations.ts
@@ -210,6 +212,9 @@ jobs:
           src/secrets/ApprovedSecretUse.test.ts
           src/secrets/SecretRequests.test.ts
           src/mcp/toolkits/environment/handlers.test.ts
+          src/mcp/toolkits/features/toolkit.test.ts
+          src/mcp/toolkits/features/peerReads.test.ts
+          src/peer/PeerForwarding.test.ts
           src/scheduledTasks/ScheduledTaskService.webhook.test.ts
           src/auth/RpcAuthorization.test.ts
           src/feedback/FeedbackReport.test.ts
