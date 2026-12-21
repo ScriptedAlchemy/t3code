@@ -670,7 +670,7 @@ try {
           for (const control of [
             action,
             page.getByTestId("federated-thread-context"),
-            page.getByRole("button", { name: "Attach files", exact: true }),
+            page.getByRole("button", { name: /^Attach files(?: or a folder)?$/ }),
             page.getByRole("button", { name: "Submit message", exact: true }),
           ]) {
             await control.click({ trial: true });
