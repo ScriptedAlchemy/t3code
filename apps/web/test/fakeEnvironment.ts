@@ -5,6 +5,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
+  CommandId,
   MessageId,
   OrchestrationV2DispatchCommandError,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -286,6 +287,50 @@ export function threadWithHistory(
     );
   }
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
+}
+
+export function threadWithPolicyApproval(
+  name: string,
+  status: "pending" | "cancelled",
+): FakeThread {
+  const thread = threadWithHistory(name, 1);
+  const parent = thread.runs[0]!;
+  const summary = "Approve this request.";
+  return {
+    ...thread,
+    runs: [{ ...parent, status: "cancelled" }],
+    items: [
+      ...thread.items,
+      {
+        ...base(thread.id, parent.id, "review-notice", thread.items.length),
+        type: "system_notice",
+        runId: null,
+        title: "Approval requested",
+        message: summary,
+        level: "info",
+        policyApproval: {
+          id: "review-approval",
+          scope: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: thread.id },
+          sourceCommandId: CommandId.make("review-request"),
+          digest: "review-digest",
+          binding: {
+            kind: {
+              pluginId: "example/thread-child-work",
+              localId: "review",
+              contractVersion: "1",
+            },
+            configVersion: 1,
+            revision: 1,
+          },
+          summary,
+          requestedAt: DateTime.formatIso(AT),
+          expiresAt: "2026-03-18T19:12:28.000Z",
+          status,
+          ...(status === "cancelled" ? { resolvedAt: DateTime.formatIso(AT) } : {}),
+        },
+      },
+    ],
+  };
 }
 
 const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;
