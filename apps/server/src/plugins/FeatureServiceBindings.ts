@@ -139,6 +139,8 @@ export function bindFeatureServices(input: {
   readonly bindings: ReadonlyArray<PlannedFeatureService>;
   readonly activations: ReadonlyMap<string, ServiceProvider>;
   readonly isCurrent: () => boolean;
+  /** Completes once the host publishes its admitted features, or closes. */
+  readonly published?: Effect.Effect<void>;
 }): FeatureServices["Service"] {
   return {
     resolve: Effect.fn("FeatureServices.resolve")(function* (localId, token) {
@@ -171,6 +173,8 @@ export function bindFeatureServices(input: {
         invoke: Effect.fn("FeatureServices.invoke")(function* (value: unknown) {
           // This check runs before requesting invocation context, including during activation.
           if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
+          // An admitted caller that runs before publication waits rather than racing the registries.
+          if (input.published !== undefined) yield* input.published;
           const invocation = yield* FeatureServiceInvocation;
           const callerScope = invocation.scope;
           const workerAccess = yield* Effect.serviceOption(ProjectStorageWorker);

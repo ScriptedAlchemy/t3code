@@ -6,6 +6,8 @@ import {
   withProviderPreparationSelection,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  ThreadId,
   type ExternalHistorySettings,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -14,12 +16,20 @@ import {
   type ProviderNativeHistory,
   type ProviderNativeHistoryThread,
 } from "@t3tools/provider-core/server/nativeHistory";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Stream from "effect/Stream";
 
+import {
+  makeProviderThread,
+  makeThread,
+  providerThreadUpdatedEvent,
+  threadCreatedEvent,
+} from "../../../testkit/PersistenceFixtures.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -54,7 +64,10 @@ const item = {
   match: { start: 100, end: 106 },
 } as const;
 
-const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* () {
+const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* (
+  findOwnedNativeThreadIds: ProjectionStore.ProjectionStoreV2["Service"]["findOwnedNativeThreadIds"] = () =>
+    Effect.succeed(new Set<string>()),
+) {
   const calls = {
     list: [] as Array<Parameters<ProviderNativeHistory["list"]>[0]>,
     items: [] as Array<Parameters<ProviderNativeHistory["items"]>[0]>,
@@ -127,7 +140,6 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* () {
     instances: [instance] as Array<ProviderInstance>,
     settings: { enabled: true } as ExternalHistorySettings,
     registryReads: 0,
-    ownedNativeIds: new Set<string>(),
     providerInstances: DEFAULT_SERVER_SETTINGS.providerInstances,
   };
   const fs = yield* FileSystem.FileSystem;
@@ -155,10 +167,7 @@ const makeFixture = Effect.fn("ExternalHistory.test.fixture")(function* () {
                 providerInstances: state.providerInstances,
               })),
             }),
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              findOwnedNativeThreadIds: (ids) =>
-                Effect.succeed(new Set(ids.filter((id) => state.ownedNativeIds.has(id)))),
-            }),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({ findOwnedNativeThreadIds }),
             Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
               listInstances: Effect.sync(() => {
                 state.registryReads++;
@@ -265,29 +274,82 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("external history
       }),
   );
 
-  it.effect("hides Claude sessions whose id T3 already stores, with or without the marker", () =>
-    Effect.gen(function* () {
-      const { service, state, home } = yield* makeFixture();
-      const fs = yield* FileSystem.FileSystem;
-      yield* fs.makeDirectory(`${home}/.claude/projects/p`, { recursive: true });
-      for (const session of ["owned-session", "outside-session"])
-        yield* fs.writeFileString(
-          `${home}/.claude/projects/p/${session}.jsonl`,
-          JSON.stringify({ type: "user", uuid: session, message: { content: "needle" } }) + "\n",
-        );
-      state.ownedNativeIds.add("owned-session");
-      const catalog = yield* service.query({ operation: "sources", catalogVersion: 2 });
-      if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
-      const result = yield* service.query({
-        operation: "search",
-        sourceId: catalog.sources.find((source) => source.provider === "claudeAgent")!.id,
-        query: "needle",
-      });
-      if (result.operation !== "search") return yield* Effect.die("wrong response");
-      expect(result.matches.map((match) => match.ref.threadId)).toEqual([
-        "p/outside-session.jsonl",
-      ]);
-    }),
+  it.effect(
+    "keeps unrelated Claude hits but hides marked and possibly owned sessions across homes",
+    () =>
+      Effect.gen(function* () {
+        const projection = yield* ProjectionStore.ProjectionStoreV2;
+        const { service, state, home } = yield* makeFixture(projection.findOwnedNativeThreadIds);
+        const fs = yield* FileSystem.FileSystem;
+        const now = yield* DateTime.now;
+        const claude = ProviderDriverKind.make("claudeAgent");
+        const shared = `${home}/.claude`;
+        const separate = `${home}/other`;
+        state.providerInstances = {
+          [ProviderInstanceId.make("work")]: { driver: claude, config: { homePath: shared } },
+          [ProviderInstanceId.make("personal")]: { driver: claude, config: { homePath: separate } },
+        };
+        const codex = ProviderDriverKind.make("codex");
+        for (const [nativeId, driver, instance] of [
+          ["collision", codex, "codex"],
+          ["owned", claude, "work"],
+          ["owned", codex, "codex"],
+        ] as const) {
+          const providerInstanceId = ProviderInstanceId.make(instance);
+          const threadId = ThreadId.make(`thread:${driver}:${nativeId}`);
+          yield* projection.apply(
+            threadCreatedEvent(
+              `create:${threadId}`,
+              makeThread(threadId, now, {
+                providerInstanceId,
+                modelSelection: { instanceId: providerInstanceId, model: "fixture" },
+              }),
+            ),
+          );
+          yield* projection.apply(
+            providerThreadUpdatedEvent(
+              `register:${threadId}`,
+              makeProviderThread(threadId, ProviderThreadId.make(`provider:${threadId}`), now, {
+                driver,
+                providerInstanceId,
+                nativeThreadRef: { driver, nativeId, strength: "strong" },
+              }),
+            ),
+          );
+        }
+        for (const root of [shared, separate]) {
+          yield* fs.makeDirectory(`${root}/projects/p`, { recursive: true });
+          for (const session of ["owned", "marked", "collision", "outside"])
+            yield* fs.writeFileString(
+              `${root}/projects/p/${session}.jsonl`,
+              JSON.stringify({
+                type: "user",
+                uuid: session,
+                sessionId: session,
+                entrypoint: session === "marked" ? "t3-code" : undefined,
+                message: { content: "needle" },
+              }) + "\n",
+            );
+        }
+        const catalog = yield* service.query({ operation: "sources", catalogVersion: 2 });
+        if (catalog.operation !== "sources") return yield* Effect.die("wrong response");
+        const sources = catalog.sources.filter((source) => source.provider === claude);
+        expect(sources).toHaveLength(2);
+        for (const source of sources) {
+          const result = yield* service.query({
+            operation: "search",
+            sourceId: source.id,
+            query: "needle",
+          });
+          if (result.operation !== "search") return yield* Effect.die("wrong response");
+          expect(result.matches.map((match) => match.ref.threadId).toSorted()).toEqual([
+            "p/collision.jsonl",
+            "p/outside.jsonl",
+          ]);
+        }
+      }).pipe(
+        Effect.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+      ),
   );
 
   it.effect("checks the environment opt-in before touching providers and on every read", () =>
