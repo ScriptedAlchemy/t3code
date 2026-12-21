@@ -1,10 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { CommandId, RunId, ThreadId } from "@t3tools/contracts";
-import type {
-  FeatureThreadKindImplementation,
-  FeatureThreadRoutingInput,
-} from "@t3tools/plugin-api/feature-thread-policy";
+import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
+import type { FeatureThreadKindImplementation } from "@t3tools/plugin-api/feature-thread-policy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -581,33 +579,30 @@ it.effect("a format 10 plugin never sees the active identity and cannot interrup
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const domains = yield* DomainStore.DomainStore;
-      let captured: ReturnType<typeof capture> | undefined;
-      let sawActive = false;
-      // Replays the format 11 intent from a durable capture; a format 10 plugin cannot see it.
-      const capture = (input: FeatureThreadRoutingInput) => {
-        const work = input.relatedWork?.find((entry) => entry.target.key === "review");
-        return { work, execution: work?.executions.find((entry) => entry.key === "follow-up") };
-      };
+      // The legacy hook reads the current snapshot when the interrupt arrives. The host strips the
+      // active identity from a format 10 view, so the plugin supplies the attempt it knows from
+      // elsewhere. `returned` is read outside the hook: a throw there is also reported as
+      // invalid-decision and must not pass for a refusal of a well-formed intent.
+      let sawActive: boolean | undefined;
+      let returned: FeatureHostIntent | undefined;
       const legacy: NonNullable<FeatureThreadKindImplementation["routing"]> = (input) => {
-        if (input.command.text !== "interrupt") {
-          captured = capture(input);
-          return route(input);
-        }
-        sawActive = capture(input).execution?.active !== undefined;
-        const { work, execution } = captured!;
+        if (input.command.text !== "interrupt") return route(input);
+        const work = input.relatedWork?.find((entry) => entry.target.key === "review");
+        const execution = work?.executions.find((entry) => entry.key === "follow-up");
+        sawActive = execution?.active !== undefined;
+        const intent: FeatureHostIntent = {
+          type: "related-work.interrupt",
+          target: work!.target,
+          key: execution!.key,
+          runId: execution!.runId,
+          attemptId: active.attempt.id,
+          providerThreadId: active.providerTurn.providerThreadId,
+          providerTurnId: active.providerTurn.id,
+        };
+        returned = intent;
         return {
           type: "augment",
-          plan: plan(decodeState(input.snapshot.state).count + 1, [
-            {
-              type: "related-work.interrupt",
-              target: work!.target,
-              key: execution!.key,
-              runId: execution!.runId,
-              attemptId: active.attempt.id,
-              providerThreadId: active.providerTurn.providerThreadId,
-              providerTurnId: active.providerTurn.id,
-            },
-          ]),
+          plan: plan(decodeState(input.snapshot.state).count + 1, [intent]),
         };
       };
       const active = yield* seedActivePolicyExecution(
@@ -617,9 +612,24 @@ it.effect("a format 10 plugin never sees the active identity and cannot interrup
         legacy,
         10,
       );
+      const task = (yield* orchestrator.getThreadProjection(active.parentId)).subagents[0]!;
       const command = send(active.parentId, "child-work:format-10-interrupt", "interrupt");
       const failure = yield* orchestrator.dispatch(command).pipe(Effect.flip);
       assert.isFalse(sawActive);
+      assert.deepEqual(returned, {
+        type: "related-work.interrupt",
+        target: {
+          parentRunId: active.parentRunId,
+          taskId: task.id,
+          childThreadId: active.childId,
+          key: "review",
+        },
+        key: "follow-up",
+        runId: active.run.id,
+        attemptId: active.attempt.id,
+        providerThreadId: active.providerTurn.providerThreadId,
+        providerTurnId: active.providerTurn.id,
+      });
       assert.strictEqual(failure._tag, "ThreadPolicyRefusal");
       if (failure._tag === "ThreadPolicyRefusal")
         assert.strictEqual(failure.reason, "invalid-decision");
