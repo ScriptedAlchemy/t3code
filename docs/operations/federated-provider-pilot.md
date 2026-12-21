@@ -80,7 +80,9 @@ An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when em
 
 ## Package a provider for offline use
 
-Build the provider for the T3 release you plan to use. Put `provider.json`, `node/`, and `web/` in one directory. In the descriptor, set the entries to `./node/mf-manifest.json` and `./web/mf-manifest.json`. Include only files you intend to distribute. T3 serves the contents of `web/` to clients.
+Use a T3 source checkout with [dependencies installed](./00_development.md) at the release you plan to support. The packer marks bundles as portable across all supported platforms. Use it for platform-independent JavaScript providers only.
+
+Put `provider.json`, `node/`, and `web/` in one directory. In the descriptor, set the entries to `./node/mf-manifest.json` and `./web/mf-manifest.json`. The packer skips `mf-stats.json` and dotfiles in both targets. Remove other private files before packaging. T3 serves the packaged contents of `web/` to clients.
 
 Run these commands from the T3 repository root to try the reference provider. For your own provider, use your build directory in the second command. Choose a new output directory.
 

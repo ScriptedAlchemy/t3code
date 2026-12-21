@@ -61,7 +61,8 @@ export const packPlugin = Effect.fn("PackPlugin.pack")(function* (
   const targets = paired ? { node: nodeManifest, web: webManifest } : { web: webManifest };
   const pending = Object.keys(targets);
   const sourceTargets = (yield* fs.readDirectoryEntries(source)).filter(
-    (entry) => !(provider && entry.name === "provider.json" && entry.type === "File"),
+    ({ name, type }) =>
+      !(provider && type === "File" && (name === "provider.json" || name === ".DS_Store")),
   );
   if (
     sourceTargets.length !== pending.length ||
@@ -82,6 +83,7 @@ export const packPlugin = Effect.fn("PackPlugin.pack")(function* (
       });
     }
     for (const entry of yield* fs.readDirectoryEntries(parent)) {
+      if (provider && (entry.name.startsWith(".") || entry.name === "mf-stats.json")) continue;
       const filename = `${directory}/${entry.name}`;
       if (entry.type === "Directory") {
         pending.push(filename);
