@@ -172,33 +172,70 @@ function verifyTarget(
   return start;
 }
 
-const observationEffect = Schema.Literals(["confirmed", "unverifiable"]);
+const success = {
+  ...targetEvidence.fields,
+  success: Schema.Literal(true),
+  error: Schema.optionalKey(Schema.Never),
+};
+const outcomeFields = {
+  route: Schema.optionalKey(Schema.Literals(["local", "bridge"])),
+  refusal_reason: Schema.optionalKey(Schema.Never),
+  retry_safe: Schema.optionalKey(Schema.Literal(false)),
+};
+const confirmed = {
+  ...outcomeFields,
+  effect: Schema.Literal("confirmed"),
+  requires_fresh_observation: Schema.optionalKey(Schema.Literal(false)),
+  retry_safety: Schema.optionalKey(Schema.Literal("not_applicable")),
+  escalation: Schema.optionalKey(Schema.Literal("none")),
+};
+const confirmedChange = {
+  ...confirmed,
+  state: Schema.Literal("confirmed_change"),
+  evidence: Schema.Literal("verified_change"),
+};
+const unverified = {
+  ...outcomeFields,
+  state: Schema.Literal("dispatched_unverified"),
+  effect: Schema.Literal("unverifiable"),
+  evidence: Schema.Literals(["delivery_accepted", "operation_still_running"]),
+  requires_fresh_observation: Schema.optionalKey(Schema.Literal(true)),
+  retry_safety: Schema.optionalKey(Schema.Literal("unsafe")),
+  escalation: Schema.optionalKey(Schema.Literal("observe_before_retry")),
+};
+const dispatch = {
+  dispatch_state: Schema.Literal("dispatched"),
+  mutation_dispatched: Schema.Literal(true),
+  dispatched_unit_count: Schema.optionalKey(positive),
+};
+const captureDispatch = {
+  ...dispatch,
+  delivery_mode: Schema.Literals(["background", "foreground"]),
+  delivery_mechanism: Schema.optionalKey(Schema.NonEmptyString),
+};
+const observationOutcome = Schema.Union([
+  Schema.Struct({
+    ...confirmed,
+    state: Schema.Literal("confirmed_no_change"),
+    evidence: Schema.optionalKey(Schema.Literal("verified_no_change")),
+    dispatch_state: Schema.optionalKey(Schema.Literal("none")),
+    mutation_dispatched: Schema.optionalKey(Schema.Literal(false)),
+    dispatched_unit_count: Schema.optionalKey(Schema.Never),
+    delivery_mode: Schema.optionalKey(Schema.Never),
+    delivery_mechanism: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({ ...captureDispatch, ...confirmedChange }),
+  Schema.Struct({ ...captureDispatch, ...unverified }),
+]);
+const effect = Schema.Literals(["confirmed", "unverifiable"]);
 const envelope = <S extends Schema.Struct.Fields>(data: Schema.Struct<S>) =>
   Schema.fromJsonString(
     Schema.Struct({
-      ...targetEvidence.fields,
-      success: Schema.Literal(true),
-      effect: Schema.optionalKey(observationEffect),
-      outcome: Schema.optionalKey(
-        Schema.Struct({
-          state: Schema.Literals([
-            "confirmed_change",
-            "confirmed_no_change",
-            "dispatched_unverified",
-          ]),
-          effect: observationEffect,
-          refusal_reason: Schema.optionalKey(Schema.Never),
-        }),
-      ),
-      error: Schema.optionalKey(Schema.Never),
+      ...success,
+      effect: Schema.optionalKey(effect),
+      outcome: Schema.optionalKey(observationOutcome),
       data,
-    }).check(
-      Schema.makeFilter(({ effect, outcome }) => {
-        if (!outcome) return true;
-        const expected = outcome.state === "dispatched_unverified" ? "unverifiable" : "confirmed";
-        return effect === expected && outcome.effect === expected;
-      }),
-    ),
+    }).check(Schema.makeFilter(({ effect, outcome }) => !outcome || effect === outcome.effect)),
   );
 const listOutput = envelope(
   Schema.Struct({
@@ -230,75 +267,95 @@ const seeOutput = envelope(
   }),
 );
 const backgroundDispatch = {
-  dispatch_state: Schema.optionalKey(Schema.Literal("dispatched")),
-  mutation_dispatched: Schema.optionalKey(Schema.Literal(true)),
-  dispatched_unit_count: Schema.optionalKey(Schema.Literal(1)),
-  delivery_mode: Schema.optionalKey(Schema.Literal("background")),
-  refusal_reason: Schema.optionalKey(Schema.Never),
-  retry_safe: Schema.optionalKey(Schema.Literal(false)),
-};
-const clickFields = {
-  ...targetEvidence.fields,
-  success: Schema.Literal(true),
-  error: Schema.optionalKey(Schema.Never),
-  data: Schema.Struct({
-    targetWindowId: positive,
-    deliveryMode: Schema.Literal("background"),
-    coordinateSpace: Schema.Literal("window_relative"),
-    inputCoordinates: coordinates,
-    clickType: Schema.optionalKey(Schema.Literal("single")),
-    targetPoint: Schema.optionalKey(
-      Schema.Struct({
-        source: Schema.Literal("coordinates"),
-        original: coordinates,
-        coordinate: Schema.optionalKey(
-          Schema.Struct({
-            coordinateSpace: Schema.Literal("window_relative"),
-            input: coordinates,
-            targetPID: Schema.optionalKey(positive),
-            targetWindow: Schema.optionalKey(Schema.Struct({ windowID: positive })),
-          }),
-        ),
-      }),
-    ),
-  }),
+  ...dispatch,
+  delivery_mode: Schema.Literal("background"),
+  delivery_mechanism: Schema.optionalKey(
+    Schema.Literals(["accessibility_action", "accessibility_value", "window_targeted_events"]),
+  ),
 };
 const clickOutput = Schema.fromJsonString(
-  Schema.Union([
-    Schema.Struct({
-      ...clickFields,
-      effect: Schema.Literal("confirmed"),
-      outcome: Schema.optionalKey(
+  Schema.Struct({
+    ...success,
+    effect,
+    outcome: Schema.Union([
+      Schema.Struct({ ...backgroundDispatch, ...confirmedChange }),
+      Schema.Struct({ ...backgroundDispatch, ...unverified }),
+    ]),
+    data: Schema.Struct({
+      targetWindowId: positive,
+      deliveryMode: Schema.Literal("background"),
+      coordinateSpace: Schema.Literal("window_relative"),
+      inputCoordinates: coordinates,
+      clickLocation: Schema.optionalKey(coordinates),
+      screenCoordinates: Schema.optionalKey(coordinates),
+      clickType: Schema.optionalKey(Schema.Literal("single")),
+      targetPoint: Schema.optionalKey(
         Schema.Struct({
-          ...backgroundDispatch,
-          state: Schema.Literal("confirmed_change"),
-          requires_fresh_observation: Schema.optionalKey(Schema.Literal(false)),
-          retry_safety: Schema.optionalKey(Schema.Literal("not_applicable")),
-          escalation: Schema.optionalKey(Schema.Literal("none")),
-          effect: Schema.optionalKey(Schema.Literal("confirmed")),
-          evidence: Schema.optionalKey(Schema.Literal("verified_change")),
-        }),
-      ),
-    }),
-    Schema.Struct({
-      ...clickFields,
-      effect: Schema.Literal("unverifiable"),
-      outcome: Schema.optionalKey(
-        Schema.Struct({
-          ...backgroundDispatch,
-          state: Schema.Literal("dispatched_unverified"),
-          requires_fresh_observation: Schema.optionalKey(Schema.Literal(true)),
-          retry_safety: Schema.optionalKey(Schema.Literal("unsafe")),
-          escalation: Schema.optionalKey(Schema.Literal("observe_before_retry")),
-          effect: Schema.optionalKey(Schema.Literal("unverifiable")),
-          evidence: Schema.optionalKey(
-            Schema.Literals(["delivery_accepted", "operation_still_running"]),
+          source: Schema.Literal("coordinates"),
+          original: coordinates,
+          resolved: Schema.optionalKey(coordinates),
+          coordinate: Schema.optionalKey(
+            Schema.Struct({
+              coordinateSpace: Schema.Literal("window_relative"),
+              input: coordinates,
+              resolved: Schema.optionalKey(coordinates),
+              targetPID: Schema.optionalKey(positive),
+              targetWindow: Schema.optionalKey(
+                Schema.Struct({
+                  windowID: positive,
+                  bounds: Schema.optionalKey(
+                    Schema.Struct({ ...coordinates.fields, width: finite, height: finite }),
+                  ),
+                }),
+              ),
+            }),
           ),
         }),
       ),
     }),
-  ]),
+  }).check(
+    Schema.makeFilter(({ effect, outcome }) => {
+      const units = outcome.delivery_mechanism === "window_targeted_events" ? 3 : 1;
+      return (
+        effect === outcome.effect &&
+        (outcome.dispatched_unit_count === undefined || outcome.dispatched_unit_count === units)
+      );
+    }),
+  ),
 );
+
+function verifyClick(
+  selected: PeekabooWindow,
+  output: typeof clickOutput.Type,
+  local: typeof coordinates.Type,
+  { origin, logicalSize }: Pick<PeekabooCapture["geometry"], "origin" | "logicalSize">,
+  expectedStart?: string,
+) {
+  const { data } = output;
+  const diagnostic = data.targetPoint?.coordinate;
+  const bounds = diagnostic?.targetWindow?.bounds;
+  const inputs = [data.inputCoordinates, data.targetPoint?.original, diagnostic?.input];
+  const resolved = [
+    data.clickLocation,
+    data.screenCoordinates,
+    data.targetPoint?.resolved,
+    diagnostic?.resolved,
+  ];
+  if (
+    String(data.targetWindowId) !== selected.windowId ||
+    (diagnostic?.targetPID !== undefined && String(diagnostic.targetPID) !== selected.pid) ||
+    (diagnostic?.targetWindow && String(diagnostic.targetWindow.windowID) !== selected.windowId) ||
+    (bounds &&
+      (bounds.x !== origin.x ||
+        bounds.y !== origin.y ||
+        bounds.width !== logicalSize.width ||
+        bounds.height !== logicalSize.height)) ||
+    inputs.some((p) => p && (p.x !== local.x || p.y !== local.y)) ||
+    resolved.some((p) => p && (p.x !== origin.x + local.x || p.y !== origin.y + local.y))
+  )
+    throw new PeekabooWindowError({ reason: "input-uncertain" });
+  return verifyTarget(selected, output, expectedStart);
+}
 
 // The child sees only what a window capture needs, never the host process environment.
 const childEnvironment = () => ({
@@ -536,8 +593,8 @@ export async function capturePeekabooObservation(
       saved.path !== file ||
       width <= 0 ||
       height <= 0 ||
-      width * scale !== pixels.width ||
-      height * scale !== pixels.height
+      Math.abs(width * scale - pixels.width) > Number.EPSILON * pixels.width ||
+      Math.abs(height * scale - pixels.height) > Number.EPSILON * pixels.height
     )
       throw new PeekabooWindowError({ reason: "invalid-image" });
     const bytes = await readBounded(file).catch(() => {
@@ -600,18 +657,7 @@ export async function clickObservedPeekabooWindow(
       ),
       "input-uncertain",
     );
-    const start = verifyTarget(selected, output, observation.processStart);
-    const { data } = output;
-    const diagnostic = data.targetPoint?.coordinate;
-    const points = [data.inputCoordinates, data.targetPoint?.original, diagnostic?.input];
-    if (
-      String(data.targetWindowId) !== selected.windowId ||
-      (diagnostic?.targetPID !== undefined && String(diagnostic.targetPID) !== selected.pid) ||
-      (diagnostic?.targetWindow &&
-        String(diagnostic.targetWindow.windowID) !== selected.windowId) ||
-      points.some((value) => value && (value.x !== x || value.y !== y))
-    )
-      throw new PeekabooWindowError({ reason: "input-uncertain" });
+    const start = verifyClick(selected, output, { x, y }, observation, observation.processStart);
     return { effect: output.effect, start };
   } catch {
     throw new PeekabooWindowError({ reason: "input-uncertain" });

@@ -170,10 +170,13 @@ export const fakeWindowList = (pid: number, windowIds: ReadonlyArray<number>) =>
     },
   });
 
+const defaultOrigin = { x: 10, y: 20 };
+
 /** A `see` reply describing a window of `logical` points captured at `scale`. */
 export const fakeSeeReply = (input: {
   readonly pid?: number;
   readonly windowId: number;
+  readonly origin?: typeof defaultOrigin;
   readonly logical: { readonly width: number; readonly height: number };
   readonly scale: number;
   readonly pixels?: { readonly width: number; readonly height: number };
@@ -191,7 +194,7 @@ export const fakeSeeReply = (input: {
           coordinates: {
             coordinate_space: "global_display_points",
             logical_bounds: [
-              [10, 20],
+              [(input.origin ?? defaultOrigin).x, (input.origin ?? defaultOrigin).y],
               [input.logical.width, input.logical.height],
             ],
             image_size_pixels: input.pixels ?? {
@@ -205,33 +208,60 @@ export const fakeSeeReply = (input: {
     },
   });
 
-export const fakeClickReply = (input: {
+export function fakeClickResult(input: {
   readonly windowId: number;
   readonly x: number;
   readonly y: number;
+  readonly origin?: typeof defaultOrigin;
   readonly effect?: string;
   readonly targetPID?: number;
-}) =>
-  JSON.stringify({
+}) {
+  const origin = input.origin ?? defaultOrigin;
+  const local = { x: input.x, y: input.y };
+  const resolved = { x: origin.x + input.x, y: origin.y + input.y };
+  const effect = input.effect ?? "confirmed";
+  const confirmed = effect === "confirmed";
+  return {
     success: true,
-    effect: input.effect ?? "confirmed",
+    effect,
+    outcome: {
+      state: confirmed ? "confirmed_change" : "dispatched_unverified",
+      effect,
+      route: "local",
+      delivery_mode: "background",
+      delivery_mechanism: "accessibility_action",
+      evidence: confirmed ? "verified_change" : "delivery_accepted",
+      dispatch_state: "dispatched",
+      mutation_dispatched: true,
+      dispatched_unit_count: 1,
+      retry_safety: confirmed ? "not_applicable" : "unsafe",
+      retry_safe: false,
+      requires_fresh_observation: !confirmed,
+      escalation: confirmed ? "none" : "observe_before_retry",
+    },
     data: {
       targetWindowId: input.windowId,
       deliveryMode: "background",
+      clickType: "single",
       coordinateSpace: "window_relative",
-      inputCoordinates: { x: input.x, y: input.y },
-      targetPoint:
-        input.targetPID === undefined
-          ? undefined
-          : {
-              source: "coordinates",
-              original: { x: input.x, y: input.y },
-              coordinate: {
-                coordinateSpace: "window_relative",
-                input: { x: input.x, y: input.y },
-                targetPID: input.targetPID,
-                targetWindow: { windowID: input.windowId },
-              },
-            },
+      inputCoordinates: local,
+      clickLocation: resolved,
+      screenCoordinates: resolved,
+      targetPoint: {
+        source: "coordinates",
+        original: local,
+        resolved,
+        coordinate: {
+          coordinateSpace: "window_relative",
+          input: local,
+          resolved,
+          targetPID: input.targetPID,
+          targetWindow: { windowID: input.windowId },
+        },
+      },
     },
-  });
+  };
+}
+
+export const fakeClickReply = (input: Parameters<typeof fakeClickResult>[0]) =>
+  JSON.stringify(fakeClickResult(input));

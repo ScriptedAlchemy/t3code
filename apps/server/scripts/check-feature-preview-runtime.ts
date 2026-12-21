@@ -623,9 +623,11 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       const source = "preview-input-source";
       const originalSnapshot = `ps1_${"a".repeat(32)}`;
       const viewerSnapshot = `ps1_${"b".repeat(32)}`;
-      const seeWithSnapshot = (snapshotId: string) => ({
+      const originalOrigin = { x: -40.25, y: -12.5 };
+      const viewerOrigin = { x: 10, y: 20 };
+      const seeWithSnapshot = (snapshotId: string, origin: typeof originalOrigin) => ({
         ...goodSee,
-        stdout: fakeSeeReply({ ...fakeProof, snapshotId }),
+        stdout: fakeSeeReply({ ...fakeProof, snapshotId, origin }),
       });
       if (fake) {
         yield* Effect.promise(() =>
@@ -633,12 +635,20 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
             ...fakeScript(5),
             see: [
               goodSee,
-              seeWithSnapshot(originalSnapshot),
-              seeWithSnapshot(viewerSnapshot),
+              seeWithSnapshot(originalSnapshot, originalOrigin),
+              seeWithSnapshot(viewerSnapshot, viewerOrigin),
               goodSee,
               goodSee,
             ],
-            click: [{ stdout: fakeClickReply({ windowId: fakeProof.windowId, ...point }) }],
+            click: [
+              {
+                stdout: fakeClickReply({
+                  windowId: fakeProof.windowId,
+                  ...point,
+                  origin: originalOrigin,
+                }),
+              },
+            ],
           }),
         );
       }
