@@ -1,3 +1,4 @@
+import { createPreviewStreamClient } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
 import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
@@ -36,7 +37,7 @@ import {
   threadWithHistory,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
-import { act, render } from "./render";
+import { act, fakeTimers, render, stubGlobal } from "./render";
 
 const threadRef = {
   environmentId: ENVIRONMENT_ID,
@@ -627,10 +628,205 @@ it("shows action feedback only while it describes the contribution's current pre
   await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
 });
 
+it.each(["navigate", "reload"] as const)(
+  "keeps streamed %s control feedback tied to the observed load",
+  async (action) => {
+    createTestFederationHost();
+    using _environment = installFakeEnvironment([]);
+    const serverEpoch = `stream-loading-${action}`;
+    const otherAddress = "https://example.org/agent-navigation";
+    const loading = { _tag: "Loading", url: otherAddress, title: "" } as const;
+    const loaded = { _tag: "Success", url: otherAddress, title: "Agent page" } as const;
+    let revision = 0;
+    const publish = (navStatus: PreviewSessionSnapshot["navStatus"]) =>
+      act(() =>
+        reconcilePreviewServerSessions(threadRef, {
+          serverEpoch,
+          revision: ++revision,
+          sessions: [{ ...desktop, runtime: "server", headless: true, navStatus }],
+        }),
+      );
+    await publish(desktop.navStatus);
+
+    const sent: string[] = [];
+    const socket = new EventTarget();
+    const wire = Object.assign(socket, {
+      readyState: WebSocket.OPEN,
+      send: (message: string) => sent.push(message),
+      close: noop,
+    });
+    const client = (() => {
+      using _socket = stubGlobal(
+        "WebSocket",
+        vi.fn(function () {
+          return wire;
+        }),
+      );
+      return createPreviewStreamClient(
+        {
+          access: {
+            httpBase: "http://preview.test/api/preview-stream",
+            wsBase: "ws://preview.test/api/preview-stream",
+            query: {},
+            credentials: true,
+          },
+          threadId: threadRef.threadId,
+          tabId: desktop.tabId,
+          maxWidth: 480,
+          maxHeight: 360,
+        },
+        {
+          onFrame: noop,
+          onControl: noop,
+          onViewport: noop,
+          onConnectedChange: noop,
+          onUnauthorized: noop,
+        },
+      );
+    })();
+    using _client = { [Symbol.dispose]: client.stop };
+    const control = (controller: "agent" | "you") =>
+      wire.dispatchEvent(
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            type: "control",
+            controller,
+            canOperate: true,
+            generation: 1,
+            dialog: null,
+          }),
+        }),
+      );
+    control("agent");
+    const stream: ServerBrowserHandle = {
+      navigate: (url) => client.send({ type: "navigate", url }),
+      reload: () => client.send({ type: "reload" }),
+      withControl: client.withControl,
+      history: noop,
+      stopLoading: noop,
+      viewport: noop,
+      canvas: () => null,
+    };
+    const panel = document.createElement("div");
+    panel.dataset.previewPanelMode = "inline";
+    panel.style.width = "480px";
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <Chrome
+          visible
+          loading={false}
+          stream={stream}
+          onStop={noop}
+          onFloat={noop}
+          onSubmit={noop}
+        />
+      </AppAtomRegistryProvider>,
+      { container: panel },
+    );
+    const fixture = await loadHostRemote<{ readRetainedController(): BrowserController | null }>({
+      ...browserActionRelease.artifacts.web,
+    });
+    const installation = await act(() =>
+      composeUiPlugins(
+        { format: 1, plugins: [{ release: browserActionRelease, enabled: true }] },
+        (release) => loadHostRemote(release.artifacts.web),
+      ),
+    );
+    using _plugins = { [Symbol.dispose]: () => installation.dispose() };
+    const controller = fixture.readRetainedController();
+    if (!controller) throw new Error("The emitted toolbar did not receive a controller.");
+    const actionState = () => {
+      const { title: _title, displayUrl: _displayUrl, ...state } = controller.getSnapshot();
+      return state;
+    };
+    const start = actionState();
+    expect(start).toMatchObject({
+      renderer: "streamed",
+      control: "agent",
+      loading: false,
+      canNavigate: true,
+      canReload: true,
+      disabledReason: null,
+    });
+    const status = () => panel.querySelector('[role="status"]')?.textContent;
+    const refused = { status: "refused", reason: "not-controlling" } as const;
+    const takeControl = JSON.stringify({ type: "takeControl" });
+    using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const request = () => {
+      sent.length = 0;
+      const pending =
+        action === "navigate" ? controller.actions.navigate(address) : controller.actions.reload();
+      expect(sent).toEqual([takeControl]);
+      return pending;
+    };
+    const expire = async (pending: Promise<unknown>) => {
+      const result = await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+        return pending;
+      });
+      expect(result).toEqual(refused);
+      expect(sent).toEqual([takeControl]);
+    };
+    const publishAgentLoad = async () => {
+      await publish(loading);
+      expect(actionState()).toEqual({ ...start, loading: true });
+      await publish(loaded);
+      expect(actionState()).toEqual(start);
+    };
+
+    await expire(request());
+    expect(status()).toBe("Couldn’t take control of this page");
+    await publishAgentLoad();
+    expect(status()).toBeUndefined();
+
+    const delayed = request();
+    await publishAgentLoad();
+    expect(await act(() => controller.actions.navigate("invalid"))).toEqual({
+      status: "refused",
+      reason: "invalid-url",
+    });
+    expect(status()).toBe("That address can't be opened");
+    await expire(delayed);
+    expect(status()).toBe("That address can't be opened");
+
+    await publish(loading);
+    expect(actionState()).toEqual({ ...start, loading: true });
+    const beforeFinish = request();
+    await publish(loaded);
+    expect(actionState()).toEqual(start);
+    await expire(beforeFinish);
+    expect(status()).toBeUndefined();
+
+    const afterTitle = request();
+    await publish({ ...loaded, url: `${otherAddress}#anchor`, title: "New title" });
+    expect(actionState()).toEqual(start);
+    await expire(afterTitle);
+    expect(status()).toBe("Couldn’t take control of this page");
+
+    const granted = request();
+    await publishAgentLoad();
+    expect(
+      await act(() => {
+        control("you");
+        return granted;
+      }),
+    ).toEqual({ status: "dispatched" });
+    expect(status()).toBe("Sent");
+    expect(sent).toEqual([
+      takeControl,
+      JSON.stringify(
+        action === "navigate" ? { type: "navigate", url: address } : { type: "reload" },
+      ),
+    ]);
+  },
+);
+
 it.each([
   { runtime: "desktop", transition: "load" },
   { runtime: "desktop", transition: "matching-loading" },
   { runtime: "desktop", transition: "other-loading" },
+  { runtime: "desktop", transition: "matching-loaded" },
+  { runtime: "desktop", transition: "other-loaded" },
   { runtime: "server", transition: "load" },
   { runtime: "server", transition: "matching-loading" },
   { runtime: "server", transition: "load-and-reset" },
@@ -671,7 +867,14 @@ it.each([
         }
       });
     const stopsLoading = transition === "stop";
-    await publish(stopsLoading ? { _tag: "Loading", url: address, title: "" } : idle);
+    const alreadyLoaded = transition.endsWith("-loaded");
+    await publish(
+      stopsLoading
+        ? { _tag: "Loading", url: address, title: "" }
+        : alreadyLoaded
+          ? desktop.navStatus
+          : idle,
+    );
     const stream = {
       navigate: vi.fn((_url: string) => true),
       reload: vi.fn(() => true),
@@ -722,7 +925,7 @@ it.each([
       control: runtime === "desktop" ? "human" : "agent",
       loading: stopsLoading,
       canNavigate: true,
-      canReload: stopsLoading,
+      canReload: stopsLoading || alreadyLoaded,
       disabledReason: null,
     });
 
@@ -745,7 +948,8 @@ it.each([
       return;
     }
 
-    await expect.element(reload).toBeDisabled();
+    if (alreadyLoaded) await expect.element(reload).toBeEnabled();
+    else await expect.element(reload).toBeDisabled();
     const navigation = Promise.withResolvers<void>();
     const grant = Promise.withResolvers<boolean>();
     const navigate = vi.mocked(previewBridge.navigate);
@@ -761,13 +965,13 @@ it.each([
       expect(stream.withControl).toHaveBeenCalledTimes(1);
     }
 
-    const beginsLoading = transition === "matching-loading" || transition === "other-loading";
+    const matchingLoad = transition === "matching-loading" || transition === "matching-loaded";
+    const beginsLoading = matchingLoad || transition.startsWith("other-");
     await publish(
       beginsLoading
         ? {
             _tag: "Loading",
-            url:
-              transition === "matching-loading" ? address : "https://example.org/other-navigation",
+            url: matchingLoad ? address : "https://example.org/other-navigation",
             title: "",
           }
         : desktop.navStatus,
@@ -780,7 +984,7 @@ it.each([
       expect(actionState()).toEqual(start);
     }
 
-    if (runtime === "desktop" && transition === "matching-loading") {
+    if (runtime === "desktop" && matchingLoad) {
       await expect.element(status).not.toBeInTheDocument();
       const outcome = await act(() => {
         navigation.resolve();

@@ -1,4 +1,3 @@
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import {
   Component,
   Fragment,
@@ -301,22 +300,13 @@ export function observeBrowserTarget(
   return stop;
 }
 
-function startsRequestedNativeLoad(
-  previous: BrowserSnapshot,
-  next: BrowserSnapshot,
-  navigationUrl: string | undefined,
-) {
-  if (
-    navigationUrl === undefined ||
-    next.renderer !== "native" ||
-    previous.canReload ||
-    !next.canReload ||
-    previous.loading ||
-    !next.loading
-  )
-    return false;
+function matchesRequestedAddress(displayUrl: string, navigationUrl: string) {
   try {
-    return next.displayUrl === normalizePreviewUrl(navigationUrl);
+    const requested = new URL(navigationUrl);
+    return (
+      (requested.protocol === "http:" || requested.protocol === "https:") &&
+      displayUrl === requested.href
+    );
   } catch {
     return false;
   }
@@ -327,13 +317,17 @@ function describesCurrentPreview(
   next: BrowserSnapshot,
   navigationUrl: string | undefined,
 ) {
+  const startsNativeLoad =
+    navigationUrl !== undefined && next.renderer === "native" && !previous.loading && next.loading;
+  const startsRequestedLoad =
+    startsNativeLoad && matchesRequestedAddress(next.displayUrl, navigationUrl);
   return (
     next.disabledReason !== "inactive" &&
     next.renderer === previous.renderer &&
     next.disabledReason === previous.disabledReason &&
     next.canNavigate === previous.canNavigate &&
-    (next.canReload === previous.canReload ||
-      startsRequestedNativeLoad(previous, next, navigationUrl)) &&
+    (next.canReload === previous.canReload || (next.canReload && startsRequestedLoad)) &&
+    (!startsNativeLoad || next.displayUrl === previous.displayUrl || startsRequestedLoad) &&
     (next.control === previous.control || (next.control !== "agent" && next.control !== "other"))
   );
 }
@@ -354,16 +348,30 @@ export function reportBrowserActions(
     navigationUrl?: string,
   ) => {
     let previous: BrowserSnapshot | null = controller.getSnapshot();
+    let streamLoadingChanged = false;
     const check = () => {
       if (previous === null) return;
       const next = controller.getSnapshot();
+      if (previous.renderer === "streamed" && previous.loading !== next.loading) {
+        streamLoadingChanged = true;
+      }
       previous = describesCurrentPreview(previous, next, navigationUrl) ? next : null;
     };
     const unwatch = controller.subscribe(check);
     const publish = (result: BrowserActionResult) => {
       unwatch();
       check();
-      if (previous !== null) onResult(result, contributionId);
+      // A streamed action that refused control never sent its operation, so the load was independent.
+      if (
+        previous !== null &&
+        !(
+          streamLoadingChanged &&
+          result.status === "refused" &&
+          result.reason === "not-controlling"
+        )
+      ) {
+        onResult(result, contributionId);
+      }
     };
     let result: A;
     try {
