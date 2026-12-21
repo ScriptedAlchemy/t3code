@@ -2,12 +2,14 @@ import {
   ComposerExtensionSurface,
   createComposerController,
   useComposerController,
+  type ComposerActionButtonProps,
   type ComposerActions,
   type ComposerSurfaceProps,
 } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
+import { useLayoutEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -168,4 +170,128 @@ it("revokes a removed composer contribution without revoking the host or active 
     "still mounted",
     "new registration",
   ]);
+});
+
+it("gives the host ActionButton the host controller and plugin children their own lease", async () => {
+  const release: UiPluginRelease = {
+    ...composerLayoutRelease(),
+    contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
+  };
+  const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [
+      { enabled: true, release },
+      { enabled: true, release: sibling },
+    ],
+  });
+  const submit = vi.fn(() => true);
+  const owner = createComposerController(
+    {
+      environmentId: "button-environment",
+      projectId: null,
+      threadId: null,
+      draftKey: "button-draft",
+      revision: 0,
+      text: "",
+      attachmentCount: 0,
+      canEdit: true,
+      canSubmit: true,
+      disabledReason: null,
+      isRunning: false,
+    },
+    { appendText: () => true, replaceText: () => true, requestSubmit: submit },
+  );
+  using _resources = {
+    [Symbol.dispose]: () => {
+      owner.dispose();
+      registry.dispose();
+    },
+  };
+  const captured = new Map<string, ComposerActions>();
+  function HostActionButton(props: ComposerActionButtonProps) {
+    const { actions } = useComposerController();
+    return (
+      <ComposerControl
+        {...props}
+        onClick={() => {
+          captured.set("Host", actions);
+          props.onClick();
+        }}
+      />
+    );
+  }
+  function PluginLabel() {
+    const { actions } = useComposerController();
+    useLayoutEffect(() => {
+      captured.set("Child", actions);
+    }, [actions]);
+    return <span>Plugin action</span>;
+  }
+  function PluginToolbar({ parts }: ComposerSurfaceProps) {
+    const { actions } = useComposerController();
+    return (
+      <parts.ActionButton
+        data-testid="plugin-action"
+        onClick={() => captured.set("Plugin", actions)}
+      >
+        <PluginLabel />
+      </parts.ActionButton>
+    );
+  }
+  function SiblingToolbar({ parts }: ComposerSurfaceProps) {
+    const { actions } = useComposerController();
+    return (
+      <parts.ActionButton
+        aria-label="Sibling action"
+        disabled={false}
+        onClick={() => captured.set("Sibling", actions)}
+      />
+    );
+  }
+  const uiPlugin = (from: UiPluginRelease, Component: typeof PluginToolbar) => ({
+    uiPlugin: {
+      pluginId: from.pluginId,
+      releaseId: from.releaseId,
+      hostApiVersion: from.hostApiVersion,
+      target: "web" as const,
+      contributions: [{ kind: "toolbar" as const, localId: "action", Component }],
+    },
+  });
+  const unregister = registry.register(release, uiPlugin(release, PluginToolbar));
+  registry.register(sibling, uiPlugin(sibling, SiblingToolbar));
+  await using screen = await render(
+    <ComposerExtensionSurface
+      registry={registry}
+      controller={owner.controller}
+      ActionButton={HostActionButton}
+    >
+      <span>Host controls</span>
+    </ComposerExtensionSurface>,
+    { router: false, locale: false },
+  );
+
+  // Ordinary props and the plugin's label reach the host button.
+  const pluginButton = screen.getByRole("button", { name: "Plugin action" });
+  await expect.element(pluginButton).toHaveAttribute("data-testid", "plugin-action");
+  await pluginButton.click();
+  const host = captured.get("Host")!;
+  const plugin = captured.get("Plugin")!;
+  const child = captured.get("Child")!;
+  expect(host).toBe(owner.controller.actions);
+  expect(plugin).not.toBe(host);
+  expect(child).toBe(plugin);
+  await screen.getByRole("button", { name: "Sibling action" }).click();
+  const activeSibling = captured.get("Sibling")!;
+
+  // Removing the contribution revokes its callback and child actions, not the host's or a sibling's.
+  await act(() => {
+    unregister();
+    expect(host.requestSubmit()).toBe(true);
+  });
+  expect(plugin.requestSubmit()).toBe(false);
+  expect(child.requestSubmit()).toBe(false);
+  expect(host.requestSubmit()).toBe(true);
+  expect(activeSibling.requestSubmit()).toBe(true);
+  expect(submit).toHaveBeenCalledTimes(3);
 });

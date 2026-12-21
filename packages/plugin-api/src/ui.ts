@@ -408,8 +408,27 @@ function ComposerHostControls() {
   return createElement(ComposerControllerProvider, { controller }, controls);
 }
 
+// The host's button implementation gets the host controller. The children come from the
+// contribution, so they stay in the contribution's own leased context.
 function ComposerActionButton(props: ComposerActionButtonProps) {
-  return createElement(useComposerFrame().ActionButton, props);
+  const { controller, ActionButton } = useComposerFrame();
+  const contribution = useContext(ComposerControllerContext);
+  const button =
+    props.children == null
+      ? props
+      : {
+          ...props,
+          children: createElement(
+            ComposerControllerContext,
+            { value: contribution },
+            props.children,
+          ),
+        };
+  return createElement(
+    ComposerControllerProvider,
+    { controller },
+    createElement(ActionButton, button),
+  );
 }
 
 function EmptyOriginal() {
