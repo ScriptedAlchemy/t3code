@@ -63,6 +63,8 @@ interface Removal {
   readonly claims: Map<string, BindingClaim>;
   /** Whether the tab may keep the name with no owner, so the relay removes it once more. */
   retry: boolean;
+  /** When it was sent, among the tab's binding commands; only a later removal can undo an add. */
+  readonly sequence: number;
 }
 
 const isCommand = (value: unknown): value is CdpCommand =>
@@ -188,6 +190,7 @@ export function createCdpRelayConnection(
   // A name's removals in flight, oldest first. The tab applies them in order, so a refused one
   // decides nothing while a newer one is in flight, and an applied one settles every older one.
   const removals = new Map<string, Array<Removal>>();
+  let bindingSequence = 0;
   // A release the relay acknowledges itself, or a detach, is final for that owner.
   const releaseClaim = (name: string, sessionId: string) => {
     for (const removal of removals.get(name) ?? []) removal.claims.delete(sessionId);
@@ -242,7 +245,13 @@ export function createCdpRelayConnection(
     );
   };
   const releaseBinding = (name: string, retry = true): Promise<unknown> =>
-    removeFromTab(name, { claims: new Map(), retry }, { name }, undefined, (cleanup) => cleanup);
+    removeFromTab(
+      name,
+      { claims: new Map(), retry, sequence: ++bindingSequence },
+      { name },
+      undefined,
+      (cleanup) => cleanup,
+    );
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -376,6 +385,7 @@ export function createCdpRelayConnection(
         const claim = entry.owners.get(sessionId) ?? { confirmed: false, pending: 0 };
         entry.owners.set(sessionId, claim);
         claim.pending += 1;
+        const sequence = ++bindingSequence;
         // Calls route to an owner only once the tab accepted its add, and not if it let go meanwhile.
         return target.send(command.method, command.params ?? {}, undefined, owner).then(
           (result) => {
@@ -386,9 +396,9 @@ export function createCdpRelayConnection(
             const latest = bindings.get(binding);
             if (latest !== undefined) latest.accepted = true;
             else {
-              // Every owner let go while this add was pending, so the latest removal must clear it.
+              // Every owner let go while this add was pending, so a removal sent after it must clear it.
               const newest = removals.get(binding)?.at(-1);
-              if (newest !== undefined) newest.retry = true;
+              if (newest !== undefined && newest.sequence > sequence) newest.retry = true;
               else void releaseBinding(binding);
             }
             return result;
@@ -420,7 +430,11 @@ export function createCdpRelayConnection(
         // Only the last owner, confirmed or still awaiting its add, takes the tab's binding with it.
         if (entry !== undefined && claim !== undefined && entry.owners.size === 0) {
           bindings.delete(binding);
-          const removal = { claims: new Map([[sessionId, claim]]), retry: entry.accepted };
+          const removal = {
+            claims: new Map([[sessionId, claim]]),
+            retry: entry.accepted,
+            sequence: ++bindingSequence,
+          };
           return removeFromTab(binding, removal, command.params ?? {}, owner, (_, cause) => {
             throw cause;
           });

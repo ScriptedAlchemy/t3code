@@ -188,6 +188,34 @@ describe("CDP relay", () => {
       return { calls, holds, send, answer };
     };
 
+    // Applies each binding command in dispatch order, but replies only when the test answers it.
+    const unorderedTarget = (outcomes: Array<"accept" | "refuse">) => {
+      const calls: Array<[string, string]> = [];
+      const holds = new Set<string>();
+      const replies: Array<() => void> = [];
+      const send = vi.fn((method: string, params: Record<string, unknown>) => {
+        if (method !== "Runtime.addBinding" && method !== "Runtime.removeBinding")
+          return Promise.resolve({});
+        const name = String(params["name"]);
+        calls.push([method, name]);
+        const refused = outcomes.shift() === "refuse";
+        if (!refused) {
+          if (method === "Runtime.addBinding") holds.add(name);
+          else holds.delete(name);
+        }
+        return new Promise((resolve, reject) =>
+          replies.push(() => (refused ? reject(new Error(`${method} refused`)) : resolve({}))),
+        );
+      });
+      const answer = async (...indexes: Array<number>) => {
+        for (const index of indexes) {
+          replies[index]!();
+          await settle();
+        }
+      };
+      return { calls, holds, send, answer };
+    };
+
     const setup = async (target: { send: unknown }) => {
       const written: Array<Record<string, unknown>> = [];
       const relay = makeRelay(makeTarget(target.send as CdpRelayTarget["send"]), (raw) =>
@@ -603,6 +631,28 @@ describe("CDP relay", () => {
         expect(routed("late")).toEqual([]);
       },
     );
+
+    it("removes a name whose add succeeds after its newer removal was refused, with replies reversed", async () => {
+      const target = unorderedTarget(["refuse", "accept", "accept", "refuse", "accept"]);
+      const { reply, routed, submit } = await setup(target);
+      const page = "t3-preview-page";
+      submit("Runtime.addBinding", { name: "late" }, page);
+      submit("Runtime.removeBinding", { name: "late" }, page);
+      const added = submit("Runtime.addBinding", { name: "late" }, page);
+      const refused = submit("Runtime.removeBinding", { name: "late" }, page);
+      const released = submit("Runtime.removeBinding", { name: "late" }, page);
+      await settle();
+      expect(reply(released)?.["result"]).toEqual({});
+      // The tab kept the second add, and the only removal still pending when it succeeded predates it.
+      await target.answer(3, 2, 1, 0);
+      expect(reply(refused)?.["error"]).toMatchObject({ message: "Runtime.removeBinding refused" });
+      expect(reply(added)?.["result"]).toEqual({});
+      expect(target.calls).toHaveLength(5);
+      expect(target.calls.at(-1)).toEqual(["Runtime.removeBinding", "late"]);
+      await target.answer(4);
+      expect(target.holds.has("late")).toBe(false);
+      expect(routed("late")).toEqual([]);
+    });
 
     it("retries a detached owner's refused cleanup only once", async () => {
       const target = orderedTarget(["accept", "refuse", "refuse"]);
