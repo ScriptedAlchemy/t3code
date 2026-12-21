@@ -147,22 +147,67 @@ describe("CDP relay", () => {
       return { calls, send, control, answer };
     };
 
-    const setup = async (target: ReturnType<typeof bindingTarget>) => {
+    // Applies each binding command in dispatch order and replies in that order, like one debugger.
+    // A held command also holds every later reply until `answer`.
+    const orderedTarget = (
+      outcomes: Array<"accept" | "refuse" | "hold-accept" | "hold-refuse">,
+    ) => {
+      const calls: Array<[string, string]> = [];
+      const holds = new Set<string>();
+      const held: Array<() => void> = [];
+      let replies = Promise.resolve();
+      const send = vi.fn((method: string, params: Record<string, unknown>) => {
+        if (method !== "Runtime.addBinding" && method !== "Runtime.removeBinding")
+          return Promise.resolve({});
+        const name = String(params["name"]);
+        calls.push([method, name]);
+        const outcome = outcomes.shift() ?? "accept";
+        const refused = outcome.endsWith("refuse");
+        if (!refused) {
+          if (method === "Runtime.addBinding") holds.add(name);
+          else holds.delete(name);
+        }
+        const gate = outcome.startsWith("hold")
+          ? new Promise<void>((resolve) => held.push(resolve))
+          : undefined;
+        const reply = replies.then(async () => {
+          await gate;
+          if (refused) throw new Error(`${method} refused`);
+          return {};
+        });
+        replies = reply.then(
+          () => {},
+          () => {},
+        );
+        return reply;
+      });
+      const answer = async () => {
+        for (const resolve of held.splice(0)) resolve();
+        await settle();
+      };
+      return { calls, holds, send, answer };
+    };
+
+    const setup = async (target: { send: unknown }) => {
       const written: Array<Record<string, unknown>> = [];
       const relay = makeRelay(makeTarget(target.send as CdpRelayTarget["send"]), (raw) =>
         written.push(JSON.parse(raw)),
       );
       let nextId = 1;
+      const submit = (method: string, params: Record<string, unknown>, sessionId?: string) => {
+        const id = nextId++;
+        relay.receive(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+        return id;
+      };
       const command = async (
         method: string,
         params: Record<string, unknown>,
         sessionId?: string,
       ) => {
-        relay.receive(
-          JSON.stringify({ id: nextId++, method, params, ...(sessionId ? { sessionId } : {}) }),
-        );
+        submit(method, params, sessionId);
         await settle();
       };
+      const reply = (id: number) => written.find((message) => message["id"] === id);
       await command("Target.setAutoAttach", {});
       await command("Target.attachToTarget", { targetId: "GUEST-TARGET" });
       const extra = attachedSession(written);
@@ -171,7 +216,7 @@ describe("CDP relay", () => {
         relay.event("Runtime.bindingCalled", { name }, undefined);
         return written.map((message) => message["sessionId"]);
       };
-      return { command, extra, routed, written };
+      return { command, extra, reply, routed, submit, written };
     };
 
     it("does not route a binding the tab refused to add", async () => {
@@ -383,6 +428,91 @@ describe("CDP relay", () => {
       await command("Runtime.removeBinding", { name: "retry" }, "t3-preview-page");
       expect(target.calls).toEqual([["Runtime.removeBinding", "retry"]]);
       expect(routed("retry")).toEqual([]);
+    });
+
+    it("keeps routing an accepted add when the tab refuses its pipelined removal", async () => {
+      const target = orderedTarget(["hold-accept", "refuse"]);
+      const { command, reply, routed, submit } = await setup(target);
+      const added = submit("Runtime.addBinding", { name: "kept" }, "t3-preview-page");
+      const removed = submit("Runtime.removeBinding", { name: "kept" }, "t3-preview-page");
+      await target.answer();
+      expect(reply(added)?.["result"]).toEqual({});
+      expect(reply(removed)?.["error"]).toMatchObject({ message: "Runtime.removeBinding refused" });
+      expect(target.holds.has("kept")).toBe(true);
+      expect(routed("kept")).toEqual(["t3-preview-page"]);
+      await command("Runtime.removeBinding", { name: "kept" }, "t3-preview-page");
+      expect(target.holds.has("kept")).toBe(false);
+      expect(routed("kept")).toEqual([]);
+    });
+
+    it("restores no owner when the tab refuses both an add and its pipelined removal", async () => {
+      const target = orderedTarget(["hold-refuse", "refuse"]);
+      const { command, reply, routed, submit } = await setup(target);
+      const added = submit("Runtime.addBinding", { name: "phantom" }, "t3-preview-page");
+      const removed = submit("Runtime.removeBinding", { name: "phantom" }, "t3-preview-page");
+      await target.answer();
+      expect(reply(added)?.["error"]).toMatchObject({ message: "Runtime.addBinding refused" });
+      expect(reply(removed)?.["error"]).toMatchObject({ message: "Runtime.removeBinding refused" });
+      expect(routed("phantom")).toEqual([]);
+      target.calls.length = 0;
+      await command("Runtime.removeBinding", { name: "phantom" }, "t3-preview-page");
+      expect(target.calls).toEqual([]);
+      await command("Runtime.addBinding", { name: "phantom" }, "t3-preview-page");
+      expect(routed("phantom")).toEqual(["t3-preview-page"]);
+    });
+
+    it("removes a name the tab kept after its last owner detached during a refused removal", async () => {
+      const target = orderedTarget(["accept", "hold-refuse"]);
+      const { command, extra, reply, routed, submit } = await setup(target);
+      await command("Runtime.addBinding", { name: "orphan" }, extra);
+      const removed = submit("Runtime.removeBinding", { name: "orphan" }, extra);
+      await command("Target.detachFromTarget", { sessionId: extra });
+      await target.answer();
+      expect(reply(removed)?.["error"]).toMatchObject({ message: "Runtime.removeBinding refused" });
+      expect(target.calls).toEqual([
+        ["Runtime.addBinding", "orphan"],
+        ["Runtime.removeBinding", "orphan"],
+        ["Runtime.removeBinding", "orphan"],
+      ]);
+      expect(target.holds.has("orphan")).toBe(false);
+      expect(routed("orphan")).toEqual([]);
+      target.calls.length = 0;
+      await command("Runtime.removeBinding", { name: "orphan" }, "t3-preview-page");
+      expect(target.calls).toEqual([]);
+    });
+
+    it("leaves a newer registration in place when a detached owner's removal is refused", async () => {
+      const target = orderedTarget(["accept", "hold-refuse", "accept"]);
+      const { command, extra, reply, routed, submit } = await setup(target);
+      await command("Runtime.addBinding", { name: "handed" }, extra);
+      const removed = submit("Runtime.removeBinding", { name: "handed" }, extra);
+      await command("Target.detachFromTarget", { sessionId: extra });
+      const added = submit("Runtime.addBinding", { name: "handed" }, "t3-preview-page");
+      await target.answer();
+      expect(reply(removed)?.["error"]).toMatchObject({ message: "Runtime.removeBinding refused" });
+      expect(reply(added)?.["result"]).toEqual({});
+      expect(target.calls).toHaveLength(3);
+      expect(target.holds.has("handed")).toBe(true);
+      expect(routed("handed")).toEqual(["t3-preview-page"]);
+      await command("Runtime.removeBinding", { name: "handed" }, "t3-preview-page");
+      expect(target.holds.has("handed")).toBe(false);
+    });
+
+    it("retries a detached owner's refused cleanup only once", async () => {
+      const target = orderedTarget(["accept", "refuse", "refuse"]);
+      const { command, extra, routed } = await setup(target);
+      await command("Runtime.addBinding", { name: "stuck" }, extra);
+      await command("Target.detachFromTarget", { sessionId: extra });
+      expect(target.calls).toEqual([
+        ["Runtime.addBinding", "stuck"],
+        ["Runtime.removeBinding", "stuck"],
+        ["Runtime.removeBinding", "stuck"],
+      ]);
+      expect(routed("stuck")).toEqual([]);
+      await command("Runtime.addBinding", { name: "stuck" }, "t3-preview-page");
+      expect(routed("stuck")).toEqual(["t3-preview-page"]);
+      await command("Runtime.removeBinding", { name: "stuck" }, "t3-preview-page");
+      expect(target.holds.has("stuck")).toBe(false);
     });
   });
 

@@ -178,8 +178,18 @@ export function createCdpRelayConnection(
     bindings.set(name, entry);
     return entry;
   };
-  const releaseBinding = (name: string) =>
-    target.send("Runtime.removeBinding", { name }, undefined).catch(() => undefined);
+  // After a failed removal the tab may still hold a name no session owns. A newer registration
+  // takes over the tab's binding; otherwise the relay retries the removal once.
+  const releaseOwnerless = (name: string, retry: boolean): Promise<unknown> => {
+    const newer = bindings.get(name);
+    if (newer !== undefined) newer.accepted = true;
+    else if (retry) return releaseBinding(name, false);
+    return Promise.resolve(undefined);
+  };
+  const releaseBinding = (name: string, retry = true): Promise<unknown> =>
+    target
+      .send("Runtime.removeBinding", { name }, undefined)
+      .catch(() => releaseOwnerless(name, retry));
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -316,10 +326,11 @@ export function createCdpRelayConnection(
         return target.send(command.method, command.params ?? {}, undefined, owner).then(
           (result) => {
             claim.pending -= 1;
+            // A released claim stays out of routing, but keeps this success in case its removal fails.
+            claim.confirmed = true;
+            entry.accepted = true;
             const latest = bindings.get(binding);
-            if (latest === undefined) return result;
-            latest.accepted = true;
-            if (latest.owners.get(sessionId) === claim) claim.confirmed = true;
+            if (latest !== undefined) latest.accepted = true;
             return result;
           },
           (cause: unknown) => {
@@ -354,14 +365,15 @@ export function createCdpRelayConnection(
         return target
           .send(command.method, command.params ?? {}, undefined, owner)
           .catch((cause) => {
-            // The tab kept the name, so the owner keeps it too and can retry.
-            if (sessions.has(sessionId)) {
+            // The tab kept the name. An attached owner whose add succeeded or is pending keeps it
+            // and can retry; otherwise nothing owns the tab's binding, so the relay cleans it up.
+            if ((claim.confirmed || claim.pending > 0) && sessions.has(sessionId)) {
               const restored = bindingFor(binding);
               restored.accepted ||= entry.accepted;
               const replacement = restored.owners.get(sessionId);
               if (replacement === undefined) restored.owners.set(sessionId, claim);
               else replacement.confirmed ||= claim.confirmed;
-            }
+            } else if (entry.accepted) void releaseOwnerless(binding, true);
             throw cause;
           });
       }
