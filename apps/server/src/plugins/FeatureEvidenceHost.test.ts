@@ -95,7 +95,10 @@ const message = (
   createdAt: now,
   updatedAt: now,
 });
-const event = (id: string, input: Pick<OrchestrationV2DomainEvent, "type" | "payload">) => ({
+const event = <T extends Pick<OrchestrationV2DomainEvent, "type" | "payload">>(
+  id: string,
+  input: T,
+) => ({
   id: EventId.make(id),
   threadId: scope.threadId,
   occurredAt: now,
@@ -252,6 +255,104 @@ const createSourceThread = commit([
 ]);
 
 describe("scope-bound canonical feature evidence", () => {
+  it.effect("versions the exact authorized turn-item body across reads and transfers", () =>
+    Effect.gen(function* () {
+      yield* createProject(scope.projectId);
+      const sibling = ThreadId.make("evidence-sibling");
+      yield* commit([
+        event("created", { type: "thread.created", payload: thread() }),
+        {
+          ...event("sibling", { type: "thread.created", payload: thread(sibling) }),
+          threadId: sibling,
+        },
+      ]);
+      const itemId = TurnItemId.make("finished-tool");
+      const tool = (id: string, output: string, threadId = scope.threadId) => ({
+        ...event(id, {
+          type: "turn-item.updated",
+          payload: {
+            id: itemId,
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "command_execution",
+            input: "echo fixture",
+            output,
+            exitCode: 0,
+          },
+        }),
+        threadId,
+      });
+      yield* commit([tool("tool-original", "private")]);
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      let current = true;
+      const evidence = host.bind({ scope, version: "3", isCurrent: Effect.sync(() => current) });
+      const other = host.bind({
+        scope: { ...scope, threadId: sibling },
+        version: "3",
+        isCurrent: Effect.succeed(true),
+      });
+      const query = { kind: "turn-item", turnItemFilter: "finished-tools", limit: 1 } as const;
+      const before = yield* evidence.query(query);
+      const row = before.items[0]!;
+      expect(row.recordRevision).toBeTruthy();
+      expect((yield* other.query(query)).items).toEqual([]);
+      const chunk = { kind: "turn-item", id: itemId, offset: 0, limit: 32 } as const;
+      expect(
+        (yield* evidence.readRecord({ ...chunk, revision: before.revision })).recordRevision,
+      ).toBe(row.recordRevision);
+
+      yield* commit([
+        event("append", { type: "message.updated", payload: message("after", "append") }),
+      ]);
+      const appended = yield* evidence.query(query);
+      expect(appended.revision).not.toBe(before.revision);
+      expect(appended.items).toEqual(before.items);
+      yield* commit([tool("tool-edited", "removed")]);
+      const edited = yield* evidence.query(query);
+      expect(edited.items[0]).toMatchObject({
+        id: row.id,
+        runId: row.runId,
+        characters: row.characters,
+      });
+      expect(edited.items[0]?.recordRevision).not.toBe(row.recordRevision);
+      expect(
+        (yield* evidence.readRecord({
+          ...chunk,
+          revision: edited.revision,
+          offset: 32,
+          limit: 8192,
+        })).json,
+      ).toContain("removed");
+      expect(
+        (yield* evidence.readRecord({ ...chunk, revision: appended.revision }).pipe(Effect.flip))
+          .reason,
+      ).toBe("stale");
+      yield* commit([tool("tool-transferred", "removed", sibling)]);
+      const moved = yield* other.query(query);
+      expect(moved.items[0]?.recordRevision).toBeTruthy();
+      expect(moved.items[0]?.recordRevision).not.toBe(edited.items[0]?.recordRevision);
+      const remaining = yield* evidence.query(query);
+      expect(remaining.items).toEqual([]);
+      expect(
+        (yield* evidence.readRecord({ ...chunk, revision: remaining.revision }).pipe(Effect.flip))
+          .reason,
+      ).toBe("not-found");
+      current = false;
+      expect((yield* evidence.query(query).pipe(Effect.flip)).reason).toBe("stale");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("pages revision-bound message provenance without transferring private fields", () =>
     Effect.gen(function* () {
       yield* seed;

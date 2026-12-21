@@ -3,6 +3,9 @@
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
 import {
   AuthStandardClientScopes,
+  authScopeResponse,
+  type AuthEnvironmentScope,
+  type CloudSpeechKeys,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
   MessageId,
@@ -36,6 +39,7 @@ import {
 import type {
   ConnectionAttemptError,
   ConnectionCatalogEntry,
+  ConnectionTransientError,
   EnvironmentConnectionLease,
   RouteCheck,
 } from "@t3tools/client-runtime/connection";
@@ -109,7 +113,7 @@ export const CLAUDE_PROVIDER = {
 };
 
 const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
-const makeServerConfig = (
+export const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
   settings: Record<string, unknown> = {},
@@ -587,14 +591,26 @@ const session: EnvironmentConnectionLease["session"] = {
   closed: Effect.never,
 };
 
+export type OpenSession = (
+  session: EnvironmentConnectionLease["session"],
+) => Effect.Effect<EnvironmentConnectionLease["session"]>;
+const openDefaultSession: OpenSession = Effect.succeed;
+let openSession = openDefaultSession;
+let dropCurrentSession: (error: ConnectionTransientError) => void = () => {};
+
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
 export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
-    // Like the real driver, a connection is not up until its session is ready.
-    session.ready.pipe(
-      Effect.as({
+    Effect.gen(function* () {
+      // Each connection's session can be lost on its own, as with a real socket.
+      const lost = Deferred.makeUnsafe<never, ConnectionTransientError>();
+      const opened = yield* openSession({ ...session, closed: Deferred.await(lost) });
+      dropCurrentSession = (error) => Deferred.doneUnsafe(lost, Effect.fail(error));
+      // Like the real driver, a connection is not up until its session is ready.
+      yield* opened.ready;
+      return {
         prepared: {
           environmentId: ENVIRONMENT_ID,
           label: descriptor.label,
@@ -603,10 +619,10 @@ export const fakeDriver = {
           httpAuthorization: null,
           target: entry.target,
         },
-        session,
+        session: opened,
         refusedRouteIds: [],
-      }),
-    ),
+      };
+    }),
   preflight: () => Effect.succeed("ready" as const),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
   mintLanCredential: () => Effect.die("Fake environments report no LAN routes."),
@@ -632,10 +648,14 @@ export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly permissions?: ReadonlyArray<AuthEnvironmentScope>;
+    readonly cloudSpeechKeys?: CloudSpeechKeys;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
+    /** Runs as each connection opens its session, e.g. to hold a reconnect. */
+    readonly openSession?: OpenSession;
     readonly providers?: ReadonlyArray<unknown>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
     readonly settings?: Record<string, unknown>;
@@ -665,6 +685,7 @@ export function installFakeEnvironment(
   ];
   publishSnapshots();
   holdCommand = options?.holdCommand ?? (() => false);
+  openSession = options?.openSession ?? openDefaultSession;
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
@@ -673,10 +694,15 @@ export function installFakeEnvironment(
       return json({
         authenticated: true,
         auth,
-        scopes: AuthStandardClientScopes,
+        ...(options?.permissions === undefined
+          ? { scopes: AuthStandardClientScopes }
+          : authScopeResponse(options.permissions)),
         sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
+    }
+    if (url.pathname === "/api/voice/cloud/keys" && options?.cloudSpeechKeys) {
+      return json(options.cloudSpeechKeys);
     }
     // Snapshot endpoints fall back to the socket, which serves the same fixtures.
     if (/^\/(api|oauth|\.well-known)\//.test(url.pathname)) return json({}, 404);
@@ -692,6 +718,7 @@ export function installFakeEnvironment(
       acceptCommands = false;
       projects = [project];
       holdCommand = () => false;
+      openSession = openDefaultSession;
       pendingDispatches = [];
       publishSnapshots();
     },
@@ -717,6 +744,11 @@ export async function rejectPendingCommand(message: string): Promise<void> {
 /** Commands the app dispatched to the environment, oldest first. */
 export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
+}
+
+/** Drops the open connection's session; the app reconnects through `openSession`. */
+export function dropConnection(error: ConnectionTransientError): void {
+  dropCurrentSession(error);
 }
 
 /** Answers one RPC method with `handler` until disposed. */

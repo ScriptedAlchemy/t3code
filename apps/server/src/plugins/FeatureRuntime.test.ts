@@ -909,11 +909,8 @@ describe("feature activation and operations", () => {
       const stateStore = yield* FeatureStateStore.FeatureStateStore;
       const unsupported = {
         ...release,
-        format: 29,
+        format: 28,
         pluginId: "example/unsupported",
-        contributions: [
-          { kind: "view.decorator", localId: "editor", surface: "file.preview", order: 0 },
-        ],
         operations: [
           { localId: "project-context", version: "1", scope: "project", access: "read" },
         ],

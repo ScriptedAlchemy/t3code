@@ -50,7 +50,7 @@ export function assertArtifactPath(value: string) {
   }
 }
 
-export const readPluginFile = Effect.fn("PluginInstallation.readFile")(function* (
+const readFileWithMode = Effect.fn("PluginInstallation.readFile")(function* (
   filename: string,
   limit: number,
 ) {
@@ -85,10 +85,13 @@ export const readPluginFile = Effect.fn("PluginInstallation.readFile")(function*
       if (length !== size) {
         return yield* new ProviderInstallationError({ problem: "Artifact changed while reading." });
       }
-      return bytes.subarray(0, size);
+      return { bytes: bytes.subarray(0, size), mode: info.mode };
     }),
   );
 });
+
+export const readPluginFile = (filename: string, limit: number) =>
+  Effect.map(readFileWithMode(filename, limit), (file) => file.bytes);
 
 export const requireDirectory = Effect.fn("ProviderInstallation.requireDirectory")(function* (
   directory: string,
@@ -293,18 +296,24 @@ function checkManifest(
   };
 }
 
+export type InstallationMode = "installed" | "distribution";
+
 export const readArtifactFiles = Effect.fn("PluginInstallation.readArtifactFiles")(function* (
   fileRoot: string,
   declared: ReadonlyArray<{
     readonly path: string;
     readonly sha256: string;
     readonly size: number;
+    readonly mode: number;
   }>,
   directories: ReadonlySet<string>,
+  source: InstallationMode = "installed",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
+  const permissions = source === "distribution" ? 0o7111 : 0o7777;
+  const mask = (yield* HostProcess.isWindows) ? permissions & 0o222 : permissions;
   const expected = new Map(declared.map((file) => [file.path, file]));
   const files = new Map<string, Uint8Array>();
   const pending = [""];
@@ -324,13 +333,18 @@ export const readArtifactFiles = Effect.fn("PluginInstallation.readArtifactFiles
           problem: "Artifact contains an undeclared entry.",
         });
       }
-      const bytes = yield* readPluginFile(path.join(parent, entry.name), file.size);
+      const { bytes, mode } = yield* readFileWithMode(path.join(parent, entry.name), file.size);
       if (
         bytes.length !== file.size ||
         (yield* digest.digestHex(Digest.sha256, bytes)) !== file.sha256
       ) {
         return yield* new ProviderInstallationError({
           problem: "Artifact file size or SHA-256 differs from inventory.",
+        });
+      }
+      if ((mode & mask) !== (file.mode & mask)) {
+        return yield* new ProviderInstallationError({
+          problem: "Artifact file mode differs from inventory.",
         });
       }
       files.set(name, bytes);

@@ -5,7 +5,15 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  type OrchestrationV2DomainEvent,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   FeatureInvocation,
   validateFeatureOperationHandlers,
@@ -31,8 +39,11 @@ import {
 import { fixtureRelease } from "@t3tools/provider-fixture/release";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -42,10 +53,22 @@ import * as Digest from "effect/crypto/Digest";
 import type * as Scope from "effect/Scope";
 import * as Command from "effect/cli/Command";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { acquireThreadContextArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
 import { serveFixtureArtifacts } from "../../../examples/provider-fixture/scripts/artifacts.ts";
 import { packFeaturePlugin } from "../../../scripts/pack-feature-plugin.ts";
+import {
+  makeMessage,
+  makeThread,
+  messageUpdatedEvent,
+  threadCreatedEvent,
+} from "../testkit/PersistenceFixtures.ts";
+import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
+import * as FeatureEvidenceHost from "../src/plugins/FeatureEvidenceHost.ts";
 import * as FeaturePluginInstaller from "../src/plugins/FeaturePluginInstaller.ts";
 import * as FeatureWorkerResources from "../src/plugins/FeatureWorkerResources.ts";
 import { serveInstalledNode } from "../src/plugins/installedNodeArtifacts.ts";
@@ -67,6 +90,7 @@ class FeatureFederationCheckError extends Schema.TaggedError<FeatureFederationCh
       "cleanup",
       "state",
       "adoption",
+      "evidence",
     ]),
     cause: Schema.Defect(),
   },
@@ -245,6 +269,131 @@ const verifyInstalled = Effect.fn("FeatureFederationCheck.verifyInstalled")(func
   }).pipe(Effect.provide(stateLayer(path.join(directory, "statev2.sqlite"))));
 });
 
+const verifyProjectEvidence = Effect.fn("FeatureFederationCheck.verifyProjectEvidence")(function* (
+  release: FeaturePluginRelease,
+) {
+  const { loaded } = yield* loadArtifact(release);
+  const { readProjectEvidence } = loaded as typeof import("@t3tools/plugin-thread-context/server");
+  const environmentId = EnvironmentId.make("feature-proof-environment");
+  const projectId = ProjectId.make("feature-proof-project");
+  const threadId = ThreadId.make("feature-proof-thread");
+  const now = DateTime.makeUnsafe("2026-11-01T00:00:00Z");
+  const workspaceRoot = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+
+  const stores = Layer.mergeAll(
+    ProjectStore.layer,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+    OrchestrationEventStore.layer,
+  ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+  const evidence = FeatureEvidenceHost.layer.pipe(
+    Layer.provideMerge(stores),
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    ),
+  );
+
+  yield* Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+    const timestamp = DateTime.formatIso(now);
+    const project = yield* events.appendProjectEvent({
+      eventId: EventId.make("feature-proof-project-created"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      occurredAt: timestamp,
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Federated project",
+        workspaceRoot,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      },
+    });
+    yield* projects.apply(project);
+    const commit = Effect.fn("FeatureFederationCheck.commitEvidence")(function* (
+      changes: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      const stored = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const stored = yield* events.appendAgentEvents({ events: changes });
+          for (const change of changes) yield* projections.apply(change);
+          return stored;
+        }),
+      );
+      yield* events.publishCommitted(stored);
+    });
+
+    const thread = threadCreatedEvent(
+      "feature-proof-thread-created",
+      makeThread(threadId, now, { projectId }),
+    );
+    const original = "Message from an inactive thread. ".repeat(12).trimEnd();
+    const message = makeMessage(threadId, MessageId.make("feature-proof-message"), now, {
+      text: original,
+    });
+    const initial = messageUpdatedEvent("feature-proof-message-created", message);
+    yield* commit([thread, initial]);
+
+    const waiting = yield* Deferred.make<void>();
+    const worker = host.bindProject({
+      projectId,
+      workerId: "feature-proof",
+      version: "1",
+      isCurrent: Effect.succeed(true),
+      // The host starts the closure race when the remote enters the change wait.
+      awaitClosed: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    const run = (cursor?: string) =>
+      readProjectEvidence(threadId, cursor).pipe(
+        Effect.provideService(FeatureProjectEvidence, worker),
+      );
+    const first = yield* run();
+    yield* assert("evidence", () => {
+      NodeAssert.equal(first.changes.completeness, "resync-required");
+      NodeAssert.equal(first.text, original);
+      NodeAssert.ok(first.chunks > 1);
+    });
+
+    const pending = yield* run(first.changes.cursor).pipe(Effect.forkChild);
+    yield* Effect.raceFirst(
+      Deferred.await(waiting),
+      Fiber.join(pending).pipe(
+        Effect.andThen(assert("evidence", () => NodeAssert.fail("The remote skipped the wait."))),
+      ),
+    );
+    const updated = "Revised message from the same inactive thread.";
+    const edit = messageUpdatedEvent("feature-proof-message-edited", { ...message, text: updated });
+    yield* commit([edit]);
+    const next = yield* Fiber.join(pending);
+    yield* assert("evidence", () => {
+      NodeAssert.equal(next.changes.completeness, "complete");
+      NodeAssert.ok(next.changes.watermark > first.changes.watermark);
+      NodeAssert.deepStrictEqual(
+        next.changes.items.map(({ threadId, eventType, membership }) => ({
+          threadId,
+          eventType,
+          membership,
+        })),
+        [{ threadId, eventType: "message.updated", membership: "present" }],
+      );
+      NodeAssert.equal(next.text, updated);
+    });
+  }).pipe(Effect.provide(evidence), Effect.timeout("15 seconds"));
+  yield* Console.log("Verified emitted project evidence, chunked records, and cursor catch-up.");
+});
+
 const verifyTla = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -328,6 +477,7 @@ const checkFeatureFederation = Effect.gen(function* () {
   const artifact = yield* acquireThreadContextArtifacts(0);
   const v1 = threadContextStateV1Release(artifact.entry);
   const v2 = threadContextRelease(artifact.entry);
+  yield* verifyProjectEvidence(v2);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-feature-state-" });
@@ -451,7 +601,7 @@ const checkFeatureFederation = Effect.gen(function* () {
 
 const command = Command.make("check-feature-federation", {}, () => checkFeatureFederation).pipe(
   Command.withDescription(
-    "Verify emitted feature identity, owned state, migrations, and activation lifetime.",
+    "Verify emitted feature identity, project evidence, state migrations, and activation lifetime.",
   ),
 );
 

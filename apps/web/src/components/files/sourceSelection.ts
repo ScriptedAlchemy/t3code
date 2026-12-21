@@ -325,6 +325,13 @@ export class SourceSelection {
     this.#clicking = false;
   }
 
+  selectedText(): string | null {
+    if (!this.#ends) return null;
+    const start = Math.min(this.#ends.anchor, this.#ends.focus);
+    const end = Math.max(this.#ends.anchor, this.#ends.focus);
+    return start === end ? null : this.#text.slice(start, end);
+  }
+
   /** The text to copy when the browser's own copy would miss part of it, else `undefined`. */
   copy(root: ShadowRoot, text: string) {
     this.#use(text);

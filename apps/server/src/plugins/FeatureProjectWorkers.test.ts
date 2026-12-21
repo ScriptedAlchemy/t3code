@@ -8,6 +8,7 @@ import {
   ThreadId,
   type ProjectTrackedFolder,
 } from "@t3tools/contracts";
+import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   FeatureProjectWorker,
   FeatureProjectWorkerError,
@@ -15,7 +16,10 @@ import {
   type FeatureProjectWorkerDeclaration,
   type FeatureProjectWorkerImplementation,
 } from "@t3tools/plugin-api/feature-project-workers";
-import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
+import {
+  FEATURE_PLUGIN_API_VERSION,
+  projectServerFeatures,
+} from "@t3tools/plugin-api/feature-release";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import type { FeatureState } from "@t3tools/plugin-api/feature-state";
@@ -58,11 +62,6 @@ const environmentId = EnvironmentId.make("environment:project-workers");
 const projectId = ProjectId.make("project:project-workers");
 const threadId = ThreadId.make("thread:project-workers");
 const at = "2026-11-01T00:00:00.000Z";
-const identity = {
-  pluginId: "tracedecay/workspace",
-  releaseId: "tracedecay-v36",
-  hostApiVersion: "1",
-};
 const state: FeatureState["Service"] = {
   get snapshot(): never {
     throw new Error("Project worker tests use no feature state.");
@@ -73,7 +72,7 @@ const state: FeatureState["Service"] = {
 const testEnvironment = HostProcess.Environment.defaultValue();
 const seed = testEnvironment.TRACEDECAY_TEST_COMPANION_DIR ?? "";
 const seedPin = testEnvironment.TRACEDECAY_TEST_COMPANION_SHA256 ?? "";
-const fixture = Effect.gen(function* () {
+const companion = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const stateDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const installer = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
@@ -81,21 +80,18 @@ const fixture = Effect.gen(function* () {
   );
   yield* installer.enable(seed, seedPin);
   const installation = yield* readFeatureInstallation(stateDir);
-  const selected =
-    installation &&
-    projectServerFeatures(installation.selection).plugins.find(
-      ({ release, enabled }) =>
-        enabled &&
-        release.pluginId === identity.pluginId &&
-        release.releaseId === identity.releaseId,
-    );
-  const declaration = selected?.release.projectWorkers?.find(
-    ({ localId }) => localId === "project",
+  assert.isDefined(installation);
+  const selected = projectServerFeatures(installation.selection).plugins.find(
+    ({ enabled, release }) => enabled && release.pluginId === "tracedecay/workspace",
   );
-  const resourceRoot = installation?.resourceRoots.get(identity.pluginId);
+  assert.isDefined(selected);
+  const { pluginId, releaseId, hostApiVersion, projectWorkers } = selected.release;
+  assert.strictEqual(hostApiVersion, FEATURE_PLUGIN_API_VERSION);
+  const declaration = projectWorkers?.find(({ localId }) => localId === "project");
+  const resourceRoot = installation.resourceRoots.get(pluginId);
   assert.isDefined(declaration);
   assert.isDefined(resourceRoot);
-  return { declaration, resourceRoot };
+  return { identity: { pluginId, releaseId, hostApiVersion }, declaration, resourceRoot };
 });
 
 const dependencies = Layer.mergeAll(
@@ -207,6 +203,7 @@ const createProject = (
 
 /** Creates the project row, then registers the given workers under a closeable scope. */
 const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
+  readonly identity: FeaturePluginIdentity;
   readonly workers: ReadonlyArray<FeatureProjectWorkerImplementation>;
   readonly resourceRoot: string;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
@@ -238,7 +235,7 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
     const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
     const query = yield* service
       .register({
-        ...identity,
+        ...input.identity,
         workers: input.workers,
         evidence,
         resourceRoot: input.resourceRoot,
@@ -300,13 +297,13 @@ describe.skipIf(
     HostProcess.Architecture.defaultValue() !== "arm64" ||
     seed === "" ||
     seedPin === "",
-)("TraceDecay v36 companion engine", () => {
+)("TraceDecay companion engine", () => {
   it.live("surveys a real checkout through the staged native addon", () =>
     Effect.gen(function* () {
-      const { declaration, resourceRoot } = yield* fixture;
+      const { declaration, ...installed } = yield* companion;
       const { query, root, registration } = yield* setup({
+        ...installed,
         workers: [{ declaration, run: Effect.never }],
-        resourceRoot,
       });
       const result = yield* query(projectId, null, "project", "engine", survey);
       const page = yield* decodeSurvey(result);
@@ -323,10 +320,10 @@ describe.skipIf(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { declaration, resourceRoot } = yield* fixture;
+      const { declaration, ...installed } = yield* companion;
       const { query, root, tmp, registration } = yield* setup({
+        ...installed,
         workers: [{ declaration, run: Effect.never }],
-        resourceRoot,
       });
       const thread = {
         scope: { environmentId, projectId, threadId },
@@ -392,10 +389,10 @@ describe.skipIf(
           path: path.join(extra, name),
         }));
         for (const folder of trackedFolders) yield* repository(folder.path, folder.name);
-        const { declaration, resourceRoot } = yield* fixture;
+        const { declaration, ...installed } = yield* companion;
         const { tmp, root, query, registration, register } = yield* setup({
+          ...installed,
           workers: [{ declaration, run }],
-          resourceRoot,
           trackedFolders,
           withThread: false,
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, record));
@@ -521,10 +518,10 @@ describe.skipIf(
           });
           return yield* Effect.never;
         });
-        const { declaration, resourceRoot } = yield* fixture;
+        const { declaration, ...installed } = yield* companion;
         const { tmp, root, query, registration, register } = yield* setup({
+          ...installed,
           workers: [{ declaration, run }],
-          resourceRoot,
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, record));
         const other = ProjectId.make("project:project-workers-neighbor");
         const neighbor = path.join(tmp, "neighbor");
@@ -625,6 +622,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function* (
   maxFrameBytes: number,
 ) {
+  const identity = {
+    pluginId: "test/scripted-worker",
+    releaseId: "one",
+    hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+  };
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
@@ -658,7 +660,7 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
       },
     ],
   };
-  return yield* setup({ workers: [{ declaration, run: Effect.never }], resourceRoot });
+  return yield* setup({ identity, workers: [{ declaration, run: Effect.never }], resourceRoot });
 });
 
 const isInterrupted = <A, E>(exit: Exit.Exit<A, E>) =>

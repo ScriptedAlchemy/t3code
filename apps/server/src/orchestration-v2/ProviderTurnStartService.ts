@@ -582,6 +582,10 @@ export const layer: Layer.Layer<
           !ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(owner, work.owner)
         )
           return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" });
+        if (work.origin === "create" && !owner.supportsInitialRelatedWork)
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+            reason: "incompatible",
+          });
       },
     );
 

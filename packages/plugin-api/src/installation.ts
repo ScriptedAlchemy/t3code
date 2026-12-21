@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 
 import {
   ArtifactPath,
+  type InstallationMode,
   MAX_METADATA_BYTES,
   ProviderInstallationError,
   WEB_INSTALLED_PREFIX,
@@ -126,6 +127,7 @@ interface VerifiedRelease {
   readonly digest: string;
   readonly inventoryBytes: Uint8Array;
   readonly files: ReadonlyMap<string, Uint8Array>;
+  readonly modes: ReadonlyMap<string, number>;
 }
 
 export type LocalRelease = Pick<ProviderPluginRelease, "pluginId" | "releaseId" | "artifacts">;
@@ -158,6 +160,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
   release: LocalArtifactRelease,
   inventorySha256: string,
   remainingBytes = MAX_INSTALLATION_BYTES,
+  mode: InstallationMode = "installed",
 ) {
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
@@ -199,7 +202,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
       }),
   });
 
-  const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
+  const files = yield* readArtifactFiles(fileRoot, inventory.files, directories, mode);
   yield* Effect.try({
     try: () => {
       const { artifacts } = release;
@@ -217,7 +220,12 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
     },
     catch: invalidFederationManifest,
   });
-  return { digest: inventorySha256, inventoryBytes, files };
+  return {
+    digest: inventorySha256,
+    inventoryBytes,
+    files,
+    modes: new Map(inventory.files.map((file) => [file.path, file.mode])),
+  };
 });
 
 export const verifyProviderArtifact = (
@@ -399,8 +407,6 @@ export const readFeatureDistribution = Effect.fn("FeatureInstallation.readDistri
   ),
 );
 
-type InstallationMode = "installed" | "distribution";
-
 const verifyLocalProviderInstallation = Effect.fn("ProviderInstallation.verifyLocal")(function* (
   root: string,
   pointer: LocalProviderInstallPointer,
@@ -551,6 +557,7 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
             release,
             entry.inventorySha256,
             remainingBytes,
+            mode,
           ),
         ),
         Effect.mapError((cause) =>

@@ -34,6 +34,8 @@ interface Contributions {
   readonly queryWorker: QueryProjectWorker | undefined;
   readonly bindEvidence: ContextRegistrationInput["evidence"];
   readonly isCurrent: () => boolean;
+  /** Durable tasks become claimable only once the host publishes the whole selection. */
+  readonly isPublished?: () => boolean;
   readonly isOpen: () => boolean;
 }
 
@@ -121,7 +123,15 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
           getQueryWorker: () => input.queryWorker,
           isAdmitted: isCurrent,
         });
-        yield* tasks.value.register(registration, services, bindEvidence, projectStorage);
+        const { isPublished } = input;
+        yield* tasks.value.register(
+          isPublished === undefined
+            ? registration
+            : { ...registration, isCurrent: () => isPublished() && registration.isCurrent() },
+          services,
+          bindEvidence,
+          projectStorage,
+        );
       }
       notify = tasks.value.notifyAvailable;
       readDomain = (scope) =>

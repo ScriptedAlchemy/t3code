@@ -367,8 +367,11 @@ const make = Effect.gen(function* () {
         : input.turnItemFilter !== undefined
           ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx`
           : sql``;
-    return yield* sql<{ id: string; runId: RunId | null; characters: number }>`
+    const hasRecordRevision =
+      input.turnItemFilter !== undefined && input.turnItemFilter !== "compactions";
+    return yield* sql<FeatureEvidencePage["items"][number]>`
         SELECT ${sql(table.id)} AS id, ${table.run ? sql`run_id` : sql`NULL`} AS "runId", length(payload_json) AS characters
+          ${hasRecordRevision ? sql`, evidence_revision AS "recordRevision"` : sql``}
           ${input.turnItemFilter === "compactions" ? sql`, status AS "turnItemStatus", updated_at AS "turnItemUpdatedAt"` : sql``}
         FROM ${sql(table.table)} ${index}
         WHERE ${evidenceOwner(input.kind, input.threadId)}
@@ -385,14 +388,22 @@ const make = Effect.gen(function* () {
   });
 
   const readEvidenceRecord = Effect.fn("FeatureEvidenceHost.readEvidenceRecord")(function* (
-    input: FeatureEvidenceRecordQuery & { readonly threadId: ThreadId },
+    input: FeatureEvidenceRecordQuery & {
+      readonly threadId: ThreadId;
+      readonly includeRecordRevision: boolean;
+    },
   ) {
     const table = evidenceTable(input.kind);
     // Slice before transferring from SQLite: a historical tool result may be megabytes.
-    const rows = yield* sql<{ json: string; characters: number; readCharacters: number }>`
+    const rows = yield* sql<
+      Pick<FeatureEvidenceRecord, "json" | "characters" | "recordRevision"> & {
+        readCharacters: number;
+      }
+    >`
         SELECT substr(payload_json, ${input.offset + 1}, ${input.limit}) AS json,
           length(payload_json) AS characters,
           length(substr(payload_json, ${input.offset + 1}, ${input.limit})) AS "readCharacters"
+          ${input.includeRecordRevision ? sql`, evidence_revision AS "recordRevision"` : sql``}
         FROM ${sql(table.table)}
         WHERE ${evidenceOwner(input.kind, input.threadId)} AND ${sql(table.id)} = ${input.id}
         LIMIT 1
@@ -902,6 +913,7 @@ const make = Effect.gen(function* () {
             const record = yield* readEvidenceRecord({
               ...query,
               threadId: scope.threadId,
+              includeRecordRevision: version === "3" && query.kind === "turn-item",
             });
             if (record === null) return yield* new FeatureEvidenceError({ reason: "not-found" });
             if (query.offset > record.characters)
@@ -911,6 +923,9 @@ const make = Effect.gen(function* () {
             return yield* decodeRecord({
               revision: snapshot.revision,
               encoding: "orchestration-v2-json",
+              ...(record.recordRevision === undefined
+                ? {}
+                : { recordRevision: record.recordRevision }),
               json: record.json,
               characters: record.characters,
               nextOffset: more ? nextOffset : null,

@@ -5,6 +5,7 @@ import {
   CommandId,
   type EnvironmentId,
   OrchestratorMcpFailure,
+  PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginOperationError,
   PluginOperationJson,
   ProjectId,
@@ -23,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
@@ -730,6 +732,20 @@ it.layer(
       yield* Deferred.await(test.interrupted);
       expect((yield* borrowed.listPeers().pipe(Effect.flip)).reason).toBe("unavailable");
       expect(test.forwarded).toHaveLength(1);
+    }),
+  );
+
+  it.effect.each(["lent", "direct"])("ends a %s paired read at its deadline", (path) =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ pause: true });
+      const fiber = yield* Effect.forkChild(path === "direct" ? test.direct() : test.run());
+      yield* Deferred.await(test.started);
+      yield* TestClock.adjust(PLUGIN_OPERATION_DEFAULT_DEADLINE_MS);
+      expect((yield* Fiber.join(fiber)).isError).toBe(true);
+      yield* Deferred.await(test.interrupted);
+      expect(test.invocations.filter(({ tool }) => tool === "thread-activity")).toEqual([
+        remoteRead,
+      ]);
     }),
   );
 
