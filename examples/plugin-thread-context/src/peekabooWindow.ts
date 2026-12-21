@@ -101,6 +101,7 @@ export function peekabooWindow(input: {
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
 const finite = Schema.Finite;
 const pair = Schema.Tuple([finite, finite]);
+const logicalRect = Schema.Tuple([pair, pair]);
 const processStart = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,19}$/));
 const targetEvidence = Schema.Struct({
   target_receipt: Schema.optionalKey(
@@ -237,10 +238,15 @@ const seeOutput = Schema.fromJsonString(
       snapshot_id: Schema.String.check(Schema.isPattern(/^ps1_[0-9a-f]{32}$/)),
       observations: Schema.Tuple([
         Schema.Struct({
-          target: Schema.optionalKey(Schema.Struct({ window_id: Schema.optionalKey(positive) })),
+          target: Schema.optionalKey(
+            Schema.Struct({
+              window_id: Schema.optionalKey(positive),
+              bounds: Schema.optionalKey(logicalRect),
+            }),
+          ),
           coordinates: Schema.Struct({
             coordinate_space: Schema.Literal("global_display_points"),
-            logical_bounds: Schema.Tuple([pair, pair]),
+            logical_bounds: logicalRect,
             image_size_pixels: Schema.Struct({ width: positive, height: positive }),
             scale_factor: finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(16)),
           }),
@@ -272,7 +278,7 @@ const clickOutput = Schema.fromJsonString(
       deliveryMode: Schema.Literal("background"),
       coordinateSpace: Schema.Literal("window_relative"),
       inputCoordinates: coordinates,
-      clickLocation: Schema.optionalKey(coordinates),
+      clickLocation: coordinates,
       screenCoordinates: Schema.optionalKey(coordinates),
       clickType: Schema.optionalKey(Schema.Literal("single")),
       targetPoint: Schema.optionalKey(
@@ -572,6 +578,8 @@ async function captureWindow(
     const start = verifyTarget(selected, output, listedStart);
     const { coordinates, target } = output.data.observations[0];
     const [[x, y], [width, height]] = coordinates.logical_bounds;
+    const [[targetX, targetY], [targetWidth, targetHeight]] =
+      target?.bounds ?? coordinates.logical_bounds;
     const pixels = coordinates.image_size_pixels;
     const scale = coordinates.scale_factor;
     if (
@@ -580,6 +588,10 @@ async function captureWindow(
       saved.path !== file ||
       width <= 0 ||
       height <= 0 ||
+      targetX !== x ||
+      targetY !== y ||
+      targetWidth !== width ||
+      targetHeight !== height ||
       Math.abs(width * scale - pixels.width) > Number.EPSILON * pixels.width ||
       Math.abs(height * scale - pixels.height) > Number.EPSILON * pixels.height
     )
