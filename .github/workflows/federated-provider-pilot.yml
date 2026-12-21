@@ -244,6 +244,7 @@ jobs:
           src/federation/uiPlugins.test.ts
           src/federation/featurePlugins.test.ts
           src/federation/featureClientLifetime.test.ts
+          src/federation/webServices.test.ts
           src/components/chat/composerSubmission.test.ts
           src/components/settings/providerStatus.test.ts
           src/components/settings/SecretProviderDialog.logic.test.ts
@@ -272,6 +273,14 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 3
         run: vp test run --config test/federation.vite.config.ts
+
+      - name: Verify scoped services between independent web artifacts
+        timeout-minutes: 5
+        run: |
+          (cd examples/plugin-thread-context && vp exec rslib build --config rslib.web-services.config.ts)
+          cd apps/web
+          vp test run --project browser --maxWorkers=1 src/federation/featureClient.services.browser.test.tsx
+          vp test run --config test/feature-web-services.vite.config.ts
 
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web

@@ -1,7 +1,5 @@
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import { environmentConnectionAtom } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId } from "@t3tools/contracts";
-import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
+import type { FeatureClient } from "@t3tools/plugin-api/feature-client";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   defineFeatureService,
@@ -11,16 +9,12 @@ import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { act, render } from "../../test/render";
-import { ComposerExtensionSurface } from "../components/chat/ComposerExtensionSurface";
-import { connectionAtomRuntime } from "../connection/runtime";
-import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
-import { HostFeatureClientProvider } from "./featureClient";
+import { mountServiceClient, setSession } from "../../test/feature-service-client";
+import { render } from "../../test/render";
+import { UnavailableExtensionsNotice } from "../components/chat/ComposerExtensionNotice";
 import { installUiComposition } from "./uiComposition";
 import { createWebServiceContainer } from "./webServices";
 
@@ -109,66 +103,12 @@ async function compose(acquired: Effect.Effect<void> = Effect.void) {
   return { events, disposed: disposed.promise, dispose };
 }
 
-const environmentId = EnvironmentId.make("environment:web-services");
-const connection = environmentConnectionAtom(connectionAtomRuntime, environmentId);
-const setSession = (session: RpcSession | null) =>
-  act(() =>
-    appAtomRegistry.ensureNode(connection).setInitialValue(
-      AsyncResult.success(
-        session === null
-          ? null
-          : [
-              {
-                phase: "connected",
-                desired: true,
-                network: "online",
-                stage: null,
-                attempt: 1,
-                generation: 1,
-                lastFailure: null,
-                retryAt: null,
-                refusedRouteIds: [],
-              },
-              Option.some(session),
-            ],
-      ),
-    ),
-  );
-
-/** Renders the production provider for one thread and exposes its current client. */
-async function mount() {
-  const clients: FeatureClient[] = [];
-  function Probe() {
-    clients.push(useFeatureClient());
-    return null;
-  }
-  const mounted = appAtomRegistry.mount(connection);
-  const screen = await render(
-    <AppAtomRegistryProvider>
-      <HostFeatureClientProvider
-        scope={{ environmentId, projectId: "project:services", threadId: "thread:services" }}
-      >
-        <Probe />
-      </HostFeatureClientProvider>
-    </AppAtomRegistryProvider>,
-    { router: false },
-  );
-  return {
-    client: () => clients.at(-1)!,
-    [Symbol.asyncDispose]: async () => {
-      await screen[Symbol.asyncDispose]();
-      mounted();
-      appAtomRegistry.ensureNode(connection).setInitialValue(AsyncResult.success(null));
-    },
-  };
-}
-
 const call = (client: FeatureClient) => client.service!(consumer.pluginId, "label", label, "probe");
 
 it("releases web services on disconnect and acquires fresh providers for the next session", async () => {
   const { events, disposed, dispose } = await compose();
   using _composition = { [Symbol.dispose]: dispose };
-  await using view = await mount();
+  await using view = await mountServiceClient();
   await setSession(Object.freeze({}) as RpcSession);
   const first = view.client();
   await expect(call(first)).resolves.toEqual({ ok: true, value: "probe:1" });
@@ -191,7 +131,7 @@ it("interrupts a pending acquisition when its last view unmounts", async () => {
     Effect.sync(() => started.resolve()).pipe(Effect.andThen(Effect.promise(() => gate.promise))),
   );
   using _composition = { [Symbol.dispose]: dispose };
-  const view = await mount();
+  const view = await mountServiceClient();
   await setSession(Object.freeze({}) as RpcSession);
   await started.promise;
   await view[Symbol.asyncDispose]();
@@ -212,7 +152,7 @@ it.each([
     "de",
     "Die Erweiterung example/label-consumer ist nicht verfügbar, weil kein geladenes Plugin einen Dienst bereitstellt, den sie benötigt.",
   ],
-])("names a withheld extension while the composer keeps rendering (%s)", async (locale, text) => {
+])("localizes the reason a service dependency withheld an extension (%s)", async (locale, text) => {
   const registry = createComposerUiRegistry({
     format: 1,
     plugins: [{ enabled: true, release: consumer }],
@@ -223,28 +163,6 @@ it.each([
     "missing-service",
   );
   using _composition = { [Symbol.dispose]: installUiComposition(registry) };
-  await using screen = await render(
-    <ComposerExtensionSurface
-      snapshot={{
-        environmentId,
-        projectId: "project:services",
-        threadId: "thread:services",
-        draftKey: "thread:services",
-        revision: 0,
-        text: "",
-        attachmentCount: 0,
-        canEdit: true,
-        canSubmit: true,
-        disabledReason: null,
-        isRunning: false,
-      }}
-      onEdit={() => true}
-      onSubmit={() => true}
-    >
-      <textarea aria-label="Draft" />
-    </ComposerExtensionSurface>,
-    { router: false, locale },
-  );
+  await using screen = await render(<UnavailableExtensionsNotice />, { locale });
   await expect.element(screen.getByRole("status")).toHaveTextContent(text);
-  await expect.element(screen.getByRole("textbox", { name: "Draft" })).toBeVisible();
 });

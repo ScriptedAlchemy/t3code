@@ -5,8 +5,6 @@ import {
   type ComposerActionButtonProps,
   type ComposerSnapshot,
 } from "@t3tools/plugin-api/ui";
-import type { UiUnavailableReason } from "@t3tools/plugin-api/ui-registry";
-import { msg, useMessages, type Msg } from "gt-react";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { getUiComposition, useUiCompositionValue } from "../../federation/uiComposition";
@@ -131,37 +129,6 @@ export function ComposerEditorExtensionSurface({
   );
 }
 
-// One complete sentence per reason. The plugin id is a variable, so nothing is built from fragments.
-const unavailableReasonCopy: Record<UiUnavailableReason, (plugin: string) => string | Msg> = {
-  "definition-unavailable": (plugin) =>
-    msg`The ${{ plugin }} extension is unavailable because its plugin release could not be loaded.`,
-  "dependency-cycle": (plugin) =>
-    msg`The ${{ plugin }} extension is unavailable because its services depend on each other in a cycle.`,
-  "ambiguous-service": (plugin) =>
-    msg`The ${{ plugin }} extension is unavailable because more than one plugin provides a service it needs.`,
-  "missing-service": (plugin) =>
-    msg`The ${{ plugin }} extension is unavailable because no loaded plugin provides a service it needs.`,
-  "unavailable-provider": (plugin) =>
-    msg`The ${{ plugin }} extension is unavailable because a plugin providing a service it needs is unavailable.`,
-};
-
-/** Names each extension withheld because its declared web services could not be resolved. */
-function UnavailableExtensionsNotice() {
-  const m = useMessages();
-  const diagnostics = useUiCompositionValue((snapshot) => snapshot.diagnostics);
-  const withheld = diagnostics.flatMap(({ pluginId, unavailable }) =>
-    unavailable === undefined ? [] : [{ pluginId, unavailable }],
-  );
-  if (withheld.length === 0) return null;
-  return (
-    <p data-testid="unavailable-extensions" role="status" className="text-muted-foreground text-xs">
-      {withheld.map(({ pluginId, unavailable }) => (
-        <span key={pluginId}>{m(unavailableReasonCopy[unavailable](pluginId))}</span>
-      ))}
-    </p>
-  );
-}
-
 export function ComposerExtensionSurface({
   surface = "footer",
   snapshot,
@@ -200,7 +167,6 @@ export function ComposerExtensionSurface({
       onError={reportComposerExtensionError}
     >
       {children}
-      {surface === "footer" && <UnavailableExtensionsNotice />}
     </PublicComposerExtensionSurface>
   );
   const { toolbar, decorators, replacement } = registry.getSnapshot();
