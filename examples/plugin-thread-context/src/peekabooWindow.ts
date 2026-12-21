@@ -28,7 +28,7 @@ const failures = {
   "invalid-selection":
     "Peekaboo requires an absolute executable path, a numeric PID and a numeric window ID, set together.",
   "unsupported-host": "Peekaboo window capture requires a macOS execution host.",
-  "window-lost": "The selected PID no longer lists exactly the selected window.",
+  "window-lost": "Peekaboo could not verify the selected process and window.",
   "capture-failed":
     "Peekaboo could not capture the selected window. Check window ownership and Screen Recording permission.",
   "invalid-image": "The captured image failed T3's preview image validation.",
@@ -36,7 +36,7 @@ const failures = {
   "input-uncertain":
     "Peekaboo click outcome is uncertain. Inspect the test window before another action.",
   "reobserve-failed":
-    "Peekaboo reported click success but re-observation failed. Inspect the test window.",
+    "The click outcome is uncertain because re-observation failed. Inspect the test window.",
 } as const;
 export type PeekabooWindowFailure = keyof typeof failures;
 
@@ -107,24 +107,98 @@ export function peekabooWindow(input: {
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
 const finite = Schema.Finite;
 const pair = Schema.Tuple([finite, finite]);
+const coordinates = Schema.Struct({ x: finite, y: finite });
 const snapshotId = Schema.String.check(Schema.isPattern(/^ps1_[0-9a-f]{32}$/));
+const processStart = Schema.String.check(Schema.isPattern(/^[1-9][0-9]{0,19}$/));
 export const PeekabooClickReceipt = Schema.fromJsonString(
   Schema.Struct({
     snapshotId,
+    processStart: Schema.optionalKey(processStart),
+    origin: coordinates,
     logicalSize: Schema.Struct({
       width: finite.check(Schema.isGreaterThan(0)),
       height: finite.check(Schema.isGreaterThan(0)),
     }),
   }),
 );
+const targetEvidence = Schema.Struct({
+  target_receipt: Schema.optionalKey(
+    Schema.Struct({
+      pid: positive,
+      window_id: Schema.optionalKey(positive),
+      process_start_identity: Schema.optionalKey(finite),
+      process_start_identity_decimal: Schema.optionalKey(processStart),
+    }),
+  ),
+  target_identity: Schema.optionalKey(
+    Schema.Struct({
+      kind: Schema.Literal("window"),
+      pid: positive,
+      window_id: positive,
+      process_start_identity_decimal: Schema.optionalKey(processStart),
+    }),
+  ),
+});
+
+function verifyTarget(
+  selected: PeekabooWindow,
+  { target_receipt: receipt, target_identity: identity }: typeof targetEvidence.Type,
+  expectedStart?: string,
+) {
+  const numeric = receipt?.process_start_identity;
+  const decimal = receipt?.process_start_identity_decimal;
+  if (
+    numeric !== undefined &&
+    (numeric <= 0 ||
+      (decimal === undefined ? !Number.isSafeInteger(numeric) : numeric !== Number(decimal)))
+  )
+    throw new PeekabooWindowError({ reason: "window-lost" });
+
+  let start = expectedStart;
+  for (const target of [receipt, identity]) {
+    if (!target) continue;
+    if (
+      String(target.pid) !== selected.pid ||
+      (target.window_id !== undefined && String(target.window_id) !== selected.windowId)
+    )
+      throw new PeekabooWindowError({ reason: "window-lost" });
+    const reported =
+      target.process_start_identity_decimal ??
+      (target === receipt && numeric !== undefined ? String(numeric) : undefined);
+    if (reported !== undefined && start !== undefined && reported !== start)
+      throw new PeekabooWindowError({ reason: "window-lost" });
+    start ??= reported;
+  }
+  return start;
+}
+
+const observationEffect = Schema.Literals(["confirmed", "unverifiable"]);
 const envelope = <S extends Schema.Struct.Fields>(data: Schema.Struct<S>) =>
   Schema.fromJsonString(
     Schema.Struct({
+      ...targetEvidence.fields,
       success: Schema.Literal(true),
-      effect: Schema.optionalKey(Schema.String),
+      effect: Schema.optionalKey(observationEffect),
+      outcome: Schema.optionalKey(
+        Schema.Struct({
+          state: Schema.Literals([
+            "confirmed_change",
+            "confirmed_no_change",
+            "dispatched_unverified",
+          ]),
+          effect: observationEffect,
+          refusal_reason: Schema.optionalKey(Schema.Never),
+        }),
+      ),
       error: Schema.optionalKey(Schema.Never),
       data,
-    }),
+    }).check(
+      Schema.makeFilter(({ effect, outcome }) => {
+        if (!outcome) return true;
+        const expected = outcome.state === "dispatched_unverified" ? "unverifiable" : "confirmed";
+        return effect === expected && outcome.effect === expected;
+      }),
+    ),
   );
 const listOutput = envelope(
   Schema.Struct({
@@ -144,6 +218,7 @@ const seeOutput = envelope(
     snapshot_id: snapshotId,
     observations: Schema.Tuple([
       Schema.Struct({
+        target: Schema.optionalKey(Schema.Struct({ window_id: Schema.optionalKey(positive) })),
         coordinates: Schema.Struct({
           coordinate_space: Schema.Literal("global_display_points"),
           logical_bounds: Schema.Tuple([pair, pair]),
@@ -154,18 +229,75 @@ const seeOutput = envelope(
     ]),
   }),
 );
-const clickOutput = Schema.fromJsonString(
-  Schema.Struct({
-    success: Schema.Literal(true),
-    effect: Schema.Literal("confirmed"),
-    error: Schema.optionalKey(Schema.Never),
-    data: Schema.Struct({
-      targetWindowId: positive,
-      deliveryMode: Schema.Literal("background"),
-      coordinateSpace: Schema.Literal("window_relative"),
-      inputCoordinates: Schema.Struct({ x: finite, y: finite }),
-    }),
+const backgroundDispatch = {
+  dispatch_state: Schema.optionalKey(Schema.Literal("dispatched")),
+  mutation_dispatched: Schema.optionalKey(Schema.Literal(true)),
+  dispatched_unit_count: Schema.optionalKey(Schema.Literal(1)),
+  delivery_mode: Schema.optionalKey(Schema.Literal("background")),
+  refusal_reason: Schema.optionalKey(Schema.Never),
+  retry_safe: Schema.optionalKey(Schema.Literal(false)),
+};
+const clickFields = {
+  ...targetEvidence.fields,
+  success: Schema.Literal(true),
+  error: Schema.optionalKey(Schema.Never),
+  data: Schema.Struct({
+    targetWindowId: positive,
+    deliveryMode: Schema.Literal("background"),
+    coordinateSpace: Schema.Literal("window_relative"),
+    inputCoordinates: coordinates,
+    clickType: Schema.optionalKey(Schema.Literal("single")),
+    targetPoint: Schema.optionalKey(
+      Schema.Struct({
+        source: Schema.Literal("coordinates"),
+        original: coordinates,
+        coordinate: Schema.optionalKey(
+          Schema.Struct({
+            coordinateSpace: Schema.Literal("window_relative"),
+            input: coordinates,
+            targetPID: Schema.optionalKey(positive),
+            targetWindow: Schema.optionalKey(Schema.Struct({ windowID: positive })),
+          }),
+        ),
+      }),
+    ),
   }),
+};
+const clickOutput = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({
+      ...clickFields,
+      effect: Schema.Literal("confirmed"),
+      outcome: Schema.optionalKey(
+        Schema.Struct({
+          ...backgroundDispatch,
+          state: Schema.Literal("confirmed_change"),
+          requires_fresh_observation: Schema.optionalKey(Schema.Literal(false)),
+          retry_safety: Schema.optionalKey(Schema.Literal("not_applicable")),
+          escalation: Schema.optionalKey(Schema.Literal("none")),
+          effect: Schema.optionalKey(Schema.Literal("confirmed")),
+          evidence: Schema.optionalKey(Schema.Literal("verified_change")),
+        }),
+      ),
+    }),
+    Schema.Struct({
+      ...clickFields,
+      effect: Schema.Literal("unverifiable"),
+      outcome: Schema.optionalKey(
+        Schema.Struct({
+          ...backgroundDispatch,
+          state: Schema.Literal("dispatched_unverified"),
+          requires_fresh_observation: Schema.optionalKey(Schema.Literal(true)),
+          retry_safety: Schema.optionalKey(Schema.Literal("unsafe")),
+          escalation: Schema.optionalKey(Schema.Literal("observe_before_retry")),
+          effect: Schema.optionalKey(Schema.Literal("unverifiable")),
+          evidence: Schema.optionalKey(
+            Schema.Literals(["delivery_accepted", "operation_still_running"]),
+          ),
+        }),
+      ),
+    }),
+  ]),
 );
 
 // The child sees only what a window capture needs, never the host process environment.
@@ -216,11 +348,10 @@ function decode<S extends Schema.Top>(
 const channelsFor: Readonly<Record<number, ReadonlyArray<number>>> = {
   0: [1, 2, 4, 8, 16],
   2: [8, 16],
-  3: [1, 2, 4, 8],
   4: [8, 16],
   6: [8, 16],
 };
-const channelCount: Readonly<Record<number, number>> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+const channelCount: Readonly<Record<number, number>> = { 0: 1, 2: 3, 4: 2, 6: 4 };
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 
 /**
@@ -232,7 +363,6 @@ function decodesAsPng(bytes: Buffer, width: number, height: number): boolean {
     return false;
   let offset = 8;
   let header: Buffer | undefined;
-  let palette = false;
   let ended = false;
   let afterData = false;
   const data: Buffer[] = [];
@@ -242,7 +372,7 @@ function decodesAsPng(bytes: Buffer, width: number, height: number): boolean {
     const end = offset + 8 + length;
     if (length > 0x7fffffff || end + 4 > bytes.length) return false;
     const type = bytes.toString("latin1", offset + 4, offset + 8);
-    if (!/^[A-Za-z]{4}$/.test(type)) return false;
+    if (!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type)) return false;
     if (NodeZlib.crc32(bytes.subarray(offset + 4, end)) !== bytes.readUInt32BE(end)) return false;
     const body = bytes.subarray(offset + 8, end);
     offset = end + 4;
@@ -261,11 +391,12 @@ function decodesAsPng(bytes: Buffer, width: number, height: number): boolean {
     if (type === "IEND") {
       if (length !== 0) return false;
       ended = true;
-    } else if (type === "PLTE") {
-      if (data.length > 0 || palette || length === 0 || length % 3 !== 0) return false;
-      palette = true;
-    } else if (type[0] === type[0]!.toUpperCase()) {
-      // An unknown critical chunk is one this decoder cannot vouch for.
+    } else if (
+      type[0] === type[0]!.toUpperCase() ||
+      type === "acTL" ||
+      type === "fcTL" ||
+      type === "fdAT"
+    ) {
       return false;
     }
   }
@@ -288,7 +419,6 @@ function decodesAsPng(bytes: Buffer, width: number, height: number): boolean {
     height > MAX_DIMENSION ||
     width * height > MAX_PIXELS ||
     !channelsFor[colorType]?.includes(depth) ||
-    (colorType === 3 && !palette) ||
     compression !== 0 ||
     filter !== 0 ||
     interlace !== 0
@@ -298,7 +428,8 @@ function decodesAsPng(bytes: Buffer, width: number, height: number): boolean {
   const expected = height * (1 + rowBytes);
   let raw: Buffer;
   try {
-    raw = NodeZlib.inflateSync(Buffer.concat(data), { maxOutputLength: expected + 1 });
+    const options = { maxOutputLength: expected, rejectGarbageAfterEnd: true };
+    raw = NodeZlib.inflateSync(Buffer.concat(data), options);
   } catch {
     return false;
   }
@@ -322,7 +453,11 @@ async function readBounded(file: string): Promise<Buffer> {
 }
 
 /** Exact selection: the PID must list this window once, and nothing else is ever targeted. */
-async function selectWindow(selected: PeekabooWindow, signal: AbortSignal | undefined) {
+async function selectWindow(
+  selected: PeekabooWindow,
+  signal: AbortSignal | undefined,
+  expectedStart?: string,
+) {
   let listed: typeof listOutput.Type;
   try {
     listed = decode(
@@ -338,6 +473,7 @@ async function selectWindow(selected: PeekabooWindow, signal: AbortSignal | unde
   );
   if (String(listed.data.target_application_info.pid) !== selected.pid || matches.length !== 1)
     throw new PeekabooWindowError({ reason: "window-lost" });
+  return verifyTarget(selected, listed, expectedStart);
 }
 
 /** One bounded capture of the selected window. It never retries. */
@@ -345,12 +481,20 @@ export async function capturePeekabooWindow(
   input: PeekabooWindow,
   options: PeekabooOptions = {},
 ): Promise<PeekabooCapture> {
+  return (await capturePeekabooObservation(input, options)).capture;
+}
+
+export async function capturePeekabooObservation(
+  input: PeekabooWindow,
+  options: PeekabooOptions,
+  expectedStart?: string,
+) {
   const selected = peekabooWindow(input);
   if (selected === undefined) throw new PeekabooWindowError({ reason: "invalid-selection" });
   // oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone native proof checks the OS that will spawn the CLI.
   if ((options.platform ?? NodeOS.platform()) !== "darwin")
     throw new PeekabooWindowError({ reason: "unsupported-host" });
-  await selectWindow(selected, options.signal);
+  const listedStart = await selectWindow(selected, options.signal, expectedStart);
 
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-peekaboo-"));
   try {
@@ -381,17 +525,19 @@ export async function capturePeekabooWindow(
       throw new PeekabooWindowError({ reason: "capture-failed" });
     }
     const [saved] = output.data.files;
-    const { coordinates } = output.data.observations[0];
+    const start = verifyTarget(selected, output, listedStart);
+    const { coordinates, target } = output.data.observations[0];
     const [[x, y], [width, height]] = coordinates.logical_bounds;
     const pixels = coordinates.image_size_pixels;
     const scale = coordinates.scale_factor;
     if (
       String(saved.window_id) !== selected.windowId ||
+      (target?.window_id !== undefined && String(target.window_id) !== selected.windowId) ||
       saved.path !== file ||
       width <= 0 ||
       height <= 0 ||
-      Math.abs(width * scale - pixels.width) > 1 ||
-      Math.abs(height * scale - pixels.height) > 1
+      width * scale !== pixels.width ||
+      height * scale !== pixels.height
     )
       throw new PeekabooWindowError({ reason: "invalid-image" });
     const bytes = await readBounded(file).catch(() => {
@@ -399,7 +545,7 @@ export async function capturePeekabooWindow(
     });
     if (!decodesAsPng(bytes, pixels.width, pixels.height))
       throw new PeekabooWindowError({ reason: "invalid-image" });
-    return {
+    const capture: PeekabooCapture = {
       bytes: Uint8Array.from(bytes),
       contentType: "image/png",
       width: pixels.width,
@@ -413,6 +559,13 @@ export async function capturePeekabooWindow(
         rotation: 0,
       },
     };
+    const receipt = {
+      snapshotId: capture.snapshotId,
+      origin: capture.geometry.origin,
+      logicalSize: capture.geometry.logicalSize,
+      ...(start !== undefined && { processStart: start }),
+    };
+    return { capture, receipt, selected };
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }
@@ -428,7 +581,7 @@ export async function clickObservedPeekabooWindow(
   if (!point.test(`${x},${y}`) || x >= width || y >= height)
     throw new PeekabooWindowError({ reason: "invalid-point" });
   try {
-    const { data } = decode(
+    const output = decode(
       clickOutput,
       await run(
         selected,
@@ -447,12 +600,19 @@ export async function clickObservedPeekabooWindow(
       ),
       "input-uncertain",
     );
+    const start = verifyTarget(selected, output, observation.processStart);
+    const { data } = output;
+    const diagnostic = data.targetPoint?.coordinate;
+    const points = [data.inputCoordinates, data.targetPoint?.original, diagnostic?.input];
     if (
       String(data.targetWindowId) !== selected.windowId ||
-      data.inputCoordinates.x !== x ||
-      data.inputCoordinates.y !== y
+      (diagnostic?.targetPID !== undefined && String(diagnostic.targetPID) !== selected.pid) ||
+      (diagnostic?.targetWindow &&
+        String(diagnostic.targetWindow.windowID) !== selected.windowId) ||
+      points.some((value) => value && (value.x !== x || value.y !== y))
     )
       throw new PeekabooWindowError({ reason: "input-uncertain" });
+    return { effect: output.effect, start };
   } catch {
     throw new PeekabooWindowError({ reason: "input-uncertain" });
   }
@@ -464,15 +624,11 @@ export async function clickPeekabooWindow(
   options: PeekabooOptions = {},
 ) {
   const point = peekabooPoint(at);
-  const before = await capturePeekabooWindow(input, options);
-  await clickObservedPeekabooWindow(
-    input,
-    { snapshotId: before.snapshotId, logicalSize: before.geometry.logicalSize },
-    point,
-    options,
-  );
+  const { capture: before, receipt, selected } = await capturePeekabooObservation(input, options);
+  const clicked = await clickObservedPeekabooWindow(selected, receipt, point, options);
   try {
-    return { before, after: await capturePeekabooWindow(input, options) };
+    const { capture: after } = await capturePeekabooObservation(selected, options, clicked.start);
+    return { before, after, effect: clicked.effect };
   } catch {
     throw new PeekabooWindowError({ reason: "reobserve-failed" });
   }

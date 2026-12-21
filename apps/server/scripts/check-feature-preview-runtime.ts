@@ -95,11 +95,7 @@ const assert = (stage: string, check: () => void) =>
 const fakeProof = { pid: 4242, windowId: 77, logical: { width: 320, height: 200 }, scale: 2 };
 const fakePng = syntheticPng(640, 400);
 const goodSee = {
-  stdout: fakeSeeReply({
-    windowId: fakeProof.windowId,
-    logical: fakeProof.logical,
-    scale: fakeProof.scale,
-  }),
+  stdout: fakeSeeReply(fakeProof),
   png: fakePng,
 };
 const fakeScript = (captures: number): FakeScript => ({
@@ -289,6 +285,15 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(fixture.runtimeIdentity.effectGen, Effect.gen);
       NodeAssert.equal(features.tools.length, 1);
       NodeAssert.equal(features.tools[0]?.isCurrent(), true);
+      NodeAssert.throws(
+        () =>
+          fixture.configurePeekabooProof({
+            executable: path.join(directory, "unused"),
+            pid: String(fakeProof.pid),
+            windowId: String(fakeProof.windowId),
+          }),
+        /before activation/,
+      );
     });
     const mcp = yield* Layer.build(
       McpHttpServer.layerFeatureToolkit.pipe(
@@ -323,8 +328,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
             }),
           ),
         );
-    // Exactly two captures are scripted: any extra CLI call fails the proof.
-    if (fake) yield* Effect.promise(() => fake.script(fakeScript(2)));
+    if (fake) yield* Effect.promise(() => fake.script(fakeScript(3)));
     const result = yield* callPreview("preview-proof-source");
     const [text, image] = result.content;
     if (text?.type !== "text" || image?.type !== "image") {
@@ -425,6 +429,16 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
         "The separate viewer CLI matched the source image over loopback with both a read-only pairing credential and a media ticket. The fixture rejected a wrong thread, stale incarnation and expired ticket.",
       );
     }
+    if (proof.selection === undefined) {
+      previewTime += 1_500;
+      const refreshed = yield* registry.frame(input, principal);
+      yield* assert("delayed-viewer-refresh", () => {
+        NodeAssert.equal(refreshed.observation.purpose, "viewer");
+        NodeAssert.equal(refreshed.observation.sequence, opened.observation.sequence + 1);
+        NodeAssert.notEqual(refreshed.observation.mediaId, opened.observation.mediaId);
+        NodeAssert.equal(fixture.runtimeIdentity.captures(), 2);
+      });
+    }
     const readOnlyStop = yield* Effect.flip(registry.stop(input, principal));
     const endedFacade = yield* fixture.runtimeIdentity.lateOpen().pipe(Effect.flip);
     yield* sessionStore.revoke(viewer.sessionId);
@@ -436,7 +450,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(endedFacade.code, "ended");
       NodeAssert.equal(revoked.status, 401, "revoked viewer");
       NodeAssert.equal(ended.code, "ended");
-      NodeAssert.equal(fixture.runtimeIdentity.captures(), 1);
+      NodeAssert.equal(fixture.runtimeIdentity.captures(), proof.selection ? 1 : 2);
     });
 
     const blocked = yield* Deferred.make<void>();
@@ -464,10 +478,9 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     if (fake) {
       const calls = yield* Effect.promise(() => fake.calls());
       yield* assert("fake-cli-call-budget", () => {
-        // One list and one capture per agent observation: the viewer never re-captures.
         NodeAssert.deepStrictEqual(
           calls.map((call) => call.args[0]),
-          ["window", "see", "window", "see"],
+          ["window", "see", "window", "see", "window", "see"],
         );
       });
       const frameDirectory = (args: ReadonlyArray<string>) =>
@@ -490,6 +503,19 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
           script: {
             window: [{ stdout: fakeWindowList(fakeProof.pid, [fakeProof.windowId]) }],
             see: [{ stdout: "{not json", png: fakePng }],
+          },
+          calls: ["window", "see"],
+        },
+        {
+          name: "wrong capture receipt",
+          script: {
+            ...fakeScript(1),
+            see: [
+              {
+                ...goodSee,
+                stdout: fakeSeeReply({ ...fakeProof, pid: fakeProof.pid + 1 }),
+              },
+            ],
           },
           calls: ["window", "see"],
         },
@@ -657,7 +683,17 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
           NodeAssert.equal(viewerInput.code, "unavailable");
         });
       }
-      yield* registry.click(request, authorized);
+      yield* registry
+        .click(request, authorized)
+        .pipe(
+          Effect.tapError((error) =>
+            error.code === "input-uncertain"
+              ? Console.error(
+                  "Peekaboo click outcome is uncertain. Inspect the test window before taking any other action.",
+                )
+              : Effect.void,
+          ),
+        );
       const replay = yield* Effect.flip(registry.click(request, authorized));
       const after = yield* registry.frame(target, principal);
       const fresh = yield* observe;

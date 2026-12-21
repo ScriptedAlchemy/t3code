@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -9,6 +10,7 @@ import {
   fakeSeeReply,
   fakeWindowList,
   createFakePeekaboo,
+  pngWithData,
   syntheticPng,
   type FakeScript,
   type FakeStep,
@@ -32,6 +34,37 @@ const seen = (png: Uint8Array = good, stdout?: string): FakeStep => ({
 });
 const clicked = (x = 12, y = 34): FakeStep => ({
   stdout: fakeClickReply({ windowId: WINDOW, x, y }),
+});
+const receipt = {
+  pid: PID,
+  window_id: WINDOW,
+  process_start_identity: 7,
+  process_start_identity_decimal: "7",
+};
+const identity = {
+  kind: "window",
+  pid: PID,
+  window_id: WINDOW,
+  process_start_identity_decimal: "7",
+};
+const dispatched = {
+  state: "dispatched_unverified",
+  effect: "unverifiable",
+  delivery_mode: "background",
+  evidence: "delivery_accepted",
+  dispatch_state: "dispatched",
+  mutation_dispatched: true,
+  dispatched_unit_count: 1,
+};
+const replyWith = (step: FakeStep, fields: Readonly<Record<string, unknown>>): FakeStep => ({
+  ...step,
+  stdout: JSON.stringify({ ...(JSON.parse(step.stdout!) as Record<string, unknown>), ...fields }),
+});
+const unverified = replyWith(clicked(), {
+  effect: "unverifiable",
+  outcome: dispatched,
+  target_receipt: receipt,
+  target_identity: identity,
 });
 const flip = (bytes: Uint8Array, index: number) => {
   const copy = Uint8Array.from(bytes);
@@ -353,6 +386,7 @@ describe("clickPeekabooWindow", () => {
         click: [clicked()],
       });
       const result = await clickPeekabooWindow(select(fake.executable), "12,34", darwin);
+      expect(result.effect).toBe("confirmed");
       expect(result.before.bytes).toEqual(good);
       expect(result.after.bytes).toEqual(after);
       const calls = await fake.calls();
@@ -376,6 +410,162 @@ describe("clickPeekabooWindow", () => {
         "--json",
       ]);
     }));
+
+  it("observes an unverifiable background dispatch once without claiming success", () =>
+    withFake(async (fake) => {
+      const after = syntheticPng(641, 401);
+      const fractional = { width: 320.5, height: 200.5 };
+      await fake.script({
+        window: [listed, listed],
+        see: [
+          replyWith(seen(), {
+            target_receipt: receipt,
+            effect: "confirmed",
+            outcome: { state: "confirmed_no_change", effect: "confirmed" },
+          }),
+          seen(after, fakeSeeReply({ windowId: WINDOW, logical: fractional, scale: 2 })),
+        ],
+        click: [unverified],
+      });
+      const result = await clickPeekabooWindow(select(fake.executable), "12,34", darwin);
+      expect(result.effect).toBe("unverifiable");
+      expect(result.after.bytes).toEqual(after);
+      expect(result.after.geometry.logicalSize).toEqual(fractional);
+      expect((await fake.calls()).map((call) => call.args[0])).toEqual([
+        "window",
+        "see",
+        "click",
+        "window",
+        "see",
+      ]);
+    }));
+
+  it.each([
+    ["refused capture", replyWith(seen(), { effect: "refused" })],
+    ["capture outcome", replyWith(seen(), { effect: "confirmed", outcome: dispatched })],
+    [
+      "numeric and decimal process identities",
+      replyWith(seen(), { target_receipt: { ...receipt, process_start_identity: 8 } }),
+    ],
+    ["receipt PID", replyWith(seen(), { target_receipt: { ...receipt, pid: PID + 1 } })],
+    [
+      "receipt window",
+      replyWith(seen(), { target_receipt: { ...receipt, window_id: WINDOW + 1 } }),
+    ],
+    [
+      "identity window",
+      replyWith(seen(), { target_identity: { ...identity, window_id: WINDOW + 1 } }),
+    ],
+    [
+      "one pixel",
+      seen(
+        syntheticPng(641, 400),
+        fakeSeeReply({ windowId: WINDOW, logical, scale: 2, pixels: { width: 641, height: 400 } }),
+      ),
+    ],
+    [
+      "fractional height",
+      seen(
+        good,
+        fakeSeeReply({
+          windowId: WINDOW,
+          logical: { width: 320, height: 199.75 },
+          scale: 2,
+          pixels: { width: 640, height: 400 },
+        }),
+      ),
+    ],
+  ] as const)("rejects a mismatched %s before dispatch", (_, observation) =>
+    withFake(async (fake) => {
+      await fake.script({ window: [listed], see: [observation], click: [clicked()] });
+      await expect(
+        clickPeekabooWindow(select(fake.executable), "12,34", darwin),
+      ).rejects.toBeInstanceOf(PeekabooWindowError);
+      expect((await fake.calls()).map((call) => call.args[0])).toEqual(["window", "see"]);
+    }),
+  );
+
+  it.each([
+    [
+      "missing palette entry",
+      pngWithData(1, 1, NodeZlib.deflateSync(Buffer.of(0, 2)), Buffer.of(255, 0, 0)),
+    ],
+    ["unknown filter", pngWithData(1, 1, NodeZlib.deflateSync(Buffer.of(5, 0, 0, 0, 0)))],
+    ["short row", pngWithData(1, 1, NodeZlib.deflateSync(Buffer.alloc(4)))],
+    ["excess pixels", pngWithData(1, 1, NodeZlib.deflateSync(Buffer.alloc(7)))],
+    [
+      "trailing compressed data",
+      pngWithData(1, 1, Buffer.concat([NodeZlib.deflateSync(Buffer.alloc(5)), Buffer.of(1)])),
+    ],
+  ] as const)("rejects a valid-CRC PNG with %s before dispatch", (_, png) =>
+    withFake(async (fake) => {
+      const stdout = fakeSeeReply({ windowId: WINDOW, logical: { width: 1, height: 1 }, scale: 1 });
+      await fake.script({ window: [listed], see: [seen(png, stdout)], click: [clicked(0, 0)] });
+      await expect(
+        clickPeekabooWindow(select(fake.executable), "0,0", darwin),
+      ).rejects.toMatchObject({ reason: "invalid-image" });
+      expect((await fake.calls()).map((call) => call.args[0])).toEqual(["window", "see"]);
+    }),
+  );
+
+  it.each([
+    [
+      "another coordinate PID",
+      { stdout: fakeClickReply({ windowId: WINDOW, x: 12, y: 34, targetPID: PID + 1 }) },
+    ],
+    ["another PID", replyWith(clicked(), { target_receipt: { ...receipt, pid: PID + 1 } })],
+    [
+      "another window",
+      replyWith(clicked(), { target_identity: { ...identity, window_id: WINDOW + 1 } }),
+    ],
+    [
+      "another process generation",
+      replyWith(clicked(), {
+        target_identity: { ...identity, process_start_identity_decimal: "8" },
+      }),
+    ],
+    [
+      "a conflicting confirmation",
+      replyWith(clicked(), {
+        outcome: { state: "confirmed_change", requires_fresh_observation: true },
+      }),
+    ],
+    ["a contradictory dispatch", replyWith(clicked(), { outcome: dispatched })],
+    ["no effect", replyWith(clicked(), { effect: undefined })],
+    ["failed dispatch", replyWith(unverified, { success: false })],
+    [
+      "indeterminate dispatch",
+      replyWith(unverified, { outcome: { ...dispatched, state: "indeterminate" } }),
+    ],
+    [
+      "no dispatch",
+      replyWith(unverified, { outcome: { ...dispatched, mutation_dispatched: false } }),
+    ],
+    [
+      "foreground dispatch",
+      replyWith(unverified, { outcome: { ...dispatched, delivery_mode: "foreground" } }),
+    ],
+    [
+      "unverified wrong PID",
+      replyWith(unverified, { target_identity: { ...identity, pid: PID + 1 } }),
+    ],
+    [
+      "unverified wrong point",
+      replyWith(clicked(13, 34), { effect: "unverifiable", outcome: dispatched }),
+    ],
+  ] as const)("does not re-observe or confirm %s", (_, click) =>
+    withFake(async (fake) => {
+      await fake.script({
+        window: [listed, listed],
+        see: [replyWith(seen(), { target_receipt: receipt }), seen()],
+        click: [click],
+      });
+      await expect(
+        clickPeekabooWindow(select(fake.executable), "12,34", darwin),
+      ).rejects.toMatchObject({ reason: "input-uncertain" });
+      expect((await fake.calls()).map((call) => call.args[0])).toEqual(["window", "see", "click"]);
+    }),
+  );
 
   it("rejects an unusable point before the CLI can click", async () => {
     for (const point of ["12", "-1,2", "1.5,2", "1,2,3", "a,b", "320,0", "0,200", "999,999"]) {
@@ -449,18 +639,19 @@ describe("clickPeekabooWindow", () => {
     }
   });
 
-  it("reports an unobserved result without clicking again", () =>
+  it.each([clicked(), unverified])("reports an unobserved result without clicking again", (click) =>
     withFake(async (fake) => {
       await fake.script({
         window: [listed, listed],
         see: [seen(), { exit: 1 }],
-        click: [clicked(), clicked()],
+        click: [click, click],
       });
       const error = await outcome(clickPeekabooWindow(select(fake.executable), "12,34", darwin));
       expect((error as PeekabooWindowError).reason).toBe("reobserve-failed");
       const made = (await fake.calls()).map((call) => call.args[0]);
       expect(made).toEqual(["window", "see", "click", "window", "see"]);
-    }));
+    }),
+  );
 
   it("does not click when the initial observation is invalid", () =>
     withFake(async (fake) => {

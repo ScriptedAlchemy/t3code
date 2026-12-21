@@ -11,12 +11,13 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Schema from "effect/Schema";
 import {
-  capturePeekabooWindow,
+  capturePeekabooObservation,
   clickObservedPeekabooWindow,
   PeekabooClickReceipt,
   type PeekabooOptions,
   type peekabooPoint,
   peekabooWindow as selectPeekabooWindow,
+  PeekabooWindowError,
   type PeekabooWindow,
 } from "./peekabooWindow.ts";
 import { openPreview, previewDeclaration, previewIdentity } from "./previewMetadata.ts";
@@ -34,6 +35,7 @@ class PeekabooProofError extends Schema.TaggedError<PeekabooProofError>()("Peeka
 const encodeClickReceipt = Schema.encodeEffect(PeekabooClickReceipt);
 const decodeClickReceipt = Schema.decodeEffect(PeekabooClickReceipt);
 
+let activated = false;
 let captures = 0;
 type Click = Parameters<NonNullable<FeaturePreviewImplementation["click"]>>[0];
 const syntheticClicks: Array<Pick<Click, "receipt" | "x" | "y">> = [];
@@ -54,8 +56,8 @@ let peekabooProof: (PeekabooProofOptions & { readonly window: PeekabooWindow }) 
  */
 export function configurePeekabooProof(window: PeekabooWindow, options: PeekabooProofOptions = {}) {
   const selected = selectPeekabooWindow(window);
-  if (selected === undefined || peekabooProof !== undefined || captures !== 0)
-    throw new Error("Configure the proof window once, before capture.");
+  if (selected === undefined || peekabooProof !== undefined || activated || captures !== 0)
+    throw new Error("Configure the proof window once, before activation.");
   const { platform, clickAt } = options;
   peekabooProof = {
     window: selected,
@@ -100,19 +102,16 @@ const preview = {
         return yield* new PeekabooProofError({
           cause: "The preview target is not the proof window.",
         });
-      const { snapshotId, ...capture } = yield* runPeekaboo((signal) =>
-        capturePeekabooWindow(window, { signal, ...(platform !== undefined && { platform }) }),
+      const {
+        capture: { snapshotId: _snapshotId, ...capture },
+        receipt,
+      } = yield* runPeekaboo((signal) =>
+        capturePeekabooObservation(window, { signal, ...(platform !== undefined && { platform }) }),
       );
       return {
         ...capture,
         capturedAt: DateTime.formatIso(yield* DateTime.now),
-        ...(purpose === "agent" &&
-          clickAt && {
-            receipt: yield* encodeClickReceipt({
-              snapshotId,
-              logicalSize: capture.geometry.logicalSize,
-            }),
-          }),
+        ...(purpose === "agent" && clickAt && { receipt: yield* encodeClickReceipt(receipt) }),
       };
     }
     return {
@@ -153,36 +152,42 @@ const preview = {
     if (nativeClickDispatched)
       return yield* new PeekabooProofError({ cause: "The one proof click already dispatched." });
     nativeClickDispatched = true;
-    yield* runPeekaboo((signal) =>
+    const { effect } = yield* runPeekaboo((signal) =>
       clickObservedPeekabooWindow(window, observation, clickAt, {
         signal,
         ...(platform !== undefined && { platform }),
       }),
     );
+    if (effect === "unverifiable")
+      return yield* new PeekabooWindowError({ reason: "input-uncertain" });
   }),
 } satisfies FeaturePreviewImplementation;
 export const featurePlugin = {
   ...previewIdentity,
   target: "node",
   previews: [preview],
-  activate: Effect.succeed([
-    implementFeatureOperation(openPreview, (input) =>
-      Effect.gen(function* () {
-        const previews = yield* FeaturePreviews;
-        const open = () =>
-          previews.open(previewDeclaration.localId, {
-            executionHostId: peekabooProof === undefined ? "fixture-host" : "peekaboo-proof-host",
-            sourceSessionId: input.sourceSessionId,
-            targetId: peekabooProof?.window.windowId ?? "fixture-screen",
-            title: peekabooProof === undefined ? "Shared preview fixture" : "Peekaboo proof window",
-          });
-        lateOpen = open;
-        const handle = yield* open();
-        const { observation } = yield* previews.observe(handle);
-        return { handle, observation };
-      }),
-    ),
-  ]),
+  activate: Effect.sync(() => {
+    activated = true;
+    return [
+      implementFeatureOperation(openPreview, (input) =>
+        Effect.gen(function* () {
+          const previews = yield* FeaturePreviews;
+          const open = () =>
+            previews.open(previewDeclaration.localId, {
+              executionHostId: peekabooProof === undefined ? "fixture-host" : "peekaboo-proof-host",
+              sourceSessionId: input.sourceSessionId,
+              targetId: peekabooProof?.window.windowId ?? "fixture-screen",
+              title:
+                peekabooProof === undefined ? "Shared preview fixture" : "Peekaboo proof window",
+            });
+          lateOpen = open;
+          const handle = yield* open();
+          const { observation } = yield* previews.observe(handle);
+          return { handle, observation };
+        }),
+      ),
+    ];
+  }),
 } satisfies ServerFeaturePlugin;
 export const runtimeIdentity = {
   dateTimeNow: DateTime.now,
