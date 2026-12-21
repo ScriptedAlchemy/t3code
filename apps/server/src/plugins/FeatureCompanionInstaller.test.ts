@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { DesktopBackendBootstrap, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
+import type { FeatureDependencyDefinition } from "@t3tools/plugin-api/feature-dependency-plan";
 import { selectCompanionVariant } from "@t3tools/plugin-api/feature-installation";
 import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
@@ -44,6 +45,43 @@ const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: strin
     JSON.stringify({ format: 1, plugins: [{ enabled: true, release }] }),
   );
   return { source, pin: yield* packFeaturePlugin(selection, files, source) };
+});
+
+const declaration = {
+  localId: "service",
+  token: { id: "example.service", version: "1", scope: "project", target: "node" },
+} as const;
+
+const writeServiceCompanion = Effect.fn("test.writeServiceCompanion")(function* (
+  definition: FeatureDependencyDefinition,
+  releaseId = "service-v1",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const source = yield* fs.makeTempDirectoryScoped();
+  const { pluginId } = definition;
+  const { artifact, inventorySha256: original } = yield* writeCompanion(source, {
+    nodeOnly: true,
+    releaseId,
+    resourceTarget: "resources/" + featureResourceDirectory(pluginId, releaseId),
+  });
+  const inventoryPath = path.join(artifact, "inventory.json");
+  const inventory = JSON.parse(yield* fs.readFileString(inventoryPath));
+  const bytes = new TextEncoder().encode(JSON.stringify({ ...inventory, pluginId }));
+  const inventorySha256 = yield* digest.digestHex(Digest.sha256, bytes);
+  yield* fs.writeFile(inventoryPath, bytes);
+  if (original !== inventorySha256) {
+    yield* fs.rename(artifact, path.join(path.dirname(artifact), inventorySha256));
+  }
+  const manifestPath = path.join(source, "federation-artifacts.json");
+  const manifest = JSON.parse(yield* fs.readFileString(manifestPath));
+  manifest.pluginId = pluginId;
+  manifest.variants[0].inventorySha256 = inventorySha256;
+  Object.assign(manifest.variants[0].release, definition);
+  const encoded = new TextEncoder().encode(JSON.stringify(manifest));
+  yield* fs.writeFile(manifestPath, encoded);
+  return { source, pluginId, pin: yield* digest.digestHex(Digest.sha256, encoded) };
 });
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
@@ -154,6 +192,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             "example/editor/write",
           );
           expect(yield* fs.readFileString(activation)).toBe(before);
+
+          yield* fs.remove(entry);
+          const disabled = yield* service.disable(companion.pluginId);
+          expect(disabled.plugins.map(({ enabled }) => enabled)).toEqual([false, false]);
+          expect(disabled.unavailable).toMatchObject([{ pluginId: "example/editor" }]);
+          expect(yield* (yield* installer(stateDir)).status()).toEqual(disabled);
         }).pipe(Effect.scoped),
     );
 
@@ -457,7 +501,6 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const digest = yield* Digest.Digest;
         const source = yield* fs.makeTempDirectoryScoped();
         const stateDir = yield* fs.makeTempDirectoryScoped();
         const service = yield* installer(stateDir);
@@ -466,24 +509,78 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         const activation = path.join(stateDir, "feature-artifacts", "activation.json");
         const before = yield* fs.readFileString(activation);
 
-        yield* writeCompanion(source, { nodeOnly: true, releaseId: "needs-service" });
-        const manifestPath = path.join(source, "federation-artifacts.json");
-        const manifest = JSON.parse(yield* fs.readFileString(manifestPath));
-        manifest.variants[0].release.requiredServices = [
-          {
-            localId: "service",
-            token: { id: "example.service", version: "1", scope: "project", target: "node" },
-            providers: ["example/provider"],
-          },
-        ];
-        const bytes = new TextEncoder().encode(JSON.stringify(manifest));
-        const pin = yield* digest.digestHex(Digest.sha256, bytes);
-        yield* fs.writeFile(manifestPath, bytes);
-
-        const failure = yield* service.enable(source, pin).pipe(Effect.flip);
+        const replacement = yield* writeServiceCompanion({
+          pluginId: initial.pluginId,
+          requiredServices: [{ ...declaration, providers: ["example/provider"] }],
+        });
+        const failure = yield* service
+          .enable(replacement.source, replacement.pin)
+          .pipe(Effect.flip);
         expect(failure.message).toContain("missing-service:service");
         expect(yield* fs.readFileString(activation)).toBe(before);
         expect(yield* (yield* installer(stateDir)).status()).toEqual(active);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("repairs disabled providers one at a time without enabling a disabled consumer", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const first = yield* writeServiceCompanion({
+          pluginId: "example/first",
+          providedServices: [declaration],
+        });
+        const second = yield* writeServiceCompanion({
+          pluginId: "example/second",
+          providedServices: [declaration],
+        });
+        const consumer = yield* writeServiceCompanion({
+          pluginId: "example/consumer",
+          requiredServices: [
+            { ...declaration, providers: [first.pluginId] },
+            { ...declaration, localId: "other", providers: [second.pluginId] },
+          ],
+        });
+        for (const plugin of [first, second, consumer])
+          yield* service.enable(plugin.source, plugin.pin);
+        const partial = yield* service.disable(first.pluginId);
+        yield* service.disable(second.pluginId);
+        const restarted = yield* installer(stateDir);
+        expect(yield* restarted.rollback()).toEqual(partial);
+        expect(partial.unavailable).toEqual([
+          { pluginId: consumer.pluginId, reason: "missing-service:service" },
+        ]);
+        yield* restarted.disable(second.pluginId);
+        const unrelated = yield* writeServiceCompanion({
+          pluginId: "example/unrelated",
+          optionalServices: [{ ...declaration, providers: [first.pluginId] }],
+        });
+        yield* restarted.enable(unrelated.source, unrelated.pin);
+        yield* restarted.enable(first.source, first.pin);
+        expect((yield* restarted.manageCompanions({ action: "status" })).companions).toMatchObject([
+          { pluginId: first.pluginId, enabled: true },
+          { pluginId: second.pluginId, enabled: false },
+          { pluginId: consumer.pluginId, unavailable: true },
+          { pluginId: unrelated.pluginId, enabled: true },
+        ]);
+
+        const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+        const before = yield* fs.readFileString(activation);
+        const broken = yield* writeServiceCompanion({ pluginId: first.pluginId }, "service-v2");
+        yield* restarted.enable(broken.source, broken.pin).pipe(Effect.flip);
+        yield* restarted.rollback().pipe(Effect.flip);
+        expect(yield* fs.readFileString(activation)).toBe(before);
+
+        const restored = yield* restarted.enable(second.source, second.pin);
+        expect(restored.unavailable).toEqual([]);
+        expect(restored.plugins.every(({ enabled }) => enabled)).toBe(true);
+        yield* restarted.disable(first.pluginId);
+        yield* restarted.disable(consumer.pluginId);
+        const repaired = yield* restarted.enable(first.source, first.pin);
+        expect(repaired.plugins.map(({ enabled }) => enabled)).toEqual([true, true, false, true]);
+        expect(yield* (yield* installer(stateDir)).status()).toEqual(repaired);
       }).pipe(Effect.scoped),
     );
 
