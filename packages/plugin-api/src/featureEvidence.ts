@@ -85,6 +85,8 @@ export const FeatureEvidenceQuery = Schema.Struct({
 });
 export type FeatureEvidenceQuery = typeof FeatureEvidenceQuery.Type;
 
+const turnItemRecordRevision = Schema.NonEmptyString.check(Schema.isMaxLength(32));
+
 const message = OrchestrationV2ConversationMessage.fields;
 const messageMetadata = Schema.Struct({
   threadId: message.threadId,
@@ -110,6 +112,8 @@ export const FeatureEvidencePage = Schema.Struct({
       runId: Schema.NullOr(RunId),
       characters: position,
       message: Schema.optionalKey(messageMetadata),
+      /** Opaque body revision on filtered tool and file rows. Compare within the same binding and item ID. */
+      recordRevision: Schema.optionalKey(turnItemRecordRevision),
       /** Available on filtered compaction rows without materializing the provider summary. */
       turnItemStatus: Schema.optionalKey(OrchestrationV2TurnItemStatus),
       turnItemUpdatedAt: Schema.optionalKey(IsoDateTime),
@@ -132,6 +136,8 @@ export type FeatureEvidenceRecordQuery = typeof FeatureEvidenceRecordQuery.Type;
 export const FeatureEvidenceRecord = Schema.Struct({
   revision,
   encoding: Schema.Literal("orchestration-v2-json"),
+  /** The matching body revision on version 3 turn-item chunks. */
+  recordRevision: Schema.optionalKey(turnItemRecordRevision),
   json: Schema.String.check(Schema.isMaxLength(16_384)),
   characters: position,
   nextOffset: Schema.NullOr(position),

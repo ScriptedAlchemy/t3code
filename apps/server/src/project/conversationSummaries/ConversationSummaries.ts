@@ -1806,7 +1806,7 @@ const make = Effect.gen(function* () {
       const requestedItems = encodeIds([...itemIds]);
       for (const threadId of threadIds) {
         if (offered.length >= HANDOFF_CANDIDATE_LIMIT) break;
-        // Resolve exact requested canonical item identities without loading their bodies.
+        // A join can make SQLite rescan the entire JSON array for every item in a long thread.
         const items = yield* sql<{
           readonly itemId: TurnItemId;
           readonly messageId: MessageId | null;
@@ -1815,9 +1815,9 @@ const make = Effect.gen(function* () {
         }>`
           SELECT item.turn_item_id AS "itemId", item.run_id AS "runId", item.type AS kind,
             json_extract(item.payload_json, '$.messageId') AS "messageId"
-          FROM json_each(${requestedItems}) AS requested
-          JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = requested.value
+          FROM orchestration_v2_projection_turn_items AS item
           WHERE item.thread_id = ${threadId}
+            AND item.turn_item_id IN (SELECT value FROM json_each(${requestedItems}))
         `;
         const itemBySource = new Map(
           items.map((item) => [

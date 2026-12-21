@@ -109,6 +109,24 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
       }).pipe(Effect.scoped),
     );
 
+    it.effect(
+      "refuses a writable cached file with unchanged bytes and restores its pinned mode",
+      () =>
+        Effect.gen(function* () {
+          const { fs, path, source, service, companion, active, cachedWeb } = yield* setup();
+          const entry = path.join(cachedWeb, "remoteEntry.js");
+          yield* fs.chmod(entry, 0o644);
+          const status = yield* service.status();
+          expect(status?.plugins[0]?.enabled).toBe(false);
+          expect(status?.unavailable).toEqual([
+            { pluginId: "example/companion", reason: "Artifact file mode differs from inventory." },
+          ]);
+
+          expect(yield* service.enable(source, companion.pin)).toEqual(active);
+          expect((yield* fs.lstat(entry)).mode & 0o777).toBe(0o444);
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("detects and removes an undeclared file in the installed artifact", () =>
       Effect.gen(function* () {
         const { fs, path, source, service, companion, active, cachedWeb } = yield* setup();
