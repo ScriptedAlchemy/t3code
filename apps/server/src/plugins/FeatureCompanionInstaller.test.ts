@@ -608,6 +608,17 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(yield* fs.readFileString(activation)).toBe(before);
         }
         const restarted = yield* installer(stateDir);
+        const entry = path.join(
+          stateDir,
+          "feature-artifacts",
+          "installed",
+          middle.inventorySha256,
+          "files/node/remoteEntry.js",
+        );
+        yield* fs.remove(entry);
+        const saved = yield* fs.readFileString(activation);
+        yield* restarted.enable(middle.source, middle.pin);
+        expect(yield* fs.readFileString(activation)).toBe(saved);
         expect((yield* restarted.rollback()).unavailable).toEqual([]);
         yield* restarted.disable(root.pluginId);
         const repair = yield* writeProvider(middle.pluginId);
@@ -702,7 +713,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(yield* fs.exists(entry)).toBe(false);
           expect(yield* (yield* installer(stateDir)).status()).toEqual(before);
         }
+        yield* service.stage(second.source, second.pin).pipe(Effect.flip);
         yield* service.stage(repin.source, repin.pin);
+        expect(yield* fs.readFileString(activation)).toBe(saved);
         expect(yield* fs.exists(entry)).toBe(false);
         expect(yield* (yield* installer(stateDir)).status()).toEqual(before);
         expect((yield* service.rollback()).unavailable).toEqual([]);
@@ -744,6 +757,15 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         yield* fs.remove(replacement.source, { recursive: true });
         expect(yield* (yield* installer(stateDir)).status()).toEqual(repaired);
         expect(yield* restarted.enable(replacement.source, replacement.pin)).toEqual(repaired);
+        yield* restarted.disable(original.pluginId);
+        expect(yield* restarted.rollback()).toEqual(repaired);
+        const installed = yield* onCompanionHost(readFeatureInstallation(stateDir));
+        const resources = installed!.resourceRoots.get(original.pluginId)!;
+        yield* restarted.stage(original.source, original.pin);
+        yield* fs.remove(path.join(resources, "..", "node", "remoteEntry.js"));
+        expect(yield* fs.exists(entry)).toBe(true);
+        yield* restarted.enable(replacement.source, replacement.pin).pipe(Effect.flip);
+        expect((yield* (yield* installer(stateDir)).status())?.plugins[0]?.enabled).toBe(false);
       }).pipe(Effect.scoped),
     );
 
