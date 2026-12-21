@@ -232,7 +232,13 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 const allow = Object.freeze({ decision: "allow" } as const);
 const emptyContributions = Object.freeze([]);
 
-export function createComposerUiRegistry(input: BrowserUiPluginSelection): ComposerUiRegistry {
+const unavailableValidatorMessage = (id: string) =>
+  `Required composer validation '${id}' is unavailable.`;
+
+export function createComposerUiRegistry(
+  input: BrowserUiPluginSelection,
+  hasRequiredServices?: (snapshot: ComposerIntent["snapshot"], pluginId: string) => boolean,
+): ComposerUiRegistry {
   const selection = decodeBrowserUiPluginSelection(input);
   const planned = orderContributions(selection);
   const hasComposerValidators = planned.some(
@@ -624,7 +630,7 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         return Object.freeze({
           decision: "reject",
           contributionId: missing,
-          message: `Required composer validation '${missing}' is unavailable.`,
+          message: unavailableValidatorMessage(missing),
         });
       const captured: ComposerIntent = Object.freeze({
         ...intent,
@@ -633,6 +639,18 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
       for (const entry of planned) {
         const contribution = implementation(entry);
         if (contribution?.kind !== "composer.intent.validate") continue;
+        if (
+          entry.release.requiredServices?.length &&
+          !hasRequiredServices?.(captured.snapshot, entry.release.pluginId)
+        ) {
+          if (entry.declaration.kind === contribution.kind && entry.declaration.required)
+            return Object.freeze({
+              decision: "reject",
+              contributionId: entry.id,
+              message: unavailableValidatorMessage(entry.id),
+            });
+          continue;
+        }
         try {
           const result: unknown = contribution.validate(captured);
           if (typeof result === "object" && result !== null && "decision" in result) {

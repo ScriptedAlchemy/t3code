@@ -269,11 +269,6 @@ jobs:
           src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx
           src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
 
-      - name: Load the real browser artifact in Chromium
-        working-directory: apps/web
-        timeout-minutes: 3
-        run: vp test run --config test/federation.vite.config.ts
-
       - name: Verify scoped services between independent web artifacts
         timeout-minutes: 5
         run: |
@@ -281,6 +276,11 @@ jobs:
           cd apps/web
           vp test run --project browser --maxWorkers=1 src/federation/featureClient.services.browser.test.tsx
           vp test run --config test/feature-web-services.vite.config.ts
+
+      - name: Load the real browser artifact in Chromium
+        working-directory: apps/web
+        timeout-minutes: 3
+        run: vp test run --config test/federation.vite.config.ts
 
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web

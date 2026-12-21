@@ -16,7 +16,6 @@ import {
   type FeatureServiceToken,
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -35,6 +34,7 @@ export interface WebServicePlugin {
   readonly pluginId: string;
   readonly releaseId: string;
   readonly services: ReadonlyArray<PlannedFeatureService>;
+  readonly hasComposerValidator?: boolean;
   readonly implementations: ReadonlyArray<FeatureServiceImplementation>;
 }
 
@@ -50,6 +50,7 @@ interface ScopedWebServices {
 }
 
 export interface WebServiceContainer {
+  readonly hasServiceValidators: boolean;
   /** Holds the owner's providers until the returned release. The last release closes them. */
   readonly retain: (owner: WebServiceOwner) => () => void;
   /** Settles once a retained owner's acquisition finished, successfully or not. */
@@ -273,11 +274,12 @@ export function createWebServiceContainer(
             { discard: true },
           );
           const acquired = yield* restore(activate).pipe(Scope.provide(resources), Effect.exit);
+          // A factory can interrupt itself. Only the owner's release cancels its other providers.
+          if (signal.aborted || disposed) {
+            yield* Scope.close(closeable, acquired);
+            return;
+          }
           if (Exit.isFailure(acquired)) {
-            if (Cause.hasInterrupts(acquired.cause)) {
-              yield* Scope.close(closeable, acquired);
-              return;
-            }
             yield* Scope.close(resources, acquired);
             continue;
           }
@@ -301,6 +303,10 @@ export function createWebServiceContainer(
   };
 
   return Object.freeze({
+    hasServiceValidators: plugins.some(
+      (plugin) =>
+        plugin.hasComposerValidator && plugin.services.some((binding) => binding.required),
+    ),
     withheld: (owner: WebServiceOwner) => live.get(ownerKey(owner))?.scoped.withheld ?? null,
     subscribe: (listener: () => void) => {
       listeners.add(listener);

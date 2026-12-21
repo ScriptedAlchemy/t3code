@@ -13,6 +13,7 @@ import {
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { createElement, use, type ComponentType, type ElementType } from "react";
 
+import { hasRequiredWebServices } from "./featureClient";
 import { loadHostRemote } from "./host";
 import { installUiComposition, WebServiceAdmission } from "./uiComposition";
 import { createWebServiceContainer, type WebServicePlugin } from "./webServices";
@@ -82,7 +83,7 @@ export async function composeUiPlugins(
   loadRemote: RemoteLoader = loadRemoteUi,
   validateRelease?: (release: UiRelease) => void,
 ) {
-  const registry = createComposerUiRegistry(selection);
+  const registry = createComposerUiRegistry(selection, hasRequiredWebServices);
   const generation = ++initialization;
   let dispose = () => registry.dispose();
   const loaded = await Promise.all(
@@ -155,6 +156,9 @@ export async function composeUiPlugins(
         pluginId,
         releaseId: release.releaseId,
         services: entry.services,
+        hasComposerValidator: release.contributions.some(
+          ({ kind }) => kind === "composer.intent.validate",
+        ),
         implementations,
       });
     }

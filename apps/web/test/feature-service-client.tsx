@@ -55,6 +55,7 @@ export async function mountServiceClient() {
   );
   return {
     client: () => clients.at(-1)!,
+    unmount: screen.unmount,
     [Symbol.asyncDispose]: async () => {
       await screen[Symbol.asyncDispose]();
       mounted();

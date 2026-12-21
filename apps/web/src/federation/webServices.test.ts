@@ -310,7 +310,7 @@ it.effect.each([
     }),
 );
 
-it.effect("rolls back failed providers per owner and skips only required dependents", () =>
+it.effect.each(["fail", "interrupt"] as const)("isolates %s by owner", (mode) =>
   Effect.gen(function* () {
     const events: string[] = [];
     let attempts = 0;
@@ -327,7 +327,8 @@ it.effect("rolls back failed providers per owner and skips only required depende
         acquire: Effect.gen(function* () {
           events.push("start:" + name);
           yield* Effect.addFinalizer(() => Effect.sync(() => events.push("stop:" + name)));
-          if (name === "second" && ++attempts === 1) return yield* Effect.fail("failed");
+          if (name === "second" && ++attempts === 1)
+            return yield* mode === "interrupt" ? Effect.interrupt : Effect.fail("failed");
           if (name === "optional") {
             const binding = yield* resolveFeatureService("label", threadLabel);
             events.push(binding.status);

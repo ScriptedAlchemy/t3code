@@ -5,6 +5,7 @@ import {
   defineFeatureService,
   implementFeatureService,
 } from "@t3tools/plugin-api/feature-services";
+import type { ComposerIntent } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
@@ -13,10 +14,11 @@ import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
 import { mountServiceClient, setSession } from "../../test/feature-service-client";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import { UnavailableExtensionsNotice } from "../components/chat/ComposerExtensionNotice";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { installUiComposition } from "./uiComposition";
+import { initializeFederatedUiPlugins } from "./uiPlugins";
 import { createWebServiceContainer } from "./webServices";
 
 const label = defineFeatureService({
@@ -161,6 +163,27 @@ it("limits a localized acquisition failure to its owner and clears it on session
   expect(events).toEqual(["acquire:1", "dispose:1", "acquire:2", "call:2"]);
 });
 
+it("cancels a retired caller before shared acquisition completes for the remaining view", async () => {
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const { events, dispose } = await compose(
+    Effect.sync(() => started.resolve()).pipe(Effect.andThen(Effect.promise(() => gate.promise))),
+  );
+  using _composition = { [Symbol.dispose]: dispose };
+  await using retained = await mountServiceClient();
+  await using retired = await mountServiceClient();
+  await setSession(Object.freeze({}) as RpcSession);
+  await started.promise;
+  const first = call(retired.client());
+  const second = call(retained.client());
+  await retired.unmount();
+  await expect(first).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  expect(events).toEqual(["acquire:1"]);
+  await act(() => gate.resolve());
+  await expect(second).resolves.toEqual({ ok: true, value: "probe:1" });
+  expect(events).toEqual(["acquire:1", "call:1"]);
+});
+
 it("interrupts a pending acquisition when its last view unmounts", async () => {
   const gate = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
@@ -202,4 +225,108 @@ it.each([
   using _composition = { [Symbol.dispose]: installUiComposition(registry) };
   await using screen = await render(<UnavailableExtensionsNotice />, { locale });
   await expect.element(screen.getByRole("status")).toHaveTextContent(text);
+});
+
+it("runs only live validators for a draft and keeps pending input independent", async () => {
+  const gate = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const check = { localId: "policy", kind: "composer.intent.validate" as const };
+  const policy = { ...consumer, contributions: [{ ...check, order: 0, required: false }] };
+  const other = {
+    format: 1,
+    releaseId: "v1",
+    ...uiHostCompatibility,
+    pluginId: "example/independent",
+    artifacts: { web: { entry: "/federation/independent/mf-manifest.json", expose: "./ui" } },
+    contributions: [{ ...check, order: 1 }],
+  };
+  const installed = await initializeFederatedUiPlugins(
+    {
+      format: 1,
+      plugins: [provider, policy, other].map((release) => ({ enabled: true, release })),
+    },
+    async (release) => ({
+      uiPlugin: {
+        ...release,
+        target: "web",
+        ...(release.pluginId === provider.pluginId
+          ? {
+              providedServices: [
+                implementFeatureService({
+                  localId: "label",
+                  definition: label,
+                  acquire: Effect.promise(() => gate.promise).pipe(
+                    Effect.as((text: string) => Effect.succeed(text)),
+                  ),
+                }),
+              ],
+            }
+          : {
+              contributions: [
+                {
+                  ...check,
+                  validate() {
+                    events.push(release.pluginId);
+                    return release.pluginId === other.pluginId
+                      ? { decision: "reject", message: "Independent policy" }
+                      : { decision: "allow" };
+                  },
+                },
+              ],
+            }),
+      },
+    }),
+  );
+  using _composition = { [Symbol.dispose]: installed.dispose };
+  expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
+  await using view = await mountServiceClient();
+  const snapshot = {
+    environmentId: "environment:web-services",
+    projectId: "project:services",
+    threadId: "thread:services",
+    draftKey: "test",
+    text: "plain",
+    revision: 1,
+    attachmentCount: 0,
+    canEdit: true,
+    canSubmit: true,
+    disabledReason: null,
+    isRunning: false,
+  };
+  const intent: ComposerIntent = { submissionTarget: "provider-turn", snapshot };
+  const validate = installed.registry.validate;
+  await setSession(Object.freeze({}) as RpcSession);
+  expect(validate(intent)).toMatchObject({ decision: "reject", message: "Independent policy" });
+  expect(events.splice(0)).toEqual([other.pluginId]);
+  await act(() => gate.resolve());
+  await expect(call(view.client())).resolves.toEqual({ ok: true, value: "probe" });
+  expect(validate({ ...intent, submissionTarget: "pending-user-input" })).toEqual({
+    decision: "allow",
+  });
+  expect(events).toEqual([]);
+  expect(validate(intent).decision).toBe("reject");
+  expect(events.splice(0)).toEqual([consumer.pluginId, other.pluginId]);
+  expect(validate({ ...intent, snapshot: { ...snapshot, threadId: "other" } }).decision).toBe(
+    "reject",
+  );
+  expect(events.splice(0)).toEqual([other.pluginId]);
+  await setSession(null);
+  expect(validate(intent).decision).toBe("reject");
+  expect(events).toEqual([other.pluginId]);
+});
+
+it("replaces the service container for a mounted owner without changing the session", async () => {
+  const original = await compose();
+  using _original = { [Symbol.dispose]: original.dispose };
+  await using view = await mountServiceClient();
+  await setSession(Object.freeze({}) as RpcSession);
+  const before = view.client();
+  await expect(call(before)).resolves.toEqual({ ok: true, value: "probe:1" });
+  const next = await act(() => compose());
+  using _next = { [Symbol.dispose]: next.dispose };
+  await original.disposed;
+  await expect(call(before)).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  await expect(call(view.client())).resolves.toEqual({ ok: true, value: "probe:1" });
+  expect(original.events).toEqual(["acquire:1", "call:1", "dispose:1"]);
+  expect(next.events).toEqual(["acquire:1", "call:1"]);
 });

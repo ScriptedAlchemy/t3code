@@ -34,6 +34,10 @@ export function getWebServiceContainer(): WebServiceContainer {
   return services;
 }
 
+export function useWebServiceContainer() {
+  return useSyncExternalStore(subscribeComposition, getWebServiceContainer, getWebServiceContainer);
+}
+
 function subscribeRegistrySnapshot(listener: () => void) {
   let unsubscribe = composition.subscribe(listener);
   const unsubscribeComposition = subscribeComposition(() => {

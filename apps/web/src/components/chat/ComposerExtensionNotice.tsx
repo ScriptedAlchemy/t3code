@@ -1,7 +1,7 @@
 import type { UiUnavailableReason } from "@t3tools/plugin-api/ui-registry";
 import { msg, useMessages, type Msg } from "gt-react";
 
-import { useWithheldWebExtensions, type HostFeatureScope } from "../../federation/featureClient";
+import { useComposerWebServices, type HostFeatureScope } from "../../federation/featureClient";
 import { useUiCompositionValue } from "../../federation/uiComposition";
 import { ComposerBanner } from "./ComposerBanner";
 
@@ -28,7 +28,7 @@ export function UnavailableExtensionsNotice({
 }
 
 function OwnerNotice({ scope }: { readonly scope: HostFeatureScope }) {
-  return <Notice blocked={useWithheldWebExtensions(scope)} />;
+  return <Notice blocked={useComposerWebServices(scope)} />;
 }
 
 function Notice({ blocked }: { readonly blocked?: ReadonlySet<string> | null }) {

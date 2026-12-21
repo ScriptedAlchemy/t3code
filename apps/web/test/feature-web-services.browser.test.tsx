@@ -3,6 +3,7 @@ import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import type { FeatureClient } from "@t3tools/plugin-api/feature-client";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import type { ComposerIntent } from "@t3tools/plugin-api/ui";
 import { FeatureServiceInvocation, FeatureServices } from "@t3tools/plugin-api/feature-services";
 import {
   webServiceConsumerIdentity,
@@ -308,3 +309,103 @@ it("reports withheld extensions above the host controls and removes the notices 
   ).toHaveLength(1);
   expect(dispatchedCommands().filter((command) => command.type === "thread.stop")).toHaveLength(1);
 });
+
+it.each([false, true])(
+  "honors required=%s when a validator's service fails, then validates again on recovery",
+  async (required) => {
+    createTestFederationHost();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    await page.viewport(390, 844);
+    await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(width, height) };
+    const calls: string[] = [];
+    const consumer = webServiceConsumerRelease();
+    const check = { localId: "check", kind: "composer.intent.validate" as const };
+    // A validator can be the consumer's only contribution, with no toolbar owning its services.
+    const selected = {
+      ...consumer,
+      contributions: [
+        ...(required ? [] : consumer.contributions),
+        { ...check, order: 1, required },
+      ],
+    };
+    const installed = await initializeFederatedFeaturePlugins(
+      undefined,
+      {
+        format: 1,
+        plugins: [selected, webServiceProviderRelease()].map((release) => ({
+          enabled: true,
+          release,
+        })),
+      },
+      async (release) => {
+        const remote = await loadHostRemote<WebRemote>(release.artifacts.web);
+        if (release.pluginId === webServiceProviderIdentity.pluginId) {
+          remote.runtimeIdentity.failNextAcquisition = true;
+          return remote;
+        }
+        const validate = (intent: ComposerIntent) => {
+          calls.push(intent.snapshot.text);
+          return { decision: "reject", message: "Review this draft" };
+        };
+        return {
+          uiPlugin: {
+            ...remote.uiPlugin,
+            contributions: [
+              ...(required ? [] : remote.uiPlugin.contributions),
+              { ...check, validate },
+            ],
+          },
+        };
+      },
+    );
+    using _installed = { [Symbol.dispose]: installed.dispose };
+    const first = threadWithHistory(`validation-failed-${required}`, 1);
+    const next = threadWithHistory(`validation-recovered-${required}`, 1);
+    using _environment = installFakeEnvironment([first, next], { acceptCommands: true });
+    const router = await openThread(first.id);
+    await using screen = await render(<AppRoot router={router} />, {
+      container: Object.assign(document.createElement("div"), { id: "root" }),
+      router: false,
+    });
+    const notice = screen.getByTestId("unavailable-extensions");
+    await expect
+      .element(notice)
+      .toHaveTextContent(
+        `The ${consumer.pluginId} extension is unavailable because a plugin providing a service it needs is unavailable.`,
+      );
+    const send = screen.getByRole("button", { name: "Submit message" });
+    const submit = async (text: string) => {
+      const expand = screen.getByRole("button", { name: "Expand composer" });
+      if (expand.elements().length) await expand.click();
+      const editor = screen.getByTestId("composer-editor");
+      await editor.click();
+      await userEvent.keyboard(text);
+      await expect.element(editor).toHaveTextContent(text);
+      await send.click();
+    };
+    const messages = () => dispatchedCommands().filter(({ type }) => type === "message.dispatch");
+    await submit("plain text");
+    if (required) {
+      await expect
+        .element(
+          screen.getByText(
+            `Required composer validation '${consumer.pluginId}/check' is unavailable.`,
+          ),
+        )
+        .toBeVisible();
+      expect(messages()).toEqual([]);
+    } else {
+      await vi.waitFor(() =>
+        expect(messages()).toMatchObject([{ threadId: first.id, text: "plain text" }]),
+      );
+    }
+    expect(calls).toEqual([]);
+    await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${next.id}` }));
+    await expect.element(notice).not.toBeInTheDocument();
+    await submit("recovered");
+    await expect.element(screen.getByText("Review this draft")).toBeVisible();
+    expect(calls).toEqual(["recovered"]);
+    expect(messages()).toHaveLength(required ? 0 : 1);
+  },
+);

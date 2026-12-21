@@ -77,7 +77,11 @@ import { serverEnvironment } from "../state/server";
 import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { createFeatureClientLifetime, type FeatureClientLifetime } from "./featureClientLifetime";
 import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
-import { useUiComposition, getWebServiceContainer, WebServiceAdmission } from "./uiComposition";
+import {
+  useWebServiceContainer,
+  getWebServiceContainer,
+  WebServiceAdmission,
+} from "./uiComposition";
 import type { WebServiceContainer, WebServiceOwner } from "./webServices";
 
 /** A project owner has no thread; it admits only `{ type: "project" }` scopes for its project. */
@@ -448,8 +452,6 @@ function createWebServiceClient(
     const admission = lifetime.begin();
     if (admission === null) return { ok: false, code: "cancelled", retryable: false };
     try {
-      await container.whenAcquired(owner);
-      if (admission.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
       const { environmentId, projectId, threadId } = owner;
       const scope =
         projectId === null
@@ -457,8 +459,12 @@ function createWebServiceClient(
           : threadId === null
             ? { type: "project" as const, environmentId, projectId }
             : { type: "thread" as const, environmentId, projectId, threadId };
-      const request = resolveFeatureService(localId, definition).pipe(
-        Effect.provideService(FeatureServices, container.bind(owner, pluginId)),
+      const request = Effect.promise(() => container.whenAcquired(owner)).pipe(
+        Effect.flatMap(() =>
+          resolveFeatureService(localId, definition).pipe(
+            Effect.provideService(FeatureServices, container.bind(owner, pluginId)),
+          ),
+        ),
         Effect.flatMap((binding) =>
           binding.status === "bound"
             ? binding.invoke(input).pipe(
@@ -518,23 +524,25 @@ function useWithheldServices(container: WebServiceContainer, owner: WebServiceOw
   );
 }
 
-/** Observe the owner without retaining providers on behalf of the notice. */
-export function useWithheldWebExtensions(scope: HostFeatureScope) {
+export function hasRequiredWebServices(scope: HostFeatureScope, pluginId: string) {
+  const session = connectedSession(readConnection(EnvironmentId.make(scope.environmentId)));
+  const owner = webServiceOwner(scope, session);
+  return owner !== null && getWebServiceContainer().withheld(owner)?.has(pluginId) === false;
+}
+
+export function useComposerWebServices(scope: HostFeatureScope) {
   const session = useAtomValue(
     environmentConnectionAtom(connectionAtomRuntime, EnvironmentId.make(scope.environmentId)),
     connectedSession,
   );
-  useUiComposition();
-  return useWithheldServices(getWebServiceContainer(), webServiceOwner(scope, session));
+  const container = useWebServiceContainer();
+  const owner = webServiceOwner(scope, session);
+  // A validator-only composer has no rendered plugin surface to retain its providers.
+  useRetainWebServices(container, container.hasServiceValidators ? owner : null);
+  return useWithheldServices(container, owner);
 }
 
-/** Holds the owner's web service providers for as long as this connected view stays mounted. */
-function WebServiceScope(props: {
-  readonly container: WebServiceContainer;
-  readonly owner: WebServiceOwner | null;
-  readonly children?: ReactNode;
-}) {
-  const { container, owner } = props;
+function useRetainWebServices(container: WebServiceContainer, owner: WebServiceOwner | null) {
   const environmentId = owner?.environmentId;
   const projectId = owner?.projectId;
   const threadId = owner?.threadId;
@@ -550,6 +558,15 @@ function WebServiceScope(props: {
       return;
     return container.retain({ environmentId, projectId, threadId, session });
   }, [container, environmentId, projectId, threadId, session]);
+}
+
+function WebServiceScope(props: {
+  readonly container: WebServiceContainer;
+  readonly owner: WebServiceOwner | null;
+  readonly children?: ReactNode;
+}) {
+  const { container, owner } = props;
+  useRetainWebServices(container, owner);
   const withheld = useWithheldServices(container, owner);
   return <WebServiceAdmission value={withheld}>{props.children}</WebServiceAdmission>;
 }
@@ -571,9 +588,7 @@ export function HostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, pluginsInvokeScope);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canOperate = useEnvironmentScope(environmentId, pluginsCommandScope);
-  // Re-render when a new composition installs its web service container.
-  useUiComposition();
-  const container = getWebServiceContainer();
+  const container = useWebServiceContainer();
   const projectSearchLocale =
     projectId !== null &&
     threadId === null &&
