@@ -397,6 +397,19 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
 
+### Recover a thread policy change
+
+The format 29 controls fixture calls `useFeatureClient().threadPolicy` from the composer. Run this opt-in check from the repository root with Chromium installed.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:thread-policy-web
+node scripts/stage-feature-federation.ts --thread-policy
+(cd apps/web && vp test run --config test/feature-ui.vite.config.ts --maxWorkers=1 test/feature-thread-policy.browser.test.tsx)
+(cd apps/server && vp test run --maxWorkers=1 src/orchestration-v2/ThreadPolicyCommand.test.ts)
+```
+
+The browser test selects the emitted toolbar only for its own AppRoot and supplies controlled RPC replies. **Read policy** needs `orchestration:read`. Changing the selection or checking its receipt needs `orchestration:operate`. After a lost reply, **Check receipt** looks up the original request, even after navigating away and back. A missing receipt leaves the change unconfirmed. Only **Retry change** resends that same request. The server test checks rollback and exact replay in a temporary SQLite database after a later change, event compaction, and reopening without the policy plugin.
+
 ### Feature state and recovery
 
 Use release format 2 for a stateful feature and format 1 for a stateless feature. The selection itself stays at format 1. Each enabled stateful feature reserves a namespace for its plugin ID on the connected environment. The host stores one JSON document of up to 256 KiB per namespace. The thread-context example saves its project label in version 1 and adds a thread label in version 2.
