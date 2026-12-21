@@ -391,6 +391,8 @@ it("keeps a direct link to an unknown or unspecified project from reaching any t
   const { app, router, preferencesProps, patches } = await mountApp({ guideScope: false });
   await using _app = app;
   for (const search of [
+    "environmentId=",
+    "environmentId=42",
     `environmentId=${ENVIRONMENT_ID}&projectId=`,
     `environmentId=${ENVIRONMENT_ID}&projectId=%20${PROJECT_ID}`,
     `environmentId=${ENVIRONMENT_ID}&projectId=42`,

@@ -20,10 +20,10 @@ export const Route = createFileRoute("/_chat/settings/extensions/$")({
     const resultKey = readPluginPageResultKey(raw.resultKey);
     return {
       ...(Object.hasOwn(raw, "environmentId") && {
-        environmentId: environmentId ? EnvironmentId.make(environmentId) : null,
+        environmentId: environmentId ? EnvironmentId.make(environmentId) : undefined,
       }),
       ...(Object.hasOwn(raw, "projectId") && {
-        projectId: projectId ? ProjectId.make(projectId) : null,
+        projectId: projectId ? ProjectId.make(projectId) : undefined,
       }),
       ...(Object.hasOwn(raw, "threadId") && {
         threadId: threadId ? ThreadId.make(threadId) : undefined,
@@ -36,11 +36,11 @@ export const Route = createFileRoute("/_chat/settings/extensions/$")({
 
 function PluginSettingsRoute() {
   const { _splat } = Route.useParams();
-  const { environmentId, projectId, threadId, resultKey, machine, project, checkout } =
-    Route.useSearch();
+  const search = Route.useSearch();
+  const { environmentId, projectId, threadId, resultKey, machine, project, checkout } = search;
   if (
-    projectId === null ||
-    environmentId === null ||
+    (Object.hasOwn(search, "projectId") && !projectId) ||
+    (Object.hasOwn(search, "environmentId") && !environmentId) ||
     (projectId && !environmentId && !(machine && project && checkout))
   )
     return <PageUnavailable />;
