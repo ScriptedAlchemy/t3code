@@ -7,6 +7,18 @@
       "types": "./src/release.ts",
       "import": "./src/release.ts"
     },
+    "./service-metadata": {
+      "types": "./src/serviceMetadata.ts",
+      "import": "./src/serviceMetadata.ts"
+    },
+    "./service-consumer-server": {
+      "types": "./src/serviceConsumerServer.ts",
+      "import": "./src/serviceConsumerServer.ts"
+    },
+    "./service-provider-server": {
+      "types": "./src/serviceProviderServer.ts",
+      "import": "./src/serviceProviderServer.ts"
+    },
     "./transaction-metadata": {
       "types": "./src/transactionMetadata.ts",
       "import": "./src/transactionMetadata.ts"
@@ -25,6 +37,7 @@
     }
   },
   "scripts": {
+    "build:node-services": "rslib build --config rslib.node-services.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"

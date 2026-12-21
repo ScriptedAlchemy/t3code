@@ -267,6 +267,14 @@ vp test run --config test/composer-ui.vite.config.ts
 
 The Chromium check uses the real browser loader and verifies that a corrected draft dispatches once. The packaged Linux job adds `--composer-plugins` to its available Grok launch to check the independent JavaScript and CSS requests, desktop script policy, keyboard and button validation, and draft and attachment retention after a view fails.
 
+### Feature views
+
+A feature can declare a `view.contribution`, `view.decorator`, or `view.replacement` on a browser view surface. Contributions render alongside the built-in content. Decorators receive `Original` to render the next admitted decorator or selected replacement. At the end of the chain, `Original` renders the built-in view.
+
+A custom build can select one replacement per surface through `selectedViews` in `VITE_T3CODE_UI_PLUGINS`, for example `{"file.preview": "example/review/source"}`. The host falls back to the built-in view when the selected replacement is unavailable or fails to render. A preview extension receives source only while the current environment admits its release and the host can verify the file and its owner.
+
+In read-only workspace previews, `file.preview` supplies a checkout-relative `path`. In thread attachment previews, `path` is the uploaded file's display name and carries no checkout location. The editable file panel (`FilePreviewPanel`) accepts additive `file.preview` contributions and `file.preview.actions` with saved source. The host owns the editor and its draft.
+
 ## Install a browser-only plugin
 
 The feature installer also accepts one browser-only release. The [PR Lens instructions](../../packages/plugin-pr-lens/README.md#install-on-a-stock-host) show how to install a review layout without rebuilding the host. Pass the packer a selection with one enabled UI plugin and a build directory containing only `web/`. The packer pins the target Effect version. The host serves the verified browser files and loads no server code for that release.
@@ -304,11 +312,23 @@ rm -rf "$work"
 
 Restart the server and reload the page, or quit and reopen desktop. Open **Follow** from the right panel's add menu or the command palette. Run `t3 plugins feature disable t3/follow` and restart to remove it. Native mobile clients do not load browser UI plugins.
 
+A `workspace.panel` contribution on web or desktop can reveal a pending approval or question with `actions.openResource({ kind: "runtime-request", environmentId, threadId, requestId })`. Pass the request's canonical owning thread. A provider-native child's request can belong to the root thread even when the execution node points to the child. [Workspace resource contract](../../packages/plugin-api/src/activity.ts)
+
+`actions.canOpenResource` reports current availability. Opening rechecks the panel's live session, `orchestration:read` and the pending request in the owner's live thread. The owner must be the panel's root thread or a descendant in its current project and activity scope. Only user-facing approvals and questions have this handoff. The host reveals its existing controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
+
 ## Scoped feature queries
 
 The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
 
 For automatic model checks, [enable the server-only TLA-ts plugin](../../packages/plugin-tla-ts/README.md). It sends the thread’s agent a bounded result for models in the current checkout, including the actions that caused a violation.
+
+### Read canonical execution evidence
+
+Set the feature release manifest to `format: 29` and declare `evidence: { version: "3" }` to read `node`, `subagent`, `runtime-request` and `provider-thread` records from the admitted thread. Keep the kind and filters fixed when following a query cursor. Read record chunks at the returned revision, follow `nextOffset` and restart the read if it goes stale. Earlier evidence versions keep their existing reads. [Evidence API](../../packages/plugin-api/src/featureEvidence.ts)
+
+Use recorded identities and relationships to count actors. An execution node and a subagent record can describe the same actor, and provider background work can include commands and monitors. `activeOnly` uses a predicate for each record kind, including provider threads with pending background tasks. A completed root run can still have active descendants or pending background work. A provider thread belongs to its explicit app thread when present, or to its owner node's thread otherwise.
+
+For the same reads in a project worker, declare `evidence: { version: "2" }` on the worker in the format 29 release. Treat execution changes as coalesced hints to refresh affected owners, including previous owners after a move and owners changed by another thread's stream. Pass the returned project cursor back intact so paging preserves ties between owners at the same sequence. Changes beyond the fixed watermark arrive in the next window. On `resync-required`, such as when a cursor predates complete execution coverage, rebuild from current state before persisting the replacement cursor.
 
 ### Install a paired release
 
@@ -387,7 +407,7 @@ Both artifacts run as trusted code. Acquire resources inside activation or invoc
 The Node check installs the server-only TLA-ts plugin and verifies a counterexample from its packaged worker. It also packages and installs both thread-context releases alongside a provider fixture. It reopens a temporary database after each upgrade and rollback and checks that retrying a failed import preserves unknown fields. The browser checks use the staged feature and both staged composer examples.
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-tla-ts build:federation
+vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tla-ts build:federation
 node scripts/stage-composer-federation.ts
 node apps/server/scripts/check-feature-federation.ts
 cd apps/web
@@ -396,6 +416,16 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 ```
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
+
+### Project worker evidence
+
+Workers that declare canonical project evidence can read inactive threads without a client opening them. T3 owns the transcripts, thread relationships and linked pull requests. Keep source references in derived indexes and hydrate through scoped host reads. A move or deletion invalidates evidence selected through the old project. Use the query page’s whole-thread revision when reading all chunks of a record.
+
+Capture the project cursor before enumerating current worktrees. When a page reports `resync-required`, rebuild derived sources before saving the replacement cursor. Drain pages through the fixed watermark, including empty intermediate pages. Once caught up, use the interruptible wake hint and resume from the last cursor. Catch-up scans bounded windows of the shared application log per worker, and coalesced wake hints may concern unrelated activity. Measure that scanning cost when choosing concurrency across many projects.
+
+Linked PR detail, activity and checks are separate observations from the host’s provider service. Each can be unavailable, stale or truncated. A changed link, workspace or worker lifetime invalidates in-flight results. Attribute code to explicit Git revisions, since the provider may omit the exact base SHA or return checks from a different head.
+
+The Node check above loads the emitted Thread Context container, binds the scoped host service over temporary SQLite, reads a canonical message across chunks, and resumes from the original cursor after a committed edit. The federation workflow also runs the host evidence, linked-PR race, worker lifecycle and project-change suites. Those tests use controlled provider responses.
 
 ### Publish a notice and recover a command
 
@@ -445,6 +475,12 @@ A release can also declare `browser.navigation.deny` with canonical HTTP(S) orig
 When rules are active, the server bypasses service workers for the tab and denies clipboard, location, notification, camera and microphone permissions to listed origins. The rules apply to document navigation. They do not filter every request a page makes.
 
 If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
+
+Browser credential fill and submit are outside the pilot on both the native and streamed paths.
+A browser credential pilot needs a synthetic vault and checks on both execution hosts for changes
+to the target or control during approval, one-use delivery, lost replies, separate submission,
+and redacted observations.
+See the [browser and secret provider boundary](../internals/01_architecture.md#browser-and-secret-provider-extensions).
 
 ## Secret provider plugins
 
@@ -497,6 +533,13 @@ The federation workflow runs `node apps/server/scripts/check-federated-onepasswo
 emitted artifact using a temporary `op` executable at an absolute path. Build the secret provider fixture too to exercise
 release mismatch.
 
+The fixture and 1Password checks cover read-only vault drivers. The approved-delivery broker
+currently supports MCP servers, scheduled tasks, and private files. Keep writable credentials in
+the current store. External vault writes and rotation would require an explicit provider
+capability and separate verification.
+LastPass and Chrome extension compatibility are outside the pilot. Verify compatibility against
+the exact packaged browser and extension before claiming support.
+
 ## Native mobile UI releases
 
 The React Native app (`apps/mobile`) accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` selection at build or Metro startup. Without it, the app keeps its normal Expo entry and bundling path. The Nitro client (`apps/mobile-nitro`) has no compatible federation runtime and ignores native releases.
@@ -505,7 +548,7 @@ Selected releases use `@t3tools/plugin-api/native`, which has no DOM imports. Be
 
 Selected pages appear in Settings and, when declared, in the thread composer's Extensions menu. The host owns page and sheet navigation, Back, deep links (`extensions/<plugin>/<page>`), bounded route parameters and restoring the last page on launch. A missing or incompatible release shows an unavailable view and keeps the saved route. A page can insert text or a relative workspace-file token into the draft of the thread it was opened from. It cannot send a turn. Draft edits, scope changes, release removal and closing the page revoke that ability; new-thread and queued-edit drafts do not offer the menu.
 
-The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project cannot read, and a thread page can only narrow to its own project. Closing the route cancels reads; a connection or server generation change discards outstanding replies.
+The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project cannot read, and a thread page can only narrow to its own project. Closing the route cancels reads; a connection or server generation change discards outstanding replies. The fixture shows no server read by default. To exercise the bridge, build its remote with `EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ=1` and add `--server-read` to its selection command. That variant takes the Thread Context example's identity and gains a **Read server thread context** action, so run the server with that example's Node release from [Install a paired release](#install-a-paired-release). Opened from a thread's composer, the action shows the project and thread titles. Settings and project pages without a thread cannot read.
 
 Build the fixture remote and a selection from the repository root:
 

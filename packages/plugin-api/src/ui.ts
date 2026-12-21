@@ -15,6 +15,8 @@ import {
   createContext,
   createElement,
   useContext,
+  useLayoutEffect,
+  useMemo,
   useSyncExternalStore,
   type ComponentType,
   type ReactNode,
@@ -82,6 +84,7 @@ export {
 } from "./uiComposerContext.ts";
 export {
   UiViewSurface,
+  type UiViewCompositionProps,
   type UiViewContribution,
   type UiViewData,
   type UiViewIdentity,
@@ -381,6 +384,7 @@ export function useComposerController() {
 
 interface ComposerFrame {
   readonly registry: ComposerUiRegistry;
+  readonly controller: ComposerController;
   readonly snapshot: ComposerUiRegistrySnapshot;
   readonly steps: ReadonlyArray<RegisteredUiComponent>;
   readonly index: number;
@@ -398,12 +402,31 @@ function useComposerFrame() {
   return frame;
 }
 
+// Host controls can render inside a contribution's leased context through `Original` or
+// `parts.Controls`. They are host-owned, so they get the host controller back.
 function ComposerHostControls() {
-  return useComposerFrame().controls;
+  const { controller, controls } = useComposerFrame();
+  return createElement(ComposerControllerProvider, { controller }, controls);
 }
 
+// The host button gets the host controller. Plugin subtrees keep their own lease, while
+// primitive children stay available to the host for uses like deriving a tooltip.
 function ComposerActionButton(props: ComposerActionButtonProps) {
-  return createElement(useComposerFrame().ActionButton, props);
+  const { controller, ActionButton } = useComposerFrame();
+  const contribution = useContext(ComposerControllerContext);
+  const { children } = props;
+  const button =
+    typeof children === "object" && children !== null
+      ? {
+          ...props,
+          children: createElement(ComposerControllerContext, { value: contribution }, children),
+        }
+      : props;
+  return createElement(
+    ComposerControllerProvider,
+    { controller },
+    createElement(ActionButton, button),
+  );
 }
 
 function EmptyOriginal() {
@@ -420,12 +443,12 @@ function ComposerToolbar() {
       createElement(
         ComposerContributionBoundary,
         {
-          key: entry.id,
+          key: `${entry.id}:${entry.instanceId}`,
           entry,
           frame,
           fallback: null,
         },
-        createElement(entry.Component, { Original: EmptyOriginal, parts: ComposerParts }),
+        createElement(ComposerContribution, { entry, frame, Original: EmptyOriginal }),
       ),
     ),
   );
@@ -470,18 +493,88 @@ class ComposerContributionBoundary extends Component<
   }
 }
 
+/**
+ * Each mounted contribution gets its own view of the host composer. Its actions stop working
+ * once that registration is gone or the contribution unmounts, even if the plugin kept them,
+ * while the host and other contributions keep theirs.
+ */
+function createComposerContributionLease(
+  registry: ComposerUiRegistry,
+  controller: ComposerController,
+  id: string,
+  instanceId: number,
+) {
+  let revoked = false;
+  const matches = (entry: RegisteredUiComponent | null) =>
+    entry?.id === id && entry.instanceId === instanceId;
+  const isCurrent = () => {
+    if (revoked) return false;
+    const { toolbar, decorators, replacement, editor } = registry.getSnapshot();
+    return (
+      matches(replacement) || matches(editor) || toolbar.some(matches) || decorators.some(matches)
+    );
+  };
+  const guard =
+    <Args extends unknown[]>(action: (...args: Args) => boolean | void) =>
+    (...args: Args) =>
+      isCurrent() ? action(...args) : false;
+  const { actions } = controller;
+  return {
+    controller: Object.freeze({
+      getSnapshot: controller.getSnapshot,
+      subscribe: controller.subscribe,
+      actions: Object.freeze({
+        appendText: guard(actions.appendText),
+        replaceText: guard(actions.replaceText),
+        requestSubmit: guard(actions.requestSubmit),
+      }),
+    }) satisfies ComposerController,
+    resume: () => {
+      revoked = false;
+    },
+    revoke: () => {
+      revoked = true;
+    },
+  };
+}
+
+function ComposerContribution({
+  entry: { id, instanceId, Component },
+  frame: { registry, controller },
+  Original,
+}: {
+  readonly entry: RegisteredUiComponent;
+  readonly frame: ComposerFrame;
+  readonly Original: ComponentType;
+}) {
+  const lease = useMemo(
+    () => createComposerContributionLease(registry, controller, id, instanceId),
+    [registry, controller, id, instanceId],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes this contribution's composer actions when its mounted surface is removed
+  useLayoutEffect(() => {
+    lease.resume();
+    return lease.revoke;
+  }, [lease]);
+  return createElement(
+    ComposerControllerProvider,
+    { controller: lease.controller },
+    createElement(Component, { Original, parts: ComposerParts }),
+  );
+}
+
 function ComposerStep({ frame }: { readonly frame: ComposerFrame }): ReactNode {
   const entry = frame.steps[frame.index];
   const contents = entry
     ? createElement(
         ComposerContributionBoundary,
         {
-          key: entry.id,
+          key: `${entry.id}:${entry.instanceId}`,
           entry,
           frame,
           fallback: createElement(ComposerOriginal),
         },
-        createElement(entry.Component, { Original: ComposerOriginal, parts: ComposerParts }),
+        createElement(ComposerContribution, { entry, frame, Original: ComposerOriginal }),
       )
     : createElement(
         Fragment,
@@ -518,6 +611,7 @@ export function ComposerExtensionSurface(props: {
   if (steps.length === 0 && (editor || snapshot.toolbar.length === 0)) return props.children;
   const frame: ComposerFrame = Object.freeze({
     registry: props.registry,
+    controller: props.controller,
     snapshot,
     steps,
     index: 0,

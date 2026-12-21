@@ -116,7 +116,9 @@ export const writeArtifactFiles = Effect.fn("ArtifactFiles.write")(function* (
   for (const [file, bytes] of files) {
     const destination = path.join(directory, file);
     yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
-    yield* fs.writeFile(destination, bytes, { flag: "wx", mode: modes.get(file) ?? 0o444 });
+    const mode = modes.get(file)!;
+    yield* fs.writeFile(destination, bytes, { flag: "wx", mode });
+    yield* fs.chmod(destination, mode);
   }
 });
 
@@ -171,6 +173,7 @@ const acquireArtifact = Effect.fn("ArtifactFiles.acquire")(function* (
   const artifact = yield* verifyCompanionArtifact(
     path.join(seedInstalled, variant.inventorySha256),
     variant,
+    "distribution",
   );
   return yield* stageArtifactDirectory(
     destination,
@@ -188,7 +191,12 @@ const acquireArtifact = Effect.fn("ArtifactFiles.acquire")(function* (
 });
 
 type VerifiedArtifact = Effect.Success<ReturnType<typeof verifyCompanionArtifact>>;
-type InventoryFile = { readonly path: string; readonly sha256: string; readonly size: number };
+type InventoryFile = {
+  readonly path: string;
+  readonly sha256: string;
+  readonly size: number;
+  readonly mode: number;
+};
 type VerifiedInventory = {
   readonly platforms: ReadonlyArray<string>;
   readonly architectures: ReadonlyArray<string>;
@@ -250,14 +258,15 @@ export class ArtifactFiles {
         const path = yield* Path.Path;
         const directories = validateArtifactPaths(declared, Infinity, false);
         const destination = path.join(publicRoot, "federation", "installed", digest);
+        const verify = (directory: string) =>
+          requireDirectory(directory).pipe(
+            Effect.andThen(readArtifactFiles(directory, declared, directories)),
+          );
         yield* stageArtifactDirectory(
           destination,
-          (stage) => writeArtifactFiles(stage, webFiles, artifact.modes),
-          () =>
-            Effect.gen(function* () {
-              yield* requireDirectory(destination);
-              yield* readArtifactFiles(destination, declared, directories);
-            }),
+          (stage) =>
+            writeArtifactFiles(stage, webFiles, artifact.modes).pipe(Effect.andThen(verify(stage))),
+          () => verify(destination),
         );
       }),
     );

@@ -20,7 +20,8 @@ function SearchDialog(
   const client = useFeatureClient();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const pending = useRef<AbortController | null>(null);
+  // The submitted query stays live until the text changes or the dialog closes.
+  const active = useRef<AbortController | null>(null);
   const [text, setText] = useState("");
   const [response, setResponse] = useState<{
     readonly project: ProjectSymbolSearch | null;
@@ -28,22 +29,30 @@ function SearchDialog(
   } | null>(null);
   const result = response?.project === project ? response.status : null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The worker belongs to this mounted thread and session.
-  useEffect(() => () => pending.current?.abort(), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The query belongs to this mounted thread and session; the host revokes it on project changes.
+  useEffect(() => () => active.current?.abort(), []);
+
+  function stop() {
+    active.current?.abort();
+    active.current = null;
+  }
 
   function closeDialog() {
-    pending.current?.abort();
-    pending.current = null;
+    stop();
     setResponse(null);
     dialog.current?.close();
   }
 
   async function submit() {
     const query = text.trim();
-    if (!query || pending.current) return;
+    if (!query || result === "busy") return;
+    stop();
     const request = new AbortController();
-    pending.current = request;
-    setResponse({ project, status: "busy" });
+    active.current = request;
+    const show = (status: SearchStatus) => {
+      if (!request.signal.aborted) setResponse({ project, status });
+    };
+    show("busy");
     try {
       let status: SearchStatus = "unavailable";
       if ("scope" in target) {
@@ -54,13 +63,14 @@ function SearchDialog(
         });
         if (reply.ok) status = reply.value;
       } else {
-        status = (await target.project.search(query, request.signal)) ?? "unavailable";
+        status =
+          (await target.project.search(query, request.signal, (next) =>
+            show(next ?? "unavailable"),
+          )) ?? "unavailable";
       }
-      if (!request.signal.aborted) setResponse({ project, status });
+      show(status);
     } catch {
-      if (!request.signal.aborted) setResponse({ project, status: "unavailable" });
-    } finally {
-      if (pending.current === request) pending.current = null;
+      show("unavailable");
     }
   }
 
@@ -102,6 +112,7 @@ function SearchDialog(
             value={text}
             readOnly={result === "busy"}
             onChange={(event) => {
+              stop();
               setText(event.currentTarget.value);
               setResponse(null);
             }}

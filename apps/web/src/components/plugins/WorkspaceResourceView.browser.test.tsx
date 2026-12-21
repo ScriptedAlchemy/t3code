@@ -1,10 +1,14 @@
+import { PreviewTabId, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import type { WorkspaceObservation, WorkspaceResource } from "@t3tools/plugin-api/ui";
+import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { act, render } from "../../../test/render";
 import {
+  WorkspaceBrowserContent,
   WorkspaceFrameView,
   WorkspaceResourceFrame,
   WorkspaceSourceSnapshot,
@@ -51,17 +55,19 @@ function createFrameFixture() {
     live,
     hidden = false,
     replacement,
+    label = "Browser frame",
   }: {
     live: boolean;
     hidden?: boolean;
     replacement?: WorkspaceFrameSource;
+    label?: string;
   }) => (
     <WorkspaceHostContext value={host}>
       <div className="h-60 w-80 flex-col" style={{ display: hidden ? "none" : "flex" }}>
         <WorkspaceFrameView
           resource={resource}
           live={live}
-          label="Browser frame"
+          label={label}
           source={replacement ?? source}
           sourceKey={replacement ? "replacement" : "test-tab"}
           onObservationChange={observations}
@@ -119,6 +125,12 @@ it("retains paused source bytes, updates without stealing focus, and withdraws o
   await expect.element(originalLine).toBeVisible();
   await expect.element(changedLine).not.toBeInTheDocument();
   expect(captures.resolve(first, current)).toMatchObject({ text: original });
+
+  await screen.rerender(view(original, true));
+  expect(captures.resolve(first, current)).toEqual({
+    status: "refused",
+    reason: "stale-observation",
+  });
 
   const composer = screen.getByRole("textbox", { name: "Composer" });
   await composer.click();
@@ -195,10 +207,8 @@ it("holds and captures the first paused frame without restarting on a new source
   await using screen = await render(view({ live: false }));
   const image = screen.getByRole("img", { name: "Browser frame" });
   await expect.element(image).toBeVisible();
-  await vi.waitFor(() => {
-    expect(stop).toHaveBeenCalledTimes(1);
-    expect(observations.mock.lastCall?.[0]).toBeTruthy();
-  });
+  await expect.element(screen.getByText("Paused frame")).toBeVisible();
+  expect(stop).toHaveBeenCalledTimes(1);
   const observation = observations.mock.lastCall![0]!;
   const captured = captures.resolve(observation, current);
   expect(captured).toMatchObject({ image: { blob: expect.any(Blob) } });
@@ -209,4 +219,171 @@ it("holds and captures the first paused frame without restarting on a new source
   expect(replacement).not.toHaveBeenCalled();
   expect(readPixel(image.element().querySelector("canvas")!)).toEqual([36, 160, 80, 255]);
   expect(captures.resolve(observation, current)).toBe(captured);
+});
+
+it("revokes a paused browser capture when its tab closes and captures the replacement session", async () => {
+  const { host, source, observations } = createFrameFixture();
+  const { scope, connection, captures, resourceAllowed } = host;
+  const current = { scope, connection, resourceAllowed, canAttach: true };
+  const tabId = PreviewTabId.make("test-tab");
+  const resource = { kind: "preview", ...scope, tabId } as const;
+  const session: PreviewSessionSnapshot = {
+    threadId: scope.threadId,
+    tabId,
+    navStatus: { _tag: "Idle" },
+    canGoBack: false,
+    canGoForward: false,
+    runtime: "server",
+    updatedAt: "2026-12-20T00:00:00.000Z",
+  };
+  function StreamView(
+    props: Parameters<Parameters<typeof WorkspaceBrowserContent>[0]["StreamView"]>[0],
+  ) {
+    return <WorkspaceFrameView {...props} source={source} sourceKey="fixture" />;
+  }
+  const view = (session: PreviewSessionSnapshot | undefined) => (
+    <WorkspaceHostContext value={host}>
+      <div className="flex h-60 w-80 flex-col">
+        <WorkspaceBrowserContent
+          resource={resource}
+          live={false}
+          session={session}
+          serverEpoch="test-server"
+          listLoaded
+          httpBaseUrl={null}
+          StreamView={StreamView}
+          onObservationChange={observations}
+        />
+      </div>
+    </WorkspaceHostContext>
+  );
+
+  await using screen = await render(view(session));
+  await expect.element(screen.getByText("Paused frame")).toBeVisible();
+  const original = observations.mock.lastCall![0]!;
+  const capture = captures.resolve(original, current);
+  expect(capture).toMatchObject({ image: { blob: expect.any(Blob) } });
+
+  await screen.rerender(view(undefined));
+  await expect
+    .element(screen.getByText("This browser session is no longer available."))
+    .toBeVisible();
+  expect(observations).toHaveBeenLastCalledWith(null);
+  expect(captures.resolve(original, current)).toEqual({
+    status: "refused",
+    reason: "stale-observation",
+  });
+
+  await screen.rerender(view({ ...session, updatedAt: "2026-12-20T01:00:00.000Z" }));
+  await expect.element(screen.getByText("Paused frame")).toBeVisible();
+  expect(source).toHaveBeenCalledTimes(2);
+  expect(observations.mock.lastCall?.[0]?.id).not.toBe(original.id);
+});
+
+it("retains the URL label and timestamp of the pixels painted before pause", async () => {
+  const { host, source, observations, view } = createFrameFixture();
+  const { scope, connection, captures, resourceAllowed } = host;
+  const current = { scope, connection, resourceAllowed, canAttach: true };
+  const paintedAt = "2026-12-20T12:00:00.000Z";
+  const first = "Browser frame: https://example.test/a";
+  const next = "Browser frame: https://example.test/b";
+  vi.setSystemTime(paintedAt);
+  using _time = { [Symbol.dispose]: () => vi.useRealTimers() };
+  await using screen = await render(view({ live: true, label: first }));
+  await expect.element(screen.getByText("Live screen")).toBeVisible();
+
+  vi.setSystemTime("2026-12-20T12:01:00.000Z");
+  await screen.rerender(view({ live: true, label: next }));
+  await screen.rerender(view({ live: false, label: next }));
+  await expect.element(screen.getByText("Paused frame")).toBeVisible();
+  const image = screen.getByRole("img", { name: first });
+  expect(readPixel(image.element().querySelector("canvas")!)).toEqual([36, 160, 80, 255]);
+  const observation = observations.mock.lastCall![0]!;
+  expect(observation.label).toBe(first);
+  expect(captures.resolve(observation, current)).toMatchObject({
+    image: { capturedAt: paintedAt, blob: { type: "image/png" } },
+  });
+  expect(source).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(view({ live: true, label: next }));
+  expect(captures.resolve(observation, current)).toEqual({
+    status: "refused",
+    reason: "stale-observation",
+  });
+});
+
+it("reveals the citation on a fresh viewer and keeps a manual scroll across source updates", async () => {
+  const host = createHost();
+  const resource = { kind: "file", ...host.scope, path: "long.txt", line: 250 } as const;
+  const contents = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join("\n");
+  const view = (text: string) => (
+    <StrictMode>
+      <WorkspaceHostContext value={host}>
+        <div className="flex h-100 flex-col">
+          <WorkspaceSourceSnapshot
+            resource={resource}
+            name={resource.path}
+            label="File snapshot"
+            live
+            snapshot={{ text, truncated: false }}
+          />
+        </div>
+      </WorkspaceHostContext>
+    </StrictMode>
+  );
+  await getSyntaxHighlighterPromise("text");
+  await using screen = await render(view(contents));
+  const scroller = () => screen.container.querySelector(".file-preview-virtualizer")!;
+  await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+  scroller().scrollTop = 0;
+  await expect.element(screen.getByText("line 1", { exact: true })).toBeVisible();
+  await screen.rerender(view(`updated\n${contents}`));
+  await expect.element(screen.getByText("updated", { exact: true })).toBeVisible();
+  expect(scroller().scrollTop).toBe(0);
+});
+
+it("captures the exact selection and expands to whole lines only when Quote is invoked", async () => {
+  const host = createHost();
+  const { scope, connection, captures, resourceAllowed } = host;
+  const current = { scope, connection, resourceAllowed, canAttach: true };
+  const resource = { kind: "file", ...scope, path: "selection.txt" } as const;
+  const text = "first line\nsecond line\n";
+  const observations = vi.fn<(observation: WorkspaceObservation | null) => void>();
+  await getSyntaxHighlighterPromise("text");
+  await using screen = await render(
+    <WorkspaceHostContext value={host}>
+      <div className="flex h-60 w-80 flex-col">
+        <WorkspaceSourceSnapshot
+          resource={resource}
+          name={resource.path}
+          label="File snapshot"
+          snapshot={{ text, truncated: false }}
+          onObservationChange={observations}
+        />
+      </div>
+    </WorkspaceHostContext>,
+  );
+  await expect.element(screen.getByText("second line")).toBeVisible();
+  const row = screen.container
+    .querySelector("diffs-container")
+    ?.shadowRoot?.querySelector('[data-line="2"]');
+  const node = row?.querySelector("span")?.firstChild;
+  if (!node) throw new Error("Missing second source line");
+  const scroller = screen.container.querySelector(".file-preview-virtualizer")!;
+  await act(() => {
+    scroller.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    document.getSelection()!.setBaseAndExtent(node, 0, node, 6);
+    document.dispatchEvent(new Event("selectionchange"));
+    window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+  });
+  const exact = observations.mock.lastCall![0]!;
+  expect(captures.resolve(exact, current)).toMatchObject({ text: "second" });
+  await page.getByRole("button", { name: "Quote selection in composer" }).click();
+  const quote = observations.mock.lastCall![0]!;
+  expect(captures.resolve(quote, current)).toMatchObject({ text: "second line" });
+  expect(captures.resolve(exact, current)).toEqual({
+    status: "refused",
+    reason: "stale-observation",
+  });
 });
