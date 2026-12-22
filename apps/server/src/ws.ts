@@ -16,6 +16,8 @@ import {
   type ProjectFileHistoryError,
   ProjectId as ProjectIdSchema,
   FeatureCompanionManagementError,
+  PluginCatalogError,
+  PluginSettingsError,
   ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
   ThreadPolicyOperationError,
@@ -4781,6 +4783,22 @@ const layerWsRpc = (
                   ({ problem }) => new ProviderPluginManagementError({ message: problem }),
                 ),
               ),
+          [WS_METHODS.serverListPlugins]: (_input) =>
+            Effect.fail(
+              new PluginCatalogError({ message: "Listing plugins is not supported yet." }),
+            ),
+          [WS_METHODS.serverChangePlugins]: (_input) =>
+            Effect.fail(
+              new PluginCatalogError({ message: "Changing plugins is not supported yet." }),
+            ),
+          [WS_METHODS.serverReadPluginSettings]: (_input) =>
+            Effect.fail(
+              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+            ),
+          [WS_METHODS.serverChangePluginSettings]: (_input) =>
+            Effect.fail(
+              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+            ),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({
               traceFilePath: config.serverTracePath,
