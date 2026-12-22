@@ -19,6 +19,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 
 const environmentId = EnvironmentId.make("environment:project-worktrees");
@@ -36,7 +37,35 @@ const dependencies = Layer.mergeAll(
   }),
   VcsProcess.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
-const testLayer = FeatureProjectRepositories.layer.pipe(Layer.provideMerge(dependencies));
+const testLayer = Layer.mergeAll(
+  FeatureProjectRepositories.layer,
+  FeatureCheckoutIdentity.layer,
+).pipe(Layer.provideMerge(dependencies));
+
+/** What a thread of the project may read: its own checkout, then the project's repositories. */
+const threadReads = Effect.fn("ProjectWorktreesTest.threadReads")(function* (
+  projectId: ProjectId,
+  workspaceRoot: string,
+  worktreePath: string | null = null,
+) {
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
+  const checkouts = yield* FeatureCheckoutIdentity.FeatureCheckoutIdentity;
+  const repositories = yield* FeatureProjectRepositories.FeatureProjectRepositories;
+  const threadId = ThreadId.make(`thread:reads:${worktreePath ?? workspaceRoot}`);
+  if ((yield* threads.getThreadShell(threadId)) === null) {
+    const thread = makeThread(threadId, DateTime.makeUnsafe(at), { projectId, worktreePath });
+    yield* threads.apply(threadCreatedEvent(`event:${threadId}`, thread));
+  }
+  const listed = yield* repositories.threadRepositories({
+    scope: { environmentId, projectId, threadId },
+    threadCheckoutOnly: false,
+  });
+  return {
+    // queryProjectRoot and the thread's own worker query both start from this capture.
+    root: yield* checkouts.capture(worktreePath ?? workspaceRoot).pipe(Effect.isSuccess),
+    repositories: listed.map(({ root }) => root).toSorted(),
+  };
+});
 
 const git = Effect.fn("ProjectWorktreesTest.git")(function* (
   cwd: string,
@@ -363,6 +392,10 @@ it.live.each(["git file", "symlink", "commondir"] as const)(
       const project = yield* makeProject(root);
       const [genuine] = yield* repositories.projectRepositories(project);
       assert.isDefined(genuine);
+      expect(yield* threadReads(primaryProjectId, root)).toEqual({
+        root: true,
+        repositories: [root],
+      });
 
       const dotGit = at("primary", ".git");
       const target = at("victim", ".git");
@@ -378,6 +411,7 @@ it.live.each(["git file", "symlink", "commondir"] as const)(
       // The same trust decision guards queryProjectRepository.
       expect(yield* repositories.projectRepositories(project)).toEqual([]);
       expect(yield* repositories.projectRepositories(project, genuine.id)).toEqual([]);
+      expect(yield* threadReads(primaryProjectId, root)).toEqual({ root: false, repositories: [] });
     }).pipe(Effect.provide(testLayer)),
 );
 
@@ -404,12 +438,41 @@ it.live("accepts linked checkouts, submodules and separate Git directories that 
       names: ["from-submodule", "sibling"],
       partial: true,
     });
+    const linkedRoots = [opened, submodule].toSorted();
+    expect(yield* threadReads(primaryProjectId, opened)).toEqual({
+      root: true,
+      repositories: linkedRoots,
+    });
+    expect((yield* threadReads(primaryProjectId, submodule, submodule)).root).toBe(true);
+    expect((yield* threadReads(primaryProjectId, separate, separate)).root).toBe(false);
     yield* git(separate, "config", "core.worktree", separate);
     expect(yield* names(project)).toMatchObject({
       names: ["from-separate", "from-submodule", "sibling"],
       partial: false,
     });
     expect(yield* repositories.projectRepositories(project)).toHaveLength(3);
+    expect(yield* threadReads(primaryProjectId, separate, separate)).toMatchObject({ root: true });
+    expect((yield* threadReads(primaryProjectId, opened)).repositories).toEqual(
+      [...linkedRoots, separate].toSorted(),
+    );
+    // A thread's worktree has to be named back too, or it reads another checkout's history.
+    yield* fs.writeFileString(
+      at("sibling", ".git"),
+      yield* fs.readFileString(at("opened", ".git")),
+    );
+    expect(yield* threadReads(primaryProjectId, opened, at("sibling"))).toEqual({
+      root: false,
+      repositories: [],
+    });
+
+    // Opened below its repository's root, a project still reads the repositories it tracks.
+    const below = at("primary", "packages", "app");
+    yield* fs.makeDirectory(below, { recursive: true });
+    yield* makeProject(below, [origin], otherProjectId);
+    expect(yield* threadReads(otherProjectId, below)).toEqual({
+      root: false,
+      repositories: [origin],
+    });
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -521,6 +584,11 @@ it.live(
         (yield* repositories.projectRepositories(project)).map(({ root }) => root).toSorted(),
       ).toEqual([root, parent, child].toSorted());
       expect(yield* names(project)).toMatchObject({ names: ["topic"], partial: false });
+      expect(yield* threadReads(primaryProjectId, root)).toEqual({
+        root: true,
+        repositories: [root, parent, child].toSorted(),
+      });
+      expect((yield* threadReads(primaryProjectId, parent, parent)).root).toBe(true);
       const other = yield* makeProject(pointing, [], otherProjectId);
       expect(yield* repositories.projectRepositories(other)).toEqual([]);
       expect((yield* names(other)).names).toEqual([]);

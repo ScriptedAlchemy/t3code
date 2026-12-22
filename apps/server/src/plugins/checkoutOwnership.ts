@@ -212,18 +212,37 @@ export const makeCheckoutOwnership = Effect.gen(function* () {
     return (yield* directory(named.stdout.replace(/\n$/, ""))).identity === source.root.identity;
   });
 
+  const warned = new Set<string>();
+  const requireOwnRepository = Effect.fn("CheckoutOwnership.requireOwnRepository")(function* (
+    source: Checkout,
+  ) {
+    if (yield* ownsRepository(source)) return;
+    if (!warned.has(source.root.path)) {
+      warned.add(source.root.path);
+      yield* Effect.logWarning(
+        "Plugins cannot read this folder: its .git points at a repository that does not name the folder back. For a moved worktree, run `git worktree repair` in it. For a separate Git directory, set core.worktree to the folder.",
+        { folder: source.root.path, repository: source.common.path },
+      );
+    }
+    return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+  });
+
   /** The repository checked out at a project's own folder, once the folder is shown to own it. */
   const resolveOwnCheckout = Effect.fn("CheckoutOwnership.resolveOwnCheckout")(function* (
     original: string,
   ) {
     const source = yield* resolveCheckout(original);
-    if (!(yield* ownsRepository(source))) {
-      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    }
+    yield* requireOwnRepository(source);
     return source;
   });
 
-  return { directory, resolveCheckout, resolveLinkedWorktree, resolveOwnCheckout };
+  return {
+    directory,
+    resolveCheckout,
+    resolveLinkedWorktree,
+    requireOwnRepository,
+    resolveOwnCheckout,
+  };
 });
 
 export type Checkout = Effect.Success<

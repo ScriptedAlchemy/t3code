@@ -163,8 +163,13 @@ const make = Effect.gen(function* () {
     GIT_NO_LAZY_FETCH: "1",
   };
 
-  const { directory, resolveCheckout, resolveLinkedWorktree, resolveOwnCheckout } =
-    yield* makeCheckoutOwnership;
+  const {
+    directory,
+    resolveCheckout,
+    resolveLinkedWorktree,
+    requireOwnRepository,
+    resolveOwnCheckout,
+  } = yield* makeCheckoutOwnership;
   const worktreeGit = yield* Semaphore.make(WORKTREE_GIT_CONCURRENCY);
 
   const listLinkedWorktrees = Effect.fn("FeatureProjectRepositories.listLinkedWorktrees")(
@@ -629,8 +634,9 @@ const make = Effect.gen(function* () {
             checkout,
           ]);
           if (repositoryId !== undefined && !repositoryId.startsWith(key)) return undefined;
-          const source = yield* resolveCheckout(entry.original);
+          const source = yield* resolveOwnCheckout(entry.original);
           const target = yield* resolveTarget(entry.original, source, checkout, context.taskRoot);
+          if (target !== source) yield* requireOwnRepository(target);
           if (
             threadCheckoutOnly &&
             context.taskCwd !== null &&

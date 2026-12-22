@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as NodeFSP from "node:fs/promises";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { makeCheckoutOwnership } from "./checkoutOwnership.ts";
 
 export interface CheckoutIdentity {
   readonly path: string;
@@ -53,6 +54,7 @@ const make = Effect.gen(function* () {
   const paths = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const spawnCwd = yield* HostProcess.WorkingDirectory;
+  const ownership = yield* makeCheckoutOwnership;
 
   const capture = Effect.fn("FeatureCheckoutIdentity.capture")(function* (path: string) {
     if (!paths.isAbsolute(path)) return yield* unavailable();
@@ -103,6 +105,11 @@ const make = Effect.gen(function* () {
 
     const gitDir = yield* directory(gitDirectory);
     const commonDir = yield* directory(common);
+    yield* Effect.all({
+      root: ownership.directory(root.path),
+      common: ownership.directory(commonDir.path),
+      gitDirectory: ownership.directory(gitDir.path),
+    }).pipe(Effect.flatMap(ownership.requireOwnRepository), Effect.mapError(unavailable));
     const key = [root, gitDir, commonDir]
       .flatMap(({ path, device, inode }) => [path, device, inode])
       .join("\0");
