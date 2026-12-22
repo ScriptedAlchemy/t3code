@@ -86,8 +86,13 @@ export class FeatureProjectRepositories extends Context.Service<
     ) => Effect.Effect<boolean>;
     /** Folders this project works in that plugins are refused until someone repairs them. */
     readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
-    /** Whether a folder the project works in is gone, or has a repository Git cannot read. */
-    readonly hasUnreadableRepository: (project: ProjectStore.ProjectRow) => Effect.Effect<boolean>;
+    /**
+     * The project's folders without those that are gone, have a repository Git cannot read, or
+     * have one that does not name them back. `complete` when none was left out.
+     */
+    readonly readableFolders: (
+      project: ProjectStore.ProjectRow,
+    ) => Effect.Effect<{ readonly folders: ReadonlySet<string>; readonly complete: boolean }>;
     /** Linked worktrees of the project's repositories, or the one an id still selects. */
     readonly projectWorktrees: (
       project: ProjectStore.ProjectRow,
@@ -510,20 +515,21 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const hasUnreadableRepository = Effect.fn("FeatureProjectRepositories.hasUnreadableRepository")(
-    function* (project: ProjectStore.ProjectRow) {
-      const unreadable = yield* Effect.forEach(
-        yield* repositorySources(project),
-        ({ original }) =>
-          worktreeGit.withPermit(resolveCheckout(original)).pipe(
-            Effect.as(false),
-            Effect.catch(() => shouldHaveRepository(original)),
-          ),
-        { concurrency: 4 },
-      );
-      return unreadable.includes(true);
-    },
-  );
+  const readableFolders = Effect.fn("FeatureProjectRepositories.readableFolders")(function* (
+    project: ProjectStore.ProjectRow,
+  ) {
+    const sources = yield* repositorySources(project);
+    const readable = yield* Effect.filter(
+      sources.map(({ original }) => original),
+      (folder) =>
+        worktreeGit.withPermit(resolveOwnCheckout(folder)).pipe(
+          Effect.as(true),
+          Effect.catch(() => shouldHaveRepository(folder).pipe(Effect.map((missed) => !missed))),
+        ),
+      { concurrency: 4 },
+    );
+    return { folders: new Set(readable), complete: readable.length === sources.length };
+  });
 
   const projectWorktrees: FeatureProjectRepositories["Service"]["projectWorktrees"] = Effect.fn(
     "FeatureProjectRepositories.projectWorktrees",
@@ -735,11 +741,17 @@ const make = Effect.gen(function* () {
       const project = yield* projects.get(projectId);
       if (Option.isNone(project) || project.value.deletedAt !== null) return [];
       const threads = yield* projections.getThreadWorktreePaths();
+      const tasks = yield* taskFolders.list;
       return yield* stillRefused([
         ...(yield* repositorySources(project.value)).map(({ original }) => original),
         ...threads
           .filter((thread) => thread.projectId === projectId)
           .map(({ worktreePath }) => path.resolve(worktreePath)),
+        ...tasks.flatMap((task) =>
+          task.projectId === projectId
+            ? [task.projectPath, ...task.repositories.map(({ worktreePath }) => worktreePath)]
+            : [],
+        ),
       ]);
     },
     Effect.orElseSucceed(() => []),
@@ -826,7 +838,7 @@ const make = Effect.gen(function* () {
 
   return FeatureProjectRepositories.of({
     projectRepositories,
-    hasUnreadableRepository,
+    readableFolders,
     projectWorktrees,
     threadRepositories,
     ownsThreadCheckout,

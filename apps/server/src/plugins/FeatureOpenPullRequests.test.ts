@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   ProjectId,
+  PullRequestOperationError,
   PullRequestUnavailableError,
   SourceControlProviderKind,
   type PullRequestListEntry,
@@ -87,12 +88,28 @@ const page = (
   ...fields,
 });
 
-const read = (result: PullRequestListResult, unreadable = false) =>
+const repositoryFolders = () =>
+  Effect.succeed([
+    { host: "github.example", repository: "owner/repo", folders: [project.workspaceRoot] },
+  ]);
+const allReadable = {
+  readableFolders: () => Effect.succeed({ folders: new Set<string>(), complete: true }),
+};
+
+/** `readable` lists the folders that proved their repository, once any other did not. */
+const read = (
+  result: PullRequestListResult,
+  readable?: ReadonlyArray<string>,
+  sources: ReturnType<typeof repositoryFolders> = repositoryFolders(),
+) =>
   readOpenPullRequests(
     project,
     { get: () => Effect.succeedSome(project) },
-    { list: () => Effect.succeed(result) },
-    () => Effect.succeed(unreadable),
+    { list: () => Effect.succeed(result), repositoryFolders: () => sources },
+    {
+      readableFolders: () =>
+        Effect.succeed({ folders: new Set(readable), complete: readable === undefined }),
+    },
     Effect.succeed(true),
   );
 
@@ -110,8 +127,9 @@ describe("readOpenPullRequests", () => {
               expect(yield* SourceControlRateLimit.Interactive).toBe(false);
               return page([entry(2, { isDraft: true }), entry(1, { author: null })]);
             }),
+          repositoryFolders,
         },
-        () => Effect.succeed(false),
+        allReadable,
         Effect.succeed(true),
       ).pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
       expect(result).toEqual({
@@ -163,8 +181,10 @@ describe("readOpenPullRequests", () => {
       ).toMatchObject({ failures: ["unsupported"] });
 
       // The host's list has no entry at all for a repository it could not identify.
-      expect((yield* read(page([entry(1)]), true)).failures).toEqual(["failed"]);
-      expect(yield* Effect.flip(read(page([]), true))).toMatchObject({ reason: "unavailable" });
+      expect(yield* read(page([entry(1)]), [project.workspaceRoot])).toMatchObject({
+        pullRequests: [{ number: 1 }],
+        failures: ["failed"],
+      });
 
       const withheld = yield* read(
         page([
@@ -180,6 +200,86 @@ describe("readOpenPullRequests", () => {
     }),
   );
 
+  it.effect("leaves out pull requests that only an unproven folder leads to", () =>
+    Effect.gen(function* () {
+      const [root, tracked] = [project.workspaceRoot, project.trackedFolders[0]!.path];
+      const rows = page([
+        entry(1),
+        entry(2, { repository: "owner/api" }),
+        // The same name on another host is another repository.
+        entry(3, { repository: "owner/api", host: "forge.example" }),
+        // Listed before the folder led elsewhere, so no folder accounts for it now.
+        entry(4, { repository: "owner/earlier" }),
+      ]);
+      const sources = (shared: boolean) =>
+        Effect.succeed([
+          { host: "github.example", repository: "owner/repo", folders: [root] },
+          {
+            host: "github.example",
+            repository: "owner/api",
+            folders: shared ? [tracked, root] : [tracked],
+          },
+          { host: "forge.example", repository: "owner/api", folders: [tracked] },
+        ]);
+      const listed = (readable: ReadonlyArray<string> | undefined, shared = false) =>
+        read(rows, readable, sources(shared)).pipe(
+          Effect.map(({ pullRequests, failures }) => ({
+            numbers: pullRequests.map(({ number }) => number),
+            failures,
+          })),
+        );
+      expect(yield* listed(undefined)).toEqual({ numbers: [1, 2, 3, 4], failures: [] });
+      expect(yield* listed([root])).toEqual({ numbers: [1], failures: ["failed"] });
+      // A proven checkout of the same repository still leads to it.
+      expect(yield* listed([root], true)).toEqual({ numbers: [1, 2], failures: ["failed"] });
+      expect(yield* listed([])).toEqual({ numbers: [], failures: ["failed"] });
+    }),
+  );
+
+  it.effect("says why nothing is listed", () =>
+    Effect.gen(function* () {
+      const error = { projectId, projectTitle: project.title, message: "ghp_secret" };
+      const signedOut = { providers: [provider("github.example", false)] };
+      const failedList = (listResult: PullRequestListResult) =>
+        readOpenPullRequests(
+          project,
+          { get: () => Effect.succeedSome(project) },
+          {
+            list: () =>
+              Effect.fail(
+                new PullRequestOperationError({
+                  operation: "list",
+                  detail: "ghp_secret",
+                  listResult,
+                }),
+              ),
+            repositoryFolders,
+          },
+          allReadable,
+          Effect.succeed(true),
+        );
+      for (const [attempt, failure] of [
+        [read(page([], { errors: [{ ...error, reason: "rate-limited" }] })), "rate-limited"],
+        [read(page([], { errors: [error] })), "failed"],
+        [read(page([], signedOut)), "unsupported"],
+        // The host answers for no repository at all when it cannot tell who is signed in.
+        [
+          failedList(page([], { ...signedOut, errors: [{ ...error, reason: "rate-limited" }] })),
+          "rate-limited",
+        ],
+        [failedList(page([], { ...signedOut, errors: [error] })), "failed"],
+      ] as const) {
+        const result = yield* attempt;
+        expect(result).toEqual({
+          pullRequests: [],
+          truncated: false,
+          failures: [failure],
+          observedAt: null,
+        });
+      }
+    }),
+  );
+
   it.effect("tells an empty list from one that could not be read", () =>
     Effect.gen(function* () {
       expect(yield* read(page([]))).toEqual({
@@ -188,9 +288,7 @@ describe("readOpenPullRequests", () => {
         failures: [],
         observedAt: null,
       });
-      const error = { projectId, projectTitle: project.title, message: "ghp_secret" };
       const unavailable = [
-        read(page([], { errors: [error] })),
         read(page([], { providers: [] })),
         readOpenPullRequests(
           project,
@@ -203,8 +301,9 @@ describe("readOpenPullRequests", () => {
                   requirement: "ghp_secret",
                 }),
               ),
+            repositoryFolders,
           },
-          () => Effect.succeed(false),
+          allReadable,
           Effect.succeed(true),
         ),
       ];
@@ -222,8 +321,11 @@ describe("readOpenPullRequests", () => {
       const attempt = yield* readOpenPullRequests(
         project,
         { get: () => Effect.succeedSome(project) },
-        { list: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)) },
-        () => Effect.succeed(false),
+        {
+          list: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+          repositoryFolders,
+        },
+        allReadable,
         Effect.succeed(true),
       ).pipe(Effect.flip, Effect.forkChild);
       yield* Deferred.await(started);
@@ -258,8 +360,9 @@ describe("readOpenPullRequests", () => {
                 row = { ...row, ...change.row };
                 return page([entry(1)]);
               }),
+            repositoryFolders,
           },
-          () => Effect.succeed(false),
+          allReadable,
           Effect.sync(() => current),
         );
         expect(yield* Effect.flip(attempt)).toMatchObject({ reason: "unavailable" });

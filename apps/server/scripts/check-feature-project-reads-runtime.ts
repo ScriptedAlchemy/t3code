@@ -387,6 +387,11 @@ const check = Effect.gen(function* () {
       truncated: false,
       partial: true,
     });
+    const { pullRequests } = unproven;
+    NodeAssert.deepStrictEqual(pullRequests?.pullRequests, []);
+    NodeAssert.deepStrictEqual(pullRequests?.failures, ["failed"]);
+    NodeAssert.equal(repaired.pullRequests?.pullRequests.length, 1);
+    NodeAssert.deepStrictEqual(repaired.pullRequests?.failures, []);
   });
   yield* projects.apply({
     ...event(2),

@@ -961,7 +961,9 @@ interface DescendantCall {
 
 interface HostReads {
   readonly issues?: Pick<IssueService["Service"], "list"> | undefined;
-  readonly pullRequests?: Pick<PullRequestService["Service"], "list"> | undefined;
+  readonly pullRequests?:
+    | Pick<PullRequestService["Service"], "list" | "repositoryFolders">
+    | undefined;
   readonly providers?: Pick<FeatureProviders["Service"], "models"> | undefined;
   readonly previews?: FeaturePreviews.FeaturePreviews["Service"] | undefined;
 }
@@ -1201,10 +1203,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
               project,
               projects,
               pullRequests,
-              Option.match(repositories, {
-                onNone: () => () => Effect.succeed(false),
-                onSome: ({ hasUnreadableRepository }) => hasUnreadableRepository,
-              }),
+              Option.getOrUndefined(repositories),
               invocationCurrent,
             ),
           }),

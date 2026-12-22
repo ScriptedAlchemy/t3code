@@ -358,6 +358,70 @@ it.effect("names a project whose repository could not be identified in its list"
   }),
 );
 
+it.effect("names every folder that leads to a listed repository", () =>
+  Effect.gen(function* () {
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [
+        { name: "copy", path: "/copy" },
+        { name: "api", path: "/api" },
+        { name: "plain", path: "/plain" },
+      ],
+    };
+    const identities = new Map(
+      [
+        ["/copy", "acme/web"],
+        ["/api", "acme/api"],
+      ].map(([workspaceRoot, repository]) => [
+        workspaceRoot,
+        project({ id: "x", title: "x", workspaceRoot: workspaceRoot!, repository: repository! })
+          .repositoryIdentity,
+      ]),
+    );
+    const service = yield* makeService({
+      projects: [tracking],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities.get(cwd) ?? null),
+    });
+    assert.deepStrictEqual(yield* service.repositoryFolders(tracking.id), [
+      { host: "github.com", repository: "acme/web", folders: ["/web", "/copy"] },
+      { host: "github.com", repository: "acme/api", folders: ["/api"] },
+    ]);
+  }),
+);
+
+it.effect("says why a repository is missing when the host cannot tell who is signed in", () =>
+  Effect.gen(function* () {
+    const reasons = ["rate-limited", "unauthenticated", "failed"] as const;
+    for (const reason of reasons) {
+      const kind = SourceControlProviderKind.make("github");
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(kind, {
+            getViewer: () =>
+              Effect.fail(
+                new PullRequestProviderError({
+                  provider: kind,
+                  operation: "getViewer",
+                  reason,
+                  detail: "The host did not answer.",
+                }),
+              ),
+          }),
+        ],
+      });
+      const error = yield* Effect.flip(service.list({ state: "open" }));
+      assert.deepStrictEqual(
+        "listResult" in error ? error.listResult?.errors.map((entry) => entry.reason) : null,
+        [reason === "failed" ? undefined : reason],
+      );
+    }
+  }),
+);
+
 it.effect("keeps every project's plain list cached while many projects are polled", () =>
   Effect.gen(function* () {
     const reads: Array<string> = [];
