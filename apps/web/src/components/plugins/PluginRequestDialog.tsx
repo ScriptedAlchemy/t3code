@@ -20,6 +20,8 @@ export interface PluginRequestView {
   /** The control that opened the request, which gets focus back. */
   readonly invoker: HTMLElement | null;
   readonly isCurrent: () => boolean;
+  /** The thread is on screen, or the dialog went away before it was. */
+  readonly onShown: () => void;
   readonly close: () => void;
 }
 
@@ -50,6 +52,8 @@ export function PluginRequestDialog({ request }: { readonly request: PluginReque
   useLayoutEffect(() => {
     if (!available) close();
   }, [available, close]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the action waiting for a thread that never showed
+  useLayoutEffect(() => request.onShown, [request]);
   if (!available) return null;
   return (
     <Dialog
@@ -70,7 +74,7 @@ export function PluginRequestDialog({ request }: { readonly request: PluginReque
           </DialogTitle>
         </div>
         <Suspense fallback={null}>
-          <PluginRequestThread target={target} />
+          <PluginRequestThread target={target} onShown={request.onShown} />
         </Suspense>
       </DialogPopup>
     </Dialog>

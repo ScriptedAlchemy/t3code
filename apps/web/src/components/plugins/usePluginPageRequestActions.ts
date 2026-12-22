@@ -229,10 +229,12 @@ export function usePluginPageRequestActions(
       prepareThread: () => undefined,
       threadRoute: (target) => {
         let opened = false;
+        const shown = Promise.withResolvers<void>();
         const view: PluginRequestView = {
           target,
           invoker,
           isCurrent: () => pageIsCurrent() && admitted(),
+          onShown: shown.resolve,
           close: () => {
             if (shownRequest.current === view) showRequest(null);
           },
@@ -240,7 +242,10 @@ export function usePluginPageRequestActions(
         return {
           reveal: () => {
             opened = true;
+            if (!view.isCurrent()) return;
             showRequest(view);
+            // As with a route, the time allowed for focus starts once the thread is on screen.
+            return shown.promise;
           },
           atOrigin: () => !opened,
           isCurrent: () => shownRequest.current === view && view.isCurrent(),
@@ -260,7 +265,6 @@ export function usePluginPageRequestActions(
     const project = admitProject(request.projectId);
     if (project.status === "refused") return project;
     const open = openOtherRequest(project);
-    // The time allowed for the request to take focus must not include loading the chat.
     try {
       await loadRequestThread();
     } catch {
