@@ -84,6 +84,9 @@ it("keeps a pending context read when only composer submission status changes", 
       canSubmit: false,
       disabledReason: "Provider is loading",
       isRunning: false,
+      interactionMode: "default",
+      modelSelection: null,
+      availableModels: [],
     },
     {
       appendText: (text) => {
@@ -114,6 +117,9 @@ it("keeps a pending context read when only composer submission status changes", 
       canSubmit: true,
       disabledReason: null,
       isRunning: true,
+      interactionMode: "default",
+      modelSelection: null,
+      availableModels: [],
     }),
   );
   await act(() =>

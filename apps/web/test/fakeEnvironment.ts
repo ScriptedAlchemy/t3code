@@ -9,12 +9,14 @@ import {
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
   MessageId,
+  NodeId,
   OrchestrationV2DispatchCommandError,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ServerConfig,
   ThreadId,
   threadIssueKeysEqual,
@@ -28,6 +30,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -291,6 +294,65 @@ export function threadWithHistory(
     );
   }
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
+}
+
+/** `thread` with one more pending request at its end. */
+export function withRequest(
+  thread: FakeThread,
+  kind: "command" | "user_input" = "command",
+  question = "What happens next?",
+): FakeThread {
+  const id = `${thread.id}-request-${thread.runtimeRequests?.length ?? 0}`;
+  const source = thread.items.at(-1)!;
+  const request = {
+    id: RuntimeRequestId.make(id),
+    kind,
+    nodeId: NodeId.make(`${id}-node`),
+    providerTurnId: null,
+    nativeRequestRef: null,
+    status: "pending",
+    responseCapability: { type: "not_resumable", reason: "Provider session ended" },
+    createdAt: source.updatedAt,
+    resolvedAt: null,
+  } satisfies OrchestrationV2RuntimeRequest;
+  const item = {
+    threadId: thread.id,
+    runId: source.runId,
+    nodeId: request.nodeId,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    title: null,
+    startedAt: source.updatedAt,
+    completedAt: null,
+    updatedAt: source.updatedAt,
+    id: TurnItemId.make(`${id}-item`),
+    status: "waiting" as const,
+    ordinal: source.ordinal + 1,
+    requestId: request.id,
+  };
+  return {
+    ...thread,
+    runtimeRequests: [...(thread.runtimeRequests ?? []), request],
+    items: [
+      ...thread.items,
+      kind === "user_input"
+        ? {
+            ...item,
+            type: "user_input_request",
+            questions: [
+              {
+                id: "next",
+                header: "Next",
+                question,
+                options: [{ label: "Fixture option", description: "Synthetic choice" }],
+              },
+            ],
+          }
+        : { ...item, type: "approval_request", requestKind: kind, prompt: `Approve ${thread.id}` },
+    ],
+  };
 }
 
 const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;
@@ -664,6 +726,8 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
     readonly voiceTranscription?: boolean;
+    /** Lets a draft start several models, each in its own worktree. */
+    readonly requiredWorktreeBootstrap?: boolean;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
   },
@@ -680,13 +744,17 @@ export function installFakeEnvironment(
     ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
   };
   dispatched = [];
-  if (options?.voiceTranscription) {
+  if (options?.voiceTranscription || options?.requiredWorktreeBootstrap) {
     const { environment } = baseServerConfig;
     baseServerConfig = {
       ...baseServerConfig,
       environment: {
         ...environment,
-        capabilities: { ...environment.capabilities, voiceTranscription: true },
+        capabilities: {
+          ...environment.capabilities,
+          ...(options.voiceTranscription ? { voiceTranscription: true } : {}),
+          ...(options.requiredWorktreeBootstrap ? { requiredWorktreeBootstrap: true } : {}),
+        },
       },
     };
   }

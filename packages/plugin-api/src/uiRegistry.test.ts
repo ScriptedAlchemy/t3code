@@ -61,6 +61,9 @@ const intent = (): ComposerIntent => ({
     canSubmit: true,
     disabledReason: null,
     isRunning: false,
+    interactionMode: "default",
+    modelSelection: null,
+    availableModels: [],
   },
 });
 

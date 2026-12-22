@@ -49,6 +49,9 @@ it("revokes a removed composer contribution without revoking the host or active 
       canSubmit: true,
       disabledReason: null,
       isRunning: false,
+      interactionMode: "default",
+      modelSelection: null,
+      availableModels: [],
     },
     { appendText: edit, replaceText: edit, requestSubmit: submit },
   );
@@ -199,6 +202,9 @@ it("gives the host ActionButton the host controller and plugin children their ow
       canSubmit: true,
       disabledReason: null,
       isRunning: false,
+      interactionMode: "default",
+      modelSelection: null,
+      availableModels: [],
     },
     { appendText: () => true, replaceText: () => true, requestSubmit: submit },
   );

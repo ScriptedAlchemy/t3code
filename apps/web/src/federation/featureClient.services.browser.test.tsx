@@ -292,6 +292,9 @@ it("runs only live validators for a draft and keeps pending input independent", 
     canSubmit: true,
     disabledReason: null,
     isRunning: false,
+    interactionMode: "default",
+    modelSelection: null,
+    availableModels: [],
   };
   const intent: ComposerIntent = { submissionTarget: "provider-turn", snapshot };
   const validate = installed.registry.validate;

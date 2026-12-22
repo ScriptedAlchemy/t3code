@@ -99,6 +99,8 @@ export async function runUiCommand(
         appendText: guard(actions.appendText),
         replaceText: guard(actions.replaceText),
         requestSubmit: guard(actions.requestSubmit),
+        requestInteractionMode: guard(actions.requestInteractionMode),
+        requestModelSelection: guard(actions.requestModelSelection),
       }),
     }),
   });
