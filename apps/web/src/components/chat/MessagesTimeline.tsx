@@ -1,3 +1,4 @@
+import type { RestorableHeldMessage } from "@t3tools/client-runtime/thread-policy-approval";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -34,7 +35,6 @@ import {
   type OrchestrationV2TurnItem,
   type RunAttemptId,
   type ServerProviderSkill,
-  type ThreadPolicyApprovalMessage,
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -345,7 +345,7 @@ interface MessagesTimelineProps {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
   }) => Promise<void>;
-  onRestoreHeldMessage?: (message: ThreadPolicyApprovalMessage) => Promise<string | null>;
+  onRestoreHeldMessage?: (message: RestorableHeldMessage) => Promise<string | null>;
   supportsConversationRollback: boolean;
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;

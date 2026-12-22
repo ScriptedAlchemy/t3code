@@ -5,14 +5,16 @@ import {
   type ProviderInteractionMode,
   type ScopedThreadRef,
   type ThreadId,
-  type ThreadPolicyApprovalMessage,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts";
 import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
-import { heldMessageMissingFromDraft } from "@t3tools/client-runtime/thread-policy-approval";
+import {
+  heldMessageMissingFromDraft,
+  type RestorableHeldMessage,
+} from "@t3tools/client-runtime/thread-policy-approval";
 import { Atom } from "effect/reactivity";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
@@ -38,10 +40,7 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
-import {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  formatComposerContextReference,
-} from "@t3tools/shared/composerContextReferences";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { createModelSelection } from "@t3tools/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -191,14 +190,17 @@ function addSentMessageToDraft(input: {
   readonly message: Pick<ChatMessage, "text" | "context" | "attachments">;
   readonly files: ReadonlyArray<File>;
   readonly held?: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment | undefined>;
+  readonly keepPlanPrompt?: boolean;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly threadId: ThreadId;
-}): string {
+}) {
   const { message, files, held: heldAttachments, draftTarget, threadId } = input;
   const store = useComposerDraftStore.getState();
   const images: ComposerImageAttachment[] = [];
   const restoredFiles: ComposerFileAttachment[] = [];
   const chipsByAttachmentId = new Map<string, string>();
+  /** The draft's copy of each attachment, in the message's order. */
+  const attachmentIds: string[] = [];
   files.forEach((file, index) => {
     const kept = heldAttachments?.[index];
     const keptFor = message.attachments?.[index];
@@ -206,6 +208,7 @@ function addSentMessageToDraft(input: {
       const reference =
         kept.type === "image" ? imageContextReference(kept) : fileContextReference(kept);
       chipsByAttachmentId.set(keptFor.id, formatInlineContextReference(reference));
+      attachmentIds.push(kept.id);
       return;
     }
     const attachment = {
@@ -215,6 +218,7 @@ function addSentMessageToDraft(input: {
       sizeBytes: file.size,
       file,
     };
+    attachmentIds.push(attachment.id);
     const original = message.attachments?.[index];
     let reference;
     if (original?.type === "image") {
@@ -283,7 +287,11 @@ function addSentMessageToDraft(input: {
     );
   }
   const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
-  const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
+  const { prompt: restoredPrompt, mentions } = recallComposerMessage(
+    message,
+    attachmentChips,
+    input.keepPlanPrompt,
+  );
   const nextPrompt =
     restoredPrompt.length === 0
       ? currentPrompt
@@ -310,27 +318,19 @@ function addSentMessageToDraft(input: {
   }
   store.addImages(draftTarget, images, { allowDuplicates: true });
   store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
-  return nextPrompt;
+  return { prompt: nextPrompt, text: restoredPrompt, attachmentIds };
 }
 
-const heldMessageMissing = (message: ThreadPolicyApprovalMessage, draftTarget: ScopedThreadRef) => {
+const heldMessageMissing = (message: RestorableHeldMessage, draftTarget: ScopedThreadRef) => {
   const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
   const attachments = [...(draft?.images ?? []), ...(draft?.files ?? [])];
-  // The draft holds the message as recalled, so compare that form, with every chip it can keep.
-  const chips = new Map(
-    (message.context?.records ?? []).flatMap((record) =>
-      ["image", "file", "terminal", "review-comment"].includes(record.kind)
-        ? [[record.contextId as string, formatComposerContextReference(record)] as const]
-        : [],
-    ),
-  );
-  const text = recallComposerMessage(message, chips).prompt;
   return {
     draftAttachmentCount: attachments.length,
-    ...heldMessageMissingFromDraft(
-      { ...message, text },
-      { text: draft?.prompt ?? "", attachments },
-    ),
+    ...heldMessageMissingFromDraft(message, {
+      text: draft?.prompt ?? "",
+      attachments,
+      restoredMessages: draft?.restoredMessages,
+    }),
   };
 };
 
@@ -339,7 +339,7 @@ const heldMessageMissing = (message: ThreadPolicyApprovalMessage, draftTarget: S
  * draft's prompt. Null when its attachments do not fit. `files` are all of its attachments.
  */
 export function addHeldMessageToDraft(input: {
-  readonly message: ThreadPolicyApprovalMessage;
+  readonly message: RestorableHeldMessage;
   readonly files: ReadonlyArray<File>;
   readonly draftTarget: ScopedThreadRef;
 }): string | null {
@@ -348,13 +348,15 @@ export function addHeldMessageToDraft(input: {
   if (!missing.complete) {
     const added = missing.held.filter((attachment) => attachment === undefined).length;
     if (missing.draftAttachmentCount + added > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return null;
-    addSentMessageToDraft({
+    const placed = addSentMessageToDraft({
       message: { ...message, text: missing.text, attachments: [...message.attachments] },
       files,
       held: missing.held,
+      keepPlanPrompt: true,
       draftTarget,
       threadId: draftTarget.threadId,
     });
+    useComposerDraftStore.getState().addRestoredMessage(draftTarget, missing.restoredBy(placed));
   }
   return useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt ?? "";
 }
@@ -364,7 +366,7 @@ export function addHeldMessageToDraft(input: {
  * since and without repeating what the draft still holds. Returns the restored prompt, or the error to show; on error the draft is untouched.
  */
 export async function restoreHeldMessage(input: {
-  readonly message: ThreadPolicyApprovalMessage;
+  readonly message: RestorableHeldMessage;
   readonly environmentId: EnvironmentId;
   readonly draftTarget: ScopedThreadRef;
   readonly composerHasPendingAttachments: boolean;
@@ -503,13 +505,13 @@ export async function rewindToMessage(input: {
         ),
       });
     }
-    const nextPrompt = addSentMessageToDraft({
+    const { prompt } = addSentMessageToDraft({
       message,
       files,
       draftTarget,
       threadId: input.threadId,
     });
-    return { error: null, prompt: nextPrompt };
+    return { error: null, prompt };
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),

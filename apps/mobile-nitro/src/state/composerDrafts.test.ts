@@ -13,7 +13,10 @@ vi.mock("../platform/native.ts", () => ({
         version: 1,
         drafts: {
           "env:idle~queued-edit~run-1": { text: "Unsaved edit" },
-          "env:typing": { text: "Unsent draft" },
+          "env:typing": {
+            text: "Unsent draft",
+            restoredMessages: [{ approvalId: "saved", text: "Unsent draft", attachmentIds: [] }],
+          },
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
@@ -24,6 +27,7 @@ vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const {
   addComposerDraftRecord,
+  addHeldMessageToComposerDraft,
   clearComposerDraft,
   composerDraftContext,
   readComposerDraft,
@@ -69,5 +73,22 @@ it("returns an edit left open at quit to its thread's composer only when that is
   expect(readComposerDraft("env:idle").text).toBe("Unsaved edit");
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
+  expect(readComposerDraft("env:typing").restoredMessages).toMatchObject([{ approvalId: "saved" }]);
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
+});
+
+it("puts a held message ahead of the same words, and remembers it until the draft is cleared", () => {
+  const restored = { approvalId: "approval", text: "continue", attachmentIds: [] };
+  setComposerDraftText("held", "continue");
+  addHeldMessageToComposerDraft("held", "continue", [], restored);
+  expect(readComposerDraft("held")).toEqual({
+    text: "continue\n\ncontinue",
+    records: [],
+    restoredMessages: [restored],
+  });
+
+  setComposerDraftText("held", "continue\n\nTyped after");
+  expect(readComposerDraft("held").restoredMessages).toEqual([restored]);
+  clearComposerDraft("held");
+  expect(readComposerDraft("held").restoredMessages).toBeUndefined();
 });

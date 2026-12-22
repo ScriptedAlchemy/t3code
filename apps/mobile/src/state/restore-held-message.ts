@@ -1,9 +1,11 @@
-import { heldMessageMissingFromDraft } from "@t3tools/client-runtime/thread-policy-approval";
+import {
+  heldMessageMissingFromDraft,
+  type RestorableHeldMessage,
+} from "@t3tools/client-runtime/thread-policy-approval";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
   type ThreadId,
-  type ThreadPolicyApprovalMessage,
 } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react-native";
 
@@ -32,7 +34,7 @@ const removeCopies = (copies: ReadonlyArray<DraftComposerAttachment>) =>
 export async function restoreHeldMessage(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly message: ThreadPolicyApprovalMessage;
+  readonly message: RestorableHeldMessage;
 }): Promise<void> {
   const { environmentId, message } = input;
   const m = await getMessages();
@@ -57,7 +59,7 @@ export async function restoreHeldMessage(input: {
         ),
       );
     }
-    // Read after the files load, and merged without a pause, so a second restore sees the first.
+    // Read after the files load, so a restore that finished meanwhile counts.
     const draft = getComposerDraftSnapshot(draftKey);
     const content = heldMessageDraftContent(message, attachments, draft, uuidv4);
     if (
@@ -67,9 +69,13 @@ export async function restoreHeldMessage(input: {
       throw new Error(
         m(msg("Make room for this message's attachments in the composer, then try again.")),
       );
-    const unused = attachments.filter((copy) => content?.attachments.includes(copy) !== true);
-    if (content !== null) await mergeComposerDraftContent(draftKey, content);
-    await removeCopies(unused);
+    // The merge takes nothing when another restore of this message gets in just before it.
+    const taken =
+      content !== null &&
+      (await mergeComposerDraftContent(draftKey, content)).skippedAttachmentCount === 0
+        ? content.attachments
+        : [];
+    await removeCopies(attachments.filter((copy) => !taken.includes(copy)));
   } catch (error) {
     // A copy the draft took before saving failed is the draft's to keep.
     const kept = new Set(

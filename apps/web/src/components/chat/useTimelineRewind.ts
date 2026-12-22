@@ -1,3 +1,4 @@
+import type { RestorableHeldMessage } from "@t3tools/client-runtime/thread-policy-approval";
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -12,7 +13,6 @@ import {
   type MessageId,
   type ScopedThreadRef,
   type ThreadId,
-  type ThreadPolicyApprovalMessage,
   type RunId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -183,7 +183,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     showRestoredPrompt(rewind.prompt);
   };
   const readDraftTarget = useStableCallback(() => composerDraftTarget);
-  const onRestoreHeldMessage = async (message: ThreadPolicyApprovalMessage) => {
+  const onRestoreHeldMessage = async (message: RestorableHeldMessage) => {
     // A queued message being edited has a draft of its own, which this must not join.
     if (typeof composerDraftTarget === "string")
       return m(msg("Finish editing the queued message, then try again."));

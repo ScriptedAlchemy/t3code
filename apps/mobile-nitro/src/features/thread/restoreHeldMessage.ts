@@ -1,9 +1,8 @@
-import { heldMessageMissingFromDraft } from "@t3tools/client-runtime/thread-policy-approval";
 import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type ScopedThreadRef,
-  type ThreadPolicyApprovalMessage,
-} from "@t3tools/contracts";
+  heldMessageMissingFromDraft,
+  type RestorableHeldMessage,
+} from "@t3tools/client-runtime/thread-policy-approval";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -15,8 +14,8 @@ import {
   trackDraftImport,
 } from "../../state/composerAttachments.ts";
 import {
+  addHeldMessageToComposerDraft,
   readComposerDraft,
-  restoreComposerDraft,
   waitForComposerDraftsLoaded,
 } from "../../state/composerDrafts.ts";
 import { queueComposerDraft } from "./Composer.tsx";
@@ -25,14 +24,11 @@ import { heldMessageDraftContent } from "./heldMessageDraft.ts";
 /** Puts the message an ended approval held back in its thread's draft, unless it is still there. */
 export async function restoreHeldMessage(
   ref: ScopedThreadRef,
-  message: ThreadPolicyApprovalMessage,
+  message: RestorableHeldMessage,
 ): Promise<void> {
   const key = `${ref.environmentId}:${ref.threadId}`;
   await waitForComposerDraftsLoaded();
-  const readDraft = () => ({
-    text: readComposerDraft(key).text,
-    attachments: readDraftAttachments(key),
-  });
+  const readDraft = () => ({ ...readComposerDraft(key), attachments: readDraftAttachments(key) });
   if (heldMessageMissingFromDraft(message, readDraft()).complete) return;
   await trackDraftImport(key, async () => {
     const copies = await copySentAttachments(ref.environmentId, message.attachments);
@@ -49,7 +45,7 @@ export async function restoreHeldMessage(
     discardAttachmentFiles(copies.filter((copy) => !attachments.includes(copy)));
     if (content === null) return;
     restoreDraftAttachments(key, ref.environmentId, attachments);
-    restoreComposerDraft(key, content.text, content.records);
+    addHeldMessageToComposerDraft(key, content.text, content.records, content.restored);
     queueComposerDraft(ref, readComposerDraft(key).text, "append");
   });
 }

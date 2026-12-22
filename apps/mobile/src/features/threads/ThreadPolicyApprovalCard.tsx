@@ -78,7 +78,7 @@ export function ThreadPolicyApprovalCard(props: {
     const note = await restoreHeldMessage({
       environmentId: props.environmentId,
       threadId: props.threadId,
-      message: heldMessage,
+      message: { ...heldMessage, approvalId: props.approval.id },
     }).then(
       () => gt`The message is back in the composer.`,
       (error: unknown) =>

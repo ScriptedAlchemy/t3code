@@ -68,6 +68,10 @@ import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import {
+  RestoredHeldMessage,
+  withRestoredHeldMessage,
+} from "@t3tools/client-runtime/thread-policy-approval";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
@@ -130,6 +134,7 @@ const isEnvironmentContextRecord = Schema.is(EnvironmentContextRecord);
 const isSnapShotSource = Schema.is(SnapShotSource);
 const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
 const isResponseContextRecord = Schema.is(ResponseContextRecord);
+const isRestoredHeldMessage = Schema.is(RestoredHeldMessage);
 
 export const COMPOSER_DRAFT_STORAGE_KEY = "t3code:composer-drafts:v1";
 const COMPOSER_DRAFT_STORAGE_VERSION = 9;
@@ -440,6 +445,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   knowledgeContexts: Schema.optionalKey(Schema.Array(ProjectKnowledgeContextRecord)),
   environmentContexts: Schema.optionalKey(Schema.Array(EnvironmentContextRecord)),
   replyTo: Schema.optionalKey(ResponseContextRecord),
+  restoredMessages: Schema.optionalKey(Schema.Array(RestoredHeldMessage)),
   // The record's value schema is NOT wrapped in `Schema.optionalKey`: that
   // helper is only meaningful on property signatures with a known key set, and
   // `Schema.Record(<branded string>, …)` produces an index signature at runtime
@@ -579,6 +585,8 @@ export interface ComposerThreadDraftState {
   environmentContexts: EnvironmentContextRecord[];
   /** The response this message replies to. It becomes a context record when the message is sent. */
   replyTo: ResponseContextRecord | null;
+  /** The held approval messages put back in this draft, so a repeated restore is recognised. */
+  restoredMessages?: ReadonlyArray<RestoredHeldMessage> | undefined;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
@@ -773,6 +781,8 @@ interface ComposerDraftStoreState {
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
+  /** Remembers that a held approval message was put back in this draft. */
+  addRestoredMessage: (threadRef: ComposerThreadTarget, restored: RestoredHeldMessage) => void;
   setExtensionContext: (target: ScopedThreadRef, context: ComposerContextDraft | null) => boolean;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
@@ -1067,6 +1077,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     threadContexts: EMPTY_THREAD_CONTEXTS,
     environmentContexts: EMPTY_ENVIRONMENT_CONTEXTS,
     replyTo: null,
+    restoredMessages: undefined,
     modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
     runtimeMode: null,
@@ -2365,6 +2376,9 @@ function normalizePersistedDraftsByThreadId(
       ? draftCandidate.previewAnnotations.filter(isPreviewAnnotationPayload)
       : [];
     const replyTo = isResponseContextRecord(draftCandidate.replyTo) ? draftCandidate.replyTo : null;
+    const restoredMessages = Array.isArray(draftCandidate.restoredMessages)
+      ? draftCandidate.restoredMessages.filter(isRestoredHeldMessage)
+      : [];
     const legacyElements =
       "elementContexts" in draftValue && Array.isArray(draftValue.elementContexts)
         ? draftValue.elementContexts
@@ -2512,6 +2526,7 @@ function normalizePersistedDraftsByThreadId(
       ...(knowledgeContexts.length > 0 ? { knowledgeContexts } : {}),
       ...(environmentContexts.length > 0 ? { environmentContexts } : {}),
       ...(replyTo ? { replyTo: replyTo as DeepMutable<ResponseContextRecord> } : {}),
+      ...(restoredMessages.length > 0 ? { restoredMessages } : {}),
       ...(hasModelData
         ? {
             modelSelectionByProvider: compactModelSelectionByProvider(modelSelectionByProvider),
@@ -2729,6 +2744,14 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as DeepMutable<ResponseContextRecord> }
+        : {}),
+      ...(draft.restoredMessages?.length
+        ? {
+            restoredMessages: draft.restoredMessages.map((restored) => ({
+              ...restored,
+              attachmentIds: [...restored.attachmentIds],
+            })),
+          }
         : {}),
       ...(hasModelData
         ? {
@@ -3050,6 +3073,7 @@ function toHydratedThreadDraft(
     knowledgeContexts: persistedDraft.knowledgeContexts ?? [],
     environmentContexts: persistedDraft.environmentContexts?.map((record) => ({ ...record })) ?? [],
     replyTo: persistedDraft.replyTo ?? null,
+    ...(persistedDraft.restoredMessages && { restoredMessages: persistedDraft.restoredMessages }),
     modelSelectionByProvider,
     activeProvider,
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
@@ -3677,6 +3701,24 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftsByThreadKey[threadKey] = nextDraft;
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        addRestoredMessage: (threadRef, restored) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef);
+          if (!threadKey) return;
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey];
+            // Nothing was put back, so there is nothing to remember.
+            if (!existing) return state;
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: {
+                  ...existing,
+                  restoredMessages: withRestoredHeldMessage(existing.restoredMessages, restored),
+                },
+              },
+            };
           });
         },
         setTerminalContexts: (threadRef, contexts) => {
@@ -4953,6 +4995,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               files: [],
               nonPersistedImageIds: [],
               persistedAttachments: [],
+              restoredMessages: undefined,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

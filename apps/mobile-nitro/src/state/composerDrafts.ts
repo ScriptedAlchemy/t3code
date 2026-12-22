@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  RestoredHeldMessage,
+  withRestoredHeldMessage,
+} from "@t3tools/client-runtime/thread-policy-approval";
+import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   OrchestrationMessageContext,
@@ -22,6 +26,8 @@ const SAVE_DELAY_MS = 300;
 export interface ComposerDraft {
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  /** The held approval messages put back in this draft, so a repeated restore is recognised. */
+  readonly restoredMessages?: ReadonlyArray<RestoredHeldMessage>;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
@@ -40,7 +46,11 @@ const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
   drafts: Schema.Record(
     Schema.String,
-    Schema.Struct({ text: Schema.String, context: Schema.optional(OrchestrationMessageContext) }),
+    Schema.Struct({
+      text: Schema.String,
+      context: Schema.optional(OrchestrationMessageContext),
+      restoredMessages: Schema.optional(Schema.Array(RestoredHeldMessage)),
+    }),
   ),
 });
 const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(DraftsDocument));
@@ -64,7 +74,11 @@ function load() {
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         for (const [key, draft] of Object.entries(document.value.drafts)) {
-          saved[key] = { text: draft.text, records: draft.context?.records ?? [] };
+          saved[key] = {
+            text: draft.text,
+            records: draft.context?.records ?? [],
+            ...(draft.restoredMessages && { restoredMessages: draft.restoredMessages }),
+          };
         }
       }
       // Edits made before the file was read win over what it holds.
@@ -103,6 +117,7 @@ function scheduleSave() {
                       ...(draft.records.length > 0
                         ? { context: { version: 1 as const, records: draft.records } }
                         : {}),
+                      ...(draft.restoredMessages && { restoredMessages: draft.restoredMessages }),
                     },
                   ] as const,
                 ],
@@ -175,7 +190,7 @@ export function composerDraftContext(
 
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
-  if (draft.text === "" && draft.records.length === 0) return;
+  if (draft.text === "" && draft.records.length === 0 && !draft.restoredMessages) return;
   update(key, () => EMPTY_DRAFT);
 }
 
@@ -193,6 +208,7 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => ({
+    ...draft,
     text:
       text === "" || draft.text === text
         ? draft.text
@@ -205,6 +221,25 @@ export function restoreComposerDraft(
         (record) => !records.some((restored) => restored.contextId === record.contextId),
       ),
     ],
+  }));
+}
+
+/** Puts a held approval message back ahead of anything typed since, and remembers that it did. */
+export function addHeldMessageToComposerDraft(
+  key: string,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  restored: RestoredHeldMessage,
+): void {
+  update(key, (draft) => ({
+    text: [text, draft.text].filter((part) => part !== "").join("\n\n"),
+    records: [
+      ...records,
+      ...draft.records.filter(
+        (record) => !records.some((added) => added.contextId === record.contextId),
+      ),
+    ],
+    restoredMessages: withRestoredHeldMessage(draft.restoredMessages, restored),
   }));
 }
 

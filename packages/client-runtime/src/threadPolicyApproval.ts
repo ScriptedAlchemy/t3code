@@ -6,6 +6,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import * as Schema from "effect/Schema";
 
 import type { ThreadStructureTurnItem } from "./state/models.ts";
 
@@ -44,51 +45,69 @@ export function heldApprovalMessageDisplay(message: ThreadPolicyApprovalMessage)
   };
 }
 
-// Letters that would make a match part of a longer word, in scripts that put spaces between words.
-const WORD_CHARACTER = /[0-9A-Za-z\u00c0-\u024f\u0370-\u052f]/;
+/** A held message with the approval it came from, which is what a repeated restore is known by. */
+export type RestorableHeldMessage = ThreadPolicyApprovalMessage & {
+  readonly approvalId: ThreadPolicyApproval["id"];
+};
 
-/** Text as a restore can be recognised by: chips by label, except files, whose ids it changes. */
-const comparableText = (text: string) =>
-  replaceComposerContextReferences(text, ({ kind, label }) =>
-    kind === "image" || kind === "file" ? " " : ` ${label} `,
-  )
-    .replace(/\s+/g, " ")
-    .trim();
+/** What restoring one held message put in a draft. Saved with the draft and cleared with it. */
+export const RestoredHeldMessage = Schema.Struct({
+  approvalId: Schema.String,
+  /** Its text as the draft received it. */
+  text: Schema.String,
+  /** The draft's copies of its attachments, in the message's order. */
+  attachmentIds: Schema.Array(Schema.String),
+});
+export type RestoredHeldMessage = typeof RestoredHeldMessage.Type;
 
-function containsWords(text: string, words: string): boolean {
-  for (let at = text.indexOf(words); at !== -1; at = text.indexOf(words, at + 1)) {
-    const joins = (inside: string | undefined, outside: string | undefined) =>
-      WORD_CHARACTER.test(inside ?? "") && WORD_CHARACTER.test(outside ?? "");
-    const end = at + words.length;
-    if (!joins(words[0], text[at - 1]) && !joins(words.at(-1), text[end])) return true;
-  }
-  return false;
+export function withRestoredHeldMessage(
+  restored: ReadonlyArray<RestoredHeldMessage> | undefined,
+  entry: RestoredHeldMessage,
+): ReadonlyArray<RestoredHeldMessage> {
+  return [...(restored ?? []).filter(({ approvalId }) => approvalId !== entry.approvalId), entry];
 }
 
+/** Text without file chips, which leave with their files, or spacing an editor may change. */
+const comparableLines = (text: string) =>
+  replaceComposerContextReferences(text, ({ kind, source }) =>
+    kind === "image" || kind === "file" ? " " : source,
+  )
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line !== "")
+    .join("\n");
+
 /**
- * What putting a held message back would still add to a draft, so a repeated restore adds
- * nothing and one after a partial clear adds only what is gone. It reads the draft's content
- * rather than remembering the restore: drafts outlive the page, and a sent one is empty again.
+ * What putting a held message back would still add to a draft. Only an earlier restore of the same
+ * approval counts as already there, and only while what it added still is: its text as whole lines,
+ * its attachments by id. Similar content from anywhere else is never taken for the message, since
+ * a repeated message can be deleted but a dropped one goes unnoticed.
  */
-export function heldMessageMissingFromDraft<
-  Attachment extends { readonly name: string; readonly sizeBytes: number },
->(
-  message: Pick<ThreadPolicyApprovalMessage, "text" | "context" | "attachments">,
-  draft: { readonly text: string; readonly attachments: ReadonlyArray<Attachment> },
+export function heldMessageMissingFromDraft<Attachment extends { readonly id: string }>(
+  message: Pick<RestorableHeldMessage, "approvalId" | "text" | "context" | "attachments">,
+  draft: {
+    readonly text: string;
+    readonly attachments: ReadonlyArray<Attachment>;
+    readonly restoredMessages?: ReadonlyArray<RestoredHeldMessage> | undefined;
+  },
 ) {
-  const unclaimed = [...draft.attachments];
+  const earlier = draft.restoredMessages?.find(
+    ({ approvalId }) => approvalId === message.approvalId,
+  );
   /** The draft's own copy of each message attachment, or undefined where it has none. */
-  const held = message.attachments.map((attachment) => {
-    const index = unclaimed.findIndex(
-      ({ name, sizeBytes }) => name === attachment.name && sizeBytes === attachment.sizeBytes,
-    );
-    return index === -1 ? undefined : unclaimed.splice(index, 1)[0];
+  const held = message.attachments.map((_, index) => {
+    const id = earlier?.attachmentIds[index];
+    return id === undefined
+      ? undefined
+      : draft.attachments.find((attachment) => attachment.id === id);
   });
-  const messageText = message.text === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ? "" : message.text;
-  const words = comparableText(messageText);
-  let text = messageText;
-  if (words === "" || containsWords(comparableText(draft.text), words)) {
-    // The words are there, so only files that are not still need their chips.
+  let text = message.text === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ? "" : message.text;
+  const words = earlier === undefined ? null : comparableLines(earlier.text);
+  const hasText =
+    words !== null &&
+    (words === "" || `\n${comparableLines(draft.text)}\n`.includes(`\n${words}\n`));
+  if (hasText) {
+    // Only files that are gone still need their chips.
     const missingIds = new Set<string>(
       message.attachments.flatMap(({ id }, index) => (held[index] === undefined ? [id] : [])),
     );
@@ -97,12 +116,27 @@ export function heldMessageMissingFromDraft<
         "attachmentId" in record && missingIds.has(record.attachmentId) ? [record.contextId] : [],
       ),
     );
-    text = collectComposerContextReferences(messageText)
+    text = collectComposerContextReferences(text)
       .filter((reference) => missingChips.has(reference.contextId))
       .map((reference) => reference.source)
       .join(" ");
   }
-  return { text, held, complete: text === "" && !held.includes(undefined) };
+  return {
+    text,
+    held,
+    /** The record of the last restore of this approval into the draft. */
+    earlier,
+    complete: earlier !== undefined && hasText && !held.includes(undefined),
+    /** The record to save with the draft once `placed` has been added to it. */
+    restoredBy: (placed: {
+      readonly text: string;
+      readonly attachmentIds: ReadonlyArray<string>;
+    }): RestoredHeldMessage => ({
+      approvalId: message.approvalId,
+      text: hasText && earlier !== undefined ? earlier.text : placed.text,
+      attachmentIds: placed.attachmentIds,
+    }),
+  };
 }
 
 export function threadPolicyApprovalDisplay(

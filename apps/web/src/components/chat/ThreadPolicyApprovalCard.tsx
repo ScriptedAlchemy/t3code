@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   heldApprovalMessageDisplay,
+  type RestorableHeldMessage,
   threadPolicyApprovalDisplay,
 } from "@t3tools/client-runtime/thread-policy-approval";
 import {
@@ -8,7 +9,6 @@ import {
   type EnvironmentId,
   type ThreadId,
   type ThreadPolicyApproval,
-  type ThreadPolicyApprovalMessage,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { PaperclipIcon } from "lucide-react";
@@ -29,7 +29,7 @@ export function ThreadPolicyApprovalCard(props: {
   readonly local: boolean;
   /** Absent where there is no composer to restore into, as in the guest view. */
   readonly onRestoreMessage?:
-    | ((message: ThreadPolicyApprovalMessage) => Promise<string | null>)
+    | ((message: RestorableHeldMessage) => Promise<string | null>)
     | undefined;
 }) {
   const gt = useGT();
@@ -76,7 +76,7 @@ export function ThreadPolicyApprovalCard(props: {
   const restore = async () => {
     if (heldMessage === null || onRestoreMessage === undefined) return;
     setRestoring(true);
-    setRestoreError(await onRestoreMessage(heldMessage));
+    setRestoreError(await onRestoreMessage({ ...heldMessage, approvalId: props.approval.id }));
     setRestoring(false);
   };
   const answer = async (decision: "approve" | "decline") => {

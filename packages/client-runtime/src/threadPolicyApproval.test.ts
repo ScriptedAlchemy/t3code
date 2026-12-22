@@ -151,12 +151,17 @@ describe("held approval message", () => {
     expect(hasPendingPolicyApproval([notice("declined"), notice("pending")])).toBe(true);
   });
 
-  it("finds only the parts of a held message a draft no longer has", () => {
+  describe("restoring into a draft", () => {
     const file = { name: "notes.txt", mimeType: "text/plain", sizeBytes: 5 };
-    const chip = "[notes.txt](t3-context://v1/file/held-file)";
-    const copyChip = "[notes.txt](t3-context://v1/file/copy)";
+    const chip = (id: string) => `[notes.txt](t3-context://v1/file/${id})`;
+    const plain = (text: string, approvalId = "approval") => ({
+      approvalId,
+      text,
+      attachments: [],
+    });
     const message = {
-      text: `Read ${chip} first`,
+      approvalId: "approval",
+      text: `Read ${chip("held-file")} first`,
       attachments: [{ ...file, type: "file" as const, id: ChatAttachmentId.make("held-notes") }],
       context: {
         version: 1 as const,
@@ -172,26 +177,57 @@ describe("held approval message", () => {
         ],
       },
     };
-    const copy = { ...file, id: "copy" };
+    const placed = { text: `Read ${chip("copy")} first`, attachmentIds: ["copy"] };
+    const restoredMessages = [
+      heldMessageMissingFromDraft(message, { text: "", attachments: [] }).restoredBy(placed),
+    ];
+    const copy = { id: "copy" };
     const missing = (text: string, attachments = [copy]) =>
-      heldMessageMissingFromDraft(message, { text, attachments });
+      heldMessageMissingFromDraft(message, { text, attachments, restoredMessages });
 
-    // Restored, with text typed on either side since.
-    for (const text of [`Read ${copyChip} first`, `Typed before\n\nRead ${copyChip} first. More`])
-      expect(missing(text)).toEqual({ text: "", held: [copy], complete: true });
-    // Sent or cleared.
-    expect(missing("", [])).toEqual({ text: message.text, held: [undefined], complete: false });
-    // Only the words or only the file cleared, or another file of that name.
-    expect(missing("")).toEqual({ text: message.text, held: [copy], complete: false });
-    expect(missing("Read first", [])).toEqual({ text: chip, held: [undefined], complete: false });
-    expect(missing("Read first", [{ ...copy, sizeBytes: 6 }]).complete).toBe(false);
-    // A short message is not found inside a longer word.
-    const short = { text: "ok", attachments: [] };
-    expect(heldMessageMissingFromDraft(short, { text: "looks", attachments: [] }).text).toBe("ok");
-    // One file in the draft stands for one of the message's.
-    const twice = { ...message, attachments: [...message.attachments, ...message.attachments] };
-    expect(
-      heldMessageMissingFromDraft(twice, { text: "Read first", attachments: [copy] }).held,
-    ).toEqual([copy, undefined]);
+    it("adds nothing while the draft still holds what this approval's restore placed", () => {
+      for (const text of [placed.text, `Typed before\n\n${placed.text}\n\nTyped after`])
+        expect(missing(text)).toMatchObject({ text: "", held: [copy], complete: true });
+    });
+
+    it("adds back only the parts that are gone", () => {
+      expect(missing("", [])).toMatchObject({ text: message.text, held: [undefined] });
+      expect(missing("")).toMatchObject({ text: message.text, held: [copy], complete: false });
+      const fileGone = missing("Read first", []);
+      expect(fileGone).toMatchObject({ text: chip("held-file"), held: [undefined] });
+      // The words were not placed again, so the record still knows them.
+      expect(fileGone.restoredBy({ text: chip("new"), attachmentIds: ["new"] })).toEqual({
+        approvalId: "approval",
+        text: placed.text,
+        attachmentIds: ["new"],
+      });
+    });
+
+    it("never takes other content for the message", () => {
+      for (const [held, draft] of [
+        ["yes", "yes, but wait until Friday"],
+        ["ok", "Is it ok to merge this?"],
+        ["1", "use version 1.5"],
+        ["delete the branch", "Do not delete the branch"],
+        ["continue", "continue"],
+      ] as const) {
+        const first = heldMessageMissingFromDraft(plain(held), { text: draft, attachments: [] });
+        expect(first).toMatchObject({ text: held, complete: false });
+        // Nor once it was restored and then deleted from beside that text.
+        const again = heldMessageMissingFromDraft(plain(held), {
+          text: held === draft ? "" : draft,
+          attachments: [],
+          restoredMessages: [first.restoredBy({ text: held, attachmentIds: [] })],
+        });
+        expect(again).toMatchObject({ text: held, complete: false });
+      }
+      // Another approval with the same words and an identical file.
+      expect(
+        heldMessageMissingFromDraft(
+          { ...message, approvalId: "other" },
+          { text: placed.text, attachments: [copy], restoredMessages },
+        ),
+      ).toMatchObject({ text: message.text, held: [undefined], complete: false });
+    });
   });
 });

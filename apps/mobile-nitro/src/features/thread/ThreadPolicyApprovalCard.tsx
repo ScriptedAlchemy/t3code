@@ -57,7 +57,10 @@ export function ThreadPolicyApprovalCard({
     if (heldMessage === null) return;
     setRestoring(true);
     setRestoreNote(null);
-    const note = await restoreHeldMessage(threadRef, heldMessage).then(
+    const note = await restoreHeldMessage(threadRef, {
+      ...heldMessage,
+      approvalId: approval.id,
+    }).then(
       () => m(msg("The message is back in the composer.")),
       (error: unknown) =>
         error instanceof Error ? error.message : m(msg("Could not put the message back.")),
