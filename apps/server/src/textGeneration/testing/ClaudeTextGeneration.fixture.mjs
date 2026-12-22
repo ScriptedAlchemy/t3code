@@ -47,6 +47,9 @@ if (JSON.parse(settingsText).disableAllHooks !== true) {
 if (process.env.T3_FAKE_CLAUDE_SETTINGS_LOG) {
   NodeFS.writeFileSync(process.env.T3_FAKE_CLAUDE_SETTINGS_LOG, settingsText);
 }
+if (process.env.T3_FAKE_CLAUDE_ENV_LOG) {
+  NodeFS.writeFileSync(process.env.T3_FAKE_CLAUDE_ENV_LOG, JSON.stringify(process.env));
+}
 const cwdMustNotBe = process.env.T3_FAKE_CLAUDE_CWD_MUST_NOT_BE;
 if (cwdMustNotBe && NodeFS.realpathSync(process.cwd()) === NodeFS.realpathSync(cwdMustNotBe)) {
   fail("text generation ran in the project directory", 11);
