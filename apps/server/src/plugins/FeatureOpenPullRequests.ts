@@ -13,6 +13,7 @@ import type { ProjectRow, ProjectStoreV2 } from "../orchestration-v2/ProjectStor
 import type { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import { verifyAdmittedProject } from "./FeatureOpenIssues.ts";
+import type { FeatureProjectRepositories } from "./FeatureProjectRepositories.ts";
 
 const limit = 100;
 const unavailable = () => new FeatureServiceError({ reason: "unavailable" });
@@ -28,6 +29,14 @@ const isPlainWebUrl = (value: string) => {
     url.password === ""
   );
 };
+
+const repositoryKey = ({
+  host,
+  repository,
+}: {
+  readonly host: string;
+  readonly repository: string;
+}) => JSON.stringify([host, repository]);
 
 const toOpenPullRequest = (row: PullRequestListEntry): FeatureOpenPullRequest | undefined => {
   const headSha = row.headSha?.toLowerCase();
@@ -66,9 +75,9 @@ const toOpenPullRequest = (row: PullRequestListEntry): FeatureOpenPullRequest | 
 export function readOpenPullRequests(
   admitted: Pick<ProjectRow, "projectId" | "createdAt" | "workspaceRoot">,
   projects: Pick<ProjectStoreV2["Service"], "get">,
-  service: Pick<PullRequestService["Service"], "list">,
-  /** The list cannot tell a repository it could not read from one without a remote. */
-  hasUnreadableRepository: (project: ProjectRow) => Effect.Effect<boolean>,
+  service: Pick<PullRequestService["Service"], "list" | "repositoryFolders">,
+  /** Absent when the host reads no project folders for plugins. */
+  repositories: Pick<FeatureProjectRepositories["Service"], "readableFolders"> | undefined,
   isCurrent: Effect.Effect<boolean>,
 ): NonNullable<FeatureServiceInvocation["Service"]["readOpenPullRequests"]> {
   const verifyProject = verifyAdmittedProject(admitted, projects, isCurrent);
@@ -78,10 +87,14 @@ export function readOpenPullRequests(
     const page = yield* service.list({ projectId: admitted.projectId, state: "open" }).pipe(
       // A plugin may not spend the quota reserved for what the user does.
       Effect.provideService(SourceControlRateLimit.Interactive, false),
+      // A host that answered for no repository still says why.
+      Effect.catch((error) =>
+        error.listResult === undefined ? unavailable() : Effect.succeed(error.listResult),
+      ),
       Effect.timeout("30 seconds"),
       Effect.mapError(unavailable),
     );
-    if (!page.providers.some((provider) => provider.configured)) return yield* unavailable();
+    if (page.providers.length === 0) return yield* unavailable();
 
     const failures = new Set<FeatureOpenPullRequests["failures"][number]>(
       page.errors.map((error) => error.reason ?? "failed"),
@@ -89,11 +102,26 @@ export function readOpenPullRequests(
     if (failures.size === 0 && page.providers.some((provider) => !provider.configured)) {
       failures.add("unsupported");
     }
-    if (yield* hasUnreadableRepository(before)) failures.add("failed");
+    // The list follows whatever remote a folder's `.git` leads to, so a folder that cannot prove
+    // its repository contributes nothing. Several folders can be checkouts of one repository.
+    const readable = yield* repositories?.readableFolders(before) ?? Effect.undefined;
+    let listed: ReadonlySet<string> | undefined;
+    if (readable?.complete === false) {
+      failures.add("failed");
+      const sources = yield* service
+        .repositoryFolders(admitted.projectId)
+        .pipe(Effect.mapError(unavailable));
+      listed = new Set(
+        sources
+          .filter(({ folders }) => folders.some((folder) => readable.folders.has(folder)))
+          .map(repositoryKey),
+      );
+    }
     const pullRequests: FeatureOpenPullRequest[] = [];
     let oldest: number | undefined;
     let truncated = page.truncated;
     for (const row of page.entries) {
+      if (listed?.has(repositoryKey(row)) === false) continue;
       const entry = row.projectId === admitted.projectId ? toOpenPullRequest(row) : undefined;
       if (entry === undefined) {
         failures.add("invalid");
@@ -106,7 +134,6 @@ export function readOpenPullRequests(
       pullRequests.push(entry);
       if (row.observedAt !== undefined) oldest = Math.min(oldest ?? Infinity, row.observedAt);
     }
-    if (pullRequests.length === 0 && failures.size > 0) return yield* unavailable();
     const after = yield* verifyProject;
     if (!sameProjectFolders(before.trackedFolders, after.trackedFolders)) {
       return yield* unavailable();

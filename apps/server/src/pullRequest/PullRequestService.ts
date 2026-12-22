@@ -313,6 +313,10 @@ export class PullRequestService extends Context.Service<
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    /** Where each repository in a project's list comes from. Reads no code host. */
+    readonly repositoryFolders: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<RepositoryFolders>, PullRequestError>;
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
@@ -440,7 +444,15 @@ interface IndexedProjectRepo {
   readonly canonicalKey: string | null;
 }
 
+/** A repository as the list names it, and every folder of the project that is a checkout of it. */
+interface RepositoryFolders {
+  readonly host: string;
+  readonly repository: string;
+  readonly folders: ReadonlyArray<string>;
+}
+
 interface WorkspaceProjects {
+  readonly repositoryFolders: ReadonlyArray<RepositoryFolders>;
   /** Repositories whose identity could not be read, so no other field accounts for them. */
   readonly unresolved: ReadonlyArray<PullRequestListProjectError>;
   /** Every project read, with its repository identity resolved. */
@@ -1282,7 +1294,7 @@ const make = Effect.gen(function* () {
     const refinedProjectIdsByHost = new Map<string, ProjectId[]>();
     const projectIdsByRepoKey = new Map<string, ProjectId[]>();
     const reposByProjectId = new Map<ProjectId, Array<IndexedProjectRepo>>();
-    const seen = new Set<string>();
+    const repositoryFolders = new Map<string, RepositoryFolders & { readonly folders: string[] }>();
     for (const project of expanded) {
       if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
       if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
@@ -1329,8 +1341,12 @@ const make = Effect.gen(function* () {
           projectRepos.push(repoEntry);
         }
       }
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const listed = repositoryFolders.get(key);
+      if (listed !== undefined) {
+        listed.folders.push(project.workspaceRoot);
+        continue;
+      }
+      repositoryFolders.set(key, { host, repository, folders: [project.workspaceRoot] });
       if (api === null) {
         const counted = unimplemented.get(host);
         if (counted === undefined) unimplemented.set(host, { kind, projectCount: 1 });
@@ -1408,6 +1424,7 @@ const make = Effect.gen(function* () {
     }
     return {
       projects: expanded,
+      repositoryFolders: [...repositoryFolders.values()],
       unresolved,
       supported,
       unimplemented,
@@ -1545,6 +1562,9 @@ const make = Effect.gen(function* () {
 
   const canonicalRef = <I extends PullRequestRef>(input: I) =>
     resolveCanonicalRef(input).pipe(Effect.map(({ ref }) => ref));
+
+  const repositoryFolders: PullRequestService["Service"]["repositoryFolders"] = (projectId) =>
+    listWorkspaceProjects({ projectId }).pipe(Effect.map((read) => read.repositoryFolders));
 
   // A failed read keeps the tools: their calls report the failure.
   const servesProject: PullRequestService["Service"]["servesProject"] = (projectId) =>
@@ -1848,14 +1868,15 @@ const make = Effect.gen(function* () {
     const readable = selected.filter(({ host }) => viewers[host] !== undefined);
     const unreadable = selected
       .filter(({ host }) => viewers[host] === undefined)
-      .map(({ project, repository, host }) => ({
-        projectId: project.id,
-        projectTitle: project.title,
-        message: repositoryReadError(
-          repository,
-          viewerResults.find((result) => result.host === host)?.error,
-        ),
-      }));
+      .map(({ project, repository, host }) => {
+        const error = viewerResults.find((result) => result.host === host)?.error;
+        return {
+          projectId: project.id,
+          projectTitle: project.title,
+          message: repositoryReadError(repository, error),
+          ...(error == null || error.reason === "failed" ? {} : { reason: error.reason }),
+        };
+      });
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
         viewers: viewers as PullRequestListResult["viewers"],
@@ -5389,6 +5410,7 @@ const make = Effect.gen(function* () {
     activity: credentialCached(activity),
     changes,
     servesProject,
+    repositoryFolders,
     addressedProject,
     preview: credentialCached(preview),
     threadComments,

@@ -130,7 +130,9 @@ export interface FeatureOpenPullRequests {
   readonly pullRequests: ReadonlyArray<FeatureOpenPullRequest>;
   /** More open pull requests exist than are listed. */
   readonly truncated: boolean;
-  /** Why some repositories or rows are missing. Empty when every repository was read. */
+  /** Why some repositories or rows are missing, also when nothing is listed. Empty when every
+   * repository was read. `failed` covers a cause the host does not know, such as being offline,
+   * and a project folder that is unreadable or cannot prove its repository. */
   readonly failures: ReadonlyArray<SourceControlFailureReason | "unsupported" | "failed">;
   /** When the code host was read for the oldest row, which may come from the host's cache.
    * Null when nothing is listed. */

@@ -556,13 +556,13 @@ it.live("tells an unreadable repository from a folder without one", () =>
     const { at, fs, root, repositories, names } = yield* fixture;
     const plain = at("plain");
     yield* fs.makeDirectory(plain);
-    const read = Effect.fnUntraced(function* (project: ProjectStore.ProjectRow) {
-      return [
-        (yield* names(project)).partial,
-        yield* repositories.hasUnreadableRepository(project),
-      ];
-    });
     const tracked = at("tracked");
+    const read = Effect.fnUntraced(function* (project: ProjectStore.ProjectRow) {
+      const { folders, complete } = yield* repositories.readableFolders(project);
+      // A plain folder has no repository to miss.
+      expect([...folders]).toEqual(complete ? [root, tracked, plain] : [root, plain]);
+      return [(yield* names(project)).partial, !complete];
+    });
     yield* init(tracked);
     const project = yield* makeProject(root, [tracked, plain]);
     expect(yield* read(project)).toEqual([false, false]);
@@ -571,8 +571,47 @@ it.live("tells an unreadable repository from a folder without one", () =>
     yield* fs.writeFileString(config, intact + "\n[broken\n");
     expect(yield* read(project)).toEqual([true, true]);
     yield* fs.writeFileString(config, intact);
+    // Git reads this one, but it is another folder's repository.
+    yield* fs.rename(at("tracked", ".git"), at("store"));
+    yield* fs.writeFileString(at("tracked", ".git"), `gitdir: ${at("store")}\n`);
+    expect(yield* read(project)).toEqual([true, true]);
     yield* fs.rename(tracked, at("unmounted"));
     expect(yield* read(project)).toEqual([true, true]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("names a refused checkout in the project's own task folders only", () =>
+  Effect.gen(function* () {
+    const { at, fs, root, repositories } = yield* fixture;
+    const tasks = yield* TaskFolderStore.TaskFolderStore;
+    const tracked = at("tracked");
+    yield* init(tracked);
+    yield* makeProject(root, [tracked]);
+    yield* makeProject(at("elsewhere"), [], otherProjectId);
+    const [main, side] = [at("task", "main"), at("task", "side")];
+    yield* git(root, "worktree", "add", "-b", "main-task", main);
+    yield* git(tracked, "worktree", "add", "-b", "side-task", side);
+    yield* tasks.put({
+      root: at("task"),
+      projectId: primaryProjectId,
+      projectRoot: root,
+      anchor: at("task"),
+      projectPath: main,
+      projectIsWorktree: true,
+      repositories: [{ name: "tracked", repositoryPath: tracked, worktreePath: side }],
+    });
+    // The thread's own folder is the task's, so neither checkout is named by the thread itself.
+    const read = threadReads(primaryProjectId, root, at("task"));
+    const linkOf = (folder: string) => fs.readFileString(folder + "/.git");
+    const adminOf = (link: string) => link.slice("gitdir: ".length).trim() + "/gitdir";
+    const admins = [adminOf(yield* linkOf(main)), adminOf(yield* linkOf(side))] as const;
+    expect((yield* read).repositories).toEqual([main, side]);
+    for (const admin of admins) yield* fs.writeFileString(admin, at("primary", ".git") + "\n");
+    expect((yield* read).repositories).toEqual([]);
+    expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([main, side]);
+    expect(yield* repositories.refusedFolders(otherProjectId)).toEqual([]);
+    yield* fs.writeFileString(admins[1], side + "/.git\n");
+    expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([main]);
   }).pipe(Effect.provide(testLayer)),
 );
 

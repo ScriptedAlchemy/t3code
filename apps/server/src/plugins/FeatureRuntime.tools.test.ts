@@ -243,7 +243,7 @@ const services = Layer.merge(DomainCommit.layer, FeatureEvidenceHost.layer).pipe
         projectRepositories: () => Effect.succeed([]),
         projectFolder: () =>
           Effect.succeed({ files: [], repositories: [], truncated: false, partial: false }),
-        hasUnreadableRepository: () => Effect.succeed(false),
+        readableFolders: () => Effect.succeed({ folders: new Set(), complete: true }),
         projectWorktrees: () => Effect.succeed({ worktrees: [], truncated: false, partial: false }),
         threadRepositories: () => Effect.succeed([]),
         ownsThreadCheckout: () => Effect.succeed(true),

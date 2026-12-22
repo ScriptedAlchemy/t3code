@@ -198,6 +198,50 @@ it.live("refuses checkouts, folders inside one, and any .git it cannot rule out"
   ),
 );
 
+it.live("counts a project's plain folder as readable, not as a missing repository", () =>
+  withFixture(({ fs, path, repositories, root }) =>
+    Effect.gen(function* () {
+      const project = yield* makeProject(root);
+      const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
+      const readable = yield* repositories.readableFolders(project);
+      expect(readable.complete).toBe(true);
+      expect([...readable.folders].toSorted()).toEqual([root, alpha, beta]);
+      yield* fs.writeFileString(path.join(beta, ".git", "config"), "[broken");
+      const missing = yield* repositories.readableFolders(project);
+      expect(missing.complete).toBe(false);
+      expect([...missing.folders].toSorted()).toEqual([root, alpha]);
+    }),
+  ),
+);
+
+it.live("does not read a folder that cannot prove its repository as a plain one", () =>
+  withFixture(({ fs, init, inside, path, read, repositories, root }) =>
+    Effect.gen(function* () {
+      const separate = Effect.fnUntraced(function* (folder: string, store: string) {
+        yield* fs.rename(path.join(folder, ".git"), store);
+        yield* fs.writeFileString(path.join(folder, ".git"), `gitdir: ${store}\n`);
+      });
+      const unproven = inside("unproven");
+      yield* init(unproven);
+      yield* separate(unproven, inside("store"));
+      const own = yield* makeProject(unproven, ProjectId.make("project:unproven"));
+      expect(yield* repositories.readableFolders(own)).toEqual({
+        folders: new Set(),
+        complete: false,
+      });
+      expect(yield* Effect.isFailure(read(own))).toBe(true);
+
+      // Below a plain folder, its files are not passed off as loose ones either.
+      yield* separate(path.join(root, "beta"), inside("beta-store"));
+      expect(yield* read(yield* makeProject(root))).toEqual({
+        ...complete,
+        files: ownFiles,
+        repositories: ["alpha"],
+      });
+    }),
+  ),
+);
+
 it.live("refuses the home folder, the folders around it and application data", () =>
   withFixture((built) =>
     Effect.gen(function* () {

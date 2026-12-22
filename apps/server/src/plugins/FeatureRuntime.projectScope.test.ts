@@ -307,7 +307,7 @@ describe("project-scoped feature operations", () => {
             ],
           ]),
           () => false,
-          { issues: { list: unused }, pullRequests: { list: unused } },
+          { issues: { list: unused }, pullRequests: { list: unused, repositoryFolders: unused } },
         ).pipe(Effect.provide(context));
       const invoke = yield* invoker(true);
       const reader = { ...principal, scopes: [...principal.scopes, AuthFilesystemReadScope] };
@@ -420,6 +420,7 @@ describe("project-scoped feature operations", () => {
                 }),
             },
             pullRequests: {
+              repositoryFolders: () => Effect.succeed([]),
               list: (input) =>
                 Effect.sync(() => {
                   calls.push(`pull requests of ${input.projectId}`);
