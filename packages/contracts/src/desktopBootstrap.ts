@@ -59,6 +59,12 @@ export const ProviderInstallPointer = Schema.Union([
 ]);
 export type ProviderInstallPointer = typeof ProviderInstallPointer.Type;
 
+export const DesktopPackagedPluginDefaults = Schema.Struct({
+  appPath: TrimmedNonEmptyString,
+  resourcesPath: TrimmedNonEmptyString,
+});
+export type DesktopPackagedPluginDefaults = typeof DesktopPackagedPluginDefaults.Type;
+
 export const DesktopBackendBootstrap = Schema.Struct({
   mode: Schema.Literal("desktop"),
   noBrowser: Schema.Boolean,
@@ -67,11 +73,12 @@ export const DesktopBackendBootstrap = Schema.Struct({
   t3Home: Schema.optional(Schema.String),
   host: Schema.String,
   desktopBootstrapToken: Schema.String,
+  packagedPluginDefaults: Schema.optionalKey(DesktopPackagedPluginDefaults),
   featureActivation: Schema.optionalKey(
-    Schema.Union([Schema.Literal("none"), FeatureInstallPointer]),
+    Schema.Union([Schema.Literals(["none", "unreadable"]), FeatureInstallPointer]),
   ),
   providerActivation: Schema.optionalKey(
-    Schema.Union([Schema.Literal("none"), ProviderInstallPointer]),
+    Schema.Union([Schema.Literals(["none", "unreadable"]), ProviderInstallPointer]),
   ),
   // Derives rotating tokens instead of trusting desktopBootstrapToken indefinitely; see @t3tools/shared/desktopBootstrapToken.
   desktopBootstrapSecret: Schema.optionalKey(Schema.String),

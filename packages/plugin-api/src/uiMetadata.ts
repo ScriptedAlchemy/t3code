@@ -17,6 +17,14 @@ const orderFields = {
   after: Schema.optionalKey(Schema.Array(ContributionId)),
 };
 
+export const BrowserNavigationDenyDeclaration = Schema.Struct({
+  ...orderFields,
+  kind: Schema.Literal("browser.navigation.deny"),
+  origins: Schema.NonEmptyArray(Schema.String.check(Schema.isMaxLength(512))).check(
+    Schema.isMaxLength(64),
+  ),
+});
+
 const pageTitle = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isNonEmpty(),
@@ -169,8 +177,8 @@ export const ComposerPrepareDeclaration = Schema.Struct({
 });
 
 /**
- * Feature kinds the browser can register. UI-only and hosted feature releases keep the narrower
- * set, so these never bypass the feature manifest format that introduced them.
+ * Feature kinds the browser can register. The installed web-only format accepts origin denies
+ * alongside the original UI kinds. Other feature kinds require their own manifest format.
  */
 export const BrowserUiContributionDeclaration = Schema.Union([
   ...UiContributionDeclaration.members,
@@ -179,13 +187,7 @@ export const BrowserUiContributionDeclaration = Schema.Union([
     ...orderFields,
     kind: Schema.Literals(["search.source", "browser.toolbar", "browser.menu", "browser.panel"]),
   }),
-  Schema.Struct({
-    ...orderFields,
-    kind: Schema.Literal("browser.navigation.deny"),
-    origins: Schema.NonEmptyArray(Schema.String.check(Schema.isMaxLength(512))).check(
-      Schema.isMaxLength(64),
-    ),
-  }),
+  BrowserNavigationDenyDeclaration,
   UiContextCodecDeclaration,
   Schema.Struct({ ...orderFields, kind: Schema.Literal("settings.page"), ...settingsPageFields }),
   Schema.Struct({ ...orderFields, ...uiCommandFields }),
