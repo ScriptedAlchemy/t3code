@@ -12,7 +12,9 @@ import {
 } from "@t3tools/plugin-api/feature-services";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 
 import { createWebServiceContainer, type WebServiceOwner } from "./webServices";
 
@@ -35,12 +37,12 @@ const token = {
 const providerId = "example/provider";
 const consumerId = "example/consumer";
 
-function fixture(onAcquire: Effect.Effect<void> = Effect.void) {
+function fixture(onAcquire: Effect.Effect<void> = Effect.void, input = threadLabel.input) {
   const events: string[] = [];
   let instances = 0;
   const provider = implementFeatureService({
     localId: "label",
-    definition: threadLabel,
+    definition: { ...threadLabel, input },
     acquire: Effect.gen(function* () {
       const instance = ++instances;
       events.push(`acquire:${instance}`);
@@ -201,6 +203,35 @@ it.effect("interrupts an unfinished acquisition and finalizes what it registered
     // Releasing the gate afterwards cannot revive the interrupted acquisition.
     yield* Deferred.succeed(gate, undefined);
     yield* Effect.yieldNow;
+    expect(events).toEqual(["acquire:1", "dispose:1"]);
+  }),
+);
+
+it.effect("never starts a handler whose provider closed while its input was decoded", () =>
+  Effect.gen(function* () {
+    const decoding = yield* Deferred.make<void>();
+    const gate = yield* Deferred.make<void>();
+    const { events, container } = fixture(
+      Effect.void,
+      Schema.NumberFromString.pipe(
+        Schema.decode({
+          decode: SchemaGetter.transformEffect((value: number) =>
+            Deferred.succeed(decoding, undefined).pipe(
+              Effect.andThen(Deferred.await(gate)),
+              Effect.as(value),
+            ),
+          ),
+          encode: SchemaGetter.passthrough(),
+        }),
+      ),
+    );
+    const release = container.retain(owner("thread-a"));
+    yield* acquired(container, owner("thread-a"));
+    const call = yield* invokeAs(container, owner("thread-a")).pipe(Effect.flip, Effect.forkChild);
+    yield* Deferred.await(decoding);
+    release();
+    yield* Deferred.succeed(gate, undefined);
+    expect(yield* Fiber.join(call)).toMatchObject({ reason: "unavailable" });
     expect(events).toEqual(["acquire:1", "dispose:1"]);
   }),
 );
