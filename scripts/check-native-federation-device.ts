@@ -187,6 +187,8 @@ function buildRemote(out: string, release: "v1" | "v2", platform: NativePlatform
           EXPO_NO_DOTENV: "1",
           EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS: "",
           EXPO_PUBLIC_T3_NATIVE_FIXTURE_RELEASE_ID: release,
+          // The selection pins example/native-notes, not the server-read Thread Context pairing.
+          EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ: "",
         },
         stdio: ["ignore", log, log],
         timeout: 600_000,
@@ -198,7 +200,13 @@ function buildRemote(out: string, release: "v1" | "v2", platform: NativePlatform
   const platformRoot = NodePath.join(root, platform);
   const code = NodeFS.readFileSync(NodePath.join(platformRoot, "exposed/native.bundle"), "utf8");
   NodeAssert.ok(code.includes(NESTED), "The independent fixture must contain its nested chunk.");
-  NodeAssert.match(code, new RegExp(`releaseId\\s*:\\s*["']${release}["']`));
+  // The fixture's releaseId expression varies in shape; the inlined plain release literal does not.
+  const releases = new Set(Array.from(code.matchAll(/(["'`])(v\d+)\1/g), (match) => match[2]));
+  NodeAssert.deepEqual(
+    [...releases],
+    [release],
+    `The ${release} artifact must carry only its own release.`,
+  );
   return platformRoot;
 }
 
