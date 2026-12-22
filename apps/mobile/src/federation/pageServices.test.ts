@@ -74,7 +74,18 @@ const plain: NativePluginRelease = {
   artifact: { ...provider.artifact, container: "native_plain" },
 };
 const threadA = { environmentId: "env", projectId: "project", threadId: "thread-a" };
-const HANG = 0;
+/** The provider holds this call's reply until the test releases it. */
+const HELD = 0;
+
+/** A broken guard leaves these pending. Fail in about a second, not at the project's test limit. */
+async function settled<T>(promise: Promise<T>): Promise<T> {
+  let done = false;
+  void promise.then(() => {
+    done = true;
+  });
+  await vi.waitFor(() => expect(done, "still pending").toBe(true));
+  return promise;
+}
 
 function compose(
   options: {
@@ -83,10 +94,12 @@ function compose(
     readonly capabilities?: readonly string[];
     readonly start?: Effect.Effect<void, string>;
     readonly load?: (release: NativePluginRelease) => Promise<void>;
+    readonly omitImplementation?: boolean;
   } = {},
 ) {
   const events: string[] = [];
-  const hanging = Promise.withResolvers<void>();
+  const holding = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
   let instances = 0;
   const implementation = implementFeatureService({
@@ -105,9 +118,9 @@ function compose(
       return (value: number) =>
         Effect.gen(function* () {
           const invocation = yield* FeatureServiceInvocation;
-          if (value === HANG) {
-            hanging.resolve();
-            return yield* Effect.never.pipe(
+          if (value === HELD) {
+            holding.resolve();
+            yield* Effect.promise(() => reply.promise).pipe(
               Effect.onInterrupt(() => Effect.sync(() => events.push("interrupted"))),
             );
           }
@@ -124,7 +137,7 @@ function compose(
         release,
         release.pages.map(({ localId }) => ({ localId, Component: () => null })),
         identity,
-        release.providedServices ? [implementation] : [],
+        release.providedServices && !options.omitImplementation ? [implementation] : [],
       ),
     };
   });
@@ -142,11 +155,18 @@ function compose(
   );
   const page = (pluginId: string) =>
     runtime.registry.getSnapshot().find(({ release }) => release.pluginId === pluginId)!;
-  const open = (route: Omit<NativePageTarget, "pluginId" | "pageId"> = threadA) => {
+  const open = (
+    route: Omit<NativePageTarget, "pluginId" | "pageId"> = threadA,
+    {
+      pluginId,
+      isCurrent,
+    }: { readonly pluginId?: string; readonly isCurrent?: () => boolean } = {},
+  ) => {
+    const entry = page(pluginId ?? consumer.pluginId);
     const closing = new Set<() => void>();
     const session = createNativePageSession({
-      entry: page(consumer.pluginId),
-      target: { pluginId: consumer.pluginId, pageId: "notes", ...route },
+      entry,
+      target: { pluginId: entry.release.pluginId, pageId: "notes", ...route },
       registry: runtime.registry,
       services: {
         container: runtime.services,
@@ -155,16 +175,16 @@ function compose(
           return () => closing.delete(listener);
         },
       },
-      isCurrent: () => true,
+      isCurrent: isCurrent ?? (() => true),
       open: () => true,
       back: () => {},
     });
     const close = () => {
       for (const listener of closing) listener();
     };
-    return { session, close, call: session.controller.service };
+    return { session, closing, close, call: session.controller.service };
   };
-  return { runtime, events, hanging, closed, warn, load, page, open };
+  return { runtime, events, holding, reply, closed, warn, load, page, open };
 }
 
 const cancelled = { ok: false, code: "cancelled", retryable: false };
@@ -176,44 +196,66 @@ describe("native page services", () => {
     await runtime.ready;
     const first = open();
     const second = open();
-    const other = open({ ...threadA, threadId: "thread-b" });
-    const answer = (threadId: string) => ({
+    const otherThread = { ...threadA, threadId: "thread-b" };
+    // Another machine can hold the same project and thread ids.
+    const otherEnvironment = { ...threadA, environmentId: "env-b" };
+    const answer = (route: typeof threadA) => ({
       ok: true,
-      value: { next: 42, scope: { type: "thread", ...threadA, threadId } },
+      value: { next: 42, scope: { type: "thread", ...route } },
     });
-    expect(await first.call("notes", notes, 41)).toEqual(answer("thread-a"));
-    expect(await second.call("notes", notes, 41)).toEqual(answer("thread-a"));
-    expect(await other.call("notes", notes, 41)).toEqual(answer("thread-b"));
-    expect(events).toEqual(["start:1", "start:2"]);
+    expect(await first.call("notes", notes, 41)).toEqual(answer(threadA));
+    expect(await second.call("notes", notes, 41)).toEqual(answer(threadA));
+    for (const route of [otherThread, otherEnvironment])
+      expect(await open(route).call("notes", notes, 41)).toEqual(answer(route));
+    expect(events).toEqual(["start:1", "start:2", "start:3"]);
     first.session.dispose();
-    expect(await first.call("notes", notes, 41)).toEqual(cancelled);
-    expect(await second.call("notes", notes, 41)).toEqual(answer("thread-a"));
+    expect(first.closing.size).toBe(0);
+    expect(await settled(first.call("notes", notes, 41))).toEqual(cancelled);
+    expect(await second.call("notes", notes, 41)).toEqual(answer(threadA));
     second.session.dispose();
-    await closed.promise;
-    expect(events).toEqual(["start:1", "start:2", "stop:1"]);
+    await settled(closed.promise);
+    expect(events).toEqual(["start:1", "start:2", "start:3", "stop:1"]);
     runtime.dispose();
   });
 
   it.each(["page", "back", "route", "release", "selection"] as const)(
     "cancels a running call and closes its provider when the %s ends",
     async (ending) => {
-      const { runtime, events, hanging, closed, open } = compose();
+      const { runtime, events, holding, closed, open } = compose();
       await runtime.ready;
       const { session, close, call } = open();
-      const pending = call("notes", notes, HANG);
-      await hanging.promise;
+      const pending = call("notes", notes, HELD);
+      await settled(holding.promise);
       if (ending === "page") session.dispose();
       if (ending === "back") session.controller.back();
       if (ending === "route") close();
       if (ending === "release") runtime.registry.markUnavailable(consumer.pluginId);
       if (ending === "selection") runtime.dispose();
-      expect(await pending).toEqual(cancelled);
-      await closed.promise;
+      expect(await settled(pending)).toEqual(cancelled);
+      await settled(closed.promise);
       expect(events).toEqual(["start:1", "interrupted", "stop:1"]);
-      expect(await call("notes", notes, 41)).toEqual(cancelled);
+      expect(await settled(call("notes", notes, 41))).toEqual(cancelled);
       runtime.dispose();
     },
   );
+
+  it.each([
+    ["its provider is withdrawn", unavailable],
+    ["the host replaces its registry", cancelled],
+  ] as const)("drops a reply that arrives after %s", async (change, refusal) => {
+    const { runtime, holding, reply, open } = compose();
+    await runtime.ready;
+    let current = true;
+    const { call } = open(threadA, { isCurrent: () => current });
+    const pending = call("notes", notes, HELD);
+    await settled(holding.promise);
+    if (refusal === unavailable) runtime.registry.markUnavailable(provider.pluginId);
+    else current = false;
+    reply.resolve();
+    expect(await settled(pending), change).toEqual(refusal);
+    expect(await settled(call("notes", notes, 41)), change).toEqual(refusal);
+    runtime.dispose();
+  });
 
   it("aborts one caller without cancelling another that waits for the same provider", async () => {
     const started = Promise.withResolvers<void>();
@@ -229,11 +271,12 @@ describe("native page services", () => {
     const abort = new AbortController();
     const aborted = call("notes", notes, 1, { signal: abort.signal });
     const kept = call("notes", notes, 41);
-    await started.promise;
+    await settled(started.promise);
     abort.abort();
-    expect(await aborted).toEqual(cancelled);
+    expect(await settled(aborted)).toEqual(cancelled);
     gate.resolve();
-    expect(await kept).toMatchObject({ ok: true, value: { next: 42 } });
+    expect(await settled(kept)).toMatchObject({ ok: true, value: { next: 42 } });
+    expect(await call("notes", notes, 41, { signal: abort.signal })).toEqual(cancelled);
     expect(events).toEqual(["start:1"]);
     session.dispose();
     runtime.dispose();
@@ -250,34 +293,29 @@ describe("native page services", () => {
     await runtime.ready;
     const { session, call } = open();
     const pending = call("notes", notes, 41);
-    await started.promise;
+    await settled(started.promise);
     session.dispose();
-    expect(await pending).toEqual(cancelled);
-    await closed.promise;
+    expect(await settled(pending)).toEqual(cancelled);
+    await settled(closed.promise);
     expect(events).toEqual(["start:1", "stop:1"]);
     runtime.dispose();
   });
 
-  it("answers unavailable when a provider is withdrawn or fails to start", async () => {
-    const withdrawn = compose();
-    await withdrawn.runtime.ready;
-    const page = withdrawn.open();
-    expect(await page.call("notes", notes, 41)).toMatchObject({ ok: true });
-    withdrawn.runtime.registry.markUnavailable(provider.pluginId);
-    expect(await page.call("notes", notes, 41)).toEqual(unavailable);
-    withdrawn.runtime.dispose();
-
-    const failing = compose({ start: Effect.fail("broken") });
-    await failing.runtime.ready;
-    expect(await failing.open().call("notes", notes, 41)).toEqual(unavailable);
-    failing.runtime.dispose();
+  it("answers unavailable when a provider fails to start", async () => {
+    const { runtime, open } = compose({ start: Effect.fail("broken") });
+    await runtime.ready;
+    expect(await open().call("notes", notes, 41)).toEqual(unavailable);
+    runtime.dispose();
   });
 
   it("refuses calls the route's scope or the release's declarations do not cover", async () => {
-    const { runtime, open } = compose();
+    const { runtime, events, open } = compose({ releases: [consumer, provider, plain] });
     await runtime.ready;
-    const settings = open({});
-    expect(await settings.call("notes", notes, 41)).toMatchObject({ code: "invalid-scope" });
+    const undeclared = open(threadA, { pluginId: plain.pluginId });
+    expect(await undeclared.call("notes", notes, 41)).toEqual(unavailable);
+    for (const route of [{}, { environmentId: "env", threadId: "thread-a" }])
+      expect(await open(route).call("notes", notes, 41)).toMatchObject({ code: "invalid-scope" });
+    expect(events).toEqual([]);
     const project = open({ environmentId: "env", projectId: "project" });
     expect(await project.call("notes", notes, 41)).toMatchObject({ code: "incompatible" });
     const thread = open();
@@ -305,12 +343,18 @@ describe("native service admission", () => {
     runtime.dispose();
   });
 
-  it.each(["missing", "disabled", "unloadable"] as const)(
+  it.each([
+    ["missing", "missing-service:notes"],
+    ["disabled", "missing-service:notes"],
+    ["unloadable", "missing-service:notes"],
+    ["exporting the wrong services", "unavailable-provider:notes"],
+  ] as const)(
     "shows a page as unavailable when its required provider is %s",
-    async (state) => {
+    async (state, reason) => {
       const { runtime, warn, page } = compose({
         releases: state === "missing" ? [consumer] : [consumer, provider],
         ...(state === "disabled" ? { disabled: provider.pluginId } : {}),
+        omitImplementation: state === "exporting the wrong services",
         load: async (release) => {
           if (state === "unloadable" && release.pluginId === provider.pluginId)
             throw new Error("offline");
@@ -318,9 +362,7 @@ describe("native service admission", () => {
       });
       await runtime.ready;
       expect(page(consumer.pluginId)).toMatchObject({ status: "unavailable" });
-      expect(warn).toHaveBeenCalledWith(
-        "Native plugin example/consumer is unavailable: missing-service:notes",
-      );
+      expect(warn).toHaveBeenCalledWith(`Native plugin example/consumer is unavailable: ${reason}`);
       runtime.dispose();
     },
   );

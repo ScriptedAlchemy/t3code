@@ -67,7 +67,16 @@ function fixture(release: NativePluginRelease = nativeRelease) {
   };
   const open = vi.fn(() => true);
   const back = vi.fn();
-  const input = { entry, target, registry, isCurrent: () => current, composer, open, back };
+  const input = {
+    entry,
+    target,
+    registry,
+    services: { container: () => undefined, subscribeClose: () => () => {} },
+    isCurrent: () => current,
+    composer,
+    open,
+    back,
+  };
   return {
     input,
     current: (value: boolean) => {

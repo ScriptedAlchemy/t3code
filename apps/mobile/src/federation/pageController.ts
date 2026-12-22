@@ -22,7 +22,8 @@ export function createNativePageSession(input: {
     readonly read: NativePageController["readServer"];
     readonly dispose: () => void;
   };
-  readonly services?: {
+  /** Required, so a host that forgets it fails to compile instead of refusing every call. */
+  readonly services: {
     readonly container: () => ClientServiceContainer | undefined;
     /** Fires when the route starts closing, before its screen unmounts. */
     readonly subscribeClose: (listener: () => void) => () => void;
@@ -57,15 +58,14 @@ export function createNativePageSession(input: {
   const serverRead = entry.release.requiredCapabilities.includes(NATIVE_SERVER_READ_CAPABILITY)
     ? input.bindServerRead?.(scope, entry.release, active)
     : undefined;
-  const services =
-    input.services && declaresNativeServices(entry.release)
-      ? createNativeServiceSession({
-          pluginId,
-          scope,
-          container: input.services.container,
-          isCurrent: active,
-        })
-      : undefined;
+  const services = declaresNativeServices(entry.release)
+    ? createNativeServiceSession({
+        pluginId,
+        scope,
+        container: input.services.container,
+        isCurrent: active,
+      })
+    : undefined;
   const closeBridges = () => {
     serverRead?.dispose();
     services?.dispose();
@@ -76,7 +76,7 @@ export function createNativePageSession(input: {
           if (!active()) closeBridges();
         })
       : undefined;
-  const unsubscribeClose = services && input.services?.subscribeClose(services.dispose);
+  const unsubscribeClose = services && input.services.subscribeClose(services.dispose);
   const controller: NativePageController = {
     readServer: (operation, args, options) => {
       if (!active() || options?.signal?.aborted)
