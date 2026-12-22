@@ -130,6 +130,7 @@ import {
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
+import { queuedMessageOwner, withQueuedEditAuthor } from "./queuedMessageAuthor.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -4318,7 +4319,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const { messages } = projection;
     const unattended = new Set(
       messages
-        .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
+        .filter(
+          (message) =>
+            queuedMessageOwner(message) !== "user" || message.scheduledTaskId !== undefined,
+        )
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
@@ -5765,7 +5769,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .filter(
             (message) =>
               message.role === "user" &&
-              (message.createdBy !== "user" ||
+              (queuedMessageOwner(message) !== "user" ||
                 message.scheduledTaskId !== undefined ||
                 message.notification !== undefined ||
                 message.delegatedCompletion !== undefined),
@@ -14910,23 +14914,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
-    yield* ensureGoalCommandSupported(
-      command,
-      {
-        ...queuedMessage,
-        text: command.text,
-        attachments: command.attachments ?? queuedMessage.attachments,
-      },
-      modelSelection.instanceId,
-    );
+    const editedMessage = {
+      ...withQueuedEditAuthor(queuedMessage, command),
+      text: command.text,
+      attachments: command.attachments ?? queuedMessage.attachments,
+    };
+    yield* ensureGoalCommandSupported(command, editedMessage, modelSelection.instanceId);
     const editProblem =
       queuedRun.outputSchema === undefined
         ? null
-        : outputRequestProblem(queuedRun.outputSchema, {
-            ...queuedMessage,
-            text: command.text,
-            attachments: command.attachments ?? queuedMessage.attachments,
-          });
+        : outputRequestProblem(queuedRun.outputSchema, editedMessage);
     if (editProblem !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -14946,12 +14943,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
-      (isNativeSlashCommand({
-        ...queuedMessage,
-        text: command.text,
-        attachments: command.attachments ?? queuedMessage.attachments,
-      }) ||
-        (yield* limitForbidsParkedSteer))
+      (isNativeSlashCommand(editedMessage) || (yield* limitForbidsParkedSteer))
     ) {
       const { steerWhenReadyRunId: _, ...queued } = updatedRun;
       updatedRun = queued;
@@ -14978,9 +14970,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { runId: queuedRun.id },
       });
-    const editedAttachments =
-      command.attachments === undefined ? {} : { attachments: command.attachments };
-    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = editedMessage;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -14989,14 +14979,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
       payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
-        text: command.text,
-        ...editedAttachments,
+        ...(command.modelSelection === undefined ? editedMessage : pinnedMessage),
         ...(command.context ? { context: command.context } : {}),
         updatedAt: now,
       }),
     });
     if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
+      const {
+        senderThreadId: _senderThreadId,
+        linkedSender: _linkedSender,
+        ...authorlessItem
+      } = queuedTurnItem;
+      const { createdBy, creationSource, senderThreadId, linkedSender } = editedMessage;
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.threadId,
@@ -15005,9 +14999,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
         payload: withoutGuestAttribution({
-          ...queuedTurnItem,
-          text: command.text,
-          ...editedAttachments,
+          ...authorlessItem,
+          createdBy,
+          creationSource,
+          ...(senderThreadId === undefined ? {} : { senderThreadId }),
+          ...(linkedSender === undefined ? {} : { linkedSender }),
+          text: editedMessage.text,
+          attachments: editedMessage.attachments,
           ...(command.context ? { context: command.context } : {}),
           updatedAt: now,
         }),

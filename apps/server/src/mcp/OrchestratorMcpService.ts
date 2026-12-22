@@ -133,6 +133,7 @@ import {
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
+import { queuedMessageOwner } from "../orchestration-v2/queuedMessageAuthor.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -3738,7 +3739,11 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(threadManagementFailure));
         const parentMessageIds = new Set(
           stopped.messages
-            .filter((message) => message.senderThreadId === scope.thread.threadId)
+            .filter(
+              (message) =>
+                message.senderThreadId === scope.thread.threadId &&
+                queuedMessageOwner(message) !== "user",
+            )
             .map((message) => message.id),
         );
         for (const run of stopped.runs) {

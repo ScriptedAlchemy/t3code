@@ -54,6 +54,8 @@ describe("Spec: Queue and Holds", () => {
       Story.when(
         Thread.queue(t1, "agent-issue", { createdBy: "agent", creationSource: "server" }),
         Thread.queue(t1, "user-follow-up"),
+        // The person still waits on their message after an agent rewrites it.
+        Thread.editQueued(t1, 1, { text: "rewritten-follow-up", createdBy: "agent" }),
       ),
       Story.emit(Provider.turnFailed(t1, { message: "transient 502" })),
       Story.runs(t1, ["failed", "queued:held", "queued:held"]),
@@ -64,6 +66,9 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, /agent-issue$/),
       Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
+      Story.when(Thread.settle(t1)),
+      Story.rejected("OrchestratorDispatchError", /has a queued message/),
       Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
     );
   });
