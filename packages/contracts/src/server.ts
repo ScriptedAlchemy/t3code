@@ -70,9 +70,14 @@ export const SettingsRejectedIssue = Schema.Struct({
 });
 export type SettingsRejectedIssue = typeof SettingsRejectedIssue.Type;
 
-export const ServerConfigIssue = Schema.Union([
+export const KeybindingsConfigIssue = Schema.Union([
   KeybindingsMalformedConfigIssue,
   KeybindingsInvalidEntryIssue,
+]);
+export type KeybindingsConfigIssue = typeof KeybindingsConfigIssue.Type;
+
+export const ServerConfigIssue = Schema.Union([
+  ...KeybindingsConfigIssue.members,
   SettingsRejectedIssue,
 ]);
 export type ServerConfigIssue = typeof ServerConfigIssue.Type;
