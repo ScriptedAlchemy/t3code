@@ -3,15 +3,23 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
+import * as NodeV8 from "node:v8";
 import * as NodeZlib from "node:zlib";
 
 import packageJson from "../package.json" with { type: "json" };
 
-/** Records the build whose modules a warm-up has cached. Set while that build still needs one. */
-let pendingMarker: { readonly path: string; readonly build: string } | undefined;
+interface WarmUp {
+  readonly cache: NodeModule.EnableCompileCacheOptions & { readonly directory: string };
+  readonly marker: string;
+  readonly build: string;
+}
 
-export const compileCacheNeedsWarmUp = () => pendingMarker !== undefined;
+/** Set while this build's cache still has to be written by a warm-up process. */
+let pendingWarmUp: WarmUp | undefined;
+
+export const compileCacheNeedsWarmUp = () => pendingWarmUp !== undefined;
 
 function openCompileCacheDirectory(): string | undefined {
   const cacheRoot =
@@ -43,15 +51,39 @@ export function enableCliCompileCache(): void {
  */
 export function enableServerCompileCache(cliUrl: string): void {
   try {
-    const directory = openCompileCacheDirectory();
-    if (directory === undefined || process.env.NODE_DISABLE_COMPILE_CACHE) return;
-    const install = NodeZlib.crc32(NodePath.dirname(NodeURL.fileURLToPath(cliUrl))).toString(16);
-    const path = NodePath.join(directory, `warmed-${install}`);
-    const build = `${cliUrl} ${packageJson.version} ${process.version}`;
-    if (readMarker(path) === build) NodeModule.enableCompileCache(directory);
-    else if (!Reflect.get(globalThis, Symbol.for("t3code.preparedServerCache"))) {
-      pendingMarker = { path, build };
+    if (
+      process.env.NODE_DISABLE_COMPILE_CACHE ||
+      Reflect.get(globalThis, Symbol.for("t3code.preparedServerCache"))
+    ) {
+      return;
     }
+    const directory = openCompileCacheDirectory();
+    if (directory === undefined) return;
+    // The desktop's --require script names its own folder when it has no prepared cache to use.
+    const desktopDirectory: unknown = Reflect.get(
+      globalThis,
+      Symbol.for("t3code.serverCacheDirectory"),
+    );
+    const cache =
+      typeof desktopDirectory === "string"
+        ? { directory: desktopDirectory, portable: true }
+        : { directory };
+    const cliPath = NodeURL.fileURLToPath(cliUrl);
+    const install = NodeZlib.crc32(NodePath.dirname(cliPath)).toString(16);
+    const marker = NodePath.join(cache.directory, `warmed-${install}`);
+    // A bundle's entry names its chunks by content hash, so it changes with any of them.
+    const entry = NodeSea.isSea()
+      ? new Uint8Array(NodeSea.getRawAsset("binMain.mjs"))
+      : NodeFS.readFileSync(cliPath);
+    const build = [
+      cliUrl,
+      packageJson.version,
+      NodeZlib.crc32(entry),
+      process.version,
+      NodeV8.cachedDataVersionTag(),
+    ].join(" ");
+    if (readMarker(marker) === build) NodeModule.enableCompileCache(cache);
+    else pendingWarmUp = { cache, marker, build };
   } catch {}
 }
 
@@ -69,14 +101,21 @@ export async function writeServerCompileCache(
   loadServer: () => Promise<unknown>,
 ): Promise<void> {
   enableServerCompileCache(cliUrl);
-  if (pendingMarker === undefined) return;
+  if (pendingWarmUp === undefined) return;
   try {
     NodeOS.setPriority(NodeOS.constants.priority.PRIORITY_BELOW_NORMAL);
   } catch {
     // Only ordering; a system that refuses it still gets the cache.
   }
-  enableCliCompileCache();
+  NodeModule.enableCompileCache(pendingWarmUp.cache);
+  const active = NodeModule.getCompileCacheDir();
+  if (active === undefined) return;
   await loadServer();
+  // Node reports no write errors, but a failed write leaves its temporary file behind.
+  const temporaryFiles = () =>
+    NodeFS.readdirSync(active).filter((name) => !/^[0-9a-f]{8}$/.test(name));
+  const earlier = new Set(temporaryFiles());
   NodeModule.flushCompileCache();
-  NodeFS.writeFileSync(pendingMarker.path, pendingMarker.build);
+  if (temporaryFiles().some((name) => !earlier.has(name))) return;
+  NodeFS.writeFileSync(pendingWarmUp.marker, pendingWarmUp.build);
 }

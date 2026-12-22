@@ -25,6 +25,13 @@ export const cacheKey = (active: string, filename: string) =>
     .toString(16)
     .padStart(8, "0");
 
+/**
+ * The folder Node uses inside a portable cache directory, known before the cache is on: once on, it
+ * cannot be turned off. Generation verifies this too.
+ */
+const portableCacheFolder = () =>
+  `${process.version}-${process.arch}-${NodeV8.cachedDataVersionTag().toString(16).padStart(8, "0")}`;
+
 export function seedPreparedCache(prepared: string, active: string, runtime: string): boolean {
   try {
     const manifest: unknown = JSON.parse(
@@ -129,14 +136,16 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
         } catch {}
       });
     }
-    const result = NodeModule.enableCompileCache({
-      directory,
-      portable: true,
-    });
-    const active = NodeModule.getCompileCacheDir();
-    if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED || !active) return false;
-    const seeded = seedPreparedCache(prepared, active, runtimeIdentity());
-    if (seeded) Reflect.set(globalThis, Symbol.for("t3code.preparedServerCache"), true);
+    const active = NodePath.join(directory, portableCacheFolder());
+    NodeFS.mkdirSync(active, { recursive: true });
+    if (!seedPreparedCache(prepared, active, runtimeIdentity())) {
+      // The server's own cache logic takes over in this folder.
+      Reflect.set(globalThis, Symbol.for("t3code.serverCacheDirectory"), directory);
+      return false;
+    }
+    const result = NodeModule.enableCompileCache({ directory, portable: true });
+    if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED) return false;
+    Reflect.set(globalThis, Symbol.for("t3code.preparedServerCache"), true);
     return true;
   } catch {
     return false;
@@ -166,6 +175,8 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   await import(NodeURL.pathToFileURL(NodePath.join(dist, server)).href);
   NodeModule.flushCompileCache();
   const active = NodeModule.getCompileCacheDir()!;
+  if (NodePath.basename(active) !== portableCacheFolder())
+    throw new Error("Packaged engine cache folder format is unsupported");
   const candidates = [
     cli,
     server,

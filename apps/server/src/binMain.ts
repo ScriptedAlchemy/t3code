@@ -3,6 +3,7 @@ import {
   enableServerCompileCache,
   writeServerCompileCache,
 } from "./cliCompileCache.ts";
+import { isCliOnlyCommand } from "./cliCommandNames.ts";
 
 // Packaged builds load this graph with require(esm): top-level await anywhere in it breaks them.
 // ACP agents spawn `acp-mcp-bridge` per session and `acp-mcp-call` per tool call, so those fast
@@ -91,13 +92,9 @@ export async function runCliCommand() {
     ]);
     await runCursorSdkWorker(NodeServices.layer);
   } else {
-    const startsServer =
-      command === undefined ||
-      command.startsWith("-") ||
-      command === "serve" ||
-      command === "start";
-    if (startsServer) enableServerCompileCache(import.meta.url);
-    else enableCliCompileCache();
+    // Anything else starts a server, including `t3 <folder>`.
+    if (isCliOnlyCommand(command)) enableCliCompileCache();
+    else enableServerCompileCache(import.meta.url);
     // Windows desktop launches without stdin; attach before reading, except on fast paths using pipes.
     const { attachConsoleStdin } = await import("./cli/consoleStdin.ts");
     attachConsoleStdin();

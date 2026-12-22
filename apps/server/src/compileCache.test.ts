@@ -20,7 +20,8 @@ const listen = async (server: NodeHttp.Server) => {
   return (server.address() as NodeNet.AddressInfo).port;
 };
 
-// Whichever process writes the cache holds its own thread until the server answers a request.
+// Whichever process writes the cache holds its own thread until the server answers a request, then
+// stops short of writing, so any entry found after the server quits came from the server.
 // A server that writes the cache itself can never answer; the timeout only ends that deadlock.
 const holdCacheWrite = (serverPort: number, reportPort: number) => `
 import { spawnSync } from "node:child_process";
@@ -31,15 +32,28 @@ const probe = \`
   }).then((response) => response.ok, () => false);
   await fetch("http://127.0.0.1:${reportPort}/" + answered);
 \`;
-const { flushCompileCache } = NodeModule.default;
 NodeModule.default.flushCompileCache = () => {
   spawnSync(process.execPath, ["--input-type=module", "-e", probe]);
-  flushCompileCache();
+  process.exit();
 };
 NodeModule.syncBuiltinESMExports();
 `;
 
-it("answers requests while the first start's compile cache is written", async () => {
+const source = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url));
+
+it.each([
+  { start: "t3 serve", args: () => [source("./bin.ts"), "serve"] },
+  { start: "t3 <folder>", args: (home: string) => [source("./bin.ts"), home] },
+  {
+    start: "the desktop app without a prepared cache",
+    args: (home: string) => [
+      "--require",
+      source("../../desktop/src/compileCache.ts"),
+      NodePath.join(home, "app.asar", "bin.ts"),
+      "serve",
+    ],
+  },
+])("$start leaves the first start's compile cache to another process", async ({ args }) => {
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-compile-cache-"));
   const reservation = NodeHttp.createServer();
   const port = await listen(reservation);
@@ -49,13 +63,15 @@ it("answers requests while the first start's compile cache is written", async ()
   const reports = NodeHttp.createServer();
   const report = next<[NodeHttp.IncomingMessage, NodeHttp.ServerResponse]>(reports, "request");
   const hook = NodePath.join(home, "hook.mjs");
+  const cache = NodePath.join(home, "cache");
+  await NodeFSP.mkdir(cache);
+  await NodeFSP.symlink(source("."), NodePath.join(home, "app.asar"), "junction");
   await NodeFSP.writeFile(hook, holdCacheWrite(port, await listen(reports)));
 
   const server = NodeChildProcess.spawn(
     process.execPath,
     [
-      NodeURL.fileURLToPath(new URL("./bin.ts", import.meta.url)),
-      "serve",
+      ...args(home),
       "--no-browser",
       "--host=127.0.0.1",
       `--port=${port}`,
@@ -68,8 +84,13 @@ it("answers requests while the first start's compile cache is written", async ()
         PATH: process.env.PATH,
         HOME: home,
         USERPROFILE: home,
-        XDG_CACHE_HOME: NodePath.join(home, "cache"),
+        XDG_CACHE_HOME: cache,
+        TMPDIR: cache,
+        TEMP: cache,
+        TMP: cache,
         T3CODE_HOME: NodePath.join(home, "t3"),
+        // Plain Node ignores this; the desktop's script uses it to recognise the server.
+        ELECTRON_RUN_AS_NODE: "1",
         CODEX_HOME: NodePath.join(home, "codex"),
         CLAUDE_CONFIG_DIR: NodePath.join(home, "claude"),
         NODE_OPTIONS: `--import ${NodeURL.pathToFileURL(hook).href}`,
@@ -84,6 +105,11 @@ it("answers requests while the first start's compile cache is written", async ()
     ]);
     response.end();
     assert.strictEqual(request.url, "/true");
+    server.kill();
+    await exited;
+    const files = await NodeFSP.readdir(cache, { recursive: true, withFileTypes: true });
+    const entries = files.filter((file) => file.isFile() && /^[0-9a-f]{8}$/.test(file.name));
+    assert.strictEqual(entries.length, 0, "cache entries the server wrote while quitting");
   } finally {
     server.kill();
     await exited;
