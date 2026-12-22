@@ -619,6 +619,61 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect.each([
+    { result: "completed", announced: true },
+    { result: "failed", announced: true },
+    { result: "completed", announced: false },
+  ] as const)(
+    "does not repeat a $result result when a later approval ends (announced here: $announced)",
+    ({ result, announced }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)));
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        const publish = (overrides: Partial<OrchestrationV2ThreadShell>) =>
+          Effect.gen(function* () {
+            yield* Ref.set(currentShell, shell({ status: result, ...overrides }));
+            yield* relay.publishThread(THREAD_ID);
+            // Results and clears are confirmed after a short hold.
+            yield* TestClock.adjust("5 seconds");
+            yield* relay.drain;
+          });
+        const phases = () => publications.map(({ state }) => state?.phase ?? null);
+        const at = (time: string) => DateTime.makeUnsafe(`2026-09-04T${time}.000Z`);
+        const finished = {
+          latestRunId: RunId.make("run-1"),
+          latestRunCompletedAt: announced ? at("12:00:01") : at("11:59:00"),
+        };
+        const before = announced ? [result] : [];
+
+        yield* publish({ ...finished, updatedAt: finished.latestRunCompletedAt });
+        assert.deepEqual(phases(), before);
+        yield* publish({
+          ...finished,
+          updatedAt: at("12:10:00"),
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("turn-item:policy-approval"),
+            kind: "permission",
+            createdAt: at("12:10:00"),
+            blocking: false,
+            userOnly: true,
+          },
+        });
+        assert.deepEqual(phases(), [...before, "waiting_for_approval"]);
+
+        yield* publish({ ...finished, updatedAt: at("12:20:00") });
+        assert.deepEqual(phases(), [...before, "waiting_for_approval", null]);
+        yield* publish({ ...finished, title: "Renamed", updatedAt: at("12:21:00") });
+        assert.deepEqual(phases(), [...before, "waiting_for_approval", null]);
+
+        yield* publish({
+          latestRunId: RunId.make("run-2"),
+          latestRunCompletedAt: at("12:30:00"),
+          updatedAt: at("12:30:00"),
+        });
+        assert.deepEqual(phases(), [...before, "waiting_for_approval", null, result]);
+      }),
+  );
+
   it.effect("reads a tool completion only when it can end background work", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
