@@ -328,6 +328,16 @@ The optional thread-context example pairs a composer action with a read-only ser
 
 For automatic model checks, [enable the server-only TLA-ts plugin](../../packages/plugin-tla-ts/README.md). It sends the thread’s agent a bounded result for models in the current checkout, including the actions that caused a violation.
 
+### Route saved-thread code queries to a plugin
+
+Install and enable a feature release on the server that owns the checkout. Its read tool and thread operation must both be named `code-query`, with operation version `1`. The operation receives the [project code query](../../packages/contracts/src/projectCode.ts) and returns a `ProjectCodeQueryResult` for that operation and checkout. For TraceDecay, use a release with a matching native engine for the server platform.
+
+Set `T3CODE_THREAD_CODE_PLUGIN=tracedecay/workspace` in the server environment (or use your plugin ID) and restart the server. Run `t3_project_code_query` with a project ID, a saved thread ID and a symbols query for a known function. Check the returned checkout path and symbol. The same selection applies to WebSocket queries with a thread ID.
+
+The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use this route. Queries for archived threads or projects fail while it is selected. If the plugin is unavailable or returns an incompatible result, the request fails without retrying against the built-in index. The caller sees a generic analysis failure (`worker-failed` or `invalid-result`). For a refused plugin call, the server log records the plugin error code under `Thread code plugin query failed`. Queries without a thread ID, including draft search, still use that index. Background indexing, index events and checkpoint file history are unchanged.
+
+Unset `T3CODE_THREAD_CODE_PLUGIN` and restart the server to restore built-in queries for all threads. This switch leaves both stores intact.
+
 ### Read canonical execution evidence
 
 Set the feature release manifest to `format: 29` and declare `evidence: { version: "3" }` to read `node`, `subagent`, `runtime-request` and `provider-thread` records from the admitted thread. Keep the kind and filters fixed when following a query cursor. Read record chunks at the returned revision, follow `nextOffset` and restart the read if it goes stale. Earlier evidence versions keep their existing reads. [Evidence API](../../packages/plugin-api/src/featureEvidence.ts)
