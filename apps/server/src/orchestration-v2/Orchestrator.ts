@@ -2208,12 +2208,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return resolveThreadPolicy(command.threadId, BUILTIN_CHAT_POLICY_BINDING);
     return serverSettings.getThreadPolicyDefault(command.projectId).pipe(
-      Effect.tapError((cause) =>
-        Effect.logWarning("Cannot read the thread policy default", { cause }),
-      ),
       Effect.mapError(
-        () =>
-          new ThreadPolicyRefusal({ threadId: commandThreadId(command), reason: "unavailable" }),
+        ({ message }) =>
+          new ThreadPolicyRefusal({
+            threadId: command.threadId,
+            reason: "unavailable",
+            detail: message,
+          }),
       ),
       Effect.flatMap((selection) =>
         ThreadPolicyRegistry.resolveThreadPolicyDefault(selection, threadPolicies).pipe(
@@ -22590,15 +22591,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request,
         );
       }
+      const label = `for project ${policy.projectId}`;
+      const selection = yield* serverSettings.getThreadPolicyDefault(policy.projectId).pipe(
+        Effect.mapError(
+          ({ message }) =>
+            new ThreadPolicyRegistry.ThreadPolicyDelegationRefusal({
+              policy: label,
+              reason: "unavailable",
+              detail: message,
+            }),
+        ),
+      );
       return yield* ThreadPolicyRegistry.admitThreadPolicyDelegation(
-        serverSettings
-          .getThreadPolicyDefault(policy.projectId)
-          .pipe(
-            Effect.flatMap((selection) =>
-              ThreadPolicyRegistry.resolveThreadPolicyDefault(selection, threadPolicies),
-            ),
-          ),
-        `for project ${policy.projectId}`,
+        ThreadPolicyRegistry.resolveThreadPolicyDefault(selection, threadPolicies),
+        label,
         request,
       );
     }),

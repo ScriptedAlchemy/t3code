@@ -26,7 +26,7 @@ import {
   isSecretReference,
   type SecretReference,
   type SecretProviderId,
-  type ThreadPolicyDefaultSelection,
+  ThreadPolicyDefaultSelection,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
@@ -448,6 +448,27 @@ const makeSecretUseRevisions = () => {
   };
 };
 
+/** Names the setting at fault but never its value, which can hold a secret. */
+export class ThreadPolicyDefaultError extends Schema.TaggedError<ThreadPolicyDefaultError>()(
+  "ThreadPolicyDefaultError",
+  {
+    problem: Schema.Literals(["unreadable", "not-an-object", "invalid-setting"]),
+    setting: Schema.optionalKey(Schema.String),
+  },
+) {
+  override get message(): string {
+    const unknownPolicy =
+      "T3 Code cannot tell which thread policy to use for new threads in this project";
+    if (this.problem === "unreadable")
+      return `T3 Code could not read settings.json, so ${unknownPolicy}. On the computer running T3 Code, check that the file can be opened, then try again.`;
+    const [fault, fix] =
+      this.setting === undefined
+        ? ["it is not a valid JSON object", "fix the file"]
+        : [`${this.setting} is not valid`, "correct that setting"];
+    return `settings.json was rejected because ${fault}, so ${unknownPolicy}. On the computer running T3 Code, ${fix}, then try again. Running "t3 doctor" there shows where the file is.`;
+  }
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -460,10 +481,13 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** The policy new threads in a project inherit. Fails while the settings file is rejected. */
+    /**
+     * The policy new threads in a project inherit. Still answers while the settings file is
+     * rejected, and fails only when the file cannot say whether a policy was chosen.
+     */
     readonly getThreadPolicyDefault: (
       projectId: ProjectId | null,
-    ) => Effect.Effect<ThreadPolicyDefaultSelection, ServerSettingsError>;
+    ) => Effect.Effect<ThreadPolicyDefaultSelection, ThreadPolicyDefaultError>;
 
     /** Host-only approval fence, read with the corresponding committed settings under the write lock. */
     readonly getSecretUseSnapshot: (
@@ -573,6 +597,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     getSettings,
     getThreadPolicyDefault: (projectId) =>
       getSettings.pipe(
+        Effect.orDie,
         Effect.map(
           (settings) =>
             resolveProjectSettings(settings, projectId).settings.defaultThreadPolicySelection,
@@ -859,6 +884,46 @@ export const readServerSettingsFileFailure = Effect.gen(function* () {
     reason: squashed instanceof Error ? squashed.message : String(squashed),
   });
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFileFailure"));
+
+const decodeThreadPolicyDefaultExit = Schema.decodeUnknownExit(ThreadPolicyDefaultSelection);
+
+/**
+ * The policy a rejected settings file chose for a project, judged by the values that decide it, so
+ * a bad value anywhere else neither hides the choice nor blocks new threads.
+ */
+function readRejectedThreadPolicyDefault(
+  raw: string,
+  managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
+  projectId: ProjectId | null,
+): Effect.Effect<ThreadPolicyDefaultSelection, ThreadPolicyDefaultError> {
+  const parsed = decodeSettingsFileJsonExit(raw);
+  const file = Exit.isSuccess(parsed) ? managed.withDefaults(parsed.value) : undefined;
+  if (!isSettingsRecord(file))
+    return Effect.fail(new ThreadPolicyDefaultError({ problem: "not-an-object" }));
+  const invalid = (setting: string) =>
+    Effect.fail(new ThreadPolicyDefaultError({ problem: "invalid-setting", setting }));
+
+  let chosen = file.defaultThreadPolicySelection;
+  let setting = "defaultThreadPolicySelection";
+  const projects = file.projectSettingsOverrides;
+  if (projectId !== null && projects !== undefined) {
+    if (!isSettingsRecord(projects)) return invalid("projectSettingsOverrides");
+    // The settings schema trims project ids too.
+    const saved = Object.entries(projects).findLast(([id]) => id.trim() === projectId);
+    if (saved !== undefined) {
+      const [, project] = saved;
+      const path = `projectSettingsOverrides.${projectId}`;
+      if (!isSettingsRecord(project)) return invalid(path);
+      if (project.defaultThreadPolicySelection !== undefined) {
+        chosen = project.defaultThreadPolicySelection;
+        setting = `${path}.defaultThreadPolicySelection`;
+      }
+    }
+  }
+  const selection = decodeThreadPolicyDefaultExit(chosen ?? null);
+  return Exit.isSuccess(selection) ? Effect.succeed(selection.value) : invalid(setting);
+}
+
 const LegacyProviderSettingsJson = fromLenientJson(
   Schema.Struct({
     providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
@@ -1433,23 +1498,24 @@ const make = Effect.gen(function* () {
   const getThreadPolicyDefault = Effect.fn("ServerSettings.getThreadPolicyDefault")(function* (
     projectId: ProjectId | null,
   ) {
-    let settings = managed.defaults;
-    if (yield* readConfigExists) {
-      const file = decodeSettingsFile(
-        yield* readRawConfig,
-        managed,
-        retiredCliHomePath(pathService, stateDir),
-      );
-      if (file.failure !== undefined)
-        return yield* new ServerSettingsError({
-          settingsPath,
-          operation: "read-file",
-          cause: Cause.squash(file.failure),
-        });
-      settings = file.settings;
-    }
-    return resolveProjectSettings(managed.applyLocks(settings), projectId).settings
-      .defaultThreadPolicySelection;
+    const policyIn = (settings: ServerSettings) =>
+      resolveProjectSettings(managed.applyLocks(settings), projectId).settings
+        .defaultThreadPolicySelection;
+    // The administrator's choice stands whatever the file holds.
+    if (managed.lockedPaths.includes("defaultThreadPolicySelection"))
+      return policyIn(managed.defaults);
+    const raw = yield* readConfigExists.pipe(
+      Effect.flatMap((exists) => (exists ? readRawConfig : Effect.undefined)),
+      Effect.tapError((cause) =>
+        Effect.logWarning("Cannot read the thread policy default", { cause }),
+      ),
+      Effect.mapError(() => new ThreadPolicyDefaultError({ problem: "unreadable" })),
+    );
+    if (raw === undefined) return policyIn(managed.defaults);
+    const file = decodeSettingsFile(raw, managed, retiredCliHomePath(pathService, stateDir));
+    return file.failure === undefined
+      ? policyIn(file.settings)
+      : yield* readRejectedThreadPolicyDefault(raw, managed, projectId);
   });
 
   const loadSettingsFromDisk = Effect.gen(function* () {

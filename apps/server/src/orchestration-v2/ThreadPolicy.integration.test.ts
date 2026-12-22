@@ -588,11 +588,16 @@ const withFirstMessage = (command: ReturnType<typeof create>) => ({
   },
 });
 
-it.effect("starts nothing while the settings file that names the policy is unreadable", () =>
+it.effect("a rejected settings file blocks new threads only when it hides the policy choice", () =>
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const fs = yield* FileSystem.FileSystem;
     const { settingsPath } = yield* ServerConfig.ServerConfig;
+    const reject = Effect.fn("reject")(function* (contents: string) {
+      yield* fs.writeFileString(settingsPath, contents);
+      const rejected = yield* settings.updateSettings({ pstackEnabled: true }).pipe(Effect.flip);
+      assert.equal(rejected.operation, "read-file");
+    });
     const saved = JSON.stringify({
       defaultThreadPolicySelection: selection,
       projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: budgetSelection } },
@@ -606,24 +611,93 @@ it.effect("starts nothing while the settings file that names the policy is unrea
         policy: { type: "project-default", projectId },
         request: delegationRequest(ThreadId.make("linked-sender"), "premium-model", "low"),
       });
-      // Bad JSON, then valid JSON whose saved choice cannot be read.
-      for (const contents of [saved.slice(0, -1), saved.replace('"configVersion":1,', "")]) {
-        yield* fs.writeFileString(settingsPath, contents);
-        yield* settings.getSettings;
-        assert.equal(yield* refusalOf(orchestrator.dispatch(command)), "unavailable");
+      const bindingOf = (threadId: ThreadId) =>
+        orchestrator
+          .getScopedThreadPolicy(policyRead(threadId), readScopes)
+          .pipe(Effect.map(({ binding }) => binding));
+
+      yield* fs.writeFileString(settingsPath, saved);
+      const existing = create("policy-existing");
+      yield* orchestrator.dispatch(existing);
+
+      for (const [contents, fault] of [
+        [saved.slice(0, -1), "it is not a valid JSON object"],
+        [
+          JSON.stringify({
+            defaultThreadPolicySelection: selection,
+            projectSettingsOverrides: {
+              [projectId]: {
+                defaultThreadPolicySelection: { ...budgetSelection, configVersion: "s3cret" },
+              },
+            },
+          }),
+          `projectSettingsOverrides.${projectId}.defaultThreadPolicySelection is not valid`,
+        ],
+      ] as const) {
+        yield* reject(contents);
+        const refusal = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+        const denial = yield* incoming.pipe(Effect.flip);
+        assert.equal(refusal._tag, "ThreadPolicyRefusal");
+        assert.equal(denial.reason, "unavailable");
+        for (const { message } of [refusal, denial]) {
+          assert.include(message, `settings.json was rejected because ${fault}`);
+          assert.notMatch(message, /plugin|s3cret|worker-model/);
+        }
         assert.isNull(yield* orchestrator.getThreadShell(command.threadId));
-        assert.equal((yield* incoming.pipe(Effect.flip)).reason, "unavailable");
+        assert.equal(yield* fs.readFileString(settingsPath), contents);
       }
       yield* orchestrator.dispatch(create("policy-unreadable-explicit", selection));
+
+      // A thread already bound to a policy stays usable under it.
+      yield* orchestrator.dispatch(
+        send(existing.threadId, "policy-existing", { type: "defer_start" }),
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("policy-existing:stop"),
+        threadId: existing.threadId,
+      });
+      const kept = yield* orchestrator.getThreadProjection(existing.threadId);
+      assert.lengthOf(kept.messages, 1);
+      assert.notInclude(["queued", "running"], kept.runs[0]?.status);
+      assert.deepEqual(yield* bindingOf(existing.threadId), { ...budgetSelection, revision: 1 });
+
+      const project = (value: unknown) => ({
+        projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: value } },
+      });
+      for (const [name, choice, binding, delegation] of [
+        ["none", {}, BUILTIN_CHAT_POLICY_BINDING, "admitted"],
+        [
+          "environment",
+          { defaultThreadPolicySelection: budgetSelection },
+          { ...budgetSelection, revision: 1 },
+          "denied",
+        ],
+        ["project", project(budgetSelection), { ...budgetSelection, revision: 1 }, "denied"],
+        [
+          "project-chat",
+          { defaultThreadPolicySelection: budgetSelection, ...project(null) },
+          BUILTIN_CHAT_POLICY_BINDING,
+          "admitted",
+        ],
+      ] as const) {
+        const contents = JSON.stringify({ enableProviderUpdateChecks: "yes", ...choice });
+        yield* reject(contents);
+        const inherited = create(`policy-unrelated-${name}`);
+        yield* orchestrator.dispatch(inherited);
+        assert.deepEqual(yield* bindingOf(inherited.threadId), binding, name);
+        const admission = yield* incoming.pipe(
+          Effect.as("admitted"),
+          Effect.catch(({ reason }) => Effect.succeed(reason)),
+        );
+        assert.equal(admission, delegation, name);
+        assert.equal(yield* fs.readFileString(settingsPath), contents);
+      }
 
       // No watcher runs here, so the repair is seen only by reading the file.
       yield* fs.writeFileString(settingsPath, saved);
       yield* orchestrator.dispatch(command);
-      assert.deepEqual(
-        (yield* orchestrator.getScopedThreadPolicy(policyRead(command.threadId), readScopes))
-          .binding,
-        { ...budgetSelection, revision: 1 },
-      );
+      assert.deepEqual(yield* bindingOf(command.threadId), { ...budgetSelection, revision: 1 });
       assert.equal((yield* incoming.pipe(Effect.flip)).reason, "denied");
     }).pipe(Effect.provide(layerOver("thread-policy-unreadable", settings)), Effect.scoped);
   }).pipe(Effect.provide(layerSettingsFile), Effect.scoped),
