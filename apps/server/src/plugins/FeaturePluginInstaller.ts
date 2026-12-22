@@ -387,12 +387,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   const acquireCompanion = Effect.fn("FeaturePluginInstaller.acquireCompanion")(function* (
     source: string,
     pin: string,
-    operation: "enable" | "use" | "stage",
-    activation: Activation,
+    active?: { readonly operation: "enable" | "use"; readonly activation: Activation },
   ) {
     const readVariant = Effect.fnUntraced(function* (bytes: Uint8Array) {
       const variant = yield* readPinnedCompanionVariant(bytes, pin);
-      if (operation === "enable") yield* validateCompanionHostCompatibility(variant);
+      if (active?.operation === "enable") yield* validateCompanionHostCompatibility(variant);
       return variant;
     });
     if (!isFeatureSha256(pin)) {
@@ -459,8 +458,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           ),
         );
     const current = yield* stageFeature(
-      activation,
-      operation,
+      active ? active.activation : yield* readFeatureActivation(root),
+      active?.operation ?? "stage",
       {
         pointer: { lockSha256: pin },
         lockBytes,
@@ -472,12 +471,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   });
 
   const stage = Effect.fn("FeaturePluginInstaller.stage")(function* (source: string, pin: string) {
-    const { variant } = yield* exclusive(
-      "stage",
-      Effect.flatMap(readFeatureActivation(root), (activation) =>
-        acquireCompanion(source, pin, "stage", activation),
-      ),
-    );
+    const { variant } = yield* exclusive("stage", acquireCompanion(source, pin));
     return `Staged ${variant.release.pluginId} ${variant.release.releaseId} (${variant.inventorySha256}). Feature activation unchanged.`;
   }, Effect.provide(context));
 
@@ -512,12 +506,10 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       "enable",
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root);
-        const { variant, current: before } = yield* acquireCompanion(
-          source,
-          pin,
-          "enable",
+        const { variant, current: before } = yield* acquireCompanion(source, pin, {
+          operation: "enable",
           activation,
-        );
+        });
         const current = before ?? (activation && (yield* inspect(activation.active)));
         const entry = { format: 2 as const, lockSha256: pin, enabled: true };
         const pointer = current ? withFeature(current, variant.release.pluginId, entry) : entry;
@@ -581,7 +573,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         // The same companion can also be an enabled feature whose damage makes the selection unreadable.
         const before = activation && (yield* Effect.option(inspect(activation.active)));
         if (!before || Option.isSome(before)) yield* requireCompanionUse(pluginId, before?.value);
-        const { variant } = yield* acquireCompanion(source, pin, "use", activation);
+        const { variant } = yield* acquireCompanion(source, pin, { operation: "use", activation });
         const current = activation && (yield* inspect(activation.active));
         const { companionPluginId } = yield* requireCompanionUse(pluginId, current);
         if (variant.release.pluginId !== companionPluginId) {
