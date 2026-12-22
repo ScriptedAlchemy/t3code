@@ -10,6 +10,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  ThreadPolicyRefusal,
   type ModelSelection,
   type OrchestrationV2ThreadShell,
   type RuntimeMode,
@@ -60,6 +61,7 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
+  readonly launchRefusal?: ThreadPolicyRefusal;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
@@ -166,20 +168,22 @@ const clientLaunchHarness = (input: {
         checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
         launch: (launch) => {
           input.launched.push(launch);
-          if (input.refusedByCeiling) {
+          if (input.refusedByCeiling || input.launchRefusal !== undefined) {
             return Effect.fail(
               new ThreadLaunch.ThreadLaunchError({
                 operation: "create-thread",
                 commandId: launch.commandId,
                 projectId: launch.projectId,
-                cause: new OrchestratorRuntimeModeAboveCeilingError({
-                  commandId: launch.commandId,
-                  threadId: launch.threadId ?? ThreadId.make("thread:refused"),
-                  refused: "mode",
-                  runtimeMode: launch.runtimeMode,
-                  maxRuntimeMode: "approval-required",
-                  organization: "Example Corp",
-                }),
+                cause:
+                  input.launchRefusal ??
+                  new OrchestratorRuntimeModeAboveCeilingError({
+                    commandId: launch.commandId,
+                    threadId: launch.threadId ?? ThreadId.make("thread:refused"),
+                    refused: "mode",
+                    runtimeMode: launch.runtimeMode,
+                    maxRuntimeMode: "approval-required",
+                    organization: "Example Corp",
+                  }),
               }),
             );
           }
@@ -403,9 +407,11 @@ it.effect(
           readonly hostedAppUrl?: string;
           readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
           readonly refusedByCeiling?: true;
+          readonly launchRefusal?: ThreadPolicyRefusal;
         },
       ) {
-        const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, ...input } = params;
+        const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, launchRefusal, ...input } =
+          params;
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
         return yield* Effect.scoped(
           Effect.gen(function* () {
@@ -417,6 +423,7 @@ it.effect(
               ...(overrideModel === undefined ? {} : { overrideModel }),
               ...(hostedAppUrl === undefined ? {} : { hostedAppUrl }),
               ...(refusedByCeiling === undefined ? {} : { refusedByCeiling }),
+              ...(launchRefusal === undefined ? {} : { launchRefusal }),
             });
             const result = yield* call(
               "t3_thread_launch",
@@ -535,6 +542,18 @@ it.effect(
       expect(managed.result).toMatchObject({
         code: "invalid_request",
         message: "Example Corp limits threads to Supervised.",
+      });
+      const refused = yield* launchWith("full-access", "full-access", {
+        title: "Fix",
+        launchRefusal: new ThreadPolicyRefusal({
+          threadId: ThreadId.make("thread:refused"),
+          reason: "unavailable",
+          detail: "settings.json was rejected.",
+        }),
+      });
+      expect(refused.result).toMatchObject({
+        code: "invalid_request",
+        message: "settings.json was rejected.",
       });
     }),
 );

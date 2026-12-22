@@ -666,12 +666,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       return sql`CASE WHEN json_valid(${payload}) THEN ${payload} ELSE '{}' END`;
     };
     // A pruned task key can be claimed again by the same worker at the same attempt.
+    // A running row is at attempt 0 only while its own claim waits in setResendWaiting.
     const runningClaim = (fence: EffectSettlement) => sql`
       effect_id = ${fence.effectId} AND status = 'running' AND lease_owner = ${fence.workerId}
       AND ${
         fence.attemptCount === undefined
           ? sql`effect_type != 'plugin.task'`
-          : sql`command_id = ${fence.commandId} AND attempt_count = ${fence.attemptCount}`
+          : sql`command_id = ${fence.commandId} AND attempt_count IN (0, ${fence.attemptCount})`
       }
     `;
     const eligibleTaskPredicate = (

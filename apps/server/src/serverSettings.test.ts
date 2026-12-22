@@ -35,7 +35,7 @@ import {
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -676,6 +676,140 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  describe("thread policy default", () => {
+    const project = ProjectId.make("policy-project");
+    const policy = (label: string) => ({
+      kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label },
+    });
+    const managedDefault = (locked: boolean) => ({
+      schemaVersion: 1 as const,
+      organization: "Example",
+      settings: { defaultThreadPolicySelection: { value: policy("Managed"), locked } },
+    });
+    const key = "defaultThreadPolicySelection";
+    const inProject = (entry: unknown, id: string = project) => ({
+      projectSettingsOverrides: { [id]: entry },
+    });
+    const unrelated = { enableProviderUpdateChecks: "yes" };
+    const truncated = '{ "pstackEnabled": true';
+    /** `fault` names what the refusal blames; otherwise `policy` applies. */
+    const rows: ReadonlyArray<{
+      readonly name: string;
+      readonly file: unknown;
+      readonly managed?: ManagedPolicyDocument;
+      readonly policy?: unknown;
+      readonly fault?: string;
+    }> = [
+      // An accepted file with this retired key is rewritten without it.
+      { name: "no policy chosen", file: { ...unrelated, providerPools: {} }, policy: null },
+      { name: "legacy section", file: { github: 5, [key]: policy("A") }, policy: policy("A") },
+      {
+        name: "another project's bad policy",
+        file: { [key]: policy("A"), ...inProject({ [key]: { kind: 1 } }, "other") },
+        policy: policy("A"),
+      },
+      { name: "another project's bad entry", file: inProject(5, "other"), policy: null },
+      {
+        name: "project policy over a bad environment policy",
+        file: { [key]: 5, ...inProject({ [key]: policy("B") }) },
+        policy: policy("B"),
+      },
+      {
+        name: "project chat over an environment policy",
+        file: { ...unrelated, [key]: policy("A"), ...inProject({ [key]: null }) },
+        policy: null,
+      },
+      {
+        name: "project without a choice",
+        file: { [key]: policy("A"), ...inProject({ defaultRuntimeMode: "yolo" }) },
+        policy: policy("A"),
+      },
+      {
+        name: "padded project id",
+        file: { ...unrelated, ...inProject({ [key]: policy("B") }, ` ${project} `) },
+        policy: policy("B"),
+      },
+      { name: "truncated", file: truncated, fault: "it is not a valid JSON object" },
+      { name: "empty", file: "", fault: "it is not a valid JSON object" },
+      { name: "list", file: "[]", fault: "it is not a valid JSON object" },
+      { name: "bad environment policy", file: { [key]: { kind: 1 } }, fault: `${key} is` },
+      {
+        name: "projects is a list",
+        file: { projectSettingsOverrides: [] },
+        fault: "projectSettingsOverrides is",
+      },
+      {
+        name: "project is a list",
+        file: inProject([]),
+        fault: `projectSettingsOverrides.${project} is`,
+      },
+      {
+        name: "bad project policy",
+        file: { [key]: policy("A"), ...inProject({ [key]: "future" }) },
+        fault: `projectSettingsOverrides.${project}.${key} is`,
+      },
+      {
+        name: "managed default",
+        file: unrelated,
+        managed: managedDefault(false),
+        policy: policy("Managed"),
+      },
+      {
+        name: "chat over a managed default",
+        file: { ...unrelated, [key]: null },
+        managed: managedDefault(false),
+        policy: null,
+      },
+      {
+        name: "managed default, truncated",
+        file: truncated,
+        managed: managedDefault(false),
+        fault: "it is not a valid JSON object",
+      },
+      {
+        name: "administrator lock",
+        file: { ...unrelated, ...inProject({ [key]: null }) },
+        managed: managedDefault(true),
+        policy: policy("Managed"),
+      },
+      {
+        name: "administrator lock, truncated",
+        file: truncated,
+        managed: managedDefault(true),
+        policy: policy("Managed"),
+      },
+    ];
+    it.effect.each(rows)("rejected file: $name", ({ file, managed, policy: expected, fault }) =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const contents = typeof file === "string" ? file : JSON.stringify(file);
+        yield* fs.writeFileString(settingsPath, contents);
+        const rejected = yield* service.updateSettings({ pstackEnabled: true }).pipe(Effect.flip);
+        assert.equal(rejected.operation, "read-file");
+        const read = service.getThreadPolicyDefault(project);
+        if (fault === undefined) assert.deepEqual(yield* read, expected);
+        else
+          assert.include(
+            (yield* Effect.flip(read)).message,
+            `settings.json was rejected because ${fault}`,
+          );
+        assert.equal(yield* fs.readFileString(settingsPath), contents);
+      }).pipe(Effect.provide(layerServerSettings(managed))),
+    );
+    it.effect("an accepted file still yields to an administrator lock", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(settingsPath, JSON.stringify({ [key]: null }));
+        assert.deepEqual(yield* service.getThreadPolicyDefault(null), policy("Managed"));
+      }).pipe(Effect.provide(layerServerSettings(managedDefault(true)))),
+    );
+  });
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

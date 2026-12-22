@@ -8202,6 +8202,37 @@
   "92e9afbfdc86045e": "Host tego serwera blokuje sandbox, w którym działa jego przeglądarka. Uruchom to raz na hoście, a potem spróbuj ponownie:",
   "edb75d060a9d1e01": "Hostowi tego serwera brakuje bibliotek, których potrzebuje jego przeglądarka. Uruchom to raz na hoście, a potem spróbuj ponownie:",
   "496fc9e4772e4714": "Wyszukiwanie kodu jest niedostępne na tym serwerze.",
+  "3e1749a1f67076a5": [
+    "Wyszukiwanie kodu za pomocą ",
+    ["plugin"],
+    " trwało zbyt długo. Zawęź wyszukiwanie."
+  ],
+  "5b0c76b51989d46e": [
+    "Wyszukiwanie kodu za pomocą ",
+    ["plugin"],
+    " zwróciło zbyt wiele wyników na jedną odpowiedź. Zawęź wyszukiwanie."
+  ],
+  "52877b48fe2ae5ff": [
+    "Ten serwer ma wyszukiwać kod za pomocą ",
+    ["plugin"],
+    ", ale ta wtyczka nie jest zainstalowana."
+  ],
+  "c07746aecd121e8b": [
+    "Ten serwer ma wyszukiwać kod za pomocą ",
+    ["plugin"],
+    ", ale ta wtyczka nie działa. Może być wyłączona."
+  ],
+  "c1942b196a7371d2": [
+    "Ten serwer ma wyszukiwać kod za pomocą ",
+    ["plugin"],
+    ", ale ta wtyczka nie obsługuje wyszukiwania kodu."
+  ],
+  "394cfc05f613bb47": [
+    "Wyszukiwanie kodu za pomocą ",
+    ["plugin"],
+    " nie może odczytać tego wątku. Może być zarchiwizowany."
+  ],
+  "6125e4b7ccabf199": ["Wyszukiwanie kodu za pomocą ", ["plugin"], " nie powiodło się."],
   "ced6b5dc74e91b82": "Relay zwrócił status innego środowiska.",
   "283d4534fc9560c4": "Relay zwrócił status innego punktu końcowego środowiska.",
   "5363258747067212": "Relay zwrócił deskryptor innego środowiska.",

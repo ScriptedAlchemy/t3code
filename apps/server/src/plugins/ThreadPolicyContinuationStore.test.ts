@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
   threadPolicySummaryOf,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -369,6 +370,54 @@ it.effect.each(["changed terminal", "newer run", "retracted queue"] as const)(
         change === "retracted queue" ? "running" : "cancelled",
       );
     }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("a pending prompt blocks a continuation until its message leaves the queue", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const store = yield* Store.ThreadPolicyContinuationStore;
+    const prompt = (runId: RunId, status: "pending" | "completed"): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`event:continuation-store:prompt:${runId}:${status}`),
+      type: "turn-item.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`turn-item:continuation-store:prompt:${runId}`),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status,
+        title: null,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: now,
+        type: "user_message",
+        messageId: MessageId.make(`message:continuation-store:prompt:${runId}`),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "queued_turn",
+        text: "Keep going",
+        attachments: [],
+      },
+    });
+    // A restart puts an unsent message back in the queue with a pending prompt.
+    const removed = { ...run(2, "cancelled"), startedAt: null };
+    yield* commitEvents([
+      runEvent(),
+      { ...runEvent(2), type: "run.created", payload: removed },
+      prompt(removed.id, "pending"),
+      prompt(run().id, "pending"),
+    ]);
+    expect(yield* store.listReady()).toEqual([]);
+    yield* commitEvents([prompt(run().id, "completed")]);
+    yield* claimFirst();
+  }).pipe(Effect.provide(testLayer())),
 );
 
 it.effect("resumes a pre-limit receipt without raising the chain ceiling", () =>

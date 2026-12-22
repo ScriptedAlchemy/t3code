@@ -31,6 +31,7 @@ import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { providerSecretFieldsOf, SECRET_REDACTED } from "../settingsSecrets.ts";
@@ -195,7 +196,13 @@ export function withProviderPreparations<R, UsageR>(
       const environment = input.environment.filter(
         ({ name }) => !isProviderPreparationVariable(name),
       );
-      const prepared = yield* Effect.gen(function* () {
+      const restrictError = (detail: string) =>
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.fail(fail(detail)),
+        );
+      const prepare = Effect.fn("ProviderPreparation.prepare")(function* (
+        launchModels?: ReadonlyArray<string>,
+      ) {
         if (declaredEnvironment.size !== declaration.environmentNames.length) {
           return yield* Effect.fail("Ambiguous preparation environment.");
         }
@@ -259,16 +266,16 @@ export function withProviderPreparations<R, UsageR>(
           ...patch.config,
           ...(patch.catalog && Object.hasOwn(record, "customModels") ? { customModels: [] } : {}),
         });
-        const modelIds =
-          patch.catalog === undefined ? undefined : [...new Set(patch.catalog.models)];
         const effectiveEnvironment = [
           ...environment.filter(({ name }) => !replacedNames.has(environmentName(name))),
           ...patch.environment,
         ];
         const encodedConfig = yield* encodeDriverConfig(config);
+        // Persisted continuation keys include the launch IDs. Compare the same launch on
+        // refresh, allowing only its catalog contents to change.
         const catalogIdentity = patch.catalog && {
           endpoint: patch.catalog.endpoint,
-          models: patch.catalog.models,
+          models: launchModels ?? patch.catalog.models,
         };
         const identity = stableStringify({
           pluginId: binding.pluginId,
@@ -288,42 +295,53 @@ export function withProviderPreparations<R, UsageR>(
           ),
         );
         return {
-          input: {
-            ...input,
-            config,
-            environment: effectiveEnvironment,
-            ...(modelIds === undefined ? {} : { preparedModelIds: modelIds }),
-          },
+          config,
+          environment: effectiveEnvironment,
           fingerprint,
           catalog: patch.catalog,
         };
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterrupts(cause)
-            ? Effect.interrupt
-            : Effect.fail(
-                fail("Provider preparation failed. Refresh to retry or choose another route."),
-              ),
-        ),
+      });
+      const prepared = yield* prepare().pipe(
+        restrictError("Provider preparation failed. Refresh to retry or choose another route."),
       );
+      const { catalog, fingerprint } = prepared;
+      let modelIds = catalog && new Set(catalog.models);
+      const exactModels = modelIds && [...modelIds];
+      const driverInput = {
+        ...input,
+        config: prepared.config,
+        environment: prepared.environment,
+        ...(exactModels === undefined ? {} : { preparedModelIds: exactModels }),
+      };
       const instance = yield* driver
-        .create(prepared.input)
+        .create(driverInput)
         .pipe(
-          Effect.catchCause((cause) =>
-            Cause.hasInterrupts(cause)
-              ? Effect.interrupt
-              : Effect.fail(
-                  fail(
-                    "Could not start the prepared provider. Check the account's launch settings and refresh.",
-                  ),
-                ),
+          restrictError(
+            "Could not start the prepared provider. Check the account's launch settings and refresh.",
           ),
         );
-      yield* inputs.publish({ ...prepared, source });
-      const continuationKey = `${instance.continuationIdentity.continuationKey}:preparation:${prepared.fingerprint}`;
-      const { catalog } = prepared;
-      const displayNames = new Map(catalog?.displayNames);
-      const exactModels = prepared.input.preparedModelIds;
+      yield* inputs.publish({ input: driverInput, fingerprint, source });
+      const continuationKey = `${instance.continuationIdentity.continuationKey}:preparation:${fingerprint}`;
+      let displayNames = new Map(catalog?.displayNames);
+      const services = yield* Effect.context<R>();
+      const serial = yield* Semaphore.make(1);
+      const refreshModels = Effect.fn("ProviderPreparation.refreshModels")(function* () {
+        const next = yield* prepare(catalog?.models).pipe(
+          Effect.scoped,
+          Effect.provideContext(services),
+          restrictError("Could not refresh the prepared provider catalog. Refresh to retry."),
+        );
+        if (!exactModels || !next.catalog || next.fingerprint !== fingerprint) {
+          return yield* fail(
+            "The provider preparation changed. Check the account's launch settings.",
+          );
+        }
+        yield* instance.refreshModels?.() ?? Effect.void;
+        // Drivers retain the original array for text generation. Publish IDs and labels together.
+        modelIds = new Set(next.catalog.models);
+        exactModels.splice(0, exactModels.length, ...modelIds);
+        displayNames = new Map(next.catalog.displayNames);
+      }, serial.withPermits(1));
       const modelCatalog = yield* ModelCatalog.ModelCatalog;
       const pickerIds =
         exactModels === undefined
@@ -379,26 +397,28 @@ export function withProviderPreparations<R, UsageR>(
           };
         });
       const { orchestrationAdapter } = instance;
-      const modelIds = exactModels === undefined ? undefined : new Set(exactModels);
       const guard =
         <I extends { readonly modelSelection?: ModelSelection }, A, E, R>(
           run: (input: I) => Effect.Effect<A, E, R>,
         ) =>
-        (input: I): Effect.Effect<A, E | ProviderAdapterProtocolError, R> =>
-          input.modelSelection === undefined || modelIds?.has(input.modelSelection.model)
-            ? run(input)
-            : Effect.fail(
-                new ProviderAdapterProtocolError({
-                  driver: driver.driverKind,
-                  detail: "Choose a model from the prepared provider catalog",
-                }),
-              );
+        (input: I) =>
+          Effect.suspend<A, E | ProviderAdapterProtocolError, R>(() =>
+            input.modelSelection === undefined || modelIds?.has(input.modelSelection.model)
+              ? run(input)
+              : Effect.fail(
+                  new ProviderAdapterProtocolError({
+                    driver: driver.driverKind,
+                    detail: "Choose a model from the prepared provider catalog",
+                  }),
+                ),
+          );
       const { snapshot, snapshotForCwd } = instance;
       return {
         ...instance,
-        ...(modelIds === undefined
+        ...(exactModels === undefined
           ? {}
           : {
+              refreshModels,
               orchestrationAdapter: {
                 ...orchestrationAdapter,
                 openSession: (input) =>
@@ -408,6 +428,7 @@ export function withProviderPreparations<R, UsageR>(
                       ensureThread: guard(runtime.ensureThread),
                       resumeThread: guard(runtime.resumeThread),
                       startTurn: guard(runtime.startTurn),
+                      forkThread: guard(runtime.forkThread),
                       steerTurn: guard(runtime.steerTurn),
                       ...(runtime.resumeTurn ? { resumeTurn: guard(runtime.resumeTurn) } : {}),
                       ...(runtime.compactThread

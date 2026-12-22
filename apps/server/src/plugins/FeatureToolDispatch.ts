@@ -61,9 +61,13 @@ export interface FeatureToolInput {
   readonly threadId: ThreadId;
   readonly requestId: string;
   readonly input: unknown;
+  readonly deadlineMs?: number;
 }
 
-interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer" | "projectId"> {
+interface FeatureCommandToolInput extends Omit<
+  FeatureToolInput,
+  "peer" | "projectId" | "deadlineMs"
+> {
   readonly commandId: CommandId;
   readonly expectedRevision?: number;
 }
@@ -216,6 +220,7 @@ export function makeToolDispatch(
         requestId,
         scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
         input: value,
+        ...(input.deadlineMs !== undefined && { deadlineMs: input.deadlineMs }),
       };
       if (media === undefined || previews === undefined)
         return yield* invoke(request, principal, input);

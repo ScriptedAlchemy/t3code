@@ -129,9 +129,13 @@ export function isBuildRunning(indexRoot: string): boolean {
 /**
  * Deletes `generation` unless a reader in any process holds it. Its last reader deletes it
  * instead. Callers ensure no build writes it: the builder holds the build lock, and a reader
- * removes only generations older than the published one.
+ * passes `isStale`, checked under the lock, because a removed index restarts its numbering.
  */
-export function removeGenerationUnlessRead(indexRoot: string, generation: number): void {
+export function removeGenerationUnlessRead(
+  indexRoot: string,
+  generation: number,
+  isStale: () => boolean = () => true,
+): void {
   const directory = NodePath.join(indexRoot, generationDirectory(generation));
   let lock: NodeSqlite.DatabaseSync | null;
   try {
@@ -141,17 +145,21 @@ export function removeGenerationUnlessRead(indexRoot: string, generation: number
     throw cause;
   }
   if (lock === null) return;
+  let removed = false;
   try {
-    // Windows cannot delete the open lock file, so it goes after the lock is released.
+    if (!isStale()) return;
     for (const entry of NodeFS.readdirSync(directory)) {
       if (entry !== READERS_LOCK) {
         NodeFS.rmSync(NodePath.join(directory, entry), { recursive: true, force: true });
       }
     }
+    removed = removeLockFiles(directory, [READERS_LOCK]);
   } finally {
     lock.close();
   }
-  NodeFS.rmSync(directory, { recursive: true, force: true });
+  if (!removed) removeLockFiles(directory, [READERS_LOCK]);
+  // Not recursive: once unlocked, the folder can already hold a new index with the same number.
+  removeIfEmpty(directory);
 }
 
 function clearControlFiles(control: string): void {
@@ -162,10 +170,10 @@ function clearControlFiles(control: string): void {
 }
 
 /** False while a process holds one open: Windows refuses to delete an open file. */
-function removeBuildLockFiles(control: string): boolean {
+function removeLockFiles(directory: string, names: ReadonlyArray<string>): boolean {
   try {
-    for (const name of [BUILDING_LOCK, BUILD_LOCK]) {
-      NodeFS.rmSync(NodePath.join(control, name), { force: true });
+    for (const name of names) {
+      NodeFS.rmSync(NodePath.join(directory, name), { force: true });
     }
     return true;
   } catch (cause) {
@@ -195,11 +203,11 @@ function clearUnderBuildLock(root: string, clear: (control: string) => void): vo
   let removed = false;
   try {
     clear(control);
-    removed = removeBuildLockFiles(control);
+    removed = removeLockFiles(control, [BUILDING_LOCK, BUILD_LOCK]);
   } finally {
     release();
   }
-  if (!removed) removeBuildLockFiles(control);
+  if (!removed) removeLockFiles(control, [BUILDING_LOCK, BUILD_LOCK]);
   removeIfEmpty(control);
 }
 
@@ -365,11 +373,12 @@ export function pinPublishedGeneration(indexRoot: string): GenerationPin {
 
 function retireIfSuperseded(indexRoot: string, generation: number): void {
   try {
-    const published = readPublishedGeneration(indexRoot);
     // Builds write only generations newer than the published one.
-    if (published !== null && generation < published) {
-      removeGenerationUnlessRead(indexRoot, generation);
-    }
+    const isSuperseded = () => {
+      const published = readPublishedGeneration(indexRoot);
+      return published !== null && generation < published;
+    };
+    if (isSuperseded()) removeGenerationUnlessRead(indexRoot, generation, isSuperseded);
   } catch {
     // The next build sweeps a generation left behind.
   }

@@ -7426,6 +7426,37 @@
   "92e9afbfdc86045e": "Värden för den här servern blockerar sandlådan som dess webbläsare körs i. Kör det här en gång på värden och försök sedan igen:",
   "edb75d060a9d1e01": "Värden för den här servern saknar bibliotek som dess webbläsare behöver. Kör det här en gång på värden och försök sedan igen:",
   "496fc9e4772e4714": "Kodsökning är inte tillgänglig på den här servern.",
+  "3e1749a1f67076a5": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " tog för lång tid. Prova en snävare sökning."
+  ],
+  "5b0c76b51989d46e": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " hittade för mycket för ett enda svar. Prova en snävare sökning."
+  ],
+  "52877b48fe2ae5ff": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte är installerat."
+  ],
+  "c07746aecd121e8b": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte körs. Det kan vara inaktiverat."
+  ],
+  "c1942b196a7371d2": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte stöder kodsökning."
+  ],
+  "394cfc05f613bb47": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " kan inte läsa den här tråden. Den kan vara arkiverad."
+  ],
+  "6125e4b7ccabf199": ["Kodsökningen med ", ["plugin"], " misslyckades."],
   "ced6b5dc74e91b82": "Reläet returnerade status för en annan miljö.",
   "283d4534fc9560c4": "Reläet returnerade status för en annan miljöslutpunkt.",
   "5363258747067212": "Reläet returnerade en beskrivning för en annan miljö.",
