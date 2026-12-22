@@ -1,3 +1,7 @@
+import { COMPOSER_LAYOUT_SLOTS, type ComposerLayoutSlot } from "./uiMetadata.ts";
+import type { ComposerPrepareContribution } from "./uiIntent.ts";
+export type { ComposerIntentPatch, ComposerPrepareContribution } from "./uiIntent.ts";
+export type { ComposerIntentField, ComposerLayoutSlot } from "./uiMetadata.ts";
 import type { PullRequestCodeViewPlugin } from "@t3tools/pr-review-plugin-api";
 export type {
   PullRequestCodePathOptions,
@@ -15,7 +19,11 @@ import {
   createContext,
   createElement,
   useContext,
+  useLayoutEffect,
+  useMemo,
   useSyncExternalStore,
+  useLayoutEffect as useComposerLayoutEffect,
+  useState,
   type ComponentType,
   type ReactNode,
 } from "react";
@@ -82,6 +90,7 @@ export {
 } from "./uiComposerContext.ts";
 export {
   UiViewSurface,
+  type UiViewCompositionProps,
   type UiViewContribution,
   type UiViewData,
   type UiViewIdentity,
@@ -171,6 +180,12 @@ export interface ComposerSurfaceProps {
 }
 
 export type UiContribution =
+  | ComposerPrepareContribution
+  | {
+      readonly kind: "composer.layout";
+      readonly localId: string;
+      readonly Component: ComponentType<ComposerSurfaceProps>;
+    }
   | PullRequestCodeViewPlugin["contributions"][number]
   | UiViewContribution
   | UiCommandContribution
@@ -381,6 +396,7 @@ export function useComposerController() {
 
 interface ComposerFrame {
   readonly registry: ComposerUiRegistry;
+  readonly controller: ComposerController;
   readonly snapshot: ComposerUiRegistrySnapshot;
   readonly steps: ReadonlyArray<RegisteredUiComponent>;
   readonly index: number;
@@ -398,12 +414,31 @@ function useComposerFrame() {
   return frame;
 }
 
+// Host controls can render inside a contribution's leased context through `Original` or
+// `parts.Controls`. They are host-owned, so they get the host controller back.
 function ComposerHostControls() {
-  return useComposerFrame().controls;
+  const { controller, controls } = useComposerFrame();
+  return createElement(ComposerControllerProvider, { controller }, controls);
 }
 
+// The host button gets the host controller. Plugin subtrees keep their own lease, while
+// primitive children stay available to the host for uses like deriving a tooltip.
 function ComposerActionButton(props: ComposerActionButtonProps) {
-  return createElement(useComposerFrame().ActionButton, props);
+  const { controller, ActionButton } = useComposerFrame();
+  const contribution = useContext(ComposerControllerContext);
+  const { children } = props;
+  const button =
+    typeof children === "object" && children !== null
+      ? {
+          ...props,
+          children: createElement(ComposerControllerContext, { value: contribution }, children),
+        }
+      : props;
+  return createElement(
+    ComposerControllerProvider,
+    { controller },
+    createElement(ActionButton, button),
+  );
 }
 
 function EmptyOriginal() {
@@ -411,7 +446,9 @@ function EmptyOriginal() {
 }
 
 function ComposerToolbar() {
+  const layout = useContext(ComposerLayoutContext);
   const frame = useComposerFrame();
+  if (layout) return createElement(ComposerLayoutPart, { name: "toolbar" });
   if (frame.editor) return null;
   return createElement(
     Fragment,
@@ -420,18 +457,67 @@ function ComposerToolbar() {
       createElement(
         ComposerContributionBoundary,
         {
-          key: entry.id,
+          key: `${entry.id}:${entry.instanceId}`,
           entry,
           frame,
           fallback: null,
         },
-        createElement(entry.Component, { Original: EmptyOriginal, parts: ComposerParts }),
+        createElement(ComposerContribution, { entry, frame, Original: EmptyOriginal }),
       ),
     ),
   );
 }
 
+export type ComposerHostParts = Readonly<Record<ComposerLayoutSlot, ReactNode>>;
+
+function createLayoutTracker() {
+  const counts = new Map<ComposerLayoutSlot, number>();
+  const listeners = new Set<() => void>();
+  let queued = false;
+  function change(name: ComposerLayoutSlot, delta: number) {
+    counts.set(name, (counts.get(name) ?? 0) + delta);
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      for (const listener of listeners) listener();
+    });
+  }
+  return {
+    mount(name: ComposerLayoutSlot) {
+      change(name, 1);
+      return () => change(name, -1);
+    },
+    invalid: () => COMPOSER_LAYOUT_SLOTS.filter((name) => counts.get(name) !== 1),
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+const ComposerLayoutContext = createContext<{
+  readonly parts: ComposerHostParts;
+  readonly tracker: ReturnType<typeof createLayoutTracker>;
+} | null>(null);
+
+function ComposerLayoutPart({ name }: { readonly name: ComposerLayoutSlot }) {
+  const layout = useContext(ComposerLayoutContext);
+  if (layout === null) throw new Error("This part requires a composer layout.");
+  const { parts, tracker } = layout;
+  useComposerLayoutEffect(() => tracker.mount(name), [tracker, name]);
+  return createElement(ComposerLayoutContext, { value: null }, parts[name]);
+}
+
 export const ComposerParts = Object.freeze({
+  Editor: () => createElement(ComposerLayoutPart, { name: "editor" }),
+  Attachments: () => createElement(ComposerLayoutPart, { name: "attachments" }),
+  ContextItems: () => createElement(ComposerLayoutPart, { name: "context-items" }),
+  ModelControls: () => createElement(ComposerLayoutPart, { name: "model-controls" }),
+  SubmitControls: () => createElement(ComposerLayoutPart, { name: "submit-controls" }),
+  Footer: () => createElement(ComposerLayoutPart, { name: "footer" }),
   Controls: ComposerHostControls,
   Toolbar: ComposerToolbar,
   ActionButton: ComposerActionButton,
@@ -470,18 +556,88 @@ class ComposerContributionBoundary extends Component<
   }
 }
 
+/**
+ * Each mounted contribution gets its own view of the host composer. Its actions stop working
+ * once that registration is gone or the contribution unmounts, even if the plugin kept them,
+ * while the host and other contributions keep theirs.
+ */
+function createComposerContributionLease(
+  registry: ComposerUiRegistry,
+  controller: ComposerController,
+  id: string,
+  instanceId: number,
+) {
+  let revoked = false;
+  const matches = (entry: RegisteredUiComponent | null) =>
+    entry?.id === id && entry.instanceId === instanceId;
+  const isCurrent = () => {
+    if (revoked) return false;
+    const { toolbar, decorators, replacement, editor } = registry.getSnapshot();
+    return (
+      matches(replacement) || matches(editor) || toolbar.some(matches) || decorators.some(matches)
+    );
+  };
+  const guard =
+    <Args extends unknown[]>(action: (...args: Args) => boolean | void) =>
+    (...args: Args) =>
+      isCurrent() ? action(...args) : false;
+  const { actions } = controller;
+  return {
+    controller: Object.freeze({
+      getSnapshot: controller.getSnapshot,
+      subscribe: controller.subscribe,
+      actions: Object.freeze({
+        appendText: guard(actions.appendText),
+        replaceText: guard(actions.replaceText),
+        requestSubmit: guard(actions.requestSubmit),
+      }),
+    }) satisfies ComposerController,
+    resume: () => {
+      revoked = false;
+    },
+    revoke: () => {
+      revoked = true;
+    },
+  };
+}
+
+function ComposerContribution({
+  entry: { id, instanceId, Component },
+  frame: { registry, controller },
+  Original,
+}: {
+  readonly entry: RegisteredUiComponent;
+  readonly frame: ComposerFrame;
+  readonly Original: ComponentType;
+}) {
+  const lease = useMemo(
+    () => createComposerContributionLease(registry, controller, id, instanceId),
+    [registry, controller, id, instanceId],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes this contribution's composer actions when its mounted surface is removed
+  useLayoutEffect(() => {
+    lease.resume();
+    return lease.revoke;
+  }, [lease]);
+  return createElement(
+    ComposerControllerProvider,
+    { controller: lease.controller },
+    createElement(Component, { Original, parts: ComposerParts }),
+  );
+}
+
 function ComposerStep({ frame }: { readonly frame: ComposerFrame }): ReactNode {
   const entry = frame.steps[frame.index];
   const contents = entry
     ? createElement(
         ComposerContributionBoundary,
         {
-          key: entry.id,
+          key: `${entry.id}:${entry.instanceId}`,
           entry,
           frame,
           fallback: createElement(ComposerOriginal),
         },
-        createElement(entry.Component, { Original: ComposerOriginal, parts: ComposerParts }),
+        createElement(ComposerContribution, { entry, frame, Original: ComposerOriginal }),
       )
     : createElement(
         Fragment,
@@ -518,6 +674,7 @@ export function ComposerExtensionSurface(props: {
   if (steps.length === 0 && (editor || snapshot.toolbar.length === 0)) return props.children;
   const frame: ComposerFrame = Object.freeze({
     registry: props.registry,
+    controller: props.controller,
     snapshot,
     steps,
     index: 0,
@@ -530,5 +687,92 @@ export function ComposerExtensionSurface(props: {
     ComposerControllerProvider,
     { controller: props.controller },
     createElement(ComposerStep, { frame }),
+  );
+}
+
+function OriginalComposerLayout() {
+  return createElement(
+    Fragment,
+    null,
+    createElement(ComposerParts.ContextItems),
+    createElement(ComposerParts.Attachments),
+    createElement(ComposerParts.Editor),
+    createElement(ComposerParts.ModelControls),
+    createElement(ComposerParts.Toolbar),
+    createElement(ComposerParts.SubmitControls),
+    createElement(ComposerParts.Footer),
+  );
+}
+
+function CheckComposerLayout(props: {
+  readonly tracker: ReturnType<typeof createLayoutTracker>;
+  readonly report: (error: Error) => void;
+}) {
+  const { tracker, report } = props;
+  useComposerLayoutEffect(() => {
+    const check = () => {
+      const invalid = tracker.invalid();
+      if (invalid.length > 0)
+        report(new Error(`Composer layout must mount each host part once: ${invalid.join(", ")}.`));
+    };
+    const unsubscribe = tracker.subscribe(check);
+    check();
+    return unsubscribe;
+  }, [tracker, report]);
+  return null;
+}
+
+export function ComposerLayoutSurface(props: {
+  readonly registry: ComposerUiRegistry;
+  readonly controller: ComposerController;
+  readonly parts: ComposerHostParts;
+  readonly ActionButton: ComponentType<ComposerActionButtonProps>;
+  readonly children?: ReactNode;
+  readonly onError?: (error: unknown, contributionId: string) => void;
+}) {
+  const snapshot = useSyncExternalStore(
+    props.registry.subscribe,
+    props.registry.getSnapshot,
+    props.registry.getSnapshot,
+  );
+  const [tracker] = useState(createLayoutTracker);
+  const entry = snapshot.layout;
+  if (!entry) return props.children;
+  const frame = {
+    registry: props.registry,
+    controller: props.controller,
+    snapshot,
+    steps: [],
+    index: 0,
+    controls: null,
+    editor: false,
+    ActionButton: props.ActionButton,
+    onError: props.onError,
+  } satisfies ComposerFrame & { readonly controller: ComposerController };
+  const report = (error: Error) => {
+    if (props.registry.getSnapshot().layout?.instanceId !== entry.instanceId) return;
+    props.registry.reportRenderFailure(entry.id, error);
+    props.onError?.(error, entry.id);
+  };
+  return createElement(
+    ComposerContributionBoundary,
+    { key: `${entry.id}:${entry.instanceId}`, entry, frame, fallback: props.children },
+    createElement(
+      ComposerControllerProvider,
+      { controller: props.controller },
+      createElement(
+        ComposerFrameContext,
+        { value: frame },
+        createElement(
+          ComposerLayoutContext,
+          { value: { parts: props.parts, tracker } },
+          createElement(entry.Component, {
+            Original: OriginalComposerLayout,
+            parts: ComposerParts,
+          }),
+          createElement(CheckComposerLayout, { tracker, report }),
+        ),
+      ),
+    ),
   );
 }

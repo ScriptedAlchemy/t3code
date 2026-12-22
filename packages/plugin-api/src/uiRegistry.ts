@@ -1,3 +1,4 @@
+import { prepareComposerIntent, type ComposerPreparationResult } from "./uiIntent.ts";
 import type { ComponentType } from "react";
 
 import type { BrowserSurfaceProps } from "./browser.ts";
@@ -22,7 +23,6 @@ import {
   type BrowserUiPluginRelease,
   type BrowserUiPluginSelection,
   type PluginSettingField,
-  type UiViewName,
 } from "./uiRelease.ts";
 import type { UiViewContribution } from "./uiViews.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
@@ -38,6 +38,7 @@ export interface RegisteredUiComponent {
   readonly id: string;
   readonly pluginId: string;
   readonly releaseId: string;
+  readonly instanceId: number;
   readonly Component: ComponentType<ComposerSurfaceProps>;
 }
 
@@ -86,10 +87,8 @@ interface RegisteredFeatureContribution {
 }
 
 export type RegisteredUiView = RegisteredFeatureContribution & {
-  readonly kind: "view.contribution";
-  readonly surface: UiViewName;
-  readonly Component: UiViewContribution["Component"];
-};
+  readonly selected: boolean;
+} & Pick<UiViewContribution, "kind" | "surface" | "Component">;
 
 export interface RegisteredSearchSource extends RegisteredFeatureContribution {
   readonly search: PluginSearch;
@@ -113,12 +112,20 @@ export interface RegisteredUiCommand extends RegisteredFeatureContribution, UiCo
   readonly execute: UiCommandContribution["execute"];
 }
 
+export type ComposerReleaseOwner = Pick<RegisteredUiComponent, "pluginId" | "releaseId">;
+
+interface RegisteredComposerLayout extends RegisteredUiComponent {
+  readonly instanceId: number;
+}
+
 export interface ComposerUiRegistrySnapshot {
   readonly pages: ReadonlyArray<RegisteredPluginPage>;
   readonly settingsPages: ReadonlyArray<RegisteredSettingsPage>;
   readonly commands: ReadonlyArray<RegisteredUiCommand>;
   readonly hasCommandShortcuts: boolean;
   readonly hasComposerValidators: boolean;
+  readonly composerPreparers: ReadonlyArray<ComposerReleaseOwner>;
+  readonly layout: RegisteredComposerLayout | null;
   readonly sidebarCollections: ReadonlyArray<SidebarCollectionPolicy>;
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
   readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
@@ -143,7 +150,14 @@ export interface ComposerUiRegistry {
   readonly reportRenderFailure: (contributionId: string, error: unknown) => void;
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
   readonly subscribe: (listener: () => void) => () => void;
-  readonly validate: (intent: ComposerIntent) => ComposerValidationResult;
+  readonly prepare: (
+    intent: ComposerIntent,
+    admit?: (owner: ComposerReleaseOwner) => boolean,
+  ) => ComposerPreparationResult;
+  readonly validate: (
+    intent: ComposerIntent,
+    admit?: (owner: ComposerReleaseOwner) => boolean,
+  ) => ComposerValidationResult;
   readonly dispose: () => void;
 }
 
@@ -212,6 +226,7 @@ function orderContributions(
 }
 
 const renderedKind = (kind: BrowserUiContributionDeclaration["kind"]) =>
+  kind !== "composer.intent.prepare" &&
   kind !== "composer.intent.validate" &&
   kind !== "search.source" &&
   kind !== "composer.context.codec" &&
@@ -226,6 +241,14 @@ const emptyContributions = Object.freeze([]);
 export function createComposerUiRegistry(input: BrowserUiPluginSelection): ComposerUiRegistry {
   const selection = decodeBrowserUiPluginSelection(input);
   const planned = orderContributions(selection);
+  const preparers = planned.filter(
+    ({ declaration }) => declaration.kind === "composer.intent.prepare",
+  );
+  const composerPreparers = Object.freeze(
+    [...new Set(preparers.map(({ release }) => release))].map(({ pluginId, releaseId }) =>
+      Object.freeze({ pluginId, releaseId }),
+    ),
+  );
   const hasComposerValidators = planned.some(
     ({ declaration }) => declaration.kind === "composer.intent.validate",
   );
@@ -249,8 +272,11 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
   };
   const implementation = (entry: PlannedContribution) =>
     registrations.get(entry.release.pluginId)?.contributions.get(entry.declaration.localId);
-  const missingValidators = () =>
-    planned
+  const validators = planned.filter(
+    ({ declaration }) => declaration.kind === "composer.intent.validate",
+  );
+  const missingValidators = (entries: ReadonlyArray<PlannedContribution>) =>
+    entries
       .filter(
         (entry) =>
           entry.declaration.kind === "composer.intent.validate" &&
@@ -273,12 +299,14 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
     const settingsPages: RegisteredSettingsPage[] = [];
     const commands: RegisteredUiCommand[] = [];
     const sidebarCollections: SidebarCollectionPolicy[] = [];
+    let layout: RegisteredComposerLayout | null = null;
     let replacement: RegisteredUiComponent | null = null;
     let editor: RegisteredUiComponent | null = null;
     for (const entry of planned) {
       const contribution = implementation(entry);
       if (
         !contribution ||
+        contribution.kind === "composer.intent.prepare" ||
         contribution.kind === "composer.intent.validate" ||
         contribution.kind === "browser.navigation.deny" ||
         failedRenders.has(entry.id)
@@ -290,15 +318,23 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         releaseId: entry.release.releaseId,
         instanceId: registrations.get(entry.release.pluginId)!.instanceId,
       };
-      if (contribution.kind === "view.contribution") {
+      if (
+        contribution.kind === "view.contribution" ||
+        contribution.kind === "view.decorator" ||
+        contribution.kind === "view.replacement"
+      ) {
         if (
           entry.declaration.kind === contribution.kind &&
+          "surface" in entry.declaration &&
           entry.declaration.surface === contribution.surface
         )
           views.push(
             Object.freeze({
               ...owner,
               kind: contribution.kind,
+              selected:
+                contribution.kind === "view.replacement" &&
+                selection.selectedViews?.[contribution.surface] === entry.id,
               surface: contribution.surface,
               Component: contribution.Component,
             }) as RegisteredUiView,
@@ -432,6 +468,7 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         id: entry.id,
         pluginId: entry.release.pluginId,
         releaseId: entry.release.releaseId,
+        instanceId: registrations.get(entry.release.pluginId)!.instanceId,
         Component: contribution.Component,
       });
       switch (contribution.kind) {
@@ -444,6 +481,10 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         case "replacement":
           if (selection.selectedReplacement === entry.id) replacement = component;
           break;
+        case "composer.layout":
+          if (selection.selectedLayout === entry.id)
+            layout = Object.freeze({ ...component, instanceId: owner.instanceId });
+          break;
         case "composer.editor":
           if (selection.selectedEditor === entry.id) editor = component;
           break;
@@ -455,6 +496,8 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
       commands: commands.length === 0 ? emptyContributions : Object.freeze(commands),
       hasCommandShortcuts: commands.some((command) => command.shortcut !== undefined),
       hasComposerValidators: !disposed && hasComposerValidators,
+      composerPreparers: disposed ? emptyContributions : composerPreparers,
+      layout,
       sidebarCollections:
         sidebarCollections.length === 0 ? emptyContributions : Object.freeze(sidebarCollections),
       workspacePanels: Object.freeze(workspacePanels),
@@ -469,7 +512,7 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
       decorators: Object.freeze(decorators),
       replacement,
       editor,
-      missingRequiredValidators: Object.freeze(missingValidators()),
+      missingRequiredValidators: Object.freeze(missingValidators(validators)),
       diagnostics: Object.freeze([...diagnostics.values()]),
       disposed,
     });
@@ -598,14 +641,47 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
       });
       publish();
     },
-    validate: (intent: ComposerIntent): ComposerValidationResult => {
+    prepare: (intent: ComposerIntent, admit?: (owner: ComposerReleaseOwner) => boolean) => {
+      const admitted = preparers.filter(({ release }) => admit?.(release) ?? true);
+      const owners = admitted.map((entry) => registrations.get(entry.release.pluginId));
+      return prepareComposerIntent(
+        intent,
+        admitted.flatMap((entry) => {
+          const { declaration, id } = entry;
+          if (declaration.kind !== "composer.intent.prepare") return [];
+          const contribution = implementation(entry);
+          return [
+            {
+              id,
+              fields: declaration.fields,
+              required: declaration.required === true,
+              ...(contribution?.kind === "composer.intent.prepare" && {
+                prepare: contribution.prepare,
+              }),
+            },
+          ];
+        }),
+        () =>
+          !disposed &&
+          admitted.every(
+            (entry, index) => registrations.get(entry.release.pluginId) === owners[index],
+          ),
+      );
+    },
+    validate: (
+      intent: ComposerIntent,
+      admit?: (owner: ComposerReleaseOwner) => boolean,
+    ): ComposerValidationResult => {
       if (intent.submissionTarget === "pending-user-input") return allow;
       if (disposed)
         return Object.freeze({
           decision: "reject",
           message: "Composer validation is unavailable because its registry is disposed.",
         });
-      const missing = snapshot.missingRequiredValidators[0];
+      const admitted = admit ? validators.filter(({ release }) => admit(release)) : validators;
+      const missing = admit
+        ? missingValidators(admitted)[0]
+        : snapshot.missingRequiredValidators[0];
       if (missing !== undefined)
         return Object.freeze({
           decision: "reject",
@@ -616,7 +692,7 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         ...intent,
         snapshot: Object.freeze({ ...intent.snapshot }),
       });
-      for (const entry of planned) {
+      for (const entry of admitted) {
         const contribution = implementation(entry);
         if (contribution?.kind !== "composer.intent.validate") continue;
         try {

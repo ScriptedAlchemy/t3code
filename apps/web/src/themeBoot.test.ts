@@ -223,3 +223,77 @@ describe("index.html boot script", () => {
     }
   });
 });
+
+describe("renderer theme startup", () => {
+  it.each([true, false])(
+    "syncs an initial palette and later updates (before body: %s)",
+    async (early) => {
+      vi.resetModules();
+      const storage = new Map([
+        [THEME_STORAGE_KEY, "grove"],
+        [THEME_APPEARANCE_MODE_STORAGE_KEY, "light"],
+      ]);
+      const setTheme = vi.fn(async (_theme: string) => {});
+      const properties = new Map<string, string>();
+      const root = {
+        dataset: {} as Record<string, string>,
+        classList: { toggle: vi.fn(), add: vi.fn(), remove: vi.fn() },
+        style: {
+          backgroundColor: "",
+          setProperty: (name: string, value: string) => properties.set(name, value),
+          removeProperty: (name: string) => properties.delete(name),
+        },
+      };
+      const body = { style: { backgroundColor: "" } };
+      const meta = { setAttribute: vi.fn() };
+      const document = Object.assign(new EventTarget(), {
+        documentElement: root,
+        body: early ? null : body,
+        readyState: early ? "loading" : "complete",
+        querySelector: () => null,
+        querySelectorAll: () => [meta],
+      });
+      vi.stubGlobal("document", document);
+      vi.stubGlobal("getComputedStyle", (element: typeof root | typeof body) => ({
+        backgroundColor: element.style.backgroundColor,
+        getPropertyValue: () => properties.get("--app-theme-chrome") ?? "",
+      }));
+      vi.stubGlobal("window", {
+        localStorage: {
+          getItem: (key: string) => storage.get(key) ?? null,
+          setItem: (key: string, value: string) => storage.set(key, value),
+        },
+        desktopBridge: {
+          setTheme,
+          getRelayTelemetryEnabled: () => false,
+          getAppBranding: () => null,
+        },
+      });
+      vi.stubGlobal("requestAnimationFrame", vi.fn());
+      try {
+        const { getThemeSnapshot, setAppearanceMode } = await import("./hooks/useTheme");
+        expect(root.dataset.themeId).toBe("grove");
+        expect(getThemeSnapshot().resolvedTheme).toBe("light");
+        expect(setTheme).toHaveBeenCalledWith("light");
+
+        const lightChrome = "oklch(0.972369 0.005497 157.15)";
+        const darkChrome = "oklch(0.260865 0.02152 162.75)";
+        expect(body.style.backgroundColor).toBe(early ? "" : lightChrome);
+        expect(setAppearanceMode("dark")).toBe(true);
+        if (early) {
+          document.body = body;
+          document.readyState = "interactive";
+          document.dispatchEvent(new Event("DOMContentLoaded"));
+        }
+
+        expect(getThemeSnapshot().resolvedTheme).toBe("dark");
+        expect(setTheme).toHaveBeenLastCalledWith("dark");
+        expect(root.style.backgroundColor).toBe(darkChrome);
+        expect(body.style.backgroundColor).toBe(darkChrome);
+        expect(meta.setAttribute).toHaveBeenLastCalledWith("content", darkChrome);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+});

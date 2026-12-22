@@ -104,7 +104,6 @@ export const captureRelatedWork = Effect.fn("ThreadPolicyRelatedWork.capture")(f
       return yield* refusal("invalid-decision");
     const child = yield* projections
       .getThreadRecords(task.childThreadId, ["runs"], {
-        runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
         runPolicyWork: {
           parentThreadId: thread.id,
           parentRunId: task.runId,
