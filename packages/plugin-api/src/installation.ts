@@ -45,6 +45,7 @@ import {
   type FeaturePluginRelease,
   type InstalledFeatureSelection,
 } from "./featureRelease.ts";
+import type { FeatureCompanionFiles } from "./featureServer.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
 import { uiContributionId, validateUiReleaseCompatibility } from "./uiMetadata.ts";
 import {
@@ -148,8 +149,14 @@ interface LocalInstallation<Selection> {
 }
 
 export type ProviderInstallation = LocalInstallation<ProviderPluginSelection>;
+export type InstalledFeatureCompanion =
+  | { readonly state: "ready"; readonly files: FeatureCompanionFiles }
+  | { readonly state: "missing" }
+  | { readonly state: "invalid"; readonly reason: string };
 export type FeatureInstallation = LocalInstallation<ActiveFeatureSelection> & {
   readonly resourceRoots: ReadonlyMap<string, string>;
+  /** Companion state of each enabled feature that declares one, by the feature's plugin ID. */
+  readonly companions: ReadonlyMap<string, InstalledFeatureCompanion>;
 };
 
 const decodeMetadata = <A>(problem: string, parse: () => A) =>
@@ -399,6 +406,11 @@ export const readFeatureDistribution = Effect.fn("FeatureInstallation.readDistri
       return yield* new ProviderInstallationError({ problem: "Expected a trusted SHA-256 pin." });
     }
     const pointer = yield* readDistributionPointer(root, pin, decodeFeatureDistributionPointer);
+    if (pointer.companion !== undefined) {
+      return yield* new ProviderInstallationError({
+        problem: "A feature distribution cannot approve its own companion.",
+      });
+    }
     return yield* verifyLocalFeatureInstallation(root, pointer, "distribution");
   },
   Effect.mapError((cause) =>
@@ -888,6 +900,43 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
   },
 );
 
+const verifyDependentCompanion = Effect.fn("FeatureInstallation.verifyDependentCompanion")(
+  function* (root: string, pluginId: string, pin: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const canonicalRoot = yield* fs.realPath(root);
+    const locks = path.join(canonicalRoot, "locks");
+    const installed = path.join(canonicalRoot, "installed");
+    yield* requireDirectory(locks);
+    yield* requireDirectory(installed);
+    const manifestPath = path.join(locks, pin + ".json");
+    const variant = yield* readPinnedCompanionVariant(
+      yield* readPluginFile(manifestPath, MAX_METADATA_BYTES),
+      pin,
+    );
+    if (variant.release.pluginId !== pluginId) {
+      return yield* new ProviderInstallationError({
+        problem: `The feature requires the '${pluginId}' companion.`,
+      });
+    }
+    const directory = path.join(
+      installed,
+      yield* featureInventoryName(installed, variant.inventorySha256, pin),
+    );
+    yield* verifyCompanionArtifact(directory, variant);
+    return { state: "ready" as const, files: { manifestPath, directory, manifestSha256: pin } };
+  },
+  // A damaged companion must not withdraw the feature: an environment override can still supply one.
+  Effect.catch((cause) =>
+    Effect.succeed({
+      state: "invalid" as const,
+      reason: isProviderInstallationError(cause)
+        ? cause.message
+        : "Cannot read installed feature companion files.",
+    }),
+  ),
+);
+
 export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")(
   function* (
     root: string,
@@ -906,6 +955,7 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
     const webFiles = new Map<string, Uint8Array>();
     const nodeFiles = new Map<string, Uint8Array>();
     const resourceRoots = new Map<string, string>();
+    const companions = new Map<string, InstalledFeatureCompanion>();
     let remainingBytes = MAX_INSTALLATION_BYTES;
     let remainingCompanionBytes = MAX_COMPANION_SELECTION_BYTES;
     const damagedInventories = new Map<string, string>();
@@ -926,6 +976,21 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
         }
       } else {
         remainingBytes = local.remainingBytes;
+      }
+      if (entry.format === 1) {
+        for (const { enabled, release } of local.installation.selection.plugins) {
+          if (!enabled || !("companionPluginId" in release) || !release.companionPluginId) continue;
+          companions.set(
+            release.pluginId,
+            entry.companion === undefined
+              ? { state: "missing" }
+              : yield* verifyDependentCompanion(
+                  root,
+                  release.companionPluginId,
+                  entry.companion.lockSha256,
+                ),
+          );
+        }
       }
       for (const [id, path] of local.installation.resourceRoots) resourceRoots.set(id, path);
       requested.push(...local.requestedSelection.plugins);
@@ -955,6 +1020,7 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
       webFiles,
       nodeFiles,
       resourceRoots,
+      companions,
     };
     return { pointer, entries, installation, requestedSelection, damagedInventories };
   },

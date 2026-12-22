@@ -18731,6 +18731,8 @@
   "df0b13d74a5eae90": "Włącz",
   "298ff7a5cf4e2568": "Niedostępne",
   "1c1ddbbd4567f2ab": "Wyłączone",
+  "1c897015b5c9dfa9": "Wymagane rozszerzenie nie jest skonfigurowane. Skonfiguruj je poleceniem t3 na tym hoście.",
+  "e48a4a8091ea4f4c": "Wymagane rozszerzenie jest uszkodzone lub brakuje jego plików. Skonfiguruj je ponownie poleceniem t3 na tym hoście.",
   "ee01c9f48207db74": "Host zastępuje zapisany wybór funkcji.",
   "a4ada5b9652d6b6c": [
     "Zapisano. Uruchom ponownie T3 Code na hoście ",

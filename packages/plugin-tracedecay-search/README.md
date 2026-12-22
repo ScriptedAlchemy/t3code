@@ -24,12 +24,15 @@ vp run --filter @t3tools/plugin-tracedecay-search build:federation
 node packages/plugin-tracedecay-search/scripts/selection.ts > "$work/feature.json"
 pin=$(node scripts/pack-feature-plugin.ts "$work/feature.json" packages/plugin-tracedecay-search/dist/federation "$work/release")
 node apps/server/src/bin.ts plugins feature add "$work/release" --lock-sha256 "$pin" --base-dir "$work/home"
-export T3_TRACEDECAY_PACKAGE_DIR=/absolute/path/to/package
-export T3_TRACEDECAY_PACKAGE_SHA256='<trusted SHA-256>'
+node apps/server/src/bin.ts plugins feature companion example/tracedecay-search /absolute/path/to/package --manifest-sha256 '<trusted SHA-256>' --base-dir "$work/home"
 vp run dev --no-seed --home-dir "$work/home"
 ```
 
-Pass the paired **search feature** to `plugins feature add`. Point `T3_TRACEDECAY_PACKAGE_DIR` at the **native companion** and supply its own trusted manifest digest. The search feature reads only the worker resources from the companion. Installing the full TraceDecay workspace as the search feature can fail with `Invalid feature selection`. Leave `T3CODE_FEATURE_PLUGINS` unset.
+Pass the paired **search feature** to `plugins feature add` and the **native companion** to `plugins feature companion`, each with its own trusted digest. T3 verifies the companion, copies it into the T3 home and keeps your digest, so search still works after you quit and reopen the app. The TraceDecay workspace itself stays off. The search feature reads only the worker resources from the companion.
+
+`plugins feature status` shows whether the companion is verified, not set up or damaged. Run `plugins feature companion` again to repair or replace it. Updating the search feature with `add` keeps the companion. `plugins feature install` replaces the whole selection, so set the companion up again afterwards.
+
+To use a different companion for one launch, set both `T3_TRACEDECAY_PACKAGE_DIR` and `T3_TRACEDECAY_PACKAGE_SHA256` in the server's environment. They override the saved companion. Installing the full TraceDecay workspace as the search feature can fail with `Invalid feature selection`. Leave `T3CODE_FEATURE_PLUGINS` unset.
 
 To turn off the installed feature, use `node apps/server/src/bin.ts plugins feature disable example/tracedecay-search --base-dir "$work/home"`, restart the server and reload the client. See [install a paired release](../../docs/operations/federated-provider-pilot.md#install-a-paired-release) for upgrades and rollback.
 
@@ -67,6 +70,6 @@ vp run dev --no-seed --home-dir (New-Item -ItemType Directory -Path (Join-Path $
 
 Open a saved thread with `orchestration:read` and `filesystem:read` in a Git project. Choose **Find symbol**, enter a declaration name and press Enter. Escape closes the dialog and cancels the search. The plugin runs one worker at a time. A concurrent search, an unsupported checkout or a failed integrity check makes search unavailable.
 
-To test that state, unset either companion package variable and restart the server. For the environment-based pilot, remove this feature from `T3CODE_FEATURE_PLUGINS`, restart the web build and server, and stop the artifact server.
+To test that state, set only one of the companion package variables and restart the server. For the environment-based pilot, remove this feature from `T3CODE_FEATURE_PLUGINS`, restart the web build and server, and stop the artifact server.
 
 If a search fails, check the server's debug log for `TraceDecay search unavailable`. The reason distinguishes a busy worker or staging failure from a child process exit, an invalid reply or a worker reporting that it could not answer. After staging, `elapsed` shows how long the search ran. A killed process alone does not prove a timeout. The log omits queries, paths and worker output.

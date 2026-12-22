@@ -17370,6 +17370,8 @@
   "df0b13d74a5eae90": "Activer",
   "298ff7a5cf4e2568": "Indisponible",
   "1c1ddbbd4567f2ab": "Désactivé",
+  "1c897015b5c9dfa9": "Son module complémentaire n’est pas configuré. Configurez-le avec la commande t3 sur cet hôte.",
+  "e48a4a8091ea4f4c": "Son module complémentaire est endommagé ou incomplet. Configurez-le à nouveau avec la commande t3 sur cet hôte.",
   "ee01c9f48207db74": "L’hôte remplace la sélection de fonctionnalités enregistrée.",
   "a4ada5b9652d6b6c": [
     "Enregistré. Redémarrez T3 Code sur ",

@@ -17193,6 +17193,8 @@
   "df0b13d74a5eae90": "Aktivera",
   "298ff7a5cf4e2568": "Inte tillgängligt",
   "1c1ddbbd4567f2ab": "Inaktiverat",
+  "1c897015b5c9dfa9": "Tillägget som krävs är inte konfigurerat. Konfigurera det med kommandot t3 på den här värden.",
+  "e48a4a8091ea4f4c": "Tillägget som krävs är skadat eller saknar filer. Konfigurera det igen med kommandot t3 på den här värden.",
   "ee01c9f48207db74": "Värden åsidosätter det sparade funktionsvalet.",
   "a4ada5b9652d6b6c": [
     "Sparat. Starta om T3 Code på ",

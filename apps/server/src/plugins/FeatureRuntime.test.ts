@@ -19,6 +19,7 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import {
+  FeatureCompanion,
   FeatureDomainReadError,
   FeatureInvocation,
   implementFeatureOperation,
@@ -60,6 +61,7 @@ import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
+  FeatureCompanions,
   FeatureRuntime,
   layerFromSelection,
   type FeatureRemoteLoader,
@@ -1203,6 +1205,31 @@ describe("feature activation and operations", () => {
         title: "Canonical thread",
         project: "Canonical project",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives an activating plugin only its own verified companion", () =>
+    Effect.gen(function* () {
+      const companion = {
+        manifestPath: "/verified/lock.json",
+        directory: "/verified/files",
+        manifestSha256: "a".repeat(64),
+      };
+      const received: unknown[] = [];
+      const layer = fixture({
+        activate: Effect.gen(function* () {
+          received.push(yield* FeatureCompanion);
+          return [readContext];
+        }),
+      });
+      for (const owner of [release.pluginId, "example/other"]) {
+        yield* build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(FeatureCompanions, new Map([[owner, companion]]))),
+          ),
+        );
+      }
+      expect(received).toEqual([companion, undefined]);
     }).pipe(Effect.scoped),
   );
 

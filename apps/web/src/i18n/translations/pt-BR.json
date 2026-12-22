@@ -17321,6 +17321,8 @@
   "df0b13d74a5eae90": "Ativar",
   "298ff7a5cf4e2568": "Indisponível",
   "1c1ddbbd4567f2ab": "Desativado",
+  "1c897015b5c9dfa9": "O complemento necessário não está configurado. Configure-o com o comando t3 neste host.",
+  "e48a4a8091ea4f4c": "O complemento necessário está danificado ou com arquivos ausentes. Configure-o novamente com o comando t3 neste host.",
   "ee01c9f48207db74": "O host substitui a seleção de recursos salva.",
   "a4ada5b9652d6b6c": [
     "Salvo. Reinicie o T3 Code em ",

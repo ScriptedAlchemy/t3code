@@ -124,6 +124,11 @@ const describe = (verified: Verified, canRollback: boolean) => ({
     ...verified.installation.unavailable,
     ...verified.dependencyFailures.map(({ pluginId, reason }) => ({ pluginId, reason })),
   ],
+  companions: [...verified.installation.companions].map(([pluginId, companion]) =>
+    companion.state === "ready"
+      ? { pluginId, state: companion.state, manifestSha256: companion.files.manifestSha256 }
+      : { pluginId, ...companion },
+  ),
 });
 type Status = ReturnType<typeof describe>;
 
@@ -171,6 +176,12 @@ export class FeaturePluginInstaller extends Context.Service<
       pin: string,
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly enable: (
+      source: string,
+      pin: string,
+    ) => Effect.Effect<Status, ProviderInstallationError>;
+    /** Stores a pinned companion for one installed feature without activating the companion. */
+    readonly useCompanion: (
+      pluginId: string,
       source: string,
       pin: string,
     ) => Effect.Effect<Status, ProviderInstallationError>;
@@ -481,10 +492,58 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         const activation = yield* readFeatureActivation(root);
         const before = yield* stageFeature(activation, "add", distribution, verifyFeatureArtifact);
         const current = before ?? (activation && (yield* inspect(activation.active)));
-        const pointer = current
-          ? withFeature(current, pluginId, distribution.pointer)
-          : distribution.pointer;
+        const saved = current?.entries.find(
+          (_, index) => current.requestedSelection.plugins[index]?.release.pluginId === pluginId,
+        );
+        const entry =
+          saved?.format === 1 && saved.companion
+            ? { ...distribution.pointer, companion: saved.companion }
+            : distribution.pointer;
+        const pointer = current ? withFeature(current, pluginId, entry) : entry;
         return yield* installSelection(pointer, activation, current);
+      }),
+    );
+  }, Effect.provide(context));
+
+  const useCompanion = Effect.fn("FeaturePluginInstaller.useCompanion")(function* (
+    pluginId: string,
+    source: string,
+    pin: string,
+  ) {
+    return yield* exclusive(
+      "set up a companion for",
+      Effect.gen(function* () {
+        const activation = yield* readFeatureActivation(root);
+        const before = activation && (yield* inspect(activation.active));
+        const index =
+          before?.requestedSelection.plugins.findIndex(
+            ({ release }) => release.pluginId === pluginId,
+          ) ?? -1;
+        const entry = before?.entries[index];
+        const release = before?.requestedSelection.plugins[index]?.release;
+        if (!before || !entry || !release) {
+          return yield* new ProviderInstallationError({
+            problem: `Feature plugin '${pluginId}' is not installed.`,
+          });
+        }
+        if (entry.format !== 1 || !("companionPluginId" in release) || !release.companionPluginId) {
+          return yield* new ProviderInstallationError({
+            problem: `Feature plugin '${pluginId}' does not use a companion.`,
+          });
+        }
+        const { variant } = yield* acquireCompanion(source, pin);
+        if (variant.release.pluginId !== release.companionPluginId) {
+          return yield* new ProviderInstallationError({
+            problem: `The feature requires the '${release.companionPluginId}' companion.`,
+          });
+        }
+        const entries = before.entries.with(index, { ...entry, companion: { lockSha256: pin } });
+        const pointer = selectionPointer(
+          entries,
+          before.pointer.format === 2 ? before.pointer.selectedEditor : undefined,
+        );
+        // Inspect again because acquiring can repair files that were damaged before.
+        return yield* installSelection(pointer, activation, yield* inspect(activation!.active));
       }),
     );
   }, Effect.provide(context));
@@ -650,6 +709,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             ]
           : [],
       ),
+      dependents: (saved?.companions ?? []).map(({ pluginId, state }) => ({ pluginId, state })),
       canRollback: saved?.canRollback ?? false,
       overridden,
     };
@@ -660,6 +720,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     install,
     add,
     enable,
+    useCompanion,
     status,
     disable: Effect.fn("FeaturePluginInstaller.disableSelection")((pluginId) =>
       disable(pluginId === undefined ? {} : { pluginId }),

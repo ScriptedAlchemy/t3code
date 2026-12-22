@@ -34,6 +34,8 @@ import {
 } from "@t3tools/plugin-api/feature-release";
 import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
+  FeatureCompanion,
+  type FeatureCompanionFiles,
   FeatureDomainReadError,
   FeatureInvocation,
   validateFeatureOperationHandlers,
@@ -262,6 +264,11 @@ export class FeatureResourceRoots extends Context.Reference<ReadonlyMap<string, 
   { defaultValue: () => new Map() },
 ) {}
 
+/** Verified companion files by the plugin that runs them. */
+export class FeatureCompanions extends Context.Reference<
+  ReadonlyMap<string, FeatureCompanionFiles>
+>("t3/plugins/FeatureRuntime/FeatureCompanions", { defaultValue: () => new Map() }) {}
+
 /**
  * Installed plugins selected on whose verified code is unavailable. Their persisted, unchanged
  * finalizations keep scheduling. Their tasks wait for a live registration.
@@ -300,6 +307,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     yield* Effect.serviceOption(FeatureTaskResources.FeatureTaskResources),
   );
   const codeUnavailable = yield* CodeUnavailableFeatures;
+  const companions = yield* FeatureCompanions;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const unavailableCapability = (release: FeaturePluginRelease) => {
@@ -608,6 +616,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.provideService(FeatureState, state),
         Effect.provideService(FeatureProjectStorage, projectStorage.reader),
         Effect.provideService(FeatureServices, bindings),
+        Effect.provideService(FeatureCompanion, companions.get(release.pluginId)),
         Scope.provide(scope),
         Effect.updateContext<never, never>(hostTracingContext),
         Effect.mapError((cause) => new FeatureActivationError({ cause })),
@@ -1702,6 +1711,13 @@ export const layerInstalled = Layer.effect(
     for (const unavailable of installed?.unavailable ?? []) {
       yield* Effect.logWarning("Selected feature plugin is unavailable.", unavailable);
     }
+    for (const [pluginId, companion] of installed?.companions ?? []) {
+      if (companion.state === "ready") continue;
+      yield* Effect.logWarning("Feature plugin has no usable companion.", {
+        pluginId,
+        ...companion,
+      });
+    }
     return installed;
   }),
 );
@@ -1736,6 +1752,18 @@ export const layer = Layer.unwrap(
           configured
             ? new Map<string, string>()
             : (installation?.resourceRoots ?? new Map<string, string>()),
+        ),
+      ),
+      Layer.provide(
+        Layer.succeed(
+          FeatureCompanions,
+          new Map(
+            configured
+              ? []
+              : [...(installation?.companions ?? [])].flatMap(([pluginId, companion]) =>
+                  companion.state === "ready" ? [[pluginId, companion.files] as const] : [],
+                ),
+          ),
         ),
       ),
       Layer.provide(

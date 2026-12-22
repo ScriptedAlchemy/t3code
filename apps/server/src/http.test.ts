@@ -534,6 +534,7 @@ it.layer(
         const serve = makeStaticRequest(staticDir).pipe(
           Effect.provideService(InstalledFeatures, {
             resourceRoots: new Map(),
+            companions: new Map(),
             selection: {
               format: 1,
               plugins: [

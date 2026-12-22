@@ -12,7 +12,11 @@ import * as NodeStream from "node:stream";
 import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeZlib from "node:zlib";
 
-import type { FeatureCheckout } from "@t3tools/plugin-api/feature-server";
+import {
+  FeatureCompanion,
+  type FeatureCheckout,
+  type FeatureCompanionFiles,
+} from "@t3tools/plugin-api/feature-server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -87,29 +91,46 @@ function hostTarget(): HostTarget {
   };
 }
 
-async function resourcePins(signal: AbortSignal) {
-  if (NodeSea.isSea()) throw new Error("A Node executable is required");
+function companionSource(companion: FeatureCompanionFiles | undefined) {
   const { T3_TRACEDECAY_PACKAGE_DIR: source, T3_TRACEDECAY_PACKAGE_SHA256: digest } =
     NodeProcess.env;
-  if (!source || !NodePath.isAbsolute(source) || !isSha256(digest)) {
-    throw new Error("Missing TraceDecay package directory or pin");
+  // Half an override is a mistake to report, not a reason to run the installed companion.
+  if (source || digest) {
+    if (!source || !NodePath.isAbsolute(source) || !isSha256(digest)) {
+      throw new Error("Missing TraceDecay package directory or pin");
+    }
+    return {
+      root: source,
+      manifestPath: NodePath.join(source, "federation-artifacts.json"),
+      digest,
+      artifactPath: (inventorySha256: string) => ["plugin-artifacts", "installed", inventorySha256],
+    };
   }
-  const manifest = await readVerified(
-    NodePath.join(source, "federation-artifacts.json"),
-    maxMetadataBytes,
-    digest,
-    signal,
-  );
+  if (!companion || !isSha256(companion.manifestSha256)) {
+    throw new Error("No TraceDecay companion is set up");
+  }
+  return {
+    root: companion.directory,
+    manifestPath: companion.manifestPath,
+    digest: companion.manifestSha256,
+    artifactPath: () => [],
+  };
+}
+
+async function resourcePins(companion: FeatureCompanionFiles | undefined, signal: AbortSignal) {
+  if (NodeSea.isSea()) throw new Error("A Node executable is required");
+  const { root, manifestPath, digest, artifactPath } = companionSource(companion);
+  const manifest = await readVerified(manifestPath, maxMetadataBytes, digest, signal);
   const artifact = selectArtifact(manifest.toString("utf8"), hostTarget());
-  const installed = ["plugin-artifacts", "installed", artifact.inventorySha256];
+  const installed = artifactPath(artifact.inventorySha256);
   const inventory = await readVerified(
-    NodePath.join(source, ...installed, "inventory.json"),
+    NodePath.join(root, ...installed, "inventory.json"),
     maxMetadataBytes,
     artifact.inventorySha256,
     signal,
   );
   const resources = resourceDirectory(inventory.toString("utf8"), artifact);
-  let directory = source;
+  let directory = root;
   for (const part of [...installed, "files", ...resources.split("/")]) {
     directory = NodePath.join(directory, part);
     if (!(await NodeFSP.lstat(directory)).isDirectory())
@@ -118,8 +139,12 @@ async function resourcePins(signal: AbortSignal) {
   return { source: directory, engine: artifact.engine, addon: artifact.addon };
 }
 
-async function stageResources(directory: string, signal: AbortSignal) {
-  const { source, engine, addon } = await resourcePins(signal);
+async function stageResources(
+  directory: string,
+  companion: FeatureCompanionFiles | undefined,
+  signal: AbortSignal,
+) {
+  const { source, engine, addon } = await resourcePins(companion, signal);
   const helper = await readVerified(
     NodePath.join(source, "engine.mjs"),
     engine.size,
@@ -165,6 +190,7 @@ async function stageResources(directory: string, signal: AbortSignal) {
 }
 
 export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
+  const companion = yield* FeatureCompanion;
   const directory = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-symbol-search-")),
@@ -174,7 +200,7 @@ export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
       Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true, maxRetries: 3 })),
   );
   yield* Effect.callback<void, "unavailable">((resume, signal) => {
-    const staged = stageResources(directory, signal).then(
+    const staged = stageResources(directory, companion, signal).then(
       () => resume(Effect.void),
       () => resume(searchFailure("staging")),
     );

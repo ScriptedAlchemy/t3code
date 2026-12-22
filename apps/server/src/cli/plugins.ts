@@ -141,6 +141,19 @@ const rollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
   Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.rollback())),
 );
 
+function formatCompanion(companion: FeatureStatus["companions"][number] | undefined) {
+  switch (companion?.state) {
+    case undefined:
+      return "";
+    case "ready":
+      return `, companion ${companion.manifestSha256} verified`;
+    case "missing":
+      return `, companion not set up (run "t3 plugins feature companion ${companion.pluginId}")`;
+    case "invalid":
+      return `, companion unavailable (${companion.reason})`;
+  }
+}
+
 function formatFeatureStatus(status: FeatureStatus | undefined) {
   if (!status) return "No installed feature selection.";
   const singlePlugin = status.plugins.length === 1 ? status.plugins[0] : undefined;
@@ -150,10 +163,11 @@ function formatFeatureStatus(status: FeatureStatus | undefined) {
     status.canRollback ? "Previous feature selection saved." : "No previous feature selection.",
     ...status.plugins.map(({ enabled, release, lockSha256 }) => {
       const unavailable = status.unavailable.find(({ pluginId }) => pluginId === release.pluginId);
+      const companion = status.companions.find(({ pluginId }) => pluginId === release.pluginId);
       const state = unavailable
         ? `unavailable (${unavailable.reason})`
         : enabled
-          ? "enabled"
+          ? `enabled${formatCompanion(companion)}`
           : "disabled";
       const summary = `${release.pluginId} ${release.releaseId} ${state}`;
       return singlePlugin ? summary : `${summary} (lock ${lockSha256})`;
@@ -234,6 +248,22 @@ const featureEnable = Command.make("enable", companionFlags).pipe(
   ),
   Command.withHandler((input) =>
     withCompanion(input, (installer, source) => installer.enable(source, input.manifestSha256)),
+  ),
+);
+
+const featureCompanion = Command.make("companion", {
+  pluginId: Argument.String("plugin-id").pipe(
+    Argument.withDescription("Installed feature plugin ID that uses a companion."),
+  ),
+  ...companionFlags,
+}).pipe(
+  Command.withDescription(
+    "Verify and keep a trusted companion for one installed feature without enabling the companion itself. Restart T3 Code to load it.",
+  ),
+  Command.withHandler((input) =>
+    withCompanion(input, (installer, source) =>
+      installer.useCompanion(input.pluginId, source, input.manifestSha256),
+    ),
   ),
 );
 
@@ -332,6 +362,7 @@ const feature = Command.make("feature").pipe(
   Command.withSubcommands([
     featureStage,
     featureEnable,
+    featureCompanion,
     featureBundled,
     featureAdd,
     featureInstall,

@@ -3492,6 +3492,7 @@ it.effect("reuses Peekaboo credentials only while the selected skill is allowed"
       nodeFiles: new Map(),
       webFiles: new Map(),
       resourceRoots: new Map(),
+      companions: new Map(),
     } as const;
     yield* Effect.gen(function* () {
       const idAllocator = yield* IdAllocator.IdAllocatorV2;

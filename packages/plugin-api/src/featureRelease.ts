@@ -65,6 +65,8 @@ const HostedFeaturePluginRelease = Schema.Struct({
   operations: Schema.NonEmptyArray(PluginOperationDeclaration),
   contributions: Schema.NonEmptyArray(UiContributionDeclaration),
   artifacts: ProviderPluginRelease.fields.artifacts,
+  /** The companion whose verified files this feature runs. The operator pins it on the host. */
+  companionPluginId: Schema.optionalKey(ProviderPluginRelease.fields.pluginId),
   evidence: unsupportedDeclaration,
   previews: unsupportedDeclaration,
   contexts: unsupportedDeclaration,

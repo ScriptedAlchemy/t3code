@@ -47,6 +47,40 @@ const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: strin
   return { source, pin: yield* packFeaturePlugin(selection, files, source) };
 });
 
+const packageDependent = Effect.fn("test.packageDependent")(function* (
+  artifact: string,
+  releaseId = "search-v1",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped();
+  const source = path.join(root, "search");
+  const files = path.join(root, "files");
+  const selection = path.join(root, "search.json");
+  yield* fs.makeDirectory(files);
+  for (const target of ["node", "web"]) {
+    yield* fs.copy(path.join(artifact, "files", target), path.join(files, target));
+  }
+  const release = {
+    format: 1,
+    pluginId: "example/search",
+    releaseId,
+    ...featureHostCompatibility,
+    companionPluginId: "example/companion",
+    operations: [{ localId: "search", version: "1", scope: "thread", access: "read" }],
+    contributions: [{ kind: "toolbar", localId: "symbols", order: 0 }],
+    artifacts: {
+      node: { entry: "node/mf-manifest.json", expose: "./feature" },
+      web: { entry: "web/mf-manifest.json", expose: "./ui" },
+    },
+  };
+  yield* fs.writeFileString(
+    selection,
+    JSON.stringify({ format: 1, plugins: [{ enabled: true, release }] }),
+  );
+  return { source, pin: yield* packFeaturePlugin(selection, files, source) };
+});
+
 const declaration = {
   localId: "service",
   token: { id: "example.service", version: "1", scope: "project", target: "node" },
@@ -191,6 +225,76 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         yield* service.disable("example/editor");
         expect((yield* service.add(editor.source, editor.pin)).plugins[0]?.enabled).toBe(true);
       }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "keeps an approved companion for a dependent feature and withholds damaged files",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const companion = yield* writeCompanion(source, { incompatible: true });
+          const dependent = yield* packageDependent(companion.artifact);
+          const pluginId = "example/search";
+          const service = yield* installer(stateDir);
+          const restarted = onCompanionHost(readFeatureInstallation(stateDir)).pipe(
+            Effect.map((installed) => installed?.companions.get(pluginId)),
+          );
+
+          const selectionPath = path.join(dependent.source, "selection.json");
+          const selection = yield* fs.readFileString(selectionPath);
+          yield* fs.chmod(selectionPath, 0o600);
+          yield* fs.writeFileString(
+            selectionPath,
+            JSON.stringify({
+              ...JSON.parse(selection),
+              companion: { lockSha256: companion.pin },
+            }),
+          );
+          const selfApproved = yield* service
+            .add(dependent.source, dependent.pin)
+            .pipe(Effect.flip);
+          expect(selfApproved.message).toMatch(/cannot approve its own companion/);
+          yield* fs.writeFileString(selectionPath, selection);
+
+          const added = yield* service.add(dependent.source, dependent.pin);
+          expect(added.companions).toEqual([{ pluginId, state: "missing" }]);
+          expect(yield* restarted).toEqual({ state: "missing" });
+
+          yield* service.useCompanion(pluginId, source, "0".repeat(64)).pipe(Effect.flip);
+          expect(yield* service.status()).toEqual(added);
+
+          const linked = yield* service.useCompanion(pluginId, source, companion.pin);
+          expect(linked.plugins.map(({ release }) => release.pluginId)).toEqual([pluginId]);
+          const ready = yield* restarted;
+          expect(ready).toMatchObject({ state: "ready", files: { manifestSha256: companion.pin } });
+          if (ready?.state !== "ready") return yield* Effect.die("Expected a ready companion.");
+          expect(ready.files.directory.startsWith(yield* fs.realPath(stateDir))).toBe(true);
+
+          const update = yield* packageDependent(companion.artifact, "search-v2");
+          yield* service.add(update.source, update.pin);
+          expect(yield* restarted).toEqual(ready);
+
+          const engine = path.join(
+            ready.files.directory,
+            "files",
+            companion.resources,
+            "engine.mjs",
+          );
+          yield* fs.chmod(engine, 0o600);
+          yield* fs.writeFileString(engine, "damaged();");
+          expect(yield* restarted).toMatchObject({ state: "invalid" });
+          expect((yield* service.status())?.companions).toMatchObject([
+            { pluginId, state: "invalid", reason: expect.any(String) },
+          ]);
+          yield* service.useCompanion(pluginId, source, companion.pin);
+          expect(yield* restarted).toEqual(ready);
+
+          yield* fs.remove(ready.files.manifestPath);
+          expect(yield* restarted).toMatchObject({ state: "invalid" });
+        }).pipe(Effect.scoped),
     );
 
     it.effect(
@@ -979,6 +1083,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(yield* service.manageCompanions({ action: "status" })).toEqual({
             releases: [{ title: "Example companion", manifestSha256: pin }],
             companions: [],
+            dependents: [],
             canRollback: false,
             overridden: false,
           });

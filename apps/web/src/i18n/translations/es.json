@@ -17277,6 +17277,8 @@
   "df0b13d74a5eae90": "Activar",
   "298ff7a5cf4e2568": "No disponible",
   "1c1ddbbd4567f2ab": "Desactivado",
+  "1c897015b5c9dfa9": "Su complemento no está configurado. Configúralo con el comando t3 en este servidor.",
+  "e48a4a8091ea4f4c": "Su complemento está dañado o le faltan archivos. Vuelve a configurarlo con el comando t3 en este servidor.",
   "ee01c9f48207db74": "El servidor sustituye la selección de funciones guardada.",
   "a4ada5b9652d6b6c": [
     "Guardado. Reinicia T3 Code en ",

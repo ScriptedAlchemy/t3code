@@ -129,6 +129,21 @@ export class FeatureInvocation extends Context.Service<
   }
 >()("@t3tools/plugin-api/featureServer/FeatureInvocation") {}
 
+/** The installed companion an operator approved for this feature, as its host stores it. */
+export interface FeatureCompanionFiles {
+  readonly manifestPath: string;
+  /** Holds `inventory.json` and `files/`. */
+  readonly directory: string;
+  /** The operator's pin. It is never derived from the files. */
+  readonly manifestSha256: string;
+}
+
+/** Available during activation. Undefined unless a companion is set up and verified. */
+export class FeatureCompanion extends Context.Reference<FeatureCompanionFiles | undefined>(
+  "@t3tools/plugin-api/featureServer/FeatureCompanion",
+  { defaultValue: () => undefined },
+) {}
+
 export interface FeatureOperationHandler {
   readonly definition: FeatureOperation<unknown, unknown, unknown>;
   readonly handle: (

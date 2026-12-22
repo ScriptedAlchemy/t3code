@@ -17365,6 +17365,8 @@
   "df0b13d74a5eae90": "Aktivieren",
   "298ff7a5cf4e2568": "Nicht verfügbar",
   "1c1ddbbd4567f2ab": "Deaktiviert",
+  "1c897015b5c9dfa9": "Die zugehörige Erweiterung ist nicht eingerichtet. Richten Sie sie mit dem Befehl t3 auf diesem Host ein.",
+  "e48a4a8091ea4f4c": "Die zugehörige Erweiterung ist beschädigt oder unvollständig. Richten Sie sie mit dem Befehl t3 auf diesem Host erneut ein.",
   "ee01c9f48207db74": "Der Host überschreibt die gespeicherte Funktionsauswahl.",
   "a4ada5b9652d6b6c": [
     "Gespeichert. Starten Sie T3 Code auf ",

@@ -37,6 +37,9 @@ export function FeatureCompanionsDialog({
   const gt = useGT();
   const command = serverEnvironment.manageFeatureCompanions;
   const canManage = useAtomValue(command.permissionAtom(environmentId));
+  const featurePlugins = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+  )?.featurePlugins;
   const manage = useAtomCommand(command, { reportFailure: false });
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<FeatureCompanionManagementResult>();
@@ -67,6 +70,12 @@ export function FeatureCompanionsDialog({
 
   const busy = pending !== undefined;
   const readOnly = busy || saved?.overridden === true;
+  // A launch override can run a feature whose saved companion is missing.
+  const withoutCompanion = saved?.dependents?.filter(
+    ({ pluginId, state }) =>
+      state !== "ready" &&
+      !featurePlugins?.some((plugin) => plugin.pluginId === pluginId && plugin.available),
+  );
   return (
     <SettingsSection id="feature-companions" title={gt`Feature companions`}>
       <SettingsRow
@@ -174,6 +183,28 @@ export function FeatureCompanionsDialog({
                               <T>Disabled</T>
                             </Badge>
                           )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {withoutCompanion && withoutCompanion.length > 0 && (
+                    <ul className="divide-y rounded-lg border px-3">
+                      {withoutCompanion.map(({ pluginId, state }) => (
+                        <li key={pluginId} className="py-2.5 text-sm">
+                          <p className="break-all font-medium">{pluginId}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {state === "missing" ? (
+                              <T>
+                                Its companion is not set up. Set it up with the t3 command on this
+                                host.
+                              </T>
+                            ) : (
+                              <T>
+                                Its companion is damaged or missing files. Set it up again with the
+                                t3 command on this host.
+                              </T>
+                            )}
+                          </p>
                         </li>
                       ))}
                     </ul>

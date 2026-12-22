@@ -1668,6 +1668,15 @@ export const FeatureCompanionManagementResult = Schema.Struct({
       unavailable: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  /** Enabled features that run a companion's files. Older servers omit it. */
+  dependents: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        pluginId: FeaturePluginId,
+        state: Schema.Literals(["ready", "missing", "invalid"]),
+      }),
+    ),
+  ),
   canRollback: Schema.Boolean,
   overridden: Schema.Boolean,
 });

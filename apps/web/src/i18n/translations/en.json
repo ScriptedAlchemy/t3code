@@ -17085,6 +17085,8 @@
   "df0b13d74a5eae90": "Enable",
   "298ff7a5cf4e2568": "Unavailable",
   "1c1ddbbd4567f2ab": "Disabled",
+  "1c897015b5c9dfa9": "Its companion is not set up. Set it up with the t3 command on this host.",
+  "e48a4a8091ea4f4c": "Its companion is damaged or missing files. Set it up again with the t3 command on this host.",
   "ee01c9f48207db74": "The host overrides its saved feature selection.",
   "a4ada5b9652d6b6c": [
     "Saved. Restart T3 Code on ",
