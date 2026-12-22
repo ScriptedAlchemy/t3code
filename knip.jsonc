@@ -225,6 +225,11 @@
       "entry": ["src/client.tsx!"],
       "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
+    "examples/plugin-browser-action": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
     "examples/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": ["src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}!"],

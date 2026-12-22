@@ -89,6 +89,10 @@ on:
       - apps/web/test/federation*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/test/browser-toolbar*
+      - apps/web/src/components/preview/BrowserExtensionSurface.tsx
+      - apps/web/src/components/preview/PreviewChromeRow.tsx
+      - apps/web/src/components/preview/previewExtensionActions*
       - apps/web/test/secret-provider-dialog*
       - apps/web/test/feature-*
       - apps/desktop/**
@@ -114,6 +118,7 @@ on:
       - packages/plugin-tla-ts/**
       - packages/plugin-tracedecay-search/**
       - examples/plugin-thread-context/**
+      - examples/plugin-browser-action/**
       - packages/provider-core/**
       - packages/provider-acp/**
       - packages/provider-testing/**
@@ -178,7 +183,7 @@ jobs:
         run: >-
           vp exec effect-tsgo vp check --no-fmt
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
-          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context packages/contracts
+          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context examples/plugin-browser-action packages/contracts
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts
 
@@ -292,6 +297,14 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 3
         run: vp test run --config test/federation.vite.config.ts
+
+      - name: Build the browser toolbar fixture
+        run: vp run --filter @t3tools/plugin-browser-action build:federation
+
+      - name: Run the emitted toolbar actions in Chromium
+        working-directory: apps/web
+        timeout-minutes: 3
+        run: vp test run --config test/browser-toolbar.vite.config.ts
 
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web

@@ -439,6 +439,16 @@ Disabling a feature, removing it or losing its artifact preserves the document a
 
 A format 29 feature release can declare `browser.toolbar`, `browser.menu` and `browser.panel` contributions. They appear in the preview's address row, its extensions menu and a panel region above the page, on web and desktop for both native and streamed tabs. Each one receives a controller scoped to the current tab lifetime. It exposes the observed state plus navigation and reload. The host rechecks the tab, connection, operate permission and control lease when an action runs, and shows every result itself. Native mobile clients do not load these contributions.
 
+Build the [browser toolbar fixture](../../examples/plugin-browser-action) and run it in Chromium:
+
+```sh
+vp run --filter @t3tools/plugin-browser-action build:federation
+cd apps/web
+vp test run --config test/browser-toolbar.vite.config.ts
+```
+
+The test host serves the emitted manifest and chunks from the fixture's `dist/federation/web` and mounts **Open test page** and **Reload test page** in the preview toolbar. The test replaces the browser transports and withdraws the fixture before the test ends.
+
 A release can also declare `browser.navigation.deny` with canonical HTTP(S) origins (64 per rule, 1,024 per distribution). The rules apply as soon as the release is selected, even if its remote fails to load. Disabled releases contribute none. The rules supplement the browser host's authorization and control checks. Configure `T3CODE_FEATURE_PLUGINS` or install the feature on the environment that runs the browser.
 
 | Execution site                | Enforced behavior                                                                                                                                                      |
