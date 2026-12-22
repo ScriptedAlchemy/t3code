@@ -165,7 +165,9 @@ export const removeDeletedProjectCaches = Effect.fn("FeatureWorkerCache.removeDe
         Effect.orElseSucceed(() => false),
       );
       if (!isDirectory) continue;
-      const names = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
+      const names = yield* fs
+        .readDirectory(directory)
+        .pipe(Effect.orElseSucceed((): string[] => []));
       for (const name of names) {
         if (name.startsWith("id")) pending.push(path.join(directory, name));
       }

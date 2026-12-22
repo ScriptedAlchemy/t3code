@@ -182,7 +182,7 @@ const make = Effect.gen(function* () {
       yield* events
         .streamProjectedApplicationEvents({
           afterSequence: snapshot.watermark,
-          filter: (event) => event.type === "project.deleted",
+          filter: (event) => "aggregateKind" in event && event.type === "project.deleted",
           project: (event) => ({
             sequence: event.sequence,
             projectId: "aggregateKind" in event ? ProjectId.make(event.aggregateId) : undefined,

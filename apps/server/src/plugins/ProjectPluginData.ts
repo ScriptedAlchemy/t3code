@@ -21,12 +21,8 @@ export function purgePluginDataEffect(projectId: ProjectId): PendingOrchestratio
 const BATCH_SIZE = 50;
 
 /**
- * Removes what every plugin stored for one deleted project, or for all of them. It reads only host
- * tables, so a plugin that is disabled, broken or uninstalled is covered too.
- *
- * Deleted projects never come back and their ids are never reused, and every plugin write checks
- * the project in its own transaction. Rows without a project or thread belong to the installation
- * and stay, as do the host's own per-thread fences, which hold no plugin content.
+ * Reads only host tables, so disabled, broken and uninstalled plugins are covered too. Deleted
+ * projects never return, and every plugin write checks the project in its own transaction.
  */
 export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedProjects")(function* (
   projectId: ProjectId | undefined,

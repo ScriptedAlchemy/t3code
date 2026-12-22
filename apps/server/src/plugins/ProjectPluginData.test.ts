@@ -58,15 +58,44 @@ const ownedRows = (projectId: ProjectId, threadId: ThreadId, pluginId: string) =
     plugin_project_records: [pluginId, "map", projectId, "home", 1, `{"text":"${id}"}`],
     plugin_project_commits: [pluginId, "map", projectId, "owner", null, "m", "c", "hash", 1],
     plugin_context_deliveries: [
-      ...[id, id, environmentId, projectId, threadId, "{}", "[]", "digest", "accepted", at, at],
-      ...[id, 0],
+      id,
+      id,
+      environmentId,
+      projectId,
+      threadId,
+      "{}",
+      "[]",
+      "digest",
+      "accepted",
+      at,
+      at,
+      id,
+      0,
     ],
     plugin_context_history: [
-      ...[null, environmentId, projectId, threadId, pluginId, "contributor", id, id, 0, "{}"],
+      null,
+      environmentId,
+      projectId,
+      threadId,
+      pluginId,
+      "contributor",
+      id,
+      id,
+      0,
+      "{}",
     ],
     plugin_context_sources: [id, pluginId, "contributor", "local", "source", "1", 0],
     plugin_context_native_sessions: [
-      ...[id, environmentId, projectId, threadId, id, 0, null, null, "idle", 0],
+      id,
+      environmentId,
+      projectId,
+      threadId,
+      id,
+      0,
+      null,
+      null,
+      "idle",
+      0,
     ],
     plugin_context_source_tombstones: [environmentId, projectId, threadId, pluginId, "source"],
     plugin_domain_aggregates: [pluginId, "domain", threadId, 1, 1, scope, null],
@@ -76,20 +105,72 @@ const ownedRows = (projectId: ProjectId, threadId: ThreadId, pluginId: string) =
     plugin_domain_commands: [pluginId, "domain", id, scope],
     plugin_finalization_receipts: [pluginId, "final", 1, threadId, "run", "terminal", id, "{}"],
     plugin_thread_policy_observations: [
-      ...[id, threadId, 1, id, 1, "run-terminal", id, 1, id, "{}", "processed", 1, at],
-      ...[null, null, null, null, null, null, at, at, at],
+      id,
+      threadId,
+      1,
+      id,
+      1,
+      "run-terminal",
+      id,
+      1,
+      id,
+      "{}",
+      "processed",
+      1,
+      at,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      at,
+      at,
+      at,
     ],
     plugin_thread_policy_work_keys: [threadId, "task", pluginId, "domain", "k", "1", 1, id, id, id],
     plugin_thread_policy_approvals: [
-      ...[id, environmentId, projectId, threadId, id, "digest", "{}", "approved", at, at, at, 1],
+      id,
+      environmentId,
+      projectId,
+      threadId,
+      id,
+      "digest",
+      "{}",
+      "approved",
+      at,
+      at,
+      at,
+      1,
     ],
     plugin_thread_policy_approval_receipts: [id, threadId, "{}", "user", "{}"],
     t3_feature_provider_dispatches: [
-      ...[id, id, id, 1, pluginId, "domain", environmentId, projectId, threadId, "codex", "model"],
-      ...["1", at, at, "returned", null],
+      id,
+      id,
+      id,
+      1,
+      pluginId,
+      "domain",
+      environmentId,
+      projectId,
+      threadId,
+      "codex",
+      "model",
+      "1",
+      at,
+      at,
+      "returned",
+      null,
     ],
     orchestration_command_receipts: [
-      ...[id, "thread", threadId, "thread.policy.rebind", at, 1, "accepted", null],
+      id,
+      "thread",
+      threadId,
+      at,
+      1,
+      "accepted",
+      null,
+      "thread.policy.rebind",
     ],
     orchestration_v2_thread_policy_commands: [id, threadId, `{"config":"${id}"}`, "{}"],
     orchestration_v2_effect_outbox: [task],
@@ -287,7 +368,7 @@ it.effect("removes only the deleted project's data, for every plugin", () =>
     const { orchestration_v2_effect_outbox: outbox, ...after } = yield* readTables;
     const { orchestration_v2_effect_outbox: outboxBefore, ...expected } = before;
     assert.deepEqual(after, expected);
-    for (const row of outboxBefore!) assert.include(outbox, row);
+    for (const row of outboxBefore!) assert.include(outbox!, row);
     // A failed effect holds back worktree cleanup, so its row stays without the plugin's text.
     const failed = yield* sql<{ status: string; payload: string; last_error: string | null }>`
       SELECT status, json_extract(payload_json, '$.task.payload') AS payload, last_error
@@ -318,7 +399,11 @@ it.effect.each([false, true])(
 
       yield* maintenance.pruneEventStore(Effect.void, { offline });
       const contents = yield* readTables;
-      assert.deepEqual(rowsOf(contents, gone), { orchestration_v2_effect_outbox: 2 });
+      // The failed tasks' emptied rows, and the host's revision counter for the thread.
+      assert.deepEqual(rowsOf(contents, gone), {
+        orchestration_v2_effect_outbox: 2,
+        plugin_domain_core_revisions: 1,
+      });
       assert.deepEqual(rowsOf(contents, kept), keptRows);
     }).pipe(Effect.provide(layerFor())),
 );
@@ -378,6 +463,7 @@ it.effect("a plugin that keeps writing cannot bring a deleted project's data bac
     const store = yield* ProjectStorage.FeatureProjectStorageStore;
     const sink = yield* EventSink.EventSinkV2;
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* installPlugins;
     const gone = yield* createProject("writer", "/work/writer");
     const collection: FeatureProjectCollectionImplementation = {
       declaration: { localId: "map", schemaVersion: 1, minimumReaderVersion: 1, migrations: [] },
