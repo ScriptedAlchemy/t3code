@@ -346,37 +346,32 @@ describe("scan cache round trip", () => {
     expect(decodeScanCache(encoded, TEST_FORMAT_MAP)).toEqual(original);
   });
 
-  it("keeps another reader release's usage whatever its parser state", () => {
+  it("keeps usage whose parser state the host cannot read, and never resumes from it", () => {
     const entry = cacheWith([["/gone.jsonl", 100, [record({ reportedCostUsd: 1.5 })]]]).get(
       "/gone.jsonl",
     )!;
-    const host = new Map([["/host.jsonl", entry]]);
-    const plugin: ScanCache = new Map([
-      ...host,
-      ["/gone.jsonl", { ...entry, readerId: "v2", position: position({ state: { v2: true } }) }],
-      // No reader for this provider is loaded, as when its plugin failed to start.
+    const foreign = position({ state: { v2: true } });
+    const cache: ScanCache = new Map([
+      ["/host.jsonl", entry],
+      ["/plugin.jsonl", { ...entry, readerId: "v2", position: foreign }],
+      // The host has no transcript reader for this provider.
       [
-        "/unread.jsonl",
-        {
-          ...entry,
-          provider: "opencode",
-          readerId: "other",
-          records: [record({ provider: "opencode" })],
-        },
+        "/plugin-only.jsonl",
+        { ...entry, provider: "opencode", records: [record({ provider: "opencode" })] },
       ],
+      // Servers that did not record readers also saved plugin entries this way.
+      ["/unnamed.jsonl", { ...entry, position: foreign }],
     ]);
-    const saved = parse(makeScanCacheWriter()(plugin, {}));
-    for (const readerIds of [undefined, new Map([["claude", "v1"]] as const)]) {
-      const restored = decodeScanCache(saved, TEST_FORMAT_MAP, readerIds);
-      expect(restored).toEqual(plugin);
-      expect(parse(makeScanCacheWriter()(restored, {}))).toEqual(saved);
-    }
-    // The release that wrote the entry still rejects state it cannot read.
-    expect(
-      decodeScanCache(saved, TEST_FORMAT_MAP, new Map([["claude", "v2"]])).has("/gone.jsonl"),
-    ).toBe(false);
+    const saved = parse(makeScanCacheWriter()(cache, {}));
+    expect(decodeScanCache(saved, TEST_FORMAT_MAP)).toEqual(
+      new Map(cache).set("/unnamed.jsonl", {
+        ...entry,
+        size: -1,
+        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      }),
+    );
     // Host entries are saved exactly as before readers were recorded.
-    expect(parse(makeScanCacheWriter()(host, {})).files["/host.jsonl"]).not.toHaveProperty("ri");
+    expect(saved.files["/host.jsonl"]).not.toHaveProperty("ri");
   });
 
   it("rewrites only changed entries and still restores the whole cache", () => {
