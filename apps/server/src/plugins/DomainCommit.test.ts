@@ -984,11 +984,7 @@ describe("durable domain tasks", () => {
                   if (scenario === "moved-during") yield* move("/other");
                   if (scenario === "cancelled") {
                     const [job] = yield* outbox.listByCommandId(CommandId.make("read"));
-                    yield* outbox.cancelFenced({
-                      effectId: job!.id,
-                      workerId,
-                      attemptCount: job!.attemptCount,
-                    });
+                    yield* outbox.cancelFenced(EffectOutbox.claimFence(job!, workerId));
                   }
                   return "ok";
                 }).pipe(Effect.orDie),

@@ -205,11 +205,7 @@ const make = Effect.gen(function* () {
       onRefused,
     }) {
       const scope = yield* Effect.scope;
-      const fence = {
-        effectId: claim.taskId,
-        workerId: claim.workerId,
-        attemptCount: claim.attempt,
-      };
+      const fence = EffectOutbox.taskClaimFence(claim);
       let open = true;
       yield* Scope.addFinalizer(
         scope,

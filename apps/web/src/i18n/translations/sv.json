@@ -9595,6 +9595,31 @@
   "c073826b4a985c97": "Inget matchande kommando.",
   "4d6e99a8f2d89906": "Öppna leverantörsinställningar",
   "4a2910e1cc245da8": "Ingen leverantör tillgänglig",
+  "f1b4cc4ce9a2542b": [
+    "Tillägget ",
+    ["plugin"],
+    " är inte tillgängligt eftersom versionen av dess insticksprogram inte kunde läsas in."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "Tillägget ",
+    ["plugin"],
+    " är inte tillgängligt eftersom dess tjänster är beroende av varandra i en cykel."
+  ],
+  "af830cb34848a8a6": [
+    "Tillägget ",
+    ["plugin"],
+    " är inte tillgängligt eftersom fler än ett insticksprogram tillhandahåller en tjänst som det behöver."
+  ],
+  "67476a8c4fcb9602": [
+    "Tillägget ",
+    ["plugin"],
+    " är inte tillgängligt eftersom inget inläst insticksprogram tillhandahåller en tjänst som det behöver."
+  ],
+  "6b78c3df344af36a": [
+    "Tillägget ",
+    ["plugin"],
+    " är inte tillgängligt eftersom ett insticksprogram som tillhandahåller en tjänst som det behöver inte är tillgängligt."
+  ],
   "bfe31dadc9126bc6": "Urklipps-API:t är inte tillgängligt vid kopiering av tråd-ID:t för Codex-feedback.",
   "d76cb55304e8b30c": "Kunde inte kopiera tråd-ID:t för Codex-feedback till urklipp.",
   "868c5460ca1ae356": "Kunde inte kopiera tråd-ID",

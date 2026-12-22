@@ -145,7 +145,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               });
             }
             const request = effect.request;
-            const fence = { effectId: effect.id, workerId, attemptCount: effect.attemptCount };
+            const fence = EffectOutbox.claimFence(effect, workerId);
             const registered = find(effect);
             if (registered === undefined) {
               yield* outbox.deferFenced(fence);
@@ -365,7 +365,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     if (!(yield* current) || closed || !registered.isCurrent()) {
                       return yield* new FeatureResourceError({ code: "stale" });
                     }
-                    const result = yield* resources.run(resourceId, input);
+                    const result = yield* resources.run(resourceId, input, active);
                     if (!(yield* current) || closed || !registered.isCurrent()) {
                       return yield* new FeatureResourceError({ code: "stale" });
                     }

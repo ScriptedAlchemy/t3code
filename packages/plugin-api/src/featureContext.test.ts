@@ -7,7 +7,13 @@ import {
   validateFeatureContextImplementation,
   type FeatureContextDeclaration,
 } from "./featureContext.ts";
-import { decodeFeaturePluginSelection, type FeaturePluginRelease } from "./featureRelease.ts";
+import { projectBrowserFeatures } from "./browserSelection.ts";
+import {
+  decodeFeaturePluginSelection,
+  decodeInstalledFeatureSelection,
+  isHostedFeatureRelease,
+  type FeaturePluginRelease,
+} from "./featureRelease.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
 
 const declaration: FeatureContextDeclaration = {
@@ -19,7 +25,7 @@ const declaration: FeatureContextDeclaration = {
   phases: ["start", "steer"],
 };
 const release: FeaturePluginRelease = {
-  format: 6,
+  format: 29,
   pluginId: "example/context",
   releaseId: "context-v1",
   ...featureHostCompatibility,
@@ -42,12 +48,31 @@ const implementation = {
 
 describe("feature context contracts", () => {
   it("admits a context-only Node release without inventing UI or RPC contributions", () => {
-    const decoded = decodeFeaturePluginSelection(selection(release)).plugins[0]!.release;
+    const selected = decodeFeaturePluginSelection(selection(release));
+    const decoded = selected.plugins[0]!.release;
+    expect(isHostedFeatureRelease(decoded)).toBe(true);
+    expect(projectBrowserFeatures(decodeInstalledFeatureSelection(selected)).plugins).toEqual([]);
     expect(decoded.artifacts.web).toBeUndefined();
     expect(decoded.contexts).toEqual([declaration]);
   });
 
+  it("keeps context declarations and the Node artifact out of a paired browser release", () => {
+    const web = { entry: "/federation/context/mf-manifest.json", expose: "./ui" };
+    const paired = decodeInstalledFeatureSelection(
+      selection({
+        ...release,
+        contributions: [{ localId: "action", kind: "toolbar", order: 1 }],
+        artifacts: { ...release.artifacts, web },
+      }),
+    );
+    const [projected] = projectBrowserFeatures(paired).plugins;
+    expect(projected?.release.artifacts).toEqual({ web });
+    expect(projected?.release).not.toHaveProperty("contexts");
+  });
+
   it("retains older manifest invariants and requires a browser artifact for UI", () => {
+    const legacy = decodeFeaturePluginSelection(selection({ ...release, format: 6 }));
+    expect(isHostedFeatureRelease(legacy.plugins[0]!.release)).toBe(false);
     expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 5 }))).toThrow();
     expect(() =>
       decodeFeaturePluginSelection(

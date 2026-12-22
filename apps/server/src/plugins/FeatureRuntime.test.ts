@@ -5,6 +5,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   PLUGIN_OPERATION_MAX_BYTES,
+  ServerFeaturePlugin,
   ProjectId,
   EventId,
   ThreadId,
@@ -314,6 +315,7 @@ describe("feature activation and operations", () => {
             configVersion: 1,
             routing: builtin,
             continuation: builtin,
+            delegation: { type: "plugin" },
           },
         ],
       } satisfies FeaturePluginRelease;
@@ -328,6 +330,7 @@ describe("feature activation and operations", () => {
               target: "node",
               threadKinds: kinds.threadKinds.map((declaration) => ({
                 declaration,
+                delegation: () => ({ type: "allow" }),
                 config: Schema.Struct({ label: Schema.String }),
               })),
               activate: Effect.succeed([]),
@@ -345,11 +348,62 @@ describe("feature activation and operations", () => {
         revision: 1,
       };
       expect(runtime.catalog[0]?.available).toBe(true);
+      const unsupported = yield* build(
+        fixture({
+          selected: {
+            format: 1,
+            plugins: [
+              {
+                enabled: true,
+                release: {
+                  ...kinds,
+                  previews: [{ localId: "screen", title: "Screen", version: "1" }],
+                },
+              },
+            ],
+          },
+          load: () => Promise.reject(new Error("unsupported release")),
+        }),
+      );
+      expect(unsupported.catalog).toEqual([
+        {
+          pluginId: kinds.pluginId,
+          releaseId: kinds.releaseId,
+          hostApiVersion: kinds.hostApiVersion,
+          operations: [],
+          available: false,
+        },
+      ]);
+      const advertised = {
+        pluginId: kinds.pluginId,
+        releaseId: kinds.releaseId,
+        hostApiVersion: kinds.hostApiVersion,
+        operations: [],
+        threadKinds: kinds.threadKinds,
+      };
+      const codec = Schema.fromJsonString(ServerFeaturePlugin);
+      const entry = runtime.catalog[0]!;
+      const wire = yield* Schema.encodeEffect(codec)(entry);
+      expect(yield* Schema.decodeEffect(codec)(wire)).toEqual({
+        ...advertised,
+        available: true,
+        generation: entry.generation,
+      });
+      expect(Object.isFrozen(entry.threadKinds?.[0]?.delegation)).toBe(true);
       const pin = yield* registry.resolve(binding);
       expect(pin.generation).toBe(runtime.catalog[0]?.generation);
       yield* Scope.close(scope, Exit.void);
       expect(pin.isCurrent()).toBe(false);
       expect((yield* registry.resolve(binding).pipe(Effect.flip)).reason).toBe("unavailable");
+      for (const enabled of [false, true]) {
+        const unavailable = yield* build(
+          fixture({
+            selected: { format: 1, plugins: [{ enabled, release: kinds }] },
+            load: () => Promise.reject(new Error("private loader diagnostic")),
+          }).pipe(Layer.provide(ThreadPolicyRegistry.layer)),
+        );
+        expect(unavailable.catalog).toEqual([{ ...advertised, available: false }]);
+      }
     }).pipe(Effect.scoped),
   );
 
@@ -578,12 +632,58 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
   );
 
+  it.effect("advertises only the active release's declared navigation keywords", () =>
+    Effect.gen(function* () {
+      const pages = {
+        ...release,
+        format: 29,
+        contributions: [
+          {
+            kind: "navigation.page",
+            localId: "guide",
+            title: "Guide",
+            order: 1,
+            searchTerms: ["tutorial"],
+          },
+          { kind: "navigation.page", localId: "index", title: "Index", order: 2 },
+          {
+            kind: "settings.page",
+            localId: "prefs",
+            title: "Preferences",
+            order: 3,
+            searchTerms: ["options"],
+          },
+        ],
+      };
+      const runtime = yield* build(
+        fixture({
+          selected: {
+            format: 1,
+            plugins: [
+              { enabled: true, release: pages },
+              { enabled: false, release: { ...pages, pluginId: "example/disabled" } },
+              { enabled: true, release: { ...pages, pluginId: "example/mismatched" } },
+            ],
+          },
+        }),
+      );
+      const [active, disabled, failed] = runtime.catalog;
+      expect(active?.available).toBe(true);
+      expect(active?.navigationPageSearchTerms).toEqual({ "example/context/guide": ["tutorial"] });
+      for (const plugin of [disabled, failed]) {
+        expect(plugin?.available).toBe(false);
+        expect(plugin).not.toHaveProperty("navigationPageSearchTerms");
+      }
+    }),
+  );
+
   it.effect("pins an admitted release and derives the actor and thread context on the host", () =>
     Effect.gen(function* () {
       const runtime = yield* build(fixture());
       expect(runtime.catalog).toMatchObject([
         { available: true, releaseId: release.releaseId, operations: release.operations },
       ]);
+      expect(runtime.catalog[0]).not.toHaveProperty("threadKinds");
       const result = yield* runtime.invoke(
         request(runtime, { input: { echo: "hello", sessionId: "forged", projectTitle: "forged" } }),
         principal,

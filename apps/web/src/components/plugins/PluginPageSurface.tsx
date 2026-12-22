@@ -18,7 +18,7 @@ import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import { T } from "gt-react";
 
 import { HostFeatureClientProvider } from "../../federation/featureClient";
-import { getUiComposition, useUiComposition } from "../../federation/uiComposition";
+import { useUiComposition } from "../../federation/uiComposition";
 import { useProject, useQuietThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, useEnvironmentScope } from "~/state/session";
@@ -28,6 +28,8 @@ import {
   pluginPageLink,
   validatePluginPageSearch,
 } from "./pluginPageNavigation";
+import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
+import { pluginSettingsPageLink, pluginSettingsSearch } from "./pluginPageSettings";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 import { usePluginPageRequestActions } from "./usePluginPageRequestActions";
 import { useProjectNavigation } from "./useProjectNavigation";
@@ -193,35 +195,24 @@ function RegisteredPage({
     originIsCurrent: () => router.latestLocation.href === href,
   });
   const { actions, sourceHost } = usePluginPageRequestActions(page, scope, href);
-  const openPluginView = async (qualifiedPageId: string) => {
-    const activePages = registry.getSnapshot().pages;
-    if (
-      !mounted.current ||
-      router.latestLocation.href !== href ||
-      getUiComposition() !== registry ||
-      !activePages.some((entry) => entry.id === page.id && entry.instanceId === page.instanceId)
-    )
-      return false;
-    const target = activePages.find(
-      (entry) =>
-        entry.id === qualifiedPageId &&
-        entry.pluginId === page.pluginId &&
-        entry.releaseId === page.releaseId &&
-        entry.instanceId === page.instanceId,
-    );
-    if (!target) return false;
-    const link = pluginPageLink(target, scope);
-    const destination = router.buildLocation(link).href;
-    return router.navigate(link).then(
-      () =>
-        router.latestLocation.href === destination &&
-        getUiComposition() === registry &&
-        registry
-          .getSnapshot()
-          .pages.some((entry) => entry.id === target.id && entry.instanceId === target.instanceId),
-      () => false,
-    );
-  };
+  const openPluginView = (qualifiedPageId: string) =>
+    openSiblingPage({
+      registry,
+      source: { kind: "pages", entry: page },
+      qualifiedPageId,
+      isOpen: () => mounted.current && router.latestLocation.href === href,
+      currentHref: () => router.latestLocation.href,
+      route: (target) => {
+        if (target.kind === "pages") {
+          const link = pluginPageLink(target.entry, scope);
+          return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
+        }
+        const search = pluginSettingsSearch(scope, readPluginSettingsWorld());
+        if (!search) return null;
+        const link = pluginSettingsPageLink(target.entry, search);
+        return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
+      },
+    });
   const content = (
     <page.Component
       scope={scope}

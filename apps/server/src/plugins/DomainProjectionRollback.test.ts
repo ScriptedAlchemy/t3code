@@ -22,7 +22,10 @@ import {
   type FeatureDomainPlan,
 } from "@t3tools/plugin-api/feature-domain";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Scheduler from "effect/Scheduler";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -197,7 +200,15 @@ const seed = Effect.gen(function* () {
   });
 });
 
-function scratchLayer(filename: string, sinkFailures: Array<string>) {
+function scratchLayer(
+  filename: string,
+  sinkFailures: Array<string>,
+  publication?: {
+    readonly onEnqueue: Effect.Effect<void>;
+    readonly onNotify: Effect.Effect<void>;
+    readonly onPublish: Effect.Effect<void>;
+  },
+) {
   const database = SqlitePersistence.layerFromPath(filename).pipe(
     Layer.provide(NodeServices.layer),
   );
@@ -228,7 +239,41 @@ function scratchLayer(filename: string, sinkFailures: Array<string>) {
                   ),
                 ),
           })),
-        ).pipe(Layer.provide(EventSink.layerFromStoresWithDomains), Layer.provide(stores)),
+        ).pipe(
+          Layer.provide(
+            EventSink.layerFromStoresWithDomains.pipe(
+              Layer.updateService(EffectOutbox.EffectOutboxV2, (outbox) => ({
+                ...outbox,
+                enqueue: (effects) =>
+                  outbox
+                    .enqueue(effects)
+                    .pipe(
+                      Effect.andThen(
+                        effects.some((effect) => effect.commandId === request.commandId)
+                          ? (publication?.onEnqueue ?? Effect.void)
+                          : Effect.void,
+                      ),
+                    ),
+                notifyAvailable: (lanes, count) =>
+                  (publication?.onNotify ?? Effect.void).pipe(
+                    Effect.andThen(outbox.notifyAvailable(lanes, count)),
+                  ),
+              })),
+              Layer.updateService(EventStore.EventStoreV2, (store) => ({
+                ...store,
+                publishCommitted: (events) =>
+                  store
+                    .publishCommitted(events)
+                    .pipe(
+                      Effect.andThen(
+                        events.length > 0 ? (publication?.onPublish ?? Effect.void) : Effect.void,
+                      ),
+                    ),
+              })),
+            ),
+          ),
+          Layer.provide(stores),
+        ),
         DomainRegistry.layer,
         TaskRegistry.layer,
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -254,6 +299,108 @@ const durableRows = Effect.gen(function* () {
 });
 
 describe("domain command projection rollback", () => {
+  it.effect.each(["publication wait", "outer batch"])(
+    "rejects a generation retired during the %s without publishing or scheduling work",
+    (mode) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "domain-generation-" });
+        const held = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const enqueued = yield* Deferred.make<void>();
+        let notifications = 0;
+        let publications = 0;
+        const stores = scratchLayer(path.join(root, "state.sqlite"), [], {
+          onEnqueue: Deferred.succeed(enqueued, undefined).pipe(Effect.asVoid),
+          onNotify: Effect.gen(function* () {
+            notifications++;
+            yield* Deferred.succeed(held, undefined);
+            yield* Deferred.await(release);
+          }),
+          onPublish: Effect.sync(() => {
+            publications++;
+          }),
+        });
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const commits = yield* DomainCommit.DomainCommit;
+          const registry = yield* DomainRegistry.DomainRegistry;
+          let current = true;
+          yield* registry.register({
+            pluginId,
+            releaseId: request.releaseId,
+            generation,
+            domain,
+            isAdmitted: () => current,
+          });
+          yield* seed;
+          const block =
+            mode === "publication wait"
+              ? yield* sink
+                  .writeWithEffects({
+                    events: [],
+                    effects: [
+                      {
+                        id: "hold-publication",
+                        commandId: CommandId.make("hold-publication"),
+                        threadId,
+                        request: { type: "terminal.cleanup" },
+                      },
+                    ],
+                  })
+                  .pipe(Effect.forkScoped)
+              : undefined;
+          if (block) yield* Deferred.await(held);
+          const before = yield* durableRows;
+          const published = publications;
+          const notified = notifications;
+          const commit = commits.execute(request, principal);
+          if (block) {
+            const writer = yield* commit.pipe(
+              Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY),
+              Effect.forkScoped,
+            );
+            yield* Deferred.await(enqueued);
+            yield* Effect.yieldNow;
+            current = false;
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(block);
+            expect(yield* Fiber.join(writer).pipe(Effect.flip)).toMatchObject({
+              code: "unavailable",
+            });
+          } else {
+            yield* Deferred.succeed(release, undefined);
+            const result = yield* sink
+              .withProviderBatch(
+                Effect.gen(function* () {
+                  expect((yield* commit).replayed).toBe(false);
+                  current = false;
+                }),
+              )
+              .pipe(Effect.exit);
+            expect(Exit.isFailure(result)).toBe(true);
+          }
+          expect(yield* durableRows).toEqual(before);
+          expect(notifications).toBe(notified);
+          expect(publications).toBe(published);
+          current = true;
+          expect(yield* commit).toMatchObject({ revision: 1, replayed: false });
+          const after = yield* durableRows;
+          expect(after.receipts).toHaveLength(1);
+          expect(after.outbox).toHaveLength(before.outbox.length + 1);
+          current = false;
+          expect(
+            yield* commits.execute(
+              { ...request, generation: null, scope: { ...request.scope, type: "thread" } },
+              principal,
+            ),
+          ).toMatchObject({ revision: 1, replayed: true });
+          expect(yield* durableRows).toEqual(after);
+        }).pipe(Effect.provide(stores));
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.effect("rolls back a durable domain command when its EventSink projection fails", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

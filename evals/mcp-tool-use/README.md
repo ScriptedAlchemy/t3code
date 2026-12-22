@@ -22,6 +22,19 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 - Cost: a full run of all cases at 3 samples cost $25 on Sonnet and $45 on Opus on 2026-11-10. The 16 device cases at 3 samples each cost about $5.70–5.90 on Opus and $2.90–3.40 on Sonnet (main's text–#25661), including the Haiku shell simulator; dry runs cost $0. Results record token costs for the agent and shell simulator. Codex proxy charges are outside that total; only its shell simulator is priced here, about $0.60–0.70 for the device cases.
 - A rate limit or overload (429, 529 or another 5xx) is retried with backoff within a two-minute per-request deadline. A sample that still fails gets an `error` in `results.jsonl`, is left out of every pass rate, and is listed in the summary; the tokens it spent still count toward the cost. Completed samples are also written immediately under `samples/`, so an interrupted batch retains its finished traces.
 
+## Federated feature tools
+
+Set `setup.features` to `["tla-ts"]` to add the [TLA-ts results tool](../../packages/plugin-tla-ts/src/operation.ts) to one case. Omit the field to keep the usual catalog. The five cases use this shipped tool in place of the scoring example from [the original proposal](https://github.com/ScriptedAlchemy/t3code/pull/202).
+
+Run both checks from `evals/`. Each prints five requests and makes no model calls.
+
+```sh
+node mcp-tool-use/run.ts --cases mcp-tool-use/cases/federated-features.ndjson --dry-run
+node mcp-tool-use/run.ts --cases mcp-tool-use/cases/federated-features.ndjson --model gpt-6.3-astra --dry-run
+```
+
+The harness builds Claude’s deferred tools and Codex’s code-mode catalog with the host’s tool name, description, and codecs. The cases ask for a counterexample, distinguish an inconclusive check from a tool error, and limit retries. Two arithmetic controls cover the tool installed and absent. Dry runs validate the catalogs and synthetic results. Measuring tool choice requires a separate live evaluation.
+
 ## Add a case
 
 Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts` (`McpToolUseCase`) documents every field.
@@ -472,3 +485,9 @@ suite on each evaluated model before merging, as required by the eval guide.
 pnpm mcp-tool-use --model gpt-6.1-sol --cases mcp-tool-use/cases/native-computer-use.ndjson --case native-cua-calculator --dry-run
 pnpm mcp-tool-use --model gpt-6.1-sol --cases mcp-tool-use/cases/native-computer-use.ndjson --case native-cua-calculator --samples 1 --out runs/native-cua-smoke
 ```
+
+## Installed Peekaboo cases
+
+`cases/peekaboo.ndjson` selects the companion in the Codex instructions and adds the real feature tool descriptions and schemas to the tool catalog. A synthetic `node_repl` remains available to catch fallback. The cases cover selecting a named window, denied capture, a Retina click with uncertain delivery, and ordinary Git work. They use synthetic tool responses and do not exercise native input or image recognition.
+
+Run the offline prompt check from `evals/` with `node mcp-tool-use/run.ts --model gpt-6.3-astra --cases mcp-tool-use/cases/peekaboo.ndjson --dry-run`. Run `vp test run evals/mcp-tool-use/run.test.ts` from the repository root to check the catalog and graders. For a paired model baseline, set `setup.nativeComputerUseContext` to `false` in a copy of the cases. This keeps the same tools and omits the provider instruction.

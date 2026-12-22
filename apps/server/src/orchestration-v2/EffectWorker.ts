@@ -126,9 +126,6 @@ export interface OrchestrationEffectExecutorV2Shape {
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
-// Only a new run starts under a policy; steers, restarts and continuations belong to an admitted run.
-const POLICY_GATED_EFFECTS: ReadonlySet<EffectOutbox.OrchestrationEffectV2["request"]["type"]> =
-  new Set(["provider-turn.start"]);
 const POLICY_WAIT_MS = 30_000;
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
@@ -177,60 +174,47 @@ export const layerExecutor: Layer.Layer<
       willRetry: boolean,
       launchSlot?: LaunchSlot,
     ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, launchSlot }).pipe(
-        Effect.catchCauseIf(
-          (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.logWarning(
-              "Last run start attempt failed",
-              { effectId: effect.id, effectType: effect.request.type, runId },
-              cause,
-            ).pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-                  // A failed read cannot identify the attempt. Keep retry ownership
-                  // rather than settling whichever attempt happens to be current.
-                  if (
-                    !ProviderTurnStartService.isProviderTurnStartError(failure) ||
-                    failure.attemptId === undefined ||
-                    failure.rootNodeId === undefined
-                  ) {
-                    return Effect.failCause(cause);
-                  }
-                  return providerTurnStart.failStartingRun({
-                    threadId: effect.threadId,
-                    runId,
-                    attemptId: failure.attemptId,
-                    rootNodeId: failure.rootNodeId,
-                  });
-                }),
+      providerTurnStart
+        .start({
+          threadId: effect.threadId,
+          runId,
+          willRetry,
+          launchSlot,
+          alreadyAdmitted: effect.request.type === "provider-turn.restart",
+        })
+        .pipe(
+          Effect.catchCauseIf(
+            (cause) =>
+              !willRetry && !Cause.hasInterruptsOnly(cause) && !hasThreadPolicyFailure(cause),
+            (cause) =>
+              Effect.logWarning(
+                "Last run start attempt failed",
+                { effectId: effect.id, effectType: effect.request.type, runId },
+                cause,
+              ).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+                    // A failed read cannot identify the attempt. Keep retry ownership
+                    // rather than settling whichever attempt happens to be current.
+                    if (
+                      !ProviderTurnStartService.isProviderTurnStartError(failure) ||
+                      failure.attemptId === undefined ||
+                      failure.rootNodeId === undefined
+                    ) {
+                      return Effect.failCause(cause);
+                    }
+                    return providerTurnStart.failStartingRun({
+                      threadId: effect.threadId,
+                      runId,
+                      attemptId: failure.attemptId,
+                      rootNodeId: failure.rootNodeId,
+                    });
+                  }),
+                ),
               ),
-            ),
-        ),
-      );
-    const threadPolicies = yield* ThreadPolicyRegistry.optionalThreadPolicyRegistry;
-    // Work for a thread whose selected policy is unavailable waits; the worker defers it.
-    const admitThreadPolicy = (effect: EffectOutbox.OrchestrationEffectV2) =>
-      threadPolicies === undefined || !POLICY_GATED_EFFECTS.has(effect.request.type)
-        ? Effect.void
-        : projectionStore.findThread(effect.threadId).pipe(
-            Effect.flatMap((thread) =>
-              thread === null
-                ? Effect.void
-                : projectionStore
-                    .getThreadPolicyBinding(thread)
-                    .pipe(Effect.flatMap((binding) => threadPolicies.resolve(binding))),
-            ),
-            Effect.mapError(
-              (cause) =>
-                new OrchestrationEffectExecutionError({
-                  effectId: effect.id,
-                  effectType: effect.request.type,
-                  cause,
-                }),
-            ),
-          );
+          ),
+        );
     const executeRequest: OrchestrationEffectExecutorV2Shape["execute"] = (effect, options) => {
       const willRetry = options?.willRetry ?? false;
       switch (effect.request.type) {
@@ -933,9 +917,7 @@ export const layerExecutor: Layer.Layer<
       }
     };
     return OrchestrationEffectExecutorV2.of({
-      execute: Effect.fn("OrchestrationEffectExecutorV2.execute")((effect, options) =>
-        admitThreadPolicy(effect).pipe(Effect.andThen(executeRequest(effect, options))),
-      ),
+      execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(executeRequest),
     });
   }),
 );
@@ -1052,9 +1034,7 @@ const layerWorkerWithOptions = (
           ? terminalizeClaim(effect, cause)
           : outbox
               .retry({
-                effectId: effect.id,
-                workerId,
-                attemptCount: effect.attemptCount,
+                ...EffectOutbox.claimFence(effect, workerId),
                 error:
                   effect.request.type === "plugin.task"
                     ? "Worker failed before settling the claimed plugin task."
@@ -1089,9 +1069,7 @@ const layerWorkerWithOptions = (
         if (Cause.hasInterruptsOnly(cause)) return Effect.void;
         return outbox
           .fail({
-            effectId: effect.id,
-            workerId,
-            attemptCount: effect.attemptCount,
+            ...EffectOutbox.claimFence(effect, workerId),
             error:
               effect.request.type === "plugin.task"
                 ? "Worker failed to settle the claimed plugin task."
@@ -1154,6 +1132,7 @@ const layerWorkerWithOptions = (
             return false;
           }
           const effect = claimed.value;
+          const fence = EffectOutbox.claimFence(effect, workerId);
           const isPluginTask = effect.request.type === "plugin.task";
           const attemptLimit =
             effect.request.type === "plugin.task" ? effect.request.policy.maxAttempts : maxAttempts;
@@ -1285,11 +1264,7 @@ const layerWorkerWithOptions = (
           }
           if (Exit.isSuccess(exit)) {
             return yield* Effect.gen(function* () {
-              const completed = yield* outbox.succeed({
-                effectId: effect.id,
-                workerId,
-                attemptCount: effect.attemptCount,
-              });
+              const completed = yield* outbox.succeed(fence);
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
                 return yield* new OrchestrationEffectWorkerError({
@@ -1311,9 +1286,7 @@ const layerWorkerWithOptions = (
             // Not an attempt: the work waits until its thread's policy is available again.
             const deferred = yield* outbox
               .deferFenced({
-                effectId: effect.id,
-                workerId,
-                attemptCount: effect.attemptCount,
+                ...fence,
                 delayMs: POLICY_WAIT_MS,
                 ...(effect.request.type === "provider-turn.start" ? { policyAdmission: true } : {}),
               })
@@ -1359,18 +1332,16 @@ const layerWorkerWithOptions = (
           }
           const updated = nonRetryable
             ? yield* outbox
-                .succeed({ effectId: effect.id, workerId, attemptCount: effect.attemptCount })
+                .succeed(fence)
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
             : (lostProcessTask || effect.attemptCount >= attemptLimit) &&
                 (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
               ? yield* outbox
-                  .fail({ effectId: effect.id, workerId, attemptCount: effect.attemptCount, error })
+                  .fail({ ...fence, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
               : yield* outbox
                   .retry({
-                    effectId: effect.id,
-                    workerId,
-                    attemptCount: effect.attemptCount,
+                    ...fence,
                     error,
                     delayMs:
                       effect.request.type === "plugin.task"

@@ -10643,6 +10643,31 @@
   "c073826b4a985c97": "Brak pasującego polecenia.",
   "4d6e99a8f2d89906": "Otwórz ustawienia dostawcy",
   "4a2910e1cc245da8": "Brak dostępnego dostawcy",
+  "f1b4cc4ce9a2542b": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ nie udało się wczytać wydania jego wtyczki."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ jego usługi zależą od siebie nawzajem cyklicznie."
+  ],
+  "af830cb34848a8a6": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ więcej niż jedna wtyczka udostępnia potrzebną mu usługę."
+  ],
+  "67476a8c4fcb9602": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ żadna wczytana wtyczka nie udostępnia potrzebnej mu usługi."
+  ],
+  "6b78c3df344af36a": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ wtyczka udostępniająca potrzebną mu usługę jest niedostępna."
+  ],
   "bfe31dadc9126bc6": "Clipboard API jest niedostępne podczas kopiowania identyfikatora wątku opinii Codex.",
   "d76cb55304e8b30c": "Nie udało się skopiować identyfikatora wątku opinii Codex do schowka.",
   "868c5460ca1ae356": "Nie udało się skopiować identyfikatora wątku",

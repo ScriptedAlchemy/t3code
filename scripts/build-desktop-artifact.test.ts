@@ -526,6 +526,26 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("stages the index companion outside ASAR only for the requested fixture", () =>
+    Effect.gen(function* () {
+      const build = (env: Record<string, string>) =>
+        createBuildConfig("linux", "AppImage", "0.0.33", false, false, undefined, undefined).pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+          Effect.map((config) => config.extraResources as Array<{ from: string; to: string }>),
+        );
+      const stock = yield* build({});
+      const fixture = yield* build({ T3CODE_DESKTOP_INDEX_FIXTURE: "true" });
+      assert.isFalse(stock.some(({ to }) => to === "feature-companion"));
+      assert.deepEqual(
+        fixture.filter(({ to }) => to !== "feature-companion"),
+        stock,
+      );
+      const extra = fixture.find(({ to }) => to === "feature-companion");
+      assert.isDefined(extra);
+      assert.equal(NodePath.basename(extra.from), "index-companion");
+    }),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>

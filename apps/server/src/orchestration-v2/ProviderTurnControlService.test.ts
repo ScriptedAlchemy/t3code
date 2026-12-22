@@ -31,6 +31,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -50,6 +51,7 @@ import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
 import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 
@@ -150,9 +152,11 @@ function makeProjection(input: {
 function layerProjectionStore(
   getProviderControlContext: ProjectionStore.ProjectionStoreV2["Service"]["getProviderControlContext"],
   thread?: OrchestrationV2ThreadProjection["thread"],
+  resolveBinding?: ProjectionStore.ProjectionStoreV2["Service"]["getThreadPolicyBinding"],
 ) {
   return Layer.mock(ProjectionStore.ProjectionStoreV2)({
     getProviderControlContext,
+    ...(resolveBinding && { getThreadPolicyBinding: resolveBinding }),
     getThread: () =>
       thread === undefined ? Effect.die("unused getThread") : Effect.succeed(thread),
     getThreadProjection: () => Effect.die("control effects must not load transcript"),
@@ -639,6 +643,7 @@ it.effect.each([
   "recovered-history",
   "current-history-budget",
   "delivered-knowledge-budget",
+  "policy-unavailable",
 ] as const)(
   "delivers selected knowledge through active steering with %s receipt semantics",
   (mode) =>
@@ -733,13 +738,19 @@ it.effect.each([
       const historyStarted = yield* Deferred.make<void>();
       const releaseHistory = yield* Deferred.make<void>();
       const uncertain = mode.startsWith("uncertain");
+      const policy = {
+        kind: { pluginId: "example/steer", localId: "review", contractVersion: "1" },
+        revision: 1,
+        configVersion: 1,
+      };
       const layers = ProviderTurnControlService.layer.pipe(
-        Layer.provide(
+        Layer.provideMerge(
           Layer.mergeAll(
             disabledLayer,
             McpAppModelContext.layerEmpty,
             ServerSettings.layerTest(),
             Layer.mock(EventSink.EventSinkV2)({}),
+            ThreadPolicyRegistry.layer,
             Layer.mock(ProjectKnowledge.ProjectKnowledge)({
               nativeDeliveryEstimate: (target) =>
                 Effect.sync(() => {
@@ -805,7 +816,13 @@ it.effect.each([
                 }),
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getThread: () => Effect.succeed({ ...projection.thread, projectId }),
+              getThread: () =>
+                Effect.succeed({
+                  ...projection.thread,
+                  projectId,
+                  ...(mode === "policy-unavailable" && { policy }),
+                }),
+              getThreadPolicyBinding: () => Effect.succeed({ ...policy, config: {} }),
               getThreadRecords: () =>
                 Effect.succeed({
                   ...projection,
@@ -950,6 +967,7 @@ it.effect.each([
       );
       yield* Effect.gen(function* () {
         const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+        yield* (yield* ThreadPolicyRegistry.ThreadPolicyRegistry).finish;
         const input = { threadId, providerSessionId, providerThreadId, providerTurnId, messageId };
         const first = yield* mode === "stale-during-history"
           ? Effect.gen(function* () {
@@ -1120,9 +1138,17 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
 // A steer carries plugin context only through the coordinator's final source check.
 const pluginSteerCases = [
   "deliver",
+  "policy-retired",
+  "policy-rebound",
+  "policy-already-unavailable",
+  "policy-retired-during-preparation",
   "stale",
   "already-delivered",
+  "uncertain",
   "target-moved",
+  "sender",
+  "text",
+  "payload",
   "full-turn",
   "budget-exhausted",
 ] as const;
@@ -1165,6 +1191,19 @@ it.effect.each(pluginSteerCases)(
         tokenUsage: { usedTokens: 31_500, maxTokens: 32_000, updatedAt: DateTime.formatIso(now) },
       };
       let providerTurn = mode === "full-turn" ? fullTurn : projection.providerTurns[0];
+      const binding = {
+        kind: { pluginId: "example/steer", localId: "review", contractVersion: "1" },
+        revision: 1,
+        configVersion: 1,
+        config: {},
+      };
+      let active =
+        mode !== "policy-already-unavailable" &&
+        mode !== "already-delivered" &&
+        mode !== "uncertain";
+      const thread = { ...projection.thread, policy: { ...binding } };
+      let outcome: "unsent" | "uncertain" | undefined;
+      let preparing = false;
       const budgets: number[] = [];
       const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
       const coordinator: ContextCoordinator.ContextCoordinator["Service"] = {
@@ -1172,16 +1211,19 @@ it.effect.each(pluginSteerCases)(
         prepareSessionTransition: () => Effect.succeedNone,
         hasContributors: () => Effect.succeed(true),
         checkReplay: () =>
-          mode === "already-delivered"
+          mode === "already-delivered" || mode === "uncertain"
             ? Effect.fail(new ContextDeliveryStore.ContextDeliveryError({ reason: mode }))
             : Effect.void,
         deliver: <A, E, R>(
           input: ContextCoordinator.ContextDeliveryInput,
           send: (context: string) => Effect.Effect<A, E, R>,
+          classifyFailure: (error: E) => "unsent" | "uncertain",
         ) =>
           Effect.gen(function* () {
             deliveries.push(input);
-            if (mode === "stale")
+            preparing = true;
+            if (mode === "policy-retired-during-preparation") active = false;
+            if (mode === "stale" || mode === "policy-retired-during-preparation")
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
             if (mode === "target-moved") runAttemptId = RunAttemptId.make("run-attempt:other");
             if (!(yield* input.isCurrent))
@@ -1198,7 +1240,15 @@ it.effect.each(pluginSteerCases)(
             budgets.push(available);
             if (available === 0)
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "budget" });
-            return yield* send("PLUGIN_STEER_CONTEXT");
+            if (mode === "policy-retired") active = false;
+            if (mode === "policy-rebound") thread.policy.revision++;
+            return yield* send("PLUGIN_STEER_CONTEXT").pipe(
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  outcome = classifyFailure(error);
+                }),
+              ),
+            );
           }),
         dropped: () => Effect.void,
       };
@@ -1213,7 +1263,25 @@ it.effect.each(pluginSteerCases)(
                   attempt: projection.attempts[0],
                   message: {
                     id: messageId,
-                    text: "Also check the linked pull request.",
+                    text:
+                      preparing && mode === "text"
+                        ? "Changed"
+                        : "Also check the linked pull request.",
+                    ...(preparing && mode === "sender"
+                      ? { senderThreadId: ThreadId.make("different-sender") }
+                      : {}),
+                    context: {
+                      version: 1,
+                      records: [
+                        {
+                          version: 1,
+                          contextId: ComposerContextId.make("future-record"),
+                          kind: "future",
+                          label: "Future",
+                          payload: { nested: [preparing && mode === "payload" ? 2 : 1] },
+                        },
+                      ],
+                    },
                     attachments: [],
                     createdBy: "user",
                     creationSource: "web",
@@ -1226,8 +1294,27 @@ it.effect.each(pluginSteerCases)(
                     activeAttemptId: runAttemptId,
                   } as OrchestrationV2Run,
                 }),
-              projection.thread,
+              thread,
+              () => Effect.succeed(binding),
             ),
+            Layer.mock(ThreadPolicyRegistry.ThreadPolicyRegistry)({
+              resolve: (selected) =>
+                active
+                  ? Effect.succeed({
+                      binding: selected,
+                      releaseId: "v1",
+                      generation: "one",
+                      supportsRelatedWork: false,
+                      supportsRelatedWorkInterrupts: false,
+                      supportsInitialRelatedWork: false,
+                      isCurrent: () => active,
+                    })
+                  : Effect.fail(
+                      new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+                        reason: "unavailable",
+                      }),
+                    ),
+            }),
             layerSessions(sessionId, runtime),
             Layer.mock(EventSink.EventSinkV2)({}),
             Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
@@ -1267,6 +1354,19 @@ it.effect.each(pluginSteerCases)(
         });
         return;
       }
+      if (mode === "policy-retired" || mode === "policy-rebound") assert.equal(outcome, "unsent");
+      if (mode === "policy-already-unavailable") assert.isEmpty(deliveries);
+      if (
+        (mode === "policy-retired-during-preparation" || mode === "stale") &&
+        Exit.isFailure(exit)
+      ) {
+        assert.deepInclude(Cause.squash(exit.cause), {
+          cause:
+            mode === "stale"
+              ? new ContextCoordinator.ContextPreparationError({ reason: "stale" })
+              : new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" }),
+        });
+      }
       if (mode === "budget-exhausted") {
         assert.isAbove(budgets[0]!, 0);
         assert.equal(budgets[1], 0);
@@ -1274,7 +1374,12 @@ it.effect.each(pluginSteerCases)(
       if (mode === "full-turn") assert.deepEqual(budgets, [0]);
       assert.equal(steered.length, 0);
       assert.equal(Exit.isSuccess(exit), mode === "already-delivered");
-      if (mode === "already-delivered") assert.equal(deliveries.length, 0);
+      if (mode === "already-delivered" || mode === "uncertain") assert.equal(deliveries.length, 0);
+      if (mode === "uncertain" && Exit.isFailure(exit)) {
+        assert.deepInclude(Cause.squash(exit.cause), {
+          cause: new ContextDeliveryStore.ContextDeliveryError({ reason: "uncertain" }),
+        });
+      }
     }),
 );
 

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import {
+  FEATURE_THREAD_RELATED_EXECUTION_LIMIT,
   FEATURE_THREAD_RELATED_WORK_LIMIT,
   type FeatureThreadRelatedWorkSnapshot,
 } from "@t3tools/plugin-api/feature-thread-policy";
@@ -143,6 +144,17 @@ export function prepareRelatedWorkOperations(input: {
   readonly supportsRelatedWorkInterrupts: boolean;
   readonly supportsInitialRelatedWork: boolean;
 }): ReadonlyArray<PreparedRelatedWorkOperation> {
+  // Settled executions still occupy the next snapshot. Reserve space for the entire plan
+  // so that the parent can keep sending commands, including cancellation at the limit.
+  const recorded = input.relatedWork.reduce((count, work) => count + work.executions.length, 0);
+  const added = input.intents.filter(
+    (intent) =>
+      intent.type === "related-work.enqueue" ||
+      (intent.type === "related-work.create" && intent.initialExecutionKey !== undefined),
+  ).length;
+  if (recorded + added > FEATURE_THREAD_RELATED_EXECUTION_LIMIT)
+    throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
+
   const operations: PreparedRelatedWorkOperation[] = [];
   const keys = new Set<string>();
   for (const intent of input.intents) {

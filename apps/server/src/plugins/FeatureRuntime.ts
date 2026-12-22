@@ -1,6 +1,7 @@
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
+  PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginCommandError,
   PluginOperationError,
@@ -67,6 +68,7 @@ import * as Stream from "effect/Stream";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureTaskResources from "./FeatureTaskResources.ts";
 import { serveInstalledNode } from "./installedNodeArtifacts.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { IssueService } from "../issue/IssueService.ts";
@@ -84,7 +86,7 @@ import { DomainCommit } from "./DomainCommit.ts";
 import { TaskRegistry } from "./TaskRegistry.ts";
 import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyRouting from "./ThreadPolicyRouting.ts";
-import { ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
+import { copyThreadKindDeclaration, ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
 import { registerFeatureContributions, type ReadDomain } from "./FeatureContributions.ts";
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
@@ -106,6 +108,7 @@ import {
 import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
+import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
 import { authorizeWorkerRead } from "./FeatureWorkerAncestry.ts";
@@ -129,6 +132,7 @@ const MAX_DESCENDANT_DEPTH = 16;
 const MAX_DELEGATION_LINKS = 1024;
 
 export interface FeaturePrincipal {
+  readonly peekaboo?: FeaturePreviews.PeekabooCaller;
   readonly sessionId: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
 }
@@ -234,6 +238,16 @@ export class FeatureResourceRoots extends Context.Reference<ReadonlyMap<string, 
   { defaultValue: () => new Map() },
 ) {}
 
+/**
+ * Installed plugins selected on whose verified code is unavailable. Their persisted, unchanged
+ * finalizations keep scheduling. Their tasks wait for a live registration.
+ * @public
+ */
+export class CodeUnavailableFeatures extends Context.Reference<ReadonlySet<string>>(
+  "t3/plugins/FeatureRuntime/CodeUnavailableFeatures",
+  { defaultValue: () => new Set() },
+) {}
+
 const make = Effect.fn("FeatureRuntime.make")(function* (
   input: unknown,
   remoteLoader: FeatureRemoteLoader,
@@ -258,6 +272,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const domainCommit = yield* Effect.serviceOption(DomainCommit);
   const tasks = yield* Effect.serviceOption(TaskRegistry);
   const resourceRoots = yield* FeatureResourceRoots;
+  const taskResources = Option.getOrUndefined(
+    yield* Effect.serviceOption(FeatureTaskResources.FeatureTaskResources),
+  );
+  const codeUnavailable = yield* CodeUnavailableFeatures;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const unavailableCapability = (release: FeaturePluginRelease) => {
@@ -280,6 +298,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       Option.isNone(evidence)
     )
       return "Feature evidence is unavailable.";
+    if (release.resources && (!taskResources || !resourceRoots.has(release.pluginId)))
+      return "Verified task resources are unavailable.";
     if (release.projectWorkers) {
       if (Option.isNone(projectWorkers)) return "Project workers are unavailable.";
       for (const worker of release.projectWorkers) {
@@ -332,7 +352,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   }
   if (Option.isSome(finalizations)) {
     yield* finalizations.value
-      .reconcile(admitted)
+      .reconcile({
+        ...admitted,
+        plugins: admitted.plugins.map((plugin) =>
+          codeUnavailable.has(plugin.release.pluginId) ? { ...plugin, enabled: true } : plugin,
+        ),
+      })
       .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
   }
   const random = yield* SecureRandom.SecureRandom;
@@ -366,7 +391,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   // Plan only from definitions that loaded and match their release. A provider that cannot
   // load is not a candidate, so it neither satisfies nor makes a dependency ambiguous.
   const notifications: Array<Effect.Effect<void>> = [];
-  const definitions = new Map<string, ReturnType<typeof validateServerFeaturePluginIdentity>>();
+  const definitions = new Map<
+    string,
+    {
+      readonly plugin: ReturnType<typeof validateServerFeaturePluginIdentity>;
+      readonly resources: FeatureTaskResources.BoundTaskResources | undefined;
+    }
+  >();
   for (const { enabled, release } of admitted.plugins) {
     if (!enabled || conflicts(release) || closed) continue;
     const loaded = yield* Effect.exit(
@@ -390,14 +421,20 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             });
           }
         }
+        const resources = release.resources
+          ? yield* taskResources!
+              .bind(release, release.resources, resourceRoots.get(release.pluginId)!)
+              .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })))
+          : undefined;
         const module = yield* Effect.tryPromise({
           try: () => remoteLoader(release),
           catch: (cause) => new FeatureActivationError({ cause }),
         });
-        return yield* Effect.try({
+        const plugin = yield* Effect.try({
           try: () => validateServerFeaturePluginIdentity(module, release),
           catch: (cause) => new FeatureActivationError({ cause }),
         });
+        return { plugin, resources };
       }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS)),
     );
     if (Exit.isSuccess(loaded)) definitions.set(release.pluginId, loaded.value);
@@ -441,6 +478,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     }
     const advertised = {
       ...releaseIdentity,
+      ...(release.threadKinds && {
+        threadKinds: Object.freeze(release.threadKinds.map(copyThreadKindDeclaration)),
+      }),
       operations: Object.freeze(
         release.operations.map((operation) => Object.freeze({ ...operation })),
       ),
@@ -458,12 +498,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       }
       continue;
     }
-    const plugin = definitions.get(release.pluginId);
-    if (plugin === undefined) {
+    const definition = definitions.get(release.pluginId);
+    if (definition === undefined) {
       catalog.push(Object.freeze({ ...advertised, available: false }));
       yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
       continue;
     }
+    const { plugin, resources } = definition;
     const planned = plan.plugins.find((entry) => entry.pluginId === release.pluginId);
     if (
       !planned ||
@@ -595,6 +636,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
       }
       const contributions = yield* registerFeatureContributions({
+        ...(resources && { resources }),
         release,
         plugin,
         generation,
@@ -636,11 +678,34 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       tools.push(...result.value.bindingsForTools);
       yield* Deferred.succeed(ready, undefined);
       notifications.push(result.value.notify);
+      const navigationPageSearchTerms: Record<string, readonly string[]> = {};
+      let pageCount = 0;
+      for (const page of release.contributions) {
+        if (
+          page.kind !== "navigation.page" ||
+          !("searchTerms" in page) ||
+          !page.searchTerms?.length
+        )
+          continue;
+        if (pageCount === PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT) {
+          yield* Effect.logWarning("Feature exceeds the navigation search page limit", {
+            pluginId: release.pluginId,
+          });
+          break;
+        }
+        navigationPageSearchTerms[`${release.pluginId}/${page.localId}`] = Object.freeze([
+          ...page.searchTerms,
+        ]);
+        pageCount++;
+      }
       catalog.push(
         Object.freeze({
           ...advertised,
           available: true,
           generation: result.value.generation,
+          ...(pageCount > 0 && {
+            navigationPageSearchTerms: Object.freeze(navigationPageSearchTerms),
+          }),
           ...(result.value.domains && { domains: result.value.domains }),
           ...(release.subscriptions && {
             subscriptions: Object.freeze(
@@ -721,6 +786,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       return yield* failure("unavailable");
     // Admission and every delivery recheck scope: the journal can outlive its thread.
     const authorize = Effect.fnUntraced(function* () {
+      if (!principal.scopes.includes(AuthOrchestrationReadScope))
+        return yield* failure("forbidden");
       if (closed || !registration.isCurrent()) return yield* failure("unavailable");
       if (request.scope.environmentId !== environmentId) return yield* failure("invalid-scope");
       const project = yield* projects
@@ -894,6 +961,20 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     if (!operation || operation.version !== request.operationVersion)
       return yield* failure("incompatible");
     const requestScope = request.scope;
+    const native = request.pluginId === PEEKABOO_PLUGIN_ID ? principal.peekaboo : undefined;
+    if (
+      request.pluginId === PEEKABOO_PLUGIN_ID &&
+      (!tool ||
+        peer ||
+        requestScope.type === "project" ||
+        !native ||
+        native.request.threadId !== requestScope.threadId ||
+        native.sessionId !== principal.sessionId ||
+        previews?.peekabooRequests(requestScope.threadId)?.get(native.request.runId) !==
+          native.request ||
+        !(yield* native.isCurrent))
+    )
+      return yield* failure("forbidden");
     // A thread scope never reaches a project handler, and a project scope never names a thread.
     if (operation.scope !== (requestScope.type === "project" ? "project" : "thread"))
       return yield* failure("invalid-scope");
@@ -946,6 +1027,10 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
       activation.scope.state._tag !== "Closed" &&
       activations.get(request.pluginId) === activation &&
       principal.sessionId === sessionId &&
+      (!native ||
+        request.operationId === "peekaboo_stop" ||
+        previews?.peekabooRequests(native.request.threadId)?.get(native.request.runId) ===
+          native.request) &&
       principal.scopes.includes(AuthOrchestrationReadScope) &&
       (!descendant || descendant.current());
     const storageReader =
@@ -1213,6 +1298,10 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                 generation: activation.generation,
                 scope,
                 operationId: request.requestId,
+                ...(native && {
+                  peekaboo: native,
+                  stopping: request.operationId === "peekaboo_stop",
+                }),
                 delivery,
               });
         const unavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
@@ -1465,7 +1554,17 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     // Closing the host interrupts its forked calls. Report that as unavailable, while an
     // interrupted caller still propagates its own interruption through acquireUseRelease.
     return yield* Effect.acquireUseRelease(
-      Effect.forkIn(execute, activation.scope),
+      Effect.forkIn(
+        native && request.operationId !== "peekaboo_stop"
+          ? Effect.raceFirst(
+              execute,
+              Deferred.await(native.request.cancelled).pipe(
+                Effect.andThen(Effect.fail(failure("cancelled"))),
+              ),
+            )
+          : execute,
+        activation.scope,
+      ),
       (fiber) =>
         Fiber.await(fiber).pipe(
           Effect.flatMap((exit) =>
@@ -1580,12 +1679,19 @@ export const layer = Layer.unwrap(
       providerCatalog.providerPlugins ?? [],
     ).pipe(
       Layer.provide(FeatureStateStore.layer),
+      Layer.provide(FeatureTaskResources.layer),
       Layer.provide(
         Layer.succeed(
           FeatureResourceRoots,
           configured
             ? new Map<string, string>()
             : (installation?.resourceRoots ?? new Map<string, string>()),
+        ),
+      ),
+      Layer.provide(
+        Layer.succeed(
+          CodeUnavailableFeatures,
+          new Set(configured ? [] : installation?.unavailable.map(({ pluginId }) => pluginId)),
         ),
       ),
     );

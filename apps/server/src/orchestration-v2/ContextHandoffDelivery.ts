@@ -38,6 +38,33 @@ export const isSlashCommandMessage = (message: {
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
 
+// Compare the stored context directly so a future record's opaque payload and order survive.
+const messageMetadata = (message: OrchestrationV2ConversationMessage) =>
+  JSON.stringify([
+    message.context,
+    message.attachments,
+    message.delegatedCompletion,
+    message.linkedSender,
+    message.notification,
+  ]);
+
+export function sameContextMessage(
+  current: OrchestrationV2ConversationMessage | undefined,
+  prepared: OrchestrationV2ConversationMessage,
+) {
+  return (
+    current?.id === prepared.id &&
+    current.threadId === prepared.threadId &&
+    current.role === prepared.role &&
+    current.text === prepared.text &&
+    current.createdBy === prepared.createdBy &&
+    current.creationSource === prepared.creationSource &&
+    current.scheduledTaskId === prepared.scheduledTaskId &&
+    current.senderThreadId === prepared.senderThreadId &&
+    messageMetadata(current) === messageMetadata(prepared)
+  );
+}
+
 // Matches the messages the summary pass never covers, so the latest exchange stays verbatim.
 const FRESH_TAIL_MESSAGES = 6;
 
@@ -305,6 +332,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     /** Ephemeral replacement for this run's sole recovery handoff. Persist canonical history for recovery. */
     readonly transitionSummary?: string;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
+    readonly authorizeInject?: Effect.Effect<void, InjectError>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
     ) => Effect.Effect<boolean, InjectError>;
@@ -665,6 +693,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       }
       yield* persist("pending");
       yield* revalidate();
+      if (input.authorizeInject !== undefined) {
+        yield* input.authorizeInject.pipe(
+          Effect.tapError(() => Effect.forEach(durable, input.persist, { discard: true })),
+        );
+      }
       const injected = yield* input.inject({
         messages: selected.messages,
         context,
