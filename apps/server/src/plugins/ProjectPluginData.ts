@@ -60,10 +60,7 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
     ["plugin_domain_events", ofThread],
     ["plugin_domain_relations", ofThread],
     ["plugin_domain_migrations", ofThread],
-    [
-      "plugin_domain_commands",
-      sql`json_extract(receipt_json, '$.scope.threadId') IN (${threads})`,
-    ],
+    ["plugin_domain_commands", sql`json_extract(receipt_json, '$.scope.threadId') IN (${threads})`],
     ["plugin_finalization_receipts", ofThread],
     ["plugin_thread_policy_observations", ofThread],
     ["plugin_thread_policy_work_keys", sql`parent_thread_id IN (${threads})`],

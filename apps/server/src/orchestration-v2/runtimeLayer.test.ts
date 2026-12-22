@@ -707,42 +707,44 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       }),
   );
 
-  it.effect("deleting a project removes what a plugin stored for it through the effect worker", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const projects = yield* ProjectService.ProjectService;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const [gone, kept] = [
-        ProjectId.make("plugin-data-gone"),
-        ProjectId.make("plugin-data-kept"),
-      ] as const;
-      for (const projectId of [gone, kept]) {
-        yield* projects.create({
-          commandId: CommandId.make(`plugin-data-create:${projectId}`),
-          projectId,
-          title: "Plugin data",
-          workspaceRoot: `/work/plugin-data/${projectId}`,
-        });
-        yield* sql`INSERT INTO plugin_project_collections
+  it.effect(
+    "deleting a project removes what a plugin stored for it through the effect worker",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const projects = yield* ProjectService.ProjectService;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const [gone, kept] = [
+          ProjectId.make("plugin-data-gone"),
+          ProjectId.make("plugin-data-kept"),
+        ] as const;
+        for (const projectId of [gone, kept]) {
+          yield* projects.create({
+            commandId: CommandId.make(`plugin-data-create:${projectId}`),
+            projectId,
+            title: "Plugin data",
+            workspaceRoot: `/work/plugin-data/${projectId}`,
+          });
+          yield* sql`INSERT INTO plugin_project_collections
           VALUES ('test/not-installed', 'map', ${projectId}, 1, 1, 1, '[]')`;
-        yield* sql`INSERT INTO plugin_project_records
+          yield* sql`INSERT INTO plugin_project_records
           VALUES ('test/not-installed', 'map', ${projectId}, 'home', 1, '{}')`;
-      }
+        }
 
-      yield* projects.delete({
-        commandId: CommandId.make("plugin-data-delete"),
-        projectId: gone,
-        force: true,
-      });
-      yield* worker.drain();
+        yield* projects.delete({
+          commandId: CommandId.make("plugin-data-delete"),
+          projectId: gone,
+          force: true,
+        });
+        yield* worker.drain();
 
-      assert.deepEqual(yield* sql`SELECT project_id FROM plugin_project_records`, [
-        { project_id: kept },
-      ]);
-      assert.deepEqual(yield* sql`SELECT project_id FROM plugin_project_collections`, [
-        { project_id: kept },
-      ]);
-    }),
+        assert.deepEqual(yield* sql`SELECT project_id FROM plugin_project_records`, [
+          { project_id: kept },
+        ]);
+        assert.deepEqual(yield* sql`SELECT project_id FROM plugin_project_collections`, [
+          { project_id: kept },
+        ]);
+      }),
   );
 
   it.effect.each(["archive", "thread delete", "project delete"] as const)(

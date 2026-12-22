@@ -225,7 +225,10 @@ const readTables = Effect.gen(function* () {
   return contents;
 });
 /** The stored rows that mention a project or its thread. */
-const rowsOf = (contents: Record<string, ReadonlyArray<string>>, { projectId, threadId }: Project) =>
+const rowsOf = (
+  contents: Record<string, ReadonlyArray<string>>,
+  { projectId, threadId }: Project,
+) =>
   Object.fromEntries(
     Object.entries(contents)
       .map(

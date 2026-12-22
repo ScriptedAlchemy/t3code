@@ -992,7 +992,10 @@ export const layerFromEventStore = Layer.effect(
         ),
       );
 
-    const purgePluginData = (projectId: ProjectId | undefined, betweenPages?: Effect.Effect<void>) =>
+    const purgePluginData = (
+      projectId: ProjectId | undefined,
+      betweenPages?: Effect.Effect<void>,
+    ) =>
       purgeDeletedProjects(projectId, betweenPages).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
       );
@@ -1093,8 +1096,7 @@ export const layerFromEventStore = Layer.effect(
           ? yield* purgeThreadsOffline()
           : yield* purgeThreads(undefined, betweenPages);
         // Likewise projects deleted before their plugin data was, or whose purge gave up.
-        const purgedRowCount =
-          purgedThreadRows + (yield* purgePluginData(undefined, betweenPages));
+        const purgedRowCount = purgedThreadRows + (yield* purgePluginData(undefined, betweenPages));
 
         const receiptRowId = bounds[0]?.receipt_row_id ?? 0;
         const legacyReceiptsThrough = read(LEGACY_RECEIPTS_THROUGH)?.last_sequence;
