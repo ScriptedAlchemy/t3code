@@ -6,6 +6,13 @@ import { APP_ID, SCHEME, DeviceError, type AxNode, type Device } from "./device.
 
 const TITLE = "Open in “T3 Code Dev”?";
 const TITLE_SELECTOR = `label=${JSON.stringify(TITLE)}`;
+/** No screen read completed, and nothing was pressed, within one launch window. */
+export const IOS_LAUNCH_READ_TIMEOUT = "IOS_LAUNCH_READ_TIMEOUT";
+const MAX_READ_MILLIS = 20_000;
+
+/** A read that `runOnce` killed, or XCTest gave up on, while the launching app was busy. */
+const readTimedOut = (error: DeviceError) =>
+  error.message.endsWith(" ETIMEDOUT") || error.message.includes("MAIN_THREAD_TIMEOUT");
 
 /** A ready JS route can be covered by the OS confirmation, including after a public link. */
 export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(function* (
@@ -18,7 +25,12 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
 
   const deadline = (yield* Clock.currentTimeMillis) + 60_000;
   const timeoutError = () =>
-    new DeviceError({ message: "The iOS launch target was not ready within 60 seconds." });
+    observations.length === 0 && openRef === undefined
+      ? new DeviceError({
+          message: "No iOS screen read completed within 60 seconds; nothing was pressed.",
+          nativeCode: IOS_LAUNCH_READ_TIMEOUT,
+        })
+      : new DeviceError({ message: "The iOS launch target was not ready within 60 seconds." });
   const remaining = Clock.currentTimeMillis.pipe(
     Effect.flatMap((now) =>
       now < deadline ? Effect.succeed(deadline - now) : Effect.fail(timeoutError()),
@@ -27,9 +39,12 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
   const observations: Array<ReadonlyArray<AxNode>> = [];
   let openRef: string | undefined;
   const inspect = Effect.fn("device.inspectIosLaunch")(function* () {
-    const snapshot = yield* device.snapshotOnce(yield* remaining).pipe(
+    // A read cannot touch the screen, so a stalled one may be repeated until Open is pressed.
+    const snapshot = yield* device.snapshotOnce(Math.min(yield* remaining, MAX_READ_MILLIS)).pipe(
       Effect.catchIf(
-        (error) => error.message.includes("APP_NOT_RUNNING"),
+        (error) =>
+          error.message.includes("APP_NOT_RUNNING") ||
+          (openRef === undefined && readTimedOut(error)),
         () => Effect.succeed(null),
       ),
     );

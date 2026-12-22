@@ -1,15 +1,20 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Exercises the subprocess transport with an owned fixture.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import { APP_ID, SCHEME, DeviceError, makeDevice, type AxNode } from "./device.ts";
-import { acceptIosOpenPrompt } from "./ios-open-prompt.ts";
+import { acceptIosOpenPrompt, IOS_LAUNCH_READ_TIMEOUT } from "./ios-open-prompt.ts";
+import { openNativeClient } from "./session.ts";
 
 const launch = {
   appId: APP_ID,
@@ -301,3 +306,137 @@ it.effect.each([
     expect(device.state.openPresses).toBe(0);
   }),
 );
+
+const stalledRead = (args: string) =>
+  new DeviceError({ message: `agent-device ${args} failed: no response ETIMEDOUT` });
+
+it.effect("reads the screen again after stalled reads before anything is pressed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const device = yield* fixture();
+      device.state.alertVisible = false;
+      const limits: number[] = [];
+      const failures = [
+        stalledRead("snapshot --json"),
+        new DeviceError({ message: "agent-device snapshot --json failed: MAIN_THREAD_TIMEOUT" }),
+      ];
+      const accepting = yield* acceptIosOpenPrompt(
+        {
+          ...device,
+          snapshotOnce: (timeoutMs) => {
+            limits.push(timeoutMs);
+            const failure = failures.shift();
+            return failure
+              ? Effect.sleep(timeoutMs).pipe(Effect.andThen(Effect.fail(failure)))
+              : device.nodes;
+          },
+        },
+        launch,
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("41 seconds");
+      expect(yield* Fiber.join(accepting)).toMatchObject({ decision: "absent" });
+      // Each read is capped at 20 seconds and at what remains of the 60-second window.
+      expect(limits).toEqual([20_000, 20_000, 19_500]);
+      expect(device.state.openPresses).toBe(0);
+    }),
+  ),
+);
+
+it.effect("fails a stalled read after Open was pressed without pressing again", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const device = yield* fixture();
+      let reads = 0;
+      const accepting = yield* acceptIosOpenPrompt(
+        {
+          ...device,
+          snapshotOnce: () =>
+            reads++ === 0 ? device.nodes : Effect.fail(stalledRead("snapshot --json")),
+        },
+        launch,
+        { label: "Missing route", enabled: true },
+      ).pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      const error = yield* Fiber.join(accepting);
+      expect(error.message).toMatch(/ ETIMEDOUT$/);
+      expect(error.nativeCode).toBeUndefined();
+      expect(reads).toBe(2);
+      expect(device.state.openPresses).toBe(1);
+    }),
+  ),
+);
+
+it.layer(NodeServices.layer)("native client launch", (it) => {
+  it.effect.each([
+    { phase: "open-failed", readsStallUntil: 60_000, fails: false },
+    { phase: "loading", readsStallUntil: 60_000, fails: false },
+    { phase: "ready", readsStallUntil: 60_000, fails: false },
+    { phase: "ready", readsStallUntil: Infinity, fails: true },
+  ] as const)(
+    "survives a launch window with no screen read in the $phase phase (fails: $fails)",
+    ({ phase, readsStallUntil, fails }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const diagnostics = yield* fs.makeTempDirectoryScoped();
+          const start = yield* Clock.currentTimeMillis;
+          const calls = { open: 0, press: 0, reads: 0 };
+          const page: AxNode[] = [{ label: "Settings", enabled: true, hittable: true }];
+          const device = {
+            run: () => Effect.fail(new DeviceError({ message: "Android only." })),
+            runOnce: (args: ReadonlyArray<string>) => {
+              if (args[0] === "open") {
+                calls.open++;
+                return phase === "open-failed"
+                  ? Effect.fail(new DeviceError({ message: "Launch acknowledgement lost." }))
+                  : Effect.succeed("");
+              }
+              calls.press++;
+              return Effect.fail(new DeviceError({ message: `Unexpected ${args.join(" ")}.` }));
+            },
+            evaluate: () =>
+              Clock.currentTimeMillis.pipe(
+                Effect.map((now) => (phase !== "loading" || now - start >= 60_000 ? "object" : "")),
+              ),
+            snapshotOnce: (timeoutMs: number) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) =>
+                  now - start < readsStallUntil
+                    ? Effect.sleep(timeoutMs).pipe(
+                        Effect.andThen(Effect.fail(stalledRead("snapshot --json"))),
+                      )
+                    : Effect.sync(() => {
+                        calls.reads++;
+                        return page;
+                      }),
+                ),
+              ),
+          };
+          const opening = yield* openNativeClient({
+            device: device as unknown as Parameters<typeof openNativeClient>[0]["device"],
+            platform: "ios",
+            metro: "http://127.0.0.1:8081",
+            launchUrl: launch.url,
+            diagnostics,
+            observed: { openFailure: null, lastProbeFailure: null, lastProbeResult: null },
+          }).pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+          yield* TestClock.adjust("3 minutes");
+          const exit = yield* Fiber.join(opening);
+          expect(calls).toMatchObject({ open: 1, press: 0 });
+          if (fails) {
+            // The ready phase retries once; a second window with no read stays fatal.
+            const error = exit._tag === "Failure" ? Cause.squash(exit.cause) : undefined;
+            expect(error).toMatchObject({ nativeCode: IOS_LAUNCH_READ_TIMEOUT });
+            expect(calls.reads).toBe(0);
+          } else {
+            expect(exit._tag).toBe("Success");
+            // The final read stays mandatory and lands after the stalled window.
+            expect(calls.reads).toBeGreaterThan(0);
+            expect(yield* fs.readDirectory(diagnostics)).toContain(
+              phase === "ready" ? "launch-prompt-ready-retry.json" : "launch-prompt-ready.json",
+            );
+          }
+        }),
+      ),
+  );
+});

@@ -15,6 +15,7 @@ import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess } from "effect/process";
 
@@ -27,7 +28,7 @@ import {
   uuid,
   type EnvironmentOptions,
 } from "./environment.ts";
-import { acceptIosOpenPrompt } from "./ios-open-prompt.ts";
+import { acceptIosOpenPrompt, IOS_LAUNCH_READ_TIMEOUT } from "./ios-open-prompt.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
@@ -168,6 +169,8 @@ export interface SessionOptions {
   readonly developmentManifest?: { readonly file: string; readonly url: string };
 }
 
+const isDeviceError = Schema.is(DeviceError);
+
 interface NativeStartupObservation {
   openFailure: DeviceError | null;
   lastProbeFailure: string | null;
@@ -194,6 +197,15 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
             JSON.stringify(observation, null, 2),
           );
         }),
+      ),
+    );
+  const unread = (error: unknown): error is DeviceError =>
+    isDeviceError(error) && error.nativeCode === IOS_LAUNCH_READ_TIMEOUT;
+  /** Before readiness, a window with no screen read leaves the probe loop to keep waiting. */
+  const checkLaunch = (phase: string) =>
+    acceptLaunch(phase).pipe(
+      Effect.catchIf(unread, (error) =>
+        Console.error(`iOS launch prompt check (${phase}): ${error.message} Continuing.`),
       ),
     );
   return yield* Effect.gen(function* () {
@@ -226,7 +238,7 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
     );
     // iOS can deliver the link before its launch acknowledgement fails. Inspect once before
     // waiting for the same owned Metro/app probe; an absent alert is not proof of readiness.
-    if (observed.openFailure !== null) yield* acceptLaunch("open-failed");
+    if (observed.openFailure !== null) yield* checkLaunch("open-failed");
     yield* Console.error("Waiting for the native client's behavior probe...");
     const probeDeadline = (yield* Clock.currentTimeMillis) + 240_000;
     for (let attempt = 0; ; attempt++) {
@@ -249,11 +261,19 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
         });
       }
       // iOS asks before a URL opens another app; busy hosts can miss the first accept.
-      if (platform === "ios" && attempt % 5 === 0) yield* acceptLaunch(`loading-${attempt}`);
+      if (platform === "ios" && attempt % 5 === 0) yield* checkLaunch(`loading-${attempt}`);
       yield* Effect.sleep("2 seconds");
     }
     // The JS probe can be ready behind the launch alert; readiness alone does not clear it.
-    if (platform === "ios") yield* acceptLaunch("ready");
+    // This read is mandatory: one fresh window follows a window that read nothing.
+    if (platform === "ios")
+      yield* acceptLaunch("ready").pipe(
+        Effect.catchIf(unread, (error) =>
+          Console.error(`iOS launch prompt check (ready): ${error.message} Retrying once.`).pipe(
+            Effect.andThen(acceptLaunch("ready-retry")),
+          ),
+        ),
+      );
   }).pipe(
     Effect.mapError((error) =>
       observed.openFailure === null
