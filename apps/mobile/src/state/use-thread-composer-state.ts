@@ -83,7 +83,7 @@ import {
 import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
-import type { SideChatMessage, SideChatSettings } from "../features/threads/useStartSideChat";
+import type { SideChatMessage, SideChatSettings } from "../features/threads/startSideChatTurn";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,

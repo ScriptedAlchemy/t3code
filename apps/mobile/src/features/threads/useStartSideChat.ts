@@ -1,6 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
   isAtomCommandInterrupted,
   isAtomCommandOutcomeUnknown,
@@ -11,15 +10,7 @@ import {
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import {
-  CommandId,
-  MessageId,
-  ThreadId,
-  type ModelSelection,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import * as SecureStore from "expo-secure-store";
 import { useMessages, msg, useGT } from "gt-react-native";
 
@@ -30,6 +21,11 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
+import {
+  startSideChatTurn,
+  type SideChatMessage,
+  type SideChatSettings,
+} from "./startSideChatTurn";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -41,17 +37,6 @@ const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
   setItem: (key, value) => SecureStore.setItem(secureKey(key), value, deviceOnly),
   removeItem: (key) => void SecureStore.deleteItemAsync(secureKey(key), deviceOnly),
 }));
-
-export type SideChatMessage = Pick<
-  StartThreadTurnInput["message"],
-  "text" | "attachments" | "context"
-> & { readonly titleSeed: string };
-
-export type SideChatSettings = {
-  readonly runtimeMode: RuntimeMode;
-  readonly interactionMode: ProviderInteractionMode;
-  readonly modelSelection: ModelSelection;
-};
 
 /**
  * Forks `source` at its latest stable point into a side chat, sends `message` there, and opens
@@ -141,61 +126,30 @@ export function useStartSideChat() {
     if (reused !== null && sideChatHasStarted(sideChat)) {
       return start(source, message, settings, false);
     }
-    if (settings.runtimeMode !== sideChat.runtimeMode) {
-      const mode = await setRuntimeMode({
-        environmentId: source.environmentId,
-        input: {
-          threadId: targetThreadId,
-          runtimeMode: settings.runtimeMode,
-          createdAt: new Date().toISOString(),
-        },
-      });
-      if (mode._tag === "Failure") {
-        alertFailure(mode, gt`Could not set the side chat's permission mode.`);
-        discard();
-        return false;
-      }
-    }
-    // The turn runs in the side chat's own mode, which the fork copied from its parent.
-    if (settings.interactionMode !== sideChat.interactionMode) {
-      const mode = await setInteractionMode({
-        environmentId: source.environmentId,
-        input: {
-          threadId: targetThreadId,
-          interactionMode: settings.interactionMode,
-          createdAt: new Date().toISOString(),
-        },
-      });
-      if (mode._tag === "Failure") {
-        alertFailure(mode, gt`Could not start a side chat.`);
-        discard();
-        return false;
-      }
-    }
-    const { titleSeed, ...content } = message;
-    const turn = await startTurn({
+    const failed = await startSideChatTurn({
       environmentId: source.environmentId,
-      input: {
-        threadId: targetThreadId,
-        message: { messageId: MessageId.make(uuidv4()), role: "user", ...content },
-        modelSelection: settings.modelSelection,
-        titleSeed,
-        runtimeMode: settings.runtimeMode,
-        interactionMode: settings.interactionMode,
-        createdAt: new Date().toISOString(),
-        // The server confirms a resent command id from its receipt, so a lost reply cannot
-        // restore a question it already accepted.
-        resendUntilAnswered: true,
-      },
+      sideChat,
+      message,
+      settings,
+      messageId: MessageId.make(uuidv4()),
+      createdAt: new Date().toISOString(),
+      setRuntimeMode,
+      setInteractionMode,
+      startTurn,
     });
-    if (turn._tag === "Failure") {
-      alertFailure(turn, gt`Could not send the side chat message.`);
+    if (failed !== null) {
+      const fallback = {
+        permissions: gt`Could not set the side chat's permission mode.`,
+        mode: gt`Could not start a side chat.`,
+        message: gt`Could not send the side chat message.`,
+      };
+      alertFailure(failed.result, fallback[failed.step]);
       discard();
       return false;
     }
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: source.environmentId,
-      threadTitle: titleSeed || sideChat.title,
+      threadTitle: message.titleSeed || sideChat.title,
       projectTitle:
         appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
           .label ?? "T3 Code",
