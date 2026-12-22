@@ -56,6 +56,7 @@
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
+        "smoke-policy-recovery.ts",
         "verify-windows-desktop-artifact.ts",
       ],
       // The `t3` npm package's files: copied into the package, never imported.
@@ -242,7 +243,7 @@
     "examples/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
-        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}!",
+        "src/{client,client-state-v1,policyRecoveryServer,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}!",
         "src/threadPolicyServer.ts!",
         "src/threadRoutingServer*.ts!",
         "src/threadContinuationServer.ts!",
@@ -251,7 +252,7 @@
         "resources/index.mjs!",
       ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}": [
+        "src/{client,client-state-v1,policyRecoveryServer,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}": [
           "exports",
         ],
         "src/threadPolicyServer.ts": ["exports"],

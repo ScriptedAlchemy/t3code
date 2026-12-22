@@ -101,15 +101,18 @@ export const acquireThreadContextArtifacts = (
 
 export const acquirePreviewArtifacts = (port: number) => acquireArtifacts(port, "preview/node");
 
-/** Promise adapter for the existing packaged-app script; every server resource belongs to this scope. */
-export async function serveThreadContextArtifacts(port = 3103) {
+export const serveThreadContextArtifacts = (port = 3103) =>
+  serveArtifacts(acquireThreadContextArtifacts(port));
+
+export const servePolicyRecoveryArtifacts = (port = 0) =>
+  serveArtifacts(acquireArtifacts(port, "../dist/policy-recovery/node"));
+
+/** Promise adapter for the packaged-app scripts; every server resource belongs to this scope. */
+async function serveArtifacts(acquire: ReturnType<typeof acquireArtifacts>) {
   const scope = await Effect.runPromise(Scope.make());
   try {
     const artifact = await Effect.runPromise(
-      acquireThreadContextArtifacts(port).pipe(
-        Scope.provide(scope),
-        Effect.provide(NodeServices.layer),
-      ),
+      acquire.pipe(Scope.provide(scope), Effect.provide(NodeServices.layer)),
     );
     return { ...artifact, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
   } catch (cause) {

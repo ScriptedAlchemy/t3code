@@ -268,6 +268,18 @@ node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --installed-pro
 node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --remote-provider-fixture
 ```
 
+### Policy recovery across launches
+
+This check opens a stock package three times with one temporary home. A thread's routing plugin is available in the first launch, missing in the second and restored in the third. Stop and Decline must work without the plugin. Approval must wait for it, then start the original request once. The provider and plugin are fixtures and call no model.
+
+```sh
+vp run --filter @t3tools/provider-fixture build:federation
+vp run --filter @t3tools/plugin-thread-context build:policy-recovery
+node scripts/smoke-policy-recovery.ts --executable "$APP_EXECUTABLE" --artifacts-dir policy-recovery-check
+```
+
+The artifacts directory holds the public state compared at each stage, screenshots and the process IDs of each launch. CI includes it in `federated-provider-stock-linux`. The fixture cannot resume a session, so this does not cover turns that continue after a restart.
+
 ## Composer UI composition
 
 Web and desktop builds can load two optional composer fixtures independently of provider selection. They use the public `@t3tools/plugin-api/ui` interface and require only browser artifacts. Build and stage them from the same revision as the host.
