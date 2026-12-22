@@ -13,13 +13,9 @@ import { useState } from "react";
 
 import { AppText } from "../../components/ui/AppText";
 import { Toast } from "../../components/ui/Toast";
-import { environmentPresentations } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
 
-const noticesAtom = createSettingsFileNoticesAtom({
-  serverConfigsAtom: environmentServerConfigsAtom,
-  presentationsAtom: environmentPresentations.presentationsAtom,
-});
+const noticesAtom = createSettingsFileNoticesAtom(environmentServerConfigsAtom);
 /** Kept for this launch only, so the next one says again why settings look reset. */
 const hiddenAtom = Atom.make<HiddenSettingsFileNotices>({}).pipe(Atom.keepAlive);
 

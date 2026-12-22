@@ -16,7 +16,6 @@ import {
 } from "../hooks/useLocalStorage";
 import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentPresentations } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
@@ -25,10 +24,7 @@ const WINDOW_LOCK = "t3code:settings-file-notices";
 const HiddenNotices = Schema.Record(Schema.String, Schema.Number);
 const NONE_HIDDEN: HiddenSettingsFileNotices = {};
 
-const noticesAtom = createSettingsFileNoticesAtom({
-  serverConfigsAtom: environmentServerConfigsAtom,
-  presentationsAtom: environmentPresentations.presentationsAtom,
-});
+const noticesAtom = createSettingsFileNoticesAtom(environmentServerConfigsAtom);
 
 /** Runs `onChange` as this window becomes, or stops being, the one the user last came to. */
 function followActiveWindow(onChange: (active: boolean) => void): () => void {
@@ -88,7 +84,7 @@ function showNotice(notice: SettingsFileNotice, m: MessageResolver): () => void 
 }
 
 /**
- * Warns, until dismissed or fixed, that a connected machine rejected its settings file. Only the
+ * Warns, until dismissed or fixed, that a machine rejected its settings file. Only the
  * window in use shows it, and reconnects do not repeat it.
  */
 export function startSettingsFileNotices(m: MessageResolver): () => void {

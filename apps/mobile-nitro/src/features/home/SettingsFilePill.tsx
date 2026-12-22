@@ -13,15 +13,11 @@ import { Text, View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { environmentPresentations } from "../../state/environments.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { HideOption, useWarningPillClearance, WarningPill } from "./WarningPill.tsx";
 
-const noticesAtom = createSettingsFileNoticesAtom({
-  serverConfigsAtom: environmentServerConfigsAtom,
-  presentationsAtom: environmentPresentations.presentationsAtom,
-});
+const noticesAtom = createSettingsFileNoticesAtom(environmentServerConfigsAtom);
 /** Kept for this launch only, so the next one says again why settings look reset. */
 const hiddenAtom = Atom.make<HiddenSettingsFileNotices>({}).pipe(Atom.keepAlive);
 

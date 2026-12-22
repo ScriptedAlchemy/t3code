@@ -3,8 +3,6 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { type M, mSource, msg } from "gt-i18n";
 
-import type { EnvironmentPresentation } from "./connection/index.ts";
-
 /** One machine running on default settings because it rejected its settings file. */
 export interface SettingsFileNotice {
   readonly environmentId: EnvironmentId;
@@ -15,33 +13,34 @@ export interface SettingsFileNotice {
 /** The rejection hidden on this device, per environment, by its start time. */
 export type HiddenSettingsFileNotices = Readonly<Record<string, number>>;
 
-/** Connected machines only: a disconnected one may have accepted its file since. */
-export function createSettingsFileNoticesAtom(input: {
-  readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig>>;
-  readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
-}) {
+/**
+ * Each machine's last word on its file. A dropped connection keeps it, so a reconnect does not
+ * repeat the notice; a cached config never holds one.
+ */
+export function createSettingsFileNoticesAtom(
+  serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig>>,
+) {
   return Atom.make((get): ReadonlyArray<SettingsFileNotice> => {
-    const presentations = get(input.presentationsAtom);
-    const next = [...get(input.serverConfigsAtom)].flatMap(([environmentId, config]) => {
+    const next = [...get(serverConfigsAtom)].flatMap(([environmentId, config]) => {
       const issue = config.issues.find((entry) => entry.kind === "settings.rejected");
-      return issue === undefined ||
-        presentations.get(environmentId)?.connection.phase !== "connected"
-        ? []
-        : [{ environmentId, label: config.environment.label, issue }];
+      return issue === undefined ? [] : [{ environmentId, label: config.environment.label, issue }];
     });
-    const previous = Option.getOrNull(get.self<ReadonlyArray<SettingsFileNotice>>());
-    return previous !== null &&
-      previous.length === next.length &&
-      previous.every((notice, index) => {
-        const other = next[index]!;
-        return (
-          notice.environmentId === other.environmentId &&
-          notice.label === other.label &&
-          notice.issue === other.issue
-        );
-      })
+    const previous = Option.getOrNull(get.self<ReadonlyArray<SettingsFileNotice>>()) ?? [];
+    const merged = next.map(
+      (notice) =>
+        previous.find(
+          (other) =>
+            other.environmentId === notice.environmentId &&
+            other.label === notice.label &&
+            other.issue.since === notice.issue.since &&
+            other.issue.path === notice.issue.path,
+        ) ?? notice,
+    );
+    // Configs change with every load sample, so an unchanged list keeps its identity.
+    return merged.length === previous.length &&
+      merged.every((notice, index) => notice === previous[index])
       ? previous
-      : next;
+      : merged;
   }).pipe(Atom.withLabel("settings-file-notices"));
 }
 
