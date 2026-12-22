@@ -312,7 +312,8 @@ export const readArtifactFiles = Effect.fn("PluginInstallation.readArtifactFiles
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
-  const permissions = source === "distribution" ? 0o7111 : 0o7777;
+  // Extraction applies the user's umask, so a distribution proves only owner-execute and special bits.
+  const permissions = source === "distribution" ? 0o7100 : 0o7777;
   const mask = (yield* HostProcess.isWindows) ? permissions & 0o222 : permissions;
   const expected = new Map(declared.map((file) => [file.path, file]));
   const files = new Map<string, Uint8Array>();

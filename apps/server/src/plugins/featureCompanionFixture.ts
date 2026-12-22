@@ -27,6 +27,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   root: string,
   options: {
     readonly nativeWorker?: boolean;
+    readonly executableWorker?: boolean;
     readonly releaseId?: string;
     readonly hosted?: boolean;
     readonly incompatible?: boolean;
@@ -67,7 +68,8 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   contents.set(`${resources}/engine.mjs`, encoder.encode("export {};"));
   const files = [];
   for (const [file, bytes] of contents) {
-    files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode: 0o444 });
+    const mode = options.executableWorker && file.endsWith("/engine.mjs") ? 0o555 : 0o444;
+    files.push({ path: file, sha256: yield* sha(bytes), size: bytes.length, mode });
   }
   const inventoryBytes = encoder.encode(
     canonicalizeJson({
