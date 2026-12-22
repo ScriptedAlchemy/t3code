@@ -45,6 +45,7 @@ import {
 import { SecretProviderDescriptor } from "./secretProvider.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 import { PluginOperationInput, ServerFeaturePlugin } from "./plugins.ts";
+import { ThreadKindIdentity } from "./threadPolicy.ts";
 import { LocalProviderInstallPointer } from "./desktopBootstrap.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
@@ -1183,6 +1184,8 @@ export const ServerConfig = Schema.Struct({
   providers: ServerProviders,
   providerPlugins: Schema.optionalKey(Schema.Array(ServerProviderPlugin)),
   featurePlugins: Schema.optionalKey(ForwardCompatibleArray(ServerFeaturePlugin)),
+  /** The kind a default of `"distribution"` selects; absent when the distribution declares none. */
+  distributionThreadPolicyDefault: Schema.optionalKey(ThreadKindIdentity),
   /** Present when this server hosts scoped plugin preview sessions the caller may read. */
   pluginPreviews: Schema.optionalKey(Schema.Boolean),
   availableEditors: ForwardCompatibleArray(EditorId),

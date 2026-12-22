@@ -7,10 +7,7 @@ import {
   type ThreadPolicyDefaultSelection,
   type ThreadPolicyWorkOwner,
 } from "@t3tools/contracts";
-import {
-  validateDistributionThreadPolicy,
-  type FeaturePluginSelection,
-} from "@t3tools/plugin-api/feature-release";
+import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import {
   FeatureThreadContinuationDecision,
   FeatureThreadContinuationInput,
@@ -656,10 +653,8 @@ const make = Effect.gen(function* () {
 
   return ThreadPolicyRegistry.of({
     configure: Effect.fn("ThreadPolicyRegistry.configure")(function* (selection) {
-      yield* Effect.try({
-        try: () => validateDistributionThreadPolicy(selection),
-        catch: (cause) => new ThreadPolicyRegistryError({ reason: "incompatible", cause }),
-      });
+      // The manifest was checked when it was decoded. This host may since have set the default's
+      // release aside, which refuses inherited threads instead of stopping every plugin.
       const nextDefault =
         selection.defaultThreadPolicySelection === undefined
           ? undefined

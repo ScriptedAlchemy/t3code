@@ -55,6 +55,10 @@
       "types": "./src/threadPolicyApproval.ts",
       "default": "./src/threadPolicyApproval.ts"
     },
+    "./thread-policy-default": {
+      "types": "./src/threadPolicyDefault.ts",
+      "default": "./src/threadPolicyDefault.ts"
+    },
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
       "default": "./src/threadRowLayout.ts"

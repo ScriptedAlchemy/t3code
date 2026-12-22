@@ -2925,6 +2925,7 @@
   "2766377be360c044": "Nie udało się zapisać ustawień",
   "1a4a8e845b1c3a17": "Wybierz projekt z checkoutem na połączonym środowisku.",
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
+  "bd08a6cf3676f163": "Domyślny typ wątku",
   "7baeba88b961ec4c": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "5f4e3704eb9ccb53": [
     "This connection can view ",
@@ -8800,6 +8801,10 @@
   "35d467ce9a3ccdbe": "Zapisywanie odpowiedzi…",
   "5fa3e146fc9bf087": "To połączenie nie pozwala zatwierdzić ani odrzucić tej prośby.",
   "be748ff005091ead": "Odpowiedź nie została przyjęta. Prośba mogła się zmienić.",
+  "0a4087a49999bc9d": "Wbudowany czat",
+  "a7cf1b9a8ae7570b": "Rozpoczyna nowe wątki jako zwykłe czaty.",
+  "e924b08b4c9577cc": "Domyślna dystrybucji",
+  "d491007c7a99a079": "Domyślna dystrybucji (nie zadeklarowana przez ten serwer)",
   "ca61934875e62c42": "Uruchamianie",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " w ", ["elapsed"]],

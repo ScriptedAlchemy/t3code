@@ -2798,6 +2798,7 @@
   "2766377be360c044": "Kunde inte spara inställningarna",
   "1a4a8e845b1c3a17": "Välj ett projekt med en utcheckning i en ansluten miljö.",
   "fcfd9931dae568c4": "Anslut en miljö för att ändra dess inställningar.",
+  "bd08a6cf3676f163": "Standardtrådtyp",
   "7baeba88b961ec4c": "Inställning för hela miljön. Välj Alla projekt för att ändra den.",
   "5f4e3704eb9ccb53": [
     "Den här anslutningen kan visa inställningarna för ",
@@ -7991,6 +7992,10 @@
   "35d467ce9a3ccdbe": "Sparar svar…",
   "5fa3e146fc9bf087": "Den här anslutningen kan inte godkänna eller avslå begäran.",
   "be748ff005091ead": "Svaret accepterades inte. Begäran kan ha ändrats.",
+  "0a4087a49999bc9d": "Inbyggd chatt",
+  "a7cf1b9a8ae7570b": "Startar nya trådar som vanliga chattar.",
+  "e924b08b4c9577cc": "Distributionens standard",
+  "d491007c7a99a079": "Distributionens standard (inte deklarerad av den här servern)",
   "ca61934875e62c42": "Startar",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " på ", ["elapsed"]],

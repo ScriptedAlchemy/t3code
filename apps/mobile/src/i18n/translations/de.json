@@ -2794,6 +2794,7 @@
   "2766377be360c044": "Einstellungen konnten nicht gespeichert werden",
   "1a4a8e845b1c3a17": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
   "fcfd9931dae568c4": "Verbinde eine Umgebung, um ihre Einstellungen zu ändern.",
+  "bd08a6cf3676f163": "Standard-Thread-Typ",
   "7baeba88b961ec4c": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
   "5f4e3704eb9ccb53": [
     "Diese Verbindung kann die Einstellungen von ",
@@ -8076,6 +8077,10 @@
   "35d467ce9a3ccdbe": "Antwort wird gespeichert…",
   "5fa3e146fc9bf087": "Über diese Verbindung lässt sich die Anfrage weder genehmigen noch ablehnen.",
   "be748ff005091ead": "Die Antwort wurde nicht angenommen. Die Anfrage wurde möglicherweise geändert.",
+  "0a4087a49999bc9d": "Integrierter Chat",
+  "a7cf1b9a8ae7570b": "Startet neue Threads als normale Chats.",
+  "e924b08b4c9577cc": "Standard der Distribution",
+  "d491007c7a99a079": "Standard der Distribution (von diesem Server nicht deklariert)",
   "ca61934875e62c42": "Startet",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " in ", ["elapsed"]],

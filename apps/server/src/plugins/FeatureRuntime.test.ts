@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
+  BUILTIN_CHAT_POLICY_BINDING,
   EnvironmentId,
   PLUGIN_OPERATION_MAX_BYTES,
   ServerFeaturePlugin,
@@ -254,6 +255,59 @@ describe("feature activation and operations", () => {
       yield* Scope.close(scope, Exit.void);
       yield* domains.claimSelection;
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a distribution default this host cannot run refuses without stopping the runtime",
+    () =>
+      Effect.gen(function* () {
+        const builtin = { type: "builtin", localId: "chat", contractVersion: "1" } as const;
+        const kind = { pluginId: "example/kinds", localId: "review", contractVersion: "1" };
+        const context = yield* Layer.build(
+          fixture({
+            selected: {
+              format: 2,
+              plugins: [
+                {
+                  enabled: true,
+                  release: {
+                    ...release,
+                    format: 29,
+                    pluginId: kind.pluginId,
+                    operations: [],
+                    contributions: [],
+                    artifacts: { node: release.artifacts.node },
+                    threadKinds: [
+                      {
+                        localId: kind.localId,
+                        contractVersion: "1",
+                        configVersion: 1,
+                        routing: builtin,
+                        continuation: builtin,
+                      },
+                    ],
+                    // The fixture has no preview service, so the host sets this release aside.
+                    previews: [{ localId: "screen", title: "Screen", version: "1" }],
+                  },
+                },
+                { enabled: true, release },
+              ],
+              defaultThreadPolicySelection: { kind, configVersion: 1, config: {} },
+            },
+          }).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer)),
+        );
+        const runtime = Context.get(context, FeatureRuntime);
+        const registry = Context.get(context, ThreadPolicyRegistry.ThreadPolicyRegistry);
+        expect(runtime.catalog.map(({ pluginId, available }) => [pluginId, available])).toEqual([
+          [kind.pluginId, false],
+          [release.pluginId, true],
+        ]);
+        expect(runtime.distributionThreadPolicyDefault).toEqual(kind);
+        const inherited = yield* registry.resolveDistributionDefault.pipe(Effect.flip);
+        expect(inherited.reason).toBe("unavailable");
+        const chat = yield* registry.resolve(BUILTIN_CHAT_POLICY_BINDING);
+        expect(chat.binding).toEqual(BUILTIN_CHAT_POLICY_BINDING);
+      }).pipe(Effect.scoped),
   );
 
   it.effect.each(["projectStorage", "previews"] as const)(
