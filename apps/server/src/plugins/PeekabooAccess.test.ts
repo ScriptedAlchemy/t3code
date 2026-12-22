@@ -1,0 +1,338 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
+import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+
+import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as PeekabooAccess from "./PeekabooAccess.ts";
+import { boot } from "./PeekabooAccess.testkit.ts";
+
+const observeOnly = { action: "set-level", level: "observe" } as const;
+const environmentId = EnvironmentId.make("environment:mac");
+const layer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+
+it.layer(layer)("Peekaboo access", (it) => {
+  it.effect(
+    "keeps one explicit grant for this Mac and user across restarts and later restrictions",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const access = yield* boot(baseDir);
+        // Installing or starting never grants access.
+        expect(access.current()).toBeUndefined();
+        const host = yield* access.executionHost;
+        expect(host).toMatchObject({ environmentId, name: "studio" });
+        if (host === null) return;
+        expect(host.id).not.toContain("6F1B2C3D");
+        const stale = yield* Effect.flip(
+          access.enable({ environmentId, id: "0".repeat(64) }, Effect.void),
+        );
+        expect(stale.message).toContain("changed");
+        expect(access.current()).toBeUndefined();
+
+        const full = yield* access.enable(host, Effect.void);
+        expect(full.level).toBe("full");
+        const observe = yield* access.setLevel(observeOnly, Effect.void);
+        expect(observe.id).not.toBe(full.id);
+
+        const restarted = yield* boot(baseDir);
+        expect(restarted.current()).toEqual(observe);
+        // Enabling again, as after an update, keeps the user's restriction.
+        expect((yield* restarted.enable(host, Effect.void)).level).toBe("observe");
+
+        expect(
+          (yield* boot(baseDir, { uuid: "0A0A0A0A-0000-4000-8000-000000000B0B" })).current(),
+        ).toBeUndefined();
+        expect((yield* boot(baseDir, { userId: 502 })).current()).toBeUndefined();
+
+        const raise = {
+          action: "set-level",
+          level: "full",
+          environmentId,
+          executionHost: host.id,
+          grantId: observe.id,
+        } as const;
+        yield* Effect.flip(
+          restarted.setLevel({ ...raise, executionHost: "0".repeat(64) }, Effect.void),
+        );
+        yield* Effect.flip(restarted.setLevel({ ...raise, grantId: full.id }, Effect.void));
+        expect(restarted.current()).toEqual(observe);
+        expect((yield* restarted.setLevel(raise, Effect.void)).level).toBe("full");
+        yield* restarted.setLevel(observeOnly, Effect.void);
+        yield* Effect.flip(restarted.setLevel(raise, Effect.void));
+        expect(restarted.current()?.level).toBe("observe");
+        yield* restarted.revoke(Effect.void);
+        expect(restarted.current()).toBeUndefined();
+        expect((yield* boot(baseDir)).current()).toBeUndefined();
+        const again = yield* restarted.enable(host, Effect.void);
+        expect(again).toMatchObject({ level: "full" });
+        expect(again.id).not.toBe(full.id);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { action: "enable", restrict: "revoke" },
+    { action: "enable", restrict: "observe" },
+    { action: "raise", restrict: "observe" },
+    { action: "observe", restrict: "revoke" },
+  ] as const)(
+    "supersedes a stalled write and queued enable even if the caller disconnects (%j)",
+    ({ action, restrict }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const saving = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        let stall = false;
+        const access = yield* boot(baseDir).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from, to) =>
+              stall
+                ? Deferred.succeed(saving, undefined).pipe(
+                    Effect.andThen(Deferred.await(finish)),
+                    Effect.andThen(fs.rename(from, to)),
+                  )
+                : fs.rename(from, to),
+          }),
+        );
+        const host = (yield* access.executionHost)!;
+        const enable = access.enable(host, Effect.void);
+        if (action !== "enable") yield* enable;
+        const observe = access.setLevel(observeOnly, Effect.void);
+        if (action === "raise") yield* observe;
+        const change =
+          action === "enable"
+            ? enable
+            : action === "observe"
+              ? observe
+              : access.setLevel(
+                  {
+                    action: "set-level",
+                    level: "full",
+                    environmentId,
+                    executionHost: host.id,
+                    grantId: access.current()!.id,
+                  },
+                  Effect.void,
+                );
+        stall = true;
+        const savingGrant = yield* Effect.forkChild(Effect.result(change));
+        yield* Deferred.await(saving);
+        const queued = yield* Effect.forkChild(Effect.result(enable), { startImmediately: true });
+        const retired = yield* Deferred.make<void>();
+        const retire = Deferred.succeed(retired, undefined).pipe(Effect.asVoid);
+        const restriction =
+          restrict === "observe"
+            ? access.setLevel(observeOnly, retire).pipe(Effect.asVoid)
+            : access.revoke(retire);
+        const restricting = yield* Effect.forkChild(restriction, { startImmediately: true });
+        const cancelling = yield* Effect.forkChild(Fiber.interrupt(restricting), {
+          startImmediately: true,
+        });
+        const during = {
+          level: access.current()?.level,
+          pending: access.pendingRestriction(),
+          retired: yield* Deferred.isDone(retired),
+        };
+        yield* Deferred.succeed(finish, undefined);
+        yield* Fiber.join(cancelling);
+        const level = action === "raise" ? "observe" : undefined;
+        expect(during).toEqual({ level, pending: level ?? "revoke", retired: true });
+        expect(Exit.hasInterrupts(yield* Fiber.await(restricting))).toBe(true);
+        expect((yield* Fiber.join(savingGrant))._tag).toBe("Failure");
+        expect((yield* Fiber.join(queued))._tag).toBe("Failure");
+        expect(access.current()?.level).toBe(level);
+        expect(access.pendingRestriction()).toBeUndefined();
+        const restarted = yield* boot(baseDir);
+        expect(restarted.current()).toEqual(access.current());
+        expect(restarted.pendingRestriction()).toBeUndefined();
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps failed restrictions across retries and restarts until the save succeeds", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      let fault: "observe" | "revoke" | undefined;
+      const start = boot(baseDir).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          rename: (from, to) =>
+            fault === "observe" && to.endsWith("peekaboo-access.json")
+              ? fs.rename(from, to + "/missing")
+              : fs.rename(from, to),
+          remove: (path, options) =>
+            fault === "revoke" && path.endsWith("peekaboo-access.json")
+              ? fs.remove(path + ".missing")
+              : fs.remove(path, options),
+        }),
+      );
+      const first = yield* start;
+      const host = (yield* first.executionHost)!;
+      yield* first.enable(host, Effect.void);
+      fault = "observe";
+      yield* Effect.flip(first.setLevel(observeOnly, Effect.void));
+      expect(first.current()?.level).toBe("observe");
+      yield* Effect.flip(first.setLevel(observeOnly, Effect.void));
+      expect(first.pendingRestriction()).toBe("observe");
+      const second = yield* start;
+      expect(second.current()?.level).toBe("observe");
+      expect(second.pendingRestriction()).toBe("observe");
+      yield* Effect.flip(second.enable(host, Effect.void));
+      fault = undefined;
+      yield* second.setLevel(observeOnly, Effect.void);
+      const third = yield* start;
+      expect(third.current()?.level).toBe("observe");
+      expect(third.pendingRestriction()).toBeUndefined();
+      fault = "revoke";
+      yield* Effect.flip(third.revoke(Effect.void));
+      expect(third.current()).toBeUndefined();
+      yield* Effect.flip(third.revoke(Effect.void));
+      expect(third.pendingRestriction()).toBe("revoke");
+      const fourth = yield* start;
+      expect(fourth.current()).toBeUndefined();
+      expect(fourth.pendingRestriction()).toBe("revoke");
+      yield* Effect.flip(fourth.enable(host, Effect.void));
+      fault = undefined;
+      yield* fourth.revoke(Effect.void);
+      const clean = yield* start;
+      expect(clean.pendingRestriction()).toBeUndefined();
+      expect(clean.current()).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("revokes only when companion selection disables or rolls away from Peekaboo", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      for (const action of ["disable", "rollback"] as const) {
+        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const access = yield* boot(baseDir);
+        const host = (yield* access.executionHost)!;
+        yield* access.enable(host, Effect.void);
+        const restricted = yield* access.setLevel(observeOnly, Effect.void);
+        const companion = {
+          pluginId: PEEKABOO_PLUGIN_ID,
+          enabled: true,
+          releaseId: "r1",
+          manifestSha256: "a".repeat(64),
+        };
+        const enabled = {
+          companions: [companion],
+          releases: [],
+          canRollback: true,
+          overridden: false,
+        };
+        const stopped: string[] = [];
+        const services = {
+          access,
+          previews: {
+            endPlugin: (id: string) =>
+              Effect.sync(() => {
+                stopped.push(id);
+              }),
+          },
+          installer: { manageCompanions: () => Effect.succeed(enabled) },
+        };
+        yield* PeekabooAccess.manageCompanions(
+          { action: "disable", pluginId: "t3/other" },
+          services,
+        );
+        yield* PeekabooAccess.manageCompanions(
+          { action: "enable", manifestSha256: companion.manifestSha256 },
+          services,
+        );
+        yield* PeekabooAccess.manageCompanions({ action: "rollback" }, services);
+        expect(access.current()).toEqual(restricted);
+        expect(stopped).toEqual([]);
+        yield* PeekabooAccess.manageCompanions(
+          action === "disable" ? { action, pluginId: PEEKABOO_PLUGIN_ID } : { action },
+          {
+            ...services,
+            installer: {
+              manageCompanions: (input) =>
+                Effect.succeed(
+                  input.action === "status" ? enabled : { ...enabled, companions: [] },
+                ),
+            },
+          },
+        );
+        expect(stopped).toEqual([PEEKABOO_PLUGIN_ID]);
+        expect(access.current()).toBeUndefined();
+        yield* Effect.flip(access.enable(host, Effect.void));
+        expect((yield* boot(baseDir)).current()).toBeUndefined();
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps Disable effective through a failed save, installer error and retry", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      let failRemove = true;
+      const access = yield* boot(baseDir).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          remove: (path, options) =>
+            failRemove && path.endsWith("peekaboo-access.json")
+              ? fs.remove(path + ".missing")
+              : fs.remove(path, options),
+        }),
+      );
+      const host = (yield* access.executionHost)!;
+      yield* access.enable(host, Effect.void);
+      const error = new ProviderInstallationError({ problem: "Cannot read companion catalog." });
+      const result = { companions: [], releases: [], canRollback: true, overridden: false };
+      let attempts = 0;
+      const disable = PeekabooAccess.manageCompanions(
+        { action: "disable", pluginId: PEEKABOO_PLUGIN_ID },
+        {
+          access,
+          previews: { endPlugin: () => Effect.void },
+          installer: {
+            manageCompanions: () =>
+              ++attempts === 1 ? Effect.fail(error) : Effect.succeed(result),
+          },
+        },
+      );
+      expect((yield* Effect.flip(disable)).message).toContain("could not be saved");
+      expect(attempts).toBe(0);
+      expect(access.companionDisabled()).toBe(true);
+      expect(access.current()).toBeUndefined();
+      const pending = yield* boot(baseDir);
+      expect(pending.current()).toBeUndefined();
+      expect(pending.pendingRestriction()).toBe("revoke");
+
+      failRemove = false;
+      expect(yield* Effect.flip(disable)).toBe(error);
+      expect(access.pendingRestriction()).toBeUndefined();
+      expect(access.current()).toBeUndefined();
+      yield* Effect.flip(access.enable(host, Effect.void));
+      expect((yield* boot(baseDir)).current()).toBeUndefined();
+      expect(yield* disable).toEqual(result);
+      expect(access.current()).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("cannot grant where no Mac and OS user can be identified", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const access = yield* boot(baseDir, { platform: "linux" });
+      expect(yield* access.executionHost).toBeNull();
+      const denied = yield* Effect.flip(
+        access.enable({ environmentId, id: "0".repeat(64) }, Effect.void),
+      );
+      expect(denied.message).toContain("macOS");
+      expect(access.current()).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+});

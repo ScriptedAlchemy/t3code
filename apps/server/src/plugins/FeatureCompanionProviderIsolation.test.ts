@@ -161,10 +161,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         );
         yield* assertFeatureUnchanged();
 
+        const abandoned = path.join(providerRoot, "installed", ".install-interrupted");
+        yield* fs.makeDirectory(abandoned, { recursive: true });
         expect(yield* provider.manage({ action: "disable" })).toMatchObject({
           canRollback: true,
           plugins: [{ pluginId: release.pluginId, enabled: false }],
         });
+        expect(yield* fs.exists(abandoned)).toBe(false);
         yield* assertFeatureUnchanged();
 
         const ownersPath = path.join(stateDir, "provider-plugin-owners.json");

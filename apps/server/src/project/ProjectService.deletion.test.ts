@@ -1,7 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
+  EnvironmentId,
   EventId,
   NodeId,
   type OrchestrationV2AppThread,
@@ -31,6 +33,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as ProjectSettingsOverrideSweep from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -661,5 +664,52 @@ it.effect("force-delete refuses threads that changed after the confirm's snapsho
         assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
       }
     }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("removes uploads that only an approval proposal holds when a project is deleted", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:approval-uploads");
+    const threadId = ThreadId.make("thread:approval-uploads");
+    yield* seedProject(projectId);
+    yield* Effect.gen(function* () {
+      const approvals = yield* ThreadPolicyApprovalStore.ThreadPolicyApprovalStore;
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* eventSink.write({ events: [nativeThreadCreated(projectId, threadId)] });
+      yield* approvals.insert({
+        id: "approval:upload",
+        scope: { environmentId: EnvironmentId.make("environment:approval"), projectId, threadId },
+        sourceCommandId: CommandId.make("command:approval:source"),
+        digest: "approval-digest",
+        binding: BUILTIN_CHAT_POLICY_BINDING,
+        summary: "Review the upload.",
+        requestedAt: "2026-01-01T00:00:00.000Z",
+        expiresAt: "2026-01-02T00:00:00.000Z",
+        status: "pending",
+        requestingPrincipal: "session",
+        payload: {
+          command: { type: "message.dispatch", attachments: [{ id: "proposal-upload" }] },
+        },
+      });
+      const service = yield* ProjectService.make;
+      yield* service.delete({
+        commandId: CommandId.make("command:approval:project-delete"),
+        projectId,
+        force: true,
+      });
+    }).pipe(
+      Effect.provide(layerServices.pipe(Layer.provideMerge(ThreadPolicyApprovalStore.layer))),
+    );
+    const rows = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}
+    `;
+    const requests = yield* Effect.forEach(rows, (row) => decodeEffectRequest(row.payload_json));
+    assert.deepEqual(
+      requests.flatMap((request) =>
+        request.type === "attachment.cleanup" ? request.attachmentIds : [],
+      ),
+      ["proposal-upload"],
+    );
   }).pipe(Effect.provide(layerDatabase)),
 );

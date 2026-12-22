@@ -17710,6 +17710,7 @@
   "dfabc4c20ab78d41": "No licenses match that search.",
   "a6f0345697704afa": "Loading open-source notices…",
   "b52370a0dcac31a2": "Replay panel animation preview",
+  "058d0992a755c7d4": "Could not update Peekaboo access.",
   "1ecf552066a9867c": ["Send ", ["signal"]],
   "7048eb1a797cac72": [
     "Send ",
@@ -17901,6 +17902,46 @@
     " sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again."
   ],
   "8e73b883d41d4102": "Off",
+  "f5a54f21f4947d73": "This connection has Change environment settings (settings:write). Full access also requires Control native previews (native:input). macOS permissions are separate.",
+  "1a9d3c6271ed7d83": "Observe windows and click in them.",
+  "f6b65f2108be5341": "Capture windows without clicking.",
+  "a4f847d60080d0a0": "Turn off Peekaboo access",
+  "b0544cdc136fcdbd": [
+    "Full access lets agents list apps and windows on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", capture the window they choose and click in it."
+  ],
+  "bdf69edbe1e8cdba": "It covers every thread on this Mac for your macOS user, and lasts until you change it here. T3 Code does not ask again.",
+  "6f19d3d943104ae8": "Thread permission modes, host policy and macOS privacy settings still apply. Linked environments and other Macs get no access.",
+  "a7d8ea32c31db2c5": [
+    "Turn on full access for ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "38a1e3c26121346b": "Enable the Peekaboo companion and restart this environment to use it again.",
+  "82dd58b0011a4f96": "Install and enable Peekaboo under Feature companions, then restart this environment.",
+  "6de04c202611851f": "The Peekaboo companion could not load. Check its installation and restart this environment.",
+  "076351dc26d6c490": "macOS permissions",
+  "4f0b69908bd4d2a5": "Recheck",
+  "02241e8f7740186a": "The restriction is active, but could not be saved. Retry before restarting T3 Code.",
+  "17b0142941b6fd5d": "Retry save",
+  "e7746e184245437f": "Peekaboo has the macOS permissions it needs.",
+  "a2a0d72a207764af": [
+    "On ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", open System Settings, then Privacy & Security, and allow Peekaboo under:"
+  ],
+  "2caf7660d5f07f77": "Screen Recording (Screen & System Audio Recording on macOS 15 or later)",
+  "7a3c102c0ec3286e": "Accessibility (Device Control and Data Access on macOS 27 or later)",
+  "b69e7e4c5f38394b": "T3 Code never changes these settings. Recheck after you allow them.",
   "f6a91589456cca50": "Approved",
   "c92657bb7f2293ff": "Needs approval",
   "f1e5c1be1ac92361": "Approve",
@@ -19586,6 +19627,33 @@
   "031f46152ebac07b": ["Set up snapshots for ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Set up snapshots",
   "69a369f4b19909de": "Screen Recording",
+  "06b4122b0a506c71": "Peekaboo runs only on macOS.",
+  "311be5da13f5dbd9": "Install the Peekaboo CLI on this Mac, then recheck.",
+  "756b4d53ffdf261a": "Open Peekaboo.app on this Mac and start its Bridge, then recheck.",
+  "00a62bcb330fe7b9": "This Peekaboo version is not supported.",
+  "60399bbe1402ad85": "T3 Code could not read macOS permissions.",
+  "e21a97854d3690bc": "Computer Use access",
+  "a13bd1739af363d6": "Let agents observe and click Mac app windows on this environment.",
+  "e8148f0170dba7ec": "Peekaboo access level",
+  "98e813cfbd42963c": "Manage access",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Agents use Peekaboo through T3 Code on the Mac that runs their threads. You choose access once for that Mac and your macOS user.",
+  "cd3d5bf5ff721ea0": "Peekaboo needs this environment to run on a Mac with a signed-in user.",
+  "bfa8f0eeacf43196": [
+    "Access on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5574c20e473ddb5b": "Full access",
+  "599e33741a7214f1": "Observe only",
   "aa1b8a90a7b8453e": "Capture the window you're using.",
   "ee651b1d47da38e8": "Include text and controls from the captured app.",
   "29f56c2d422b090a": "Optional. Include text and controls from the captured app.",
@@ -20550,6 +20618,7 @@
   "101fae6e491fcc9e": "Appended to the prompt for new and regenerated thread titles.",
   "c8d5543577ecec87": "Reset thread title instructions to default",
   "4a1a459e284d0d3e": "Keep titles to a few words. Lead with the main subject.",
+  "4721b2266154e6e8": "Choose an environment with access to these tools.",
   "66029954dc3532cb": "MCP servers",
   "1ed037385c0ab77b": "This project's servers",
   "c05d6d0dace18dc4": "Only agents working in this project get these.",
@@ -21143,6 +21212,8 @@
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
+  "89afc1f641c1d9c9": "plugins install enable disable roll back host releases",
+  "f66824287d59f629": "computer use full access observe windows click screen recording accessibility",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
   "9218dce2812c9f0d": "allow disable enable open drive preview tools sessions project override",
@@ -23844,6 +23915,33 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "Code analysis failed for this workspace.",
   "496fc9e4772e4714": "Code search is not available on this server.",
+  "3e1749a1f67076a5": ["Code search with ", ["plugin"], " took too long. Try a narrower search."],
+  "5b0c76b51989d46e": [
+    "Code search with ",
+    ["plugin"],
+    " found too much to return at once. Try a narrower search."
+  ],
+  "52877b48fe2ae5ff": [
+    "This server is set to search code with ",
+    ["plugin"],
+    ", which is not installed."
+  ],
+  "c07746aecd121e8b": [
+    "This server is set to search code with ",
+    ["plugin"],
+    ", which is not running. It may be disabled."
+  ],
+  "c1942b196a7371d2": [
+    "This server is set to search code with ",
+    ["plugin"],
+    ", which does not support code search."
+  ],
+  "394cfc05f613bb47": [
+    "Code search with ",
+    ["plugin"],
+    " cannot read this thread. It may be archived."
+  ],
+  "6125e4b7ccabf199": ["Code search with ", ["plugin"], " failed."],
   "73f1387f3b44fd6c": "This connection cannot read project files.",
   "0d63e08e57084f71": "The code index is not ready for this project.",
   "05553073ce882da5": ["Explore ", ["name"]],

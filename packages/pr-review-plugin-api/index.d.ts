@@ -15,7 +15,13 @@ export type PullRequestRead = (
   input: unknown,
   signal: AbortSignal,
 ) => Promise<
-  { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string }
+  | { readonly ok: true; readonly value: unknown }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      /** Why the read failed, in the user's language. Older hosts omit it. */
+      readonly message?: string;
+    }
 >;
 
 export interface PullRequestFeatureContext {
