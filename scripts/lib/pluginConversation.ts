@@ -22,6 +22,7 @@ import {
   conversationKind,
 } from "@t3tools/plugin-thread-context/conversation-metadata";
 import { notes, policy, setSource } from "@t3tools/plugin-thread-context/context-sources";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -33,6 +34,8 @@ const heldPrompt = "Work on this [fixture:hold]";
 const steerPrompt = "Keep this draft, then send it";
 const block = (plugin: string, contributor: string, item: string, text: string) =>
   `[Plugin context: ${plugin}/${contributor}/${item}]\n${text}`;
+/** Context starts its own line; a quoted child reply does not. */
+const contextCount = (text: string) => text.match(/^\[Plugin context: /gm)?.length;
 const sourceBlock = ({ identity, declaration }: typeof notes, text: string) =>
   block(identity.pluginId, declaration.localId, declaration.localId, text);
 const policyBlock = sourceBlock(
@@ -101,11 +104,16 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
     });
     if (text !== undefined)
       NodeAssert.equal(received.text, text, "The stored message is unchanged.");
-    const { runId, messageId, messageText } = received;
+    const { runId, messageId, messageText, receivedAt } = received;
     const beforeMessage = `${context}\n\nCurrent message:\n`;
     NodeAssert.ok(
       messageText.startsWith(beforeMessage),
       "The provider got exactly the expected context before the message.",
+    );
+    NodeAssert.equal(
+      contextCount(messageText),
+      contextCount(context),
+      "The provider got each context once.",
     );
     // T3 introduces the messages it writes itself, so only the user's arrive exactly as written.
     if (author === "user")
@@ -116,7 +124,7 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
       );
     const entry = { threadId: target, runId, messageId, phase, text, context, messageText };
     expected.push(entry);
-    return entry;
+    return { ...entry, receivedAt };
   };
   const completed = (runId: RunId) =>
     waitForThread(threadId, (projection) =>
@@ -222,6 +230,14 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
   await receive(threadId, "start", policyBlock, conversationPrompts.followUp);
   await answer("Approve");
   const followUp = await receive(threadId, "start", policyBlock, conversationFollowUp, "host");
+  const approved = (await client.approvals(projectId, threadId)).find(
+    ({ status }) => status === "approved",
+  );
+  NodeAssert.ok(approved?.resolvedAt, "The approval is recorded.");
+  NodeAssert.ok(
+    DateTime.toEpochMillis(followUp.receivedAt) >= Date.parse(approved.resolvedAt),
+    "The provider got the follow-up only after it was approved.",
+  );
   await completed(followUp.runId);
   enter("declining the next follow-up");
   await answer("Decline");
@@ -267,6 +283,17 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
     runIds(childId),
     "The child runs once.",
   );
+  for (const projection of [final, child])
+    NodeAssert.deepEqual(
+      providerInputs(projection)
+        .map((input) => input.messageId)
+        .toSorted(),
+      expected
+        .filter((input) => input.threadId === projection.thread.id)
+        .map((input) => input.messageId)
+        .toSorted(),
+      "The provider got each message once.",
+    );
   NodeAssert.equal(final.subagents.length, 1, "The conversation has one child.");
   NodeAssert.deepEqual(
     completionNotices(final),

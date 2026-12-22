@@ -93,7 +93,10 @@ const decodeProviderInput = Schema.decodeUnknownSync(
 export const providerInputs = (projection: OrchestrationV2ThreadProjection) =>
   projection.messages
     .filter((message) => message.role === "assistant" && message.text.startsWith(evidencePrefix))
-    .map((message) => decodeProviderInput(message.text.slice(evidencePrefix.length)));
+    .map((message) => ({
+      ...decodeProviderInput(message.text.slice(evidencePrefix.length)),
+      receivedAt: message.createdAt,
+    }));
 
 export const providerStarts = (projection: OrchestrationV2ThreadProjection) =>
   providerInputs(projection).filter((input) => input.phase === "start");
