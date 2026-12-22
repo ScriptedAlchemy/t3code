@@ -6,9 +6,12 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
+  type RuntimeMode,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -48,8 +51,8 @@ const PNG = Uint8Array.from(
   (char) => char.charCodeAt(0),
 );
 
-/** Accepts every attachment upload without sending its bytes, until disposed. */
-function acceptAttachmentUploads(): Disposable {
+/** Accepts every attachment upload without sending its bytes, once `until` settles, until disposed. */
+function acceptAttachmentUploads(until?: Promise<void>): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
   );
@@ -61,7 +64,7 @@ function acceptAttachmentUploads(): Disposable {
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {
-    queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+    void Promise.resolve(until).then(() => this.dispatchEvent(new ProgressEvent("load")));
   });
   return {
     [Symbol.dispose]: () => {
@@ -680,6 +683,166 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       "/side what is this?",
     ]),
   );
+});
+
+/** A thread on gpt-5.4 in chat mode with full access, whose composer picks otherwise for `/side`. */
+async function renderSideChatDraft(
+  name: string,
+  runtimeMode: RuntimeMode,
+  options: Parameters<typeof installFakeEnvironment>[1],
+) {
+  const thread = threadWithHistory(name, 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const environment = installFakeEnvironment([thread], options);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    planModeEnabled: true,
+  });
+  const store = useComposerDraftStore.getState();
+  store.setModelSelection(
+    threadRef,
+    { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+    { explicit: true, replaceOptions: true },
+  );
+  store.setRuntimeMode(threadRef, runtimeMode);
+  store.setInteractionMode(threadRef, "plan");
+  store.setPrompt(threadRef, "/side what is this?");
+  const file = new File([PNG], "shot.png", { type: "image/png" });
+  store.addImages(threadRef, [
+    {
+      type: "image",
+      id: `${name}-image`,
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+      previewUrl: URL.createObjectURL(file),
+    },
+  ]);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  // AppRoot brings its own router.
+  const app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await expect.element(page.getByRole("img", { name: "shot.png" })).not.toBeInTheDocument();
+  return {
+    threadRef,
+    store,
+    async [Symbol.asyncDispose]() {
+      await app[Symbol.asyncDispose]();
+      environment[Symbol.dispose]();
+    },
+  };
+}
+
+it.each([
+  { change: "nothing", runtimeMode: "approval-required", afterSend: () => {} },
+  {
+    change: "the model",
+    runtimeMode: "approval-required",
+    afterSend: (store, threadRef) =>
+      store.setModelSelection(
+        threadRef,
+        { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        { explicit: true, replaceOptions: true },
+      ),
+  },
+  {
+    change: "wider permissions",
+    runtimeMode: "approval-required",
+    afterSend: (store, threadRef) => store.setRuntimeMode(threadRef, "full-access"),
+  },
+  {
+    change: "narrower permissions",
+    runtimeMode: "full-access",
+    afterSend: (store, threadRef) => store.setRuntimeMode(threadRef, "approval-required"),
+  },
+  {
+    change: "chat mode",
+    runtimeMode: "approval-required",
+    afterSend: (store, threadRef) => store.setInteractionMode(threadRef, "default"),
+  },
+] satisfies ReadonlyArray<{
+  change: string;
+  runtimeMode: RuntimeMode;
+  afterSend: (
+    store: ReturnType<typeof useComposerDraftStore.getState>,
+    ref: ScopedThreadRef,
+  ) => void;
+}>)(
+  "/side starts with the settings at Send when the user picks $change during its upload",
+  async ({ change, runtimeMode, afterSend }) => {
+    const upload = Promise.withResolvers<void>();
+    using _uploads = acceptAttachmentUploads(upload.promise);
+    await using draft = await renderSideChatDraft(
+      `side-settings-${change.replace(" ", "-")}`,
+      runtimeMode,
+      {
+        acceptCommands: true,
+      },
+    );
+    afterSend(draft.store, draft.threadRef);
+    upload.resolve();
+
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+    );
+    const fork = dispatchedCommands().find((command) => command.type === "thread.fork");
+    const settingsAndMessage = new Set([
+      "thread.runtime-mode.set",
+      "thread.interaction-mode.set",
+      "message.dispatch",
+    ]);
+    expect(
+      dispatchedCommands().filter(
+        (command) =>
+          settingsAndMessage.has(command.type) &&
+          "threadId" in command &&
+          command.threadId === fork?.targetThreadId,
+      ),
+    ).toEqual([
+      // The side chat inherits full access from its thread.
+      ...(runtimeMode === "full-access"
+        ? []
+        : [expect.objectContaining({ type: "thread.runtime-mode.set", runtimeMode })]),
+      expect.objectContaining({ type: "thread.interaction-mode.set", interactionMode: "plan" }),
+      expect.objectContaining({
+        type: "message.dispatch",
+        modelSelection: expect.objectContaining({ model: "gpt-5.5" }),
+      }),
+    ]);
+  },
+);
+
+it("/side puts the message back when its side chat cannot switch to plan mode", async () => {
+  using _uploads = acceptAttachmentUploads();
+  await using draft = await renderSideChatDraft("side-plan-refused", "full-access", {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.interaction-mode.set",
+  });
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain(
+      "thread.interaction-mode.set",
+    ),
+  );
+  await rejectPendingCommand("Plan mode is unavailable.");
+
+  await expect.element(page.getByText("Plan mode is unavailable.")).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?");
+  const fork = dispatchedCommands().find((command) => command.type === "thread.fork");
+  expect(dispatchedCommands()).toContainEqual(
+    expect.objectContaining({
+      type: "thread.delete",
+      threadId: fork?.targetThreadId,
+      onlyIfUnused: true,
+    }),
+  );
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("message.dispatch");
 });
 
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
