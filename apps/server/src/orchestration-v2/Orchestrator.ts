@@ -9719,7 +9719,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource;
+    // Stop cancels queued wakes and holds queued notifications. One that arrives before Stop's
+    // interrupt lands gets the same, or it would start the thread again. A finished run can still
+    // have background work to interrupt.
+    const endingRun = activeRun ?? latestRun ?? undefined;
+    const stoppingRun =
+      command.createdBy === "agent" &&
+      command.notification !== undefined &&
+      command.delegatedCompletion === undefined &&
+      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
+      endingRun !== undefined &&
+      (activeRun !== undefined ||
+        (yield* effectOutbox
+          .hasUnsettledInterrupt(command.threadId)
+          .pipe(mapDispatchError(command)))) &&
+      (yield* isStoppingThread(command, command.threadId, endingRun.id))
+        ? endingRun
+        : undefined;
+    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? stoppingRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -9776,16 +9793,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...held, queueHeld: false },
       });
     }
-    // Stop cancels queued wakes and holds queued notifications. One that arrives while the stopped
-    // run is still ending gets the same, or it would start the thread again.
-    const arrivedDuringStop =
-      shouldQueue &&
-      activeRun !== undefined &&
-      command.createdBy === "agent" &&
-      command.notification !== undefined &&
-      command.delegatedCompletion === undefined &&
-      (yield* isStoppingThread(command, command.threadId, activeRun.id));
-    if (arrivedDuringStop && isBufferedProviderNotification(incomingMessage)) {
+    if (stoppingRun !== undefined && isBufferedProviderNotification(incomingMessage)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -9947,7 +9955,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
-        arrivedDuringStop ||
+        stoppingRun !== undefined ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !wakeSkipsHold &&
@@ -16795,7 +16803,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       updatedAt: now,
       type: "run_interrupt_request",
       message: command.reason ?? RUN_STOPPED_BY_USER_REASON,
-      ...(command.holdQueue === true ? { stopsThread: true as const } : {}),
+      // This replaces an earlier Stop's item for the run, which must keep holding.
+      ...(command.holdQueue === true || (yield* isStoppingThread(command, command.threadId, run.id))
+        ? { stopsThread: true as const }
+        : {}),
     };
 
     const otherProviderInterrupts: Array<PendingOrchestrationEffectV2> = [];

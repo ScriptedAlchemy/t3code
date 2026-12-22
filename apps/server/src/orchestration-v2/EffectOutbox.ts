@@ -487,6 +487,8 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     messageId?: MessageId,
   ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+  /** Whether an interrupt for this thread has still to reach its provider. */
+  readonly hasUnsettledInterrupt: (threadId: ThreadId) => Effect.Effect<boolean, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -1062,6 +1064,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             Effect.map((rows) => rows.map(({ effect_id }) => effect_id)),
             Effect.mapError(
               (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
+            ),
+          ),
+      ),
+      hasUnsettledInterrupt: Effect.fn("EffectOutbox.hasUnsettledInterrupt")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-turn.interrupt'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "find-unsettled-interrupt", cause }),
             ),
           ),
       ),

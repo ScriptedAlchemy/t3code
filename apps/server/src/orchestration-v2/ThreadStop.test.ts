@@ -3793,7 +3793,7 @@ it.effect.each(["steer", "auto", "restart"] as const)(
     }),
 );
 
-it.effect.each(["root", "delegated child"] as const)(
+it.effect.each(["root", "delegated child", "finished turn"] as const)(
   "a background wake that arrives while Stop is ending the run is dropped (%s)",
   (who) =>
     Effect.gen(function* () {
@@ -3863,6 +3863,21 @@ it.effect.each(["root", "delegated child"] as const)(
           yield* Fiber.join(childRunning);
         }
         const source = (yield* orchestrator.getThreadProjection(target)).runs[0]!;
+        if (who === "finished turn") {
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const { providerThreads } = yield* orchestrator.getThreadProjection(target);
+          yield* projections.apply({
+            id: EventId.make("event:stop-wake:background"),
+            type: "provider-thread.updated",
+            threadId: target,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...providerThreads.find((thread) => thread.id === source.providerThreadId)!,
+              pendingBackgroundTasks: [{ taskId: "native", kind: "command" }],
+            },
+          });
+          yield* endRun(source, "completed");
+        }
         yield* stopParent(parent);
         const retired = yield* Deferred.make<void>();
         const retire = () => Effect.asVoid(Deferred.succeed(retired, undefined));
@@ -3884,39 +3899,51 @@ it.effect.each(["root", "delegated child"] as const)(
 );
 
 it.effect.each([
-  { holdQueue: true, queued: "queued:held" },
-  { holdQueue: false, queued: "queued" },
-])("a notification that arrives during an interrupt with holdQueue $holdQueue", (testCase) =>
+  { name: "Stop", interrupts: [true], held: true },
+  {
+    name: "Stop and then a plain interrupt",
+    interrupts: [true, false],
+    held: true,
+  },
+  { name: "a plain interrupt", interrupts: [false], held: false },
+])("background news that arrives during $name", ({ interrupts, held }) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const threadId = ThreadId.make("thread:stop-notification");
+    const threadId = ThreadId.make("thread:stop-news");
     yield* createWatchingThread(threadId, 1);
     yield* send(threadId, "active", "start_immediately");
     const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
     yield* startTurn(run);
-    yield* orchestrator.dispatch({
-      type: "run.interrupt",
-      commandId: CommandId.make("interrupt:stop-notification"),
-      threadId,
-      runId: run.id,
-      holdQueue: testCase.holdQueue,
-    });
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("notify:stop-notification"),
-      threadId,
-      messageId: MessageId.make("notify:stop-notification"),
-      text: "Launched thread completed.",
-      attachments: [],
-      createdBy: "agent",
-      creationSource: "server",
-      notification: {
-        source: { kind: "system" },
-        outcome: "completed",
-        summary: "Launched thread completed",
-      },
-      dispatchMode: { type: "queue_after_active" },
-    });
-    assert.equal((yield* threadState(threadId)).runs.at(-1), testCase.queued);
+    for (const [index, holdQueue] of interrupts.entries())
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(`interrupt:stop-news:${index}`),
+        threadId,
+        runId: run.id,
+        holdQueue,
+      });
+    const deliver = (creationSource: "provider" | "server") =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`news:${creationSource}`),
+        threadId,
+        messageId: MessageId.make(`news:${creationSource}`),
+        text: "Background task finished.",
+        attachments: [],
+        createdBy: "agent",
+        creationSource,
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "completed",
+          summary: "Background task finished",
+        },
+        dispatchMode: { type: "queue_after_active" },
+      });
+    assert.equal(Exit.isFailure(yield* Effect.exit(deliver("provider"))), held);
+    yield* deliver("server");
+    assert.deepEqual(
+      (yield* threadState(threadId)).runs.slice(1),
+      held ? ["queued:held"] : ["queued", "queued"],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
