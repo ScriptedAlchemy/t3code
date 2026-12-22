@@ -513,7 +513,7 @@ export function useQueuedRunEdit(input: {
   });
 
   // The same move as the queued row's "Send now" while a turn runs.
-  const steerSavedRun = async (edited: EditingQueuedRun) => {
+  const steerSavedRun = async (edited: EditingQueuedRun, confirmOperatorSend?: () => void) => {
     const projection = appAtomRegistry.get(
       environmentThreadDetails.quietThreadAtom({ environmentId, threadId: edited.threadId }),
     )?.projection;
@@ -529,7 +529,7 @@ export function useQueuedRunEdit(input: {
     ) {
       return;
     }
-    await promoteQueuedRun({
+    const result = await promoteQueuedRun({
       environmentId,
       input: {
         threadId: edited.threadId,
@@ -537,6 +537,7 @@ export function useQueuedRunEdit(input: {
         targetRunId: workflow.activeRun.id,
       },
     });
+    if (result._tag === "Success") confirmOperatorSend?.();
   };
 
   const saveEdit = async (
@@ -545,6 +546,7 @@ export function useQueuedRunEdit(input: {
     submission?: {
       readonly dispatchMode: ComposerDispatchMode;
       readonly submissionIntent: ComposerSubmissionIntent;
+      readonly confirmOperatorSend?: (() => void) | undefined;
     },
   ) => {
     if (editing === null || isSaving) return;
@@ -639,7 +641,7 @@ export function useQueuedRunEdit(input: {
     // A plain submit means "Update queued message"; only the opposite-action shortcut or
     // modifier-click asks to steer, as it does for a new follow-up.
     if (submission?.submissionIntent === "alternate" && submission.dispatchMode === "steer") {
-      await steerSavedRun(editing);
+      await steerSavedRun(editing, submission.confirmOperatorSend);
     }
   };
 
