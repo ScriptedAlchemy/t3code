@@ -18,7 +18,7 @@ Click **Test** beside a model picker to verify the key works, or **Show models**
 
 ## Plugin model calls
 
-A plugin's own model calls start off. Turn on each plugin and set its daily limit under **Settings → Labs → Zack → Plugin model use** (**Settings → Zack** on mobile). A plugin at its limit stops until midnight on the environment's server.
+A plugin's own model calls start off. Turn on each plugin and set its daily limit under **Settings → Labs → Zack → Plugin model use**. A plugin at its limit stops until midnight on the environment's server.
 
 **Pause plugin model use** stops these calls for every plugin and keeps each plugin's setting. It does not stop agent runs that plugins start in threads, and the daily limit does not count them.
 
