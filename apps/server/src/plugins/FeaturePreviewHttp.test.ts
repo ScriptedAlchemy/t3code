@@ -84,6 +84,8 @@ function fixture(
             })),
           ),
           Layer.succeed(FeaturePreviews.FeaturePreviews, {
+            previewEvents: unexpected,
+            peekabooRequests: unexpected,
             bind: unexpected,
             register: unexpected,
             watch: unexpected,
@@ -91,6 +93,8 @@ function fixture(
             click: unexpected,
             stop: unexpected,
             stopThread: unexpected,
+            endPlugin: unexpected,
+            readiness: unexpected,
             frame:
               options.frame ??
               (() =>

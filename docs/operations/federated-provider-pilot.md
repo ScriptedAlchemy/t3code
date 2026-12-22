@@ -80,6 +80,23 @@ Before downgrading to a T3 version that only understands local installs, use `in
 
 An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when empty. Unset it to return to the installed selection. A browser build made with a nonempty pilot selection keeps using that selection. Use the stock build for installation checks.
 
+## Package a provider for offline use
+
+Use a T3 source checkout with [dependencies installed](./00_development.md) at the release you plan to support. The packer marks bundles as portable across all supported platforms. Use it for platform-independent JavaScript providers only.
+
+Put `provider.json`, `node/`, and `web/` in one directory. In the descriptor, set the entries to `./node/mf-manifest.json` and `./web/mf-manifest.json`. The packer skips `mf-stats.json` and dotfiles in both targets. Remove other private files before packaging. T3 serves the packaged contents of `web/` to clients.
+
+Run these commands from the T3 repository root to try the reference provider. For your own provider, use your build directory in the second command. Choose a new output directory.
+
+```sh
+vp run --filter @t3tools/provider-fixture build:federation
+node scripts/pack-provider-plugin.ts examples/provider-fixture/dist/federation ./store
+```
+
+The packer checks the files and manifests for both targets and prints the SHA-256 digest of `lock.json`. It does not run the plugin. Install the package in a test environment and confirm that the server and browser load the declared exports. An `enabled` status alone only confirms selection.
+
+Send the whole output directory to the operator. Share the digest through a separate trusted channel.
+
 ## Install a local distribution
 
 `t3 plugins install` replaces the provider selection, including remotes. To replace only the local distribution, pass `--keep-remotes`. T3 keeps the saved remote descriptors and their enabled or disabled states without contacting publishers. A duplicate plugin ID or unreadable selection stops the update. Use `t3 plugins rollback` to restore the previous selection.
@@ -415,7 +432,7 @@ Inventory the license texts and notices that the companion's code and native lib
 
 Use the environment-based pilot to develop against a running artifact server. An explicit server selection overrides the installed one. An explicit web selection takes effect at build time. Unset `T3CODE_FEATURE_PLUGINS` for both processes to return to the installed selection.
 
-Build the two containers and stage the browser files from the repository root.
+Build the feature containers and stage the browser files from the repository root.
 
 ```sh
 vp run --filter @t3tools/plugin-thread-context build:federation
@@ -479,6 +496,137 @@ Linked PR detail, activity and checks are separate observations from the host’
 
 The Node check above loads the emitted Thread Context container, binds the scoped host service over temporary SQLite, reads a canonical message across chunks, and resumes from the original cursor after a committed edit. The federation workflow also runs the host evidence, linked-PR race, worker lifecycle and project-change suites. Those tests use controlled provider responses.
 
+### Thread policy recovery
+
+Run the format 29 Node example from the repository root. It serves the emitted artifact on loopback and uses a temporary SQLite database. It needs no provider credentials.
+
+The example builds into `examples/plugin-thread-context/dist/thread-policy/node`. The [paired release](#install-a-paired-release) requires exactly `node` and `web` under `dist/federation`. If you built the policy example there with an older checkout, start with a clean build directory before rebuilding the paired release.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:thread-policy
+node apps/server/scripts/check-thread-policy-runtime.ts
+```
+
+The check binds the review kind, changes its configuration and forks a thread with independent history. It checks page limits and verifies that shell and projection reads omit configuration. On the first reopen, the loader simulates an unavailable plugin. History stays readable, the accepted command replays and a new send fails. On the next reopen, a new activation accepts a revision-checked change. Look for `Thread policy passed` on success.
+
+### Check thread routing and delegated work
+
+Run the format 29 Node fixture from the repository root. It serves its own artifact on loopback and uses a temporary SQLite database. The check closes both resources on exit.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:thread-routing
+node apps/server/scripts/check-thread-routing-runtime.ts
+```
+
+The review policy uses `after-message-plan` to add a `related-work.create` intent. Its domain declares no public commands. The host commits both start requests with the domain event and receipts. The child uses built-in chat. The check leaves provider and continuation workers off.
+
+Expect an unavailable-plugin warning when the check reopens the database without the remote. The accepted command still replays and Stop remains available. The host skips routing for a stale follow-up. The next release records a new review. Look for `Thread routing passed` at the end.
+
+### Check a thread continuation after restart
+
+Run the Node fixture from the repository root. It serves only
+`examples/plugin-thread-context/dist/thread-continuation/node/` on a temporary
+loopback port. The check uses a temporary SQLite database and leaves provider
+workers off.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:thread-continuation
+node apps/server/scripts/check-thread-continuation-runtime.ts
+```
+
+The [paired release](#install-a-paired-release) packer expects only `node/` and
+`web/` in `dist/federation/`. If an older build left `thread-continuation-node/`
+there, move the example's generated `dist/` aside and rerun `build:federation`
+and `build:thread-continuation` for `@t3tools/plugin-thread-context`.
+
+The check records two terminal runs, then reopens the database without the
+plugin. Expect an unavailable-plugin warning. The worker parks both observations
+without spending an attempt. Stop cancels one thread. When the plugin returns,
+the other thread gets one planned follow-up. Its completion updates the domain
+without routing the message again. The check closes the listener and removes
+the database on exit.
+
+If a follow-up is missing, check the observation status and the selected thread
+kind. A lower continuation limit stays with the chain even after a later release
+raises it. A new user run starts a new chain.
+
+### Recover a thread policy change
+
+The format 29 controls fixture calls `useFeatureClient().threadPolicy` from the composer. Run this opt-in check from the repository root with Chromium installed.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:thread-policy-web
+node scripts/stage-feature-federation.ts --thread-policy
+(cd apps/web && vp test run --config test/feature-ui.vite.config.ts --maxWorkers=1 test/feature-thread-policy.browser.test.tsx)
+(cd apps/server && vp test run --maxWorkers=1 src/orchestration-v2/ThreadPolicyCommand.test.ts)
+```
+
+The browser test selects the emitted toolbar only for its own AppRoot and supplies controlled RPC replies. **Read policy** needs `orchestration:read`. Changing the selection or checking its receipt needs `orchestration:operate`. After a lost reply, **Check receipt** looks up the original request, even after navigating away and back. A missing receipt leaves the change unconfirmed. Only **Retry change** resends that same request. The server test checks rollback and exact replay in a temporary SQLite database after a later change, event compaction, and reopening without the policy plugin.
+
+### Publish a notice and recover a command
+
+The transaction example pairs a format 29 Node release with a composer action. It runs alongside Thread Context. The command requires `orchestration:operate` on the connected environment.
+
+Run these checks from the repository root with the workspace dependencies installed.
+
+```sh
+vp run --concurrency-limit 1 --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow build:federation
+node scripts/stage-feature-federation.ts
+node scripts/stage-composer-federation.ts
+node apps/server/scripts/check-feature-transaction-runtime.ts
+(cd apps/web && vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx)
+```
+
+The Node check loads both releases into the host with temporary SQLite storage. It verifies command replay, rejects a changed payload and a different session, then simulates a lost worker claim. It reopens the database without the plugin and restores the release to finish the task. The browser test loads the emitted default and compact composer controls. It checks that Attach still works with a focused draft and an image, then simulates a lost reply, denied access and a command conflict before a successful retry.
+
+To try the action, follow the paired release steps above. Select both plugins before you start the web app and server.
+
+```sh
+export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts --transaction)"
+```
+
+In an existing thread, type a draft, attach an image, and choose **Post notice**. Look for **Transaction 1 committed** and **Transaction 1 completed**. The draft and attachment stay in place. If the result is uncertain, choose **Retry notice**. The client reuses the command ID with a fresh request ID. It keeps that ID across thread navigation until confirmation. Reloading the page clears the in-memory ID. To turn off the example, omit `--transaction` and restart both processes with the new selection.
+
+The packaged Linux job builds with both `--transaction` and `--scoring`. Its transaction launch adds `--feature-transaction-smoke` to `--federated-grok --composer-plugins --feature-plugins`. In the `available` artifact directory, inspect `transaction-before.png`, `transaction-after.png`, `feature-transaction.json`, and `feature-transaction-trace.json`. Expect two attributed notices, two journal events, two receipts, revision 2, and one successful task on attempt 1. The missing and mismatched server checks run without the transaction flag.
+
+### Run the index progress example
+
+Build both releases and load the emitted artifacts together in a temporary installation.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:federation
+vp run --filter @t3tools/plugin-thread-context build:index
+node apps/server/scripts/check-feature-index-runtime.ts
+node scripts/stage-feature-federation.ts --index
+(cd apps/web && vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx)
+```
+
+The build prints a SHA-256 pin for `examples/plugin-thread-context/dist/index-companion`. Use the [companion installer](#install-a-paired-release) with `plugins feature enable <directory> --manifest-sha256 <pin>` in a disposable home. Restart the host and select **Index fixture** in a thread. The example counts seven symbols in three fixed snippets. It never scans the project. Disable it with `plugins feature disable t3/index-progress` and restart.
+
+Leaving the thread closes the observer. **Cancel index** commits cancellation. A host Stop interrupts work and preserves the last committed count. Confirm an uncertain command with the same receipt ID before starting again.
+
+Helpers are trusted plugin code. A format 29 companion declares Node scripts in its release inventory. The host runs a private copy with bounded JSON input, output and a deadline. A feature selection supplied through the environment has no verified resource directory. The Linux smoke build copies the companion outside ASAR with `T3CODE_DESKTOP_INDEX_FIXTURE=true`. The packaged CLI still requires the original manifest pin.
+
+### Score completed results
+
+The same example builds a second paired release, `t3/result-scoring-fixture`. When a run completes and its checkpoint commits, a generation task sends the committed final answer to one configured model API with no tools, thread history or workspace files. The task stores the score in the plugin's domain. **Read result score** in the composer and the plugin's read-only MCP tool return the same stored result. The release's `clear` command empties the score and cancels a pending task, so a reply that arrives after Clear never lands.
+
+The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. The task never falls back to a provider session.
+
+To run both features in the explicit pilot, generate the selection with `node scripts/feature-plugin-smoke-selection.ts --scoring`. Omit `--scoring` to return to Thread Context alone. Each plugin needs its own compiled containers. On port 3103, Thread Context uses `/mf-manifest.json` and scoring uses `/scoring/mf-manifest.json`. The browser loads scoring from `/federation/result-scoring-fixture/mf-manifest.json`.
+
+The Node check loads both releases in one host and recovers a ready checkpoint from a temporary copy of the desktop fixture. It checks the loopback request, receipts, event, notice and both plugin reads. It also covers duplicate capture, edits after capture, missing code, matching UI and MCP reads, disable and Clear during generation. The browser check loads both actions in a narrow composer.
+
+The packaged Linux pilot builds with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring` and checks scoring in its own launch with `--feature-scoring-smoke`. The transaction check runs in a separate launch because each one expects a single settled task. The smoke runner seeds a pending checkpoint task in a disposable copy of the launch database and configures a loopback text generator with a fixture key. The packaged worker must send one request with the committed answer, save 87/100 with trigger and completion receipts, and publish a scoring notice. The composer must read the saved score while keeping the draft, attachment and submit control. Look for `scoring/feature-scoring.json` and the before and after screenshots in the `federated-provider-packaged-linux` artifact.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:federation
+node scripts/stage-feature-federation.ts
+node apps/server/scripts/check-feature-scoring-runtime.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
+```
+
 ### Feature state and recovery
 
 Use release format 2 for a stateful feature and format 1 for a stateless feature. The selection itself stays at format 1. Each enabled stateful feature reserves a namespace for its plugin ID on the connected environment. The host stores one JSON document of up to 256 KiB per namespace. The thread-context example saves its project label in version 1 and adds a thread label in version 2.
@@ -486,6 +634,21 @@ Use release format 2 for a stateful feature and format 1 for a stateless feature
 The host commits the document and its migration records in one SQLite transaction before activation. A failed or interrupted migration rolls back both. If activation then fails, the upgraded document remains. For rollback, choose a release whose schema version meets the stored minimum reader version. The host checks this before loading the artifact. A compatible reader can use its known fields without removing newer ones. Changing the minimum reader version requires a new migration.
 
 Disabling a feature, removing it or losing its artifact preserves the document and namespace. An import requires an explicit mapping to a versioned snapshot. Stop the feature before using the host's cleanup service because each activation holds an immutable snapshot. Cleanup clears the document and migration records but retains ownership and the import receipt to prevent takeover or accidental reimport.
+
+### Verify provider context delivery
+
+Run these commands at the repository root. They build separate format 29 Node containers for an optional project note and a required project policy.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:context
+node apps/server/scripts/check-feature-context-runtime.ts
+```
+
+The fixtures build under `examples/plugin-thread-context/dist/context/`. The [paired release](#install-a-paired-release) packer accepts only `node/` and `web/` under `dist/federation/`. If an older build left context fixtures there, move the example’s generated `dist/` aside and rebuild both targets from clean output.
+
+Look for `Verified both Node containers`. The missing policy warning is expected. The check loads both manifests on loopback and uses a temporary SQLite database. It removes each source during preparation and checks the text that reaches a simulated provider. Only the required policy can block delivery. The check also steers a turn and reopens the database with both plugins disabled. Accepted and uncertain messages must stay blocked even if the native target changes.
+
+The check removes its temporary data on exit. It leaves your plugin selection unchanged. To check how an agent discovers a plugin tool, run the [offline feature cases](../../evals/mcp-tool-use/README.md#federated-feature-tools).
 
 ## Preview browser extensions
 
@@ -501,7 +664,9 @@ vp test run --config test/browser-toolbar.vite.config.ts
 
 The test host serves the emitted manifest and chunks from the fixture's `dist/federation/web` and mounts **Open test page** and **Reload test page** in the preview toolbar. The test replaces the browser transports and withdraws the fixture before the test ends.
 
-A release can also declare `browser.navigation.deny` with canonical HTTP(S) origins (64 per rule, 1,024 per distribution). The rules apply as soon as the release is selected, even if its remote fails to load. Disabled releases contribute none. The rules supplement the browser host's authorization and control checks. Configure `T3CODE_FEATURE_PLUGINS` or install the feature on the environment that runs the browser.
+A release can also declare `browser.navigation.deny` with canonical HTTP(S) origins (64 per rule, 1,024 per distribution). The web or desktop renderer checks its selected releases before forwarding address-bar entries, resolved discovered-server addresses or extension navigation. It matches the destination’s scheme, host and port. The rules remain effective if the selected remote fails to load. Disable the release to remove its rules. The Chromium fixture exercises a rule for `https://blocked.example` alongside the toolbar, menu and panel.
+
+Each browser engine enforces the independently selected rules of its owning process. Configure `T3CODE_FEATURE_PLUGINS` or install the feature on the environment that runs the browser. The renderer check supplements the engine’s navigation rules, authorization and control checks.
 
 | Execution site                | Enforced behavior                                                                                                                                                      |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

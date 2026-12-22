@@ -40,6 +40,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -477,6 +478,96 @@ function completionPlan(snapshot: FeatureDomainSnapshot, text: string): FeatureD
     result: { count },
   };
 }
+
+// One command writes the next count to two project collections. Each input
+// is the revision that command expects its collection to be at.
+const registerProjectWrites = Effect.gen(function* () {
+  const registry = yield* DomainRegistry.DomainRegistry;
+  const storage = yield* FeatureProjectStorageStore.FeatureProjectStorageStore;
+  const implementation = domain();
+  yield* registry.register({
+    pluginId,
+    releaseId: "domain-v1",
+    generation,
+    projectStorage: storage.bind({
+      pluginId,
+      environmentId,
+      isCurrent: () => true,
+      collections: ["first", "second"].map((localId) => ({
+        declaration: { localId, schemaVersion: 1, minimumReaderVersion: 1, migrations: [] },
+        schema: Counter,
+        migrations: [],
+      })),
+    }),
+    domain: {
+      ...implementation,
+      declaration: {
+        ...implementation.declaration,
+        commands: [{ localId: "project-write", version: "1" }],
+      },
+      commands: [
+        defineFeatureDomainCommand({
+          localId: "project-write",
+          version: "1",
+          input: Schema.Struct({ first: Schema.Int, second: Schema.Int }),
+          output: Counter,
+          error: Schema.Never,
+          decide: ({ command, snapshot }) => {
+            const count = decodeCounter(snapshot.state).count + 1;
+            return Result.succeed({
+              state: { count },
+              events: [{ localId: "recorded", version: 1, payload: { count } }],
+              intents: [],
+              jobs: [],
+              result: { count },
+              projectWrites: [
+                {
+                  collectionId: "first",
+                  mutationId: "save",
+                  expectedRevision: command.first,
+                  changes: [{ type: "put", key: "value", value: { count } }],
+                },
+                {
+                  collectionId: "second",
+                  mutationId: "save",
+                  expectedRevision: command.second,
+                  changes: [{ type: "put", key: "value", value: { count } }],
+                },
+              ],
+            });
+          },
+        }),
+      ],
+    },
+  });
+});
+
+const writeProjects = (id: string, first: number, second: number) =>
+  DomainCommit.DomainCommit.pipe(
+    Effect.flatMap((commits) =>
+      commits.execute(
+        command(id, {}, { commandName: "project-write", input: { first, second } }),
+        principal,
+      ),
+    ),
+  );
+
+// Everything a project-write command can change: domain state, observations,
+// events and receipts, plus the collection revisions, records and mutation receipts.
+const readProjectWrites = Effect.fn("DomainCommitTest.readProjectWrites")(function* (
+  ...commandIds: string[]
+) {
+  const sql = yield* SqlClient.SqlClient;
+  return {
+    domain: yield* readOutcome(...commandIds),
+    collections: yield* sql`SELECT collection_id, revision FROM plugin_project_collections
+      ORDER BY collection_id`,
+    records: yield* sql`SELECT collection_id, record_key, value_json FROM plugin_project_records
+      ORDER BY collection_id`,
+    commits: yield* sql`SELECT collection_id, command_id, actor_session_id, revision
+      FROM plugin_project_commits ORDER BY collection_id, revision`,
+  };
+});
 
 describe("domain command transactions", () => {
   it.effect("validates a new scoped command and replays a receipt after the worker is gone", () =>
@@ -941,6 +1032,122 @@ describe("domain command transactions", () => {
       );
     }),
   );
+
+  it.effect(
+    "commits project collections with the domain receipt and rolls both back when the second conflicts",
+    () =>
+      Effect.gen(function* () {
+        yield* seedThreads;
+        yield* registerProjectWrites;
+        expect(yield* writeProjects("project-initial", 0, 0)).toMatchObject({
+          revision: 1,
+          value: { count: 1 },
+          replayed: false,
+        });
+        const initial = yield* readProjectWrites("project-initial", "project-conflict");
+        expect(initial.domain.snapshot).toMatchObject({ revision: 1, state: { count: 1 } });
+        expect(initial.domain.commands[0]!.receipt).not.toBeNull();
+        expect(initial.collections).toEqual([
+          { collection_id: "first", revision: 1 },
+          { collection_id: "second", revision: 1 },
+        ]);
+        expect(initial.records).toEqual([
+          { collection_id: "first", record_key: "value", value_json: '{"count":1}' },
+          { collection_id: "second", record_key: "value", value_json: '{"count":1}' },
+        ]);
+        expect(initial.commits).toEqual(
+          ["first", "second"].map((collection_id) => ({
+            collection_id,
+            command_id: "project-initial",
+            actor_session_id: principal.sessionId,
+            revision: 1,
+          })),
+        );
+
+        // "first" is current at revision 1, but "second" is still expected at 0.
+        expect(yield* writeProjects("project-conflict", 1, 0).pipe(Effect.flip)).toMatchObject({
+          code: "conflict",
+        });
+        expect(yield* readProjectWrites("project-initial", "project-conflict")).toEqual(initial);
+
+        // Nothing from the failed attempt is left to block or replay a corrected retry.
+        expect(yield* writeProjects("project-conflict", 1, 1)).toMatchObject({
+          revision: 2,
+          value: { count: 2 },
+          replayed: false,
+        });
+        const retried = yield* readProjectWrites("project-initial", "project-conflict");
+        expect(retried.domain.snapshot).toMatchObject({ revision: 2, state: { count: 2 } });
+        expect(retried.domain.commands[1]!.receipt).not.toBeNull();
+        expect(retried.collections).toEqual([
+          { collection_id: "first", revision: 2 },
+          { collection_id: "second", revision: 2 },
+        ]);
+        expect(retried.records).toEqual([
+          { collection_id: "first", record_key: "value", value_json: '{"count":2}' },
+          { collection_id: "second", record_key: "value", value_json: '{"count":2}' },
+        ]);
+
+        expect(yield* writeProjects("project-conflict", 1, 1)).toMatchObject({
+          revision: 2,
+          value: { count: 2 },
+          replayed: true,
+        });
+        expect(yield* readProjectWrites("project-initial", "project-conflict")).toEqual(retried);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect(
+    "rolls back project collections when the command fails after its domain receipt is persisted",
+    () => {
+      let failPersist = false;
+      return Effect.gen(function* () {
+        yield* seedThreads;
+        yield* registerProjectWrites;
+        yield* writeProjects("project-initial", 0, 0);
+        const before = yield* readProjectWrites("project-initial", "project-late-failure");
+
+        failPersist = true;
+        expect(yield* writeProjects("project-late-failure", 1, 1).pipe(Effect.flip)).toMatchObject({
+          code: "internal",
+        });
+        expect(yield* readProjectWrites("project-initial", "project-late-failure")).toEqual(before);
+
+        failPersist = false;
+        expect(yield* writeProjects("project-late-failure", 1, 1)).toMatchObject({
+          revision: 2,
+          value: { count: 2 },
+          replayed: false,
+        });
+        expect(
+          (yield* readProjectWrites("project-initial", "project-late-failure")).collections,
+        ).toEqual([
+          { collection_id: "first", revision: 2 },
+          { collection_id: "second", revision: 2 },
+        ]);
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            wrapStore: (store) => ({
+              ...store,
+              persist: (write, sequence) =>
+                store.persist(write, sequence).pipe(
+                  Effect.filterOrFail(
+                    () => !failPersist,
+                    () =>
+                      new DomainStore.DomainError({
+                        operation: "fixture-after-persist",
+                        reason: "storage",
+                      }),
+                  ),
+                ),
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    },
+  );
 });
 
 describe("durable domain tasks", () => {
@@ -984,11 +1191,7 @@ describe("durable domain tasks", () => {
                   if (scenario === "moved-during") yield* move("/other");
                   if (scenario === "cancelled") {
                     const [job] = yield* outbox.listByCommandId(CommandId.make("read"));
-                    yield* outbox.cancelFenced({
-                      effectId: job!.id,
-                      workerId,
-                      attemptCount: job!.attemptCount,
-                    });
+                    yield* outbox.cancelFenced(EffectOutbox.claimFence(job!, workerId));
                   }
                   return "ok";
                 }).pipe(Effect.orDie),

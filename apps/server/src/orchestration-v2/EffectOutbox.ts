@@ -26,6 +26,7 @@ import {
 import {
   FeatureDomainDeclaration,
   FeatureDomainIdentifier,
+  type FeatureTaskClaim,
   FeatureTaskDeclaration,
   FeatureTaskRequest,
 } from "@t3tools/plugin-api/feature-domain";
@@ -70,6 +71,7 @@ export interface PluginTaskEligibility {
   readonly pluginId: string;
   readonly domainId: string;
   readonly stateVersion: number;
+  readonly minimumStateVersion?: number;
   readonly generation: string;
   readonly policy: FeatureTaskDeclaration;
 }
@@ -100,9 +102,33 @@ export function matchesPluginTask(
 
 export interface EffectClaimFence {
   readonly effectId: string;
+  readonly commandId: string;
   readonly workerId: string;
   readonly attemptCount: number;
 }
+
+export const claimFence = (effect: OrchestrationEffectV2, workerId: string): EffectClaimFence => ({
+  effectId: effect.id,
+  commandId: effect.commandId,
+  workerId,
+  attemptCount: effect.attemptCount,
+});
+
+export const taskClaimFence = (claim: FeatureTaskClaim): EffectClaimFence => ({
+  effectId: claim.taskId,
+  commandId: claim.commandId,
+  workerId: claim.workerId,
+  attemptCount: claim.attempt,
+});
+
+type EffectSettlement =
+  | EffectClaimFence
+  | {
+      readonly effectId: string;
+      readonly workerId: string;
+      readonly commandId?: never;
+      readonly attemptCount?: never;
+    };
 
 export const PolicyOwnedInterruptTarget = Schema.Struct({
   requestId: TurnItemId,
@@ -516,24 +542,13 @@ export interface EffectOutboxV2Shape {
   readonly deferFenced: (
     fence: EffectClaimFence & { readonly delayMs?: number; readonly policyAdmission?: true },
   ) => Effect.Effect<boolean, EffectOutboxError>;
-  readonly succeed: (input: {
-    readonly effectId: string;
-    readonly workerId: string;
-    readonly attemptCount?: number;
-  }) => Effect.Effect<boolean, EffectOutboxError>;
-  readonly retry: (input: {
-    readonly effectId: string;
-    readonly workerId: string;
-    readonly error: string;
-    readonly delayMs: number;
-    readonly attemptCount?: number;
-  }) => Effect.Effect<boolean, EffectOutboxError>;
-  readonly fail: (input: {
-    readonly effectId: string;
-    readonly workerId: string;
-    readonly error: string;
-    readonly attemptCount?: number;
-  }) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly succeed: (input: EffectSettlement) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly retry: (
+    input: EffectSettlement & { readonly error: string; readonly delayMs: number },
+  ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly fail: (
+    input: EffectSettlement & { readonly error: string },
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly pruneSettled: Effect.Effect<number, EffectOutboxError>;
 }
 
@@ -650,10 +665,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         alias === "candidate" ? sql`candidate.payload_json` : sql`active.payload_json`;
       return sql`CASE WHEN json_valid(${payload}) THEN ${payload} ELSE '{}' END`;
     };
+    // A pruned task key can be claimed again by the same worker at the same attempt.
+    const runningClaim = (fence: EffectSettlement) => sql`
+      effect_id = ${fence.effectId} AND status = 'running' AND lease_owner = ${fence.workerId}
+      AND ${
+        fence.attemptCount === undefined
+          ? sql`effect_type != 'plugin.task'`
+          : sql`command_id = ${fence.commandId} AND attempt_count = ${fence.attemptCount}`
+      }
+    `;
     const eligibleTaskPredicate = (
       tasks: ReadonlyArray<PluginTaskEligibility>,
       alias: "candidate" | "active",
     ) => {
+      if (tasks.length === 0) return sql`0`;
       const payload = taskJson(alias);
       return sql`EXISTS (
         SELECT 1 FROM json_each(${JSON.stringify(tasks)}) AS handler
@@ -673,6 +698,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           AND json_extract(${payload}, '$.policy.maxAttempts') = json_extract(handler.value, '$.policy.maxAttempts')
           AND json_extract(${payload}, '$.policy.timeoutMs') = json_extract(handler.value, '$.policy.timeoutMs')
           AND json_extract(${payload}, '$.policy.retryDelayMs') = json_extract(handler.value, '$.policy.retryDelayMs')
+          AND NOT EXISTS (
+            SELECT 1 FROM plugin_domain_aggregates AS stored
+            WHERE stored.plugin_id = json_extract(handler.value, '$.pluginId')
+              AND stored.domain_id = json_extract(handler.value, '$.domainId')
+              AND stored.thread_id = json_extract(${payload}, '$.scope.threadId')
+              AND stored.state_version NOT BETWEEN
+                COALESCE(json_extract(handler.value, '$.minimumStateVersion'), json_extract(handler.value, '$.stateVersion'))
+                AND json_extract(handler.value, '$.stateVersion')
+          )
       )`;
     };
     const isTurnLane = (alias: "candidate" | "active") => {
@@ -1324,11 +1358,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               if (handler !== undefined) {
                 return Option.some({ ...effect, pluginTaskGeneration: handler.generation });
               }
-              yield* service.deferFenced({
-                effectId: effect.id,
-                workerId,
-                attemptCount: effect.attemptCount,
-              });
+              yield* service.deferFenced(claimFence(effect, workerId));
               return Option.none();
             }
             // Left running, an unreadable row would block every later effect on its thread.
@@ -1339,6 +1369,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             });
             yield* service.fail({
               effectId: row.effect_id,
+              commandId: row.command_id,
               workerId,
               attemptCount: row.attempt_count,
               error: `This server build cannot decode the ${row.effect_type} effect.`,
@@ -1383,25 +1414,23 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ),
       ),
       isClaimCurrent: Effect.fn("EffectOutbox.isClaimCurrent")(
-        function* ({ effectId, workerId, attemptCount }) {
+        function* (fence) {
           const rows = yield* sql`
             SELECT 1 FROM orchestration_v2_effect_outbox
-            WHERE effect_id = ${effectId} AND status = 'running'
-              AND lease_owner = ${workerId} AND attempt_count = ${attemptCount}
+            WHERE ${runningClaim(fence)}
           `;
           return rows.length === 1;
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "claim-current", cause })),
       ),
       succeedFenced: Effect.fn("EffectOutbox.succeedFenced")(
-        function* ({ effectId, workerId, attemptCount }) {
+        function* (fence) {
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql`
             UPDATE orchestration_v2_effect_outbox
             SET status = 'succeeded', lease_owner = NULL, completed_at = ${now},
               updated_at = ${now}, last_error = NULL
-            WHERE effect_id = ${effectId} AND status = 'running'
-              AND lease_owner = ${workerId} AND attempt_count = ${attemptCount}
+            WHERE ${runningClaim(fence)}
             RETURNING effect_id
           `;
           return rows.length === 1;
@@ -1409,13 +1438,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         Effect.mapError((cause) => new EffectOutboxError({ operation: "succeed-fenced", cause })),
       ),
       cancelFenced: Effect.fn("EffectOutbox.cancelFenced")(
-        function* ({ effectId, workerId, attemptCount }) {
+        function* (fence) {
+          const { effectId } = fence;
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql`UPDATE orchestration_v2_effect_outbox
             SET status = 'cancelled', lease_owner = NULL, completed_at = ${now}, updated_at = ${now},
               last_error = 'Task source revision is no longer current.'
-            WHERE effect_id = ${effectId} AND effect_type = 'plugin.task' AND status = 'running'
-              AND lease_owner = ${workerId} AND attempt_count = ${attemptCount} RETURNING effect_id`;
+            WHERE ${runningClaim(fence)} AND effect_type = 'plugin.task'
+            RETURNING effect_id`;
           if (rows.length > 0)
             yield* sql.afterCommit(
               service
@@ -1433,7 +1463,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         if (effectIds.length > 0) yield* notifyAvailable(EFFECT_LANES, effectIds.length);
       }),
       deferFenced: Effect.fn("EffectOutbox.deferFenced")(
-        function* ({ effectId, workerId, attemptCount, delayMs = 0, policyAdmission }) {
+        function* (fence) {
+          const { effectId, delayMs = 0, policyAdmission } = fence;
           const currentTime = yield* DateTime.now;
           const now = DateTime.formatIso(currentTime);
           const availableAt = DateTime.formatIso(
@@ -1448,15 +1479,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   : sql`payload_json`
               },
               available_at = ${availableAt}, updated_at = ${now}, last_error = NULL
-            WHERE effect_id = ${effectId}
+            WHERE ${runningClaim(fence)}
               AND (
                 effect_type IN ('plugin.task', 'provider-turn.start', 'provider-turn.steer',
                   'provider-turn.restart', 'provider-session.detach', 'provider-runtime.continue')
                 OR (effect_type = 'delegated-tasks.stop'
                   AND json_type(${effectPayload}, '$.scope') = 'object')
               )
-              AND status = 'running'
-              AND lease_owner = ${workerId} AND attempt_count = ${attemptCount}
             RETURNING effect_id
           `;
           if (rows.length === 1) {
@@ -1488,7 +1517,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       succeed: Effect.fn("EffectOutbox.succeed")(
-        function* ({ effectId, workerId, attemptCount }) {
+        function* (fence) {
+          const { effectId } = fence;
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -1498,10 +1528,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               completed_at = ${now},
               updated_at = ${now},
               last_error = NULL
-            WHERE effect_id = ${effectId}
-              AND status = 'running'
-              AND lease_owner = ${workerId}
-              AND ${attemptCount === undefined ? sql`effect_type != 'plugin.task'` : sql`attempt_count = ${attemptCount}`}
+            WHERE ${runningClaim(fence)}
             RETURNING effect_id
           `;
           if (rows.length === 1) {
@@ -1519,7 +1546,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       retry: Effect.fn("EffectOutbox.retry")(
-        function* ({ effectId, workerId, error, delayMs, attemptCount }) {
+        function* (fence) {
+          const { effectId, error, delayMs } = fence;
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const availableAt = DateTime.formatIso(
@@ -1533,10 +1561,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               completed_at = ${nowIso},
               updated_at = ${nowIso},
               last_error = ${SUMMARY_PASS_SUPERSEDED}
-            WHERE effect_id = ${effectId}
-              AND status = 'running'
-              AND lease_owner = ${workerId}
-              AND ${summaryPassHasPendingSuccessor}
+            WHERE ${runningClaim(fence)} AND ${summaryPassHasPendingSuccessor}
             RETURNING effect_id
           `;
           if (yielded.length === 1) {
@@ -1553,10 +1578,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = NULL,
               updated_at = ${nowIso},
               last_error = ${error}
-            WHERE effect_id = ${effectId}
-              AND status = 'running'
-              AND lease_owner = ${workerId}
-              AND ${attemptCount === undefined ? sql`effect_type != 'plugin.task'` : sql`attempt_count = ${attemptCount}`}
+            WHERE ${runningClaim(fence)}
             RETURNING effect_id
           `;
           if (rows.length === 1) {
@@ -1573,7 +1595,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       fail: Effect.fn("EffectOutbox.fail")(
-        function* ({ effectId, workerId, error, attemptCount }) {
+        function* (fence) {
+          const { effectId, error } = fence;
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -1583,10 +1606,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               completed_at = ${now},
               updated_at = ${now},
               last_error = ${error}
-            WHERE effect_id = ${effectId}
-              AND status = 'running'
-              AND lease_owner = ${workerId}
-              AND ${attemptCount === undefined ? sql`effect_type != 'plugin.task'` : sql`attempt_count = ${attemptCount}`}
+            WHERE ${runningClaim(fence)}
             RETURNING effect_id
           `;
           if (rows.length === 1) {

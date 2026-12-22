@@ -10609,6 +10609,31 @@
   "c073826b4a985c97": "Brak pasującego polecenia.",
   "4d6e99a8f2d89906": "Otwórz ustawienia dostawcy",
   "4a2910e1cc245da8": "Brak dostępnego dostawcy",
+  "f1b4cc4ce9a2542b": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ nie udało się wczytać wydania jego wtyczki."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ jego usługi zależą od siebie nawzajem cyklicznie."
+  ],
+  "af830cb34848a8a6": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ więcej niż jedna wtyczka udostępnia potrzebną mu usługę."
+  ],
+  "67476a8c4fcb9602": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ żadna wczytana wtyczka nie udostępnia potrzebnej mu usługi."
+  ],
+  "6b78c3df344af36a": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ wtyczka udostępniająca potrzebną mu usługę jest niedostępna."
+  ],
   "bfe31dadc9126bc6": "Clipboard API jest niedostępne podczas kopiowania identyfikatora wątku opinii Codex.",
   "d76cb55304e8b30c": "Nie udało się skopiować identyfikatora wątku opinii Codex do schowka.",
   "868c5460ca1ae356": "Nie udało się skopiować identyfikatora wątku",
@@ -19349,6 +19374,7 @@
   "dfabc4c20ab78d41": "Żadna licencja nie pasuje do tego wyszukiwania.",
   "a6f0345697704afa": "Wczytywanie uwag open source…",
   "b52370a0dcac31a2": "Podgląd animacji panelu powtórek",
+  "058d0992a755c7d4": "Nie udało się zaktualizować dostępu Peekaboo.",
   "1ecf552066a9867c": ["Wyślij ", ["signal"]],
   "7048eb1a797cac72": [
     "Wyślij ",
@@ -19540,6 +19566,46 @@
     " własnymi poleceniami. Działają one na maszynie tego środowiska z Twoimi uprawnieniami i wyłącznie po zatwierdzeniu tutaj: polecenie, którego tekst się zmieni, wymaga ponownego zatwierdzenia."
   ],
   "8e73b883d41d4102": "Wył.",
+  "f5a54f21f4947d73": "To połączenie ma uprawnienie „Zmienianie ustawień środowiska” (settings:write). Pełny dostęp wymaga też uprawnienia „Sterowanie natywnymi podglądami” (native:input). Uprawnienia systemu macOS są niezależne.",
+  "1a9d3c6271ed7d83": "Obserwowanie okien i klikanie w nich.",
+  "f6b65f2108be5341": "Przechwytywanie okien bez klikania.",
+  "a4f847d60080d0a0": "Wyłącz dostęp Peekaboo",
+  "b0544cdc136fcdbd": [
+    "Pełny dostęp pozwala agentom wyświetlać aplikacje i okna na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", przechwytywać wybrane okno i klikać w nim."
+  ],
+  "bdf69edbe1e8cdba": "Obejmuje wszystkie wątki na tym Macu dla Twojego użytkownika macOS i obowiązuje, dopóki go tu nie zmienisz. T3 Code nie zapyta ponownie.",
+  "6f19d3d943104ae8": "Tryby uprawnień wątków, zasady hosta i ustawienia prywatności macOS nadal obowiązują. Połączone środowiska i inne Maki nie otrzymują dostępu.",
+  "a7d8ea32c31db2c5": [
+    "Włącz pełny dostęp dla ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "38a1e3c26121346b": "Włącz dodatek Peekaboo i uruchom ponownie to środowisko, aby znów z niego korzystać.",
+  "82dd58b0011a4f96": "Zainstaluj i włącz Peekaboo w sekcji „Rozszerzenia funkcji”, a następnie uruchom ponownie to środowisko.",
+  "6de04c202611851f": "Nie udało się wczytać rozszerzenia Peekaboo. Sprawdź instalację i uruchom ponownie to środowisko.",
+  "076351dc26d6c490": "Uprawnienia macOS",
+  "4f0b69908bd4d2a5": "Sprawdź ponownie",
+  "02241e8f7740186a": "Ograniczenie działa, ale nie udało się go zapisać. Spróbuj ponownie przed ponownym uruchomieniem T3 Code.",
+  "17b0142941b6fd5d": "Ponów zapis",
+  "e7746e184245437f": "Peekaboo ma potrzebne uprawnienia macOS.",
+  "a2a0d72a207764af": [
+    "Na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " otwórz Ustawienia systemowe, a potem Prywatność i ochrona, i zezwól Peekaboo w:"
+  ],
+  "2caf7660d5f07f77": "Nagrywanie ekranu (od macOS 15 „Nagrywanie ekranu i dźwięku systemowego”)",
+  "7a3c102c0ec3286e": "Dostępność (od macOS 27 „Sterowanie urządzeniem i dostęp do danych”)",
+  "b69e7e4c5f38394b": "T3 Code nigdy nie zmienia tych ustawień. Sprawdź ponownie po ich zezwoleniu.",
   "f6a91589456cca50": "Zatwierdzone",
   "c92657bb7f2293ff": "Wymaga zatwierdzenia",
   "f1e5c1be1ac92361": "Zatwierdź",
@@ -21262,6 +21328,33 @@
   "031f46152ebac07b": ["Skonfiguruj snapshoty dla ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Skonfiguruj snapshoty",
   "69a369f4b19909de": "Nagrywanie ekranu",
+  "06b4122b0a506c71": "Peekaboo działa tylko w macOS.",
+  "311be5da13f5dbd9": "Zainstaluj interfejs CLI Peekaboo na tym Macu, a następnie sprawdź ponownie.",
+  "756b4d53ffdf261a": "Otwórz Peekaboo.app na tym Macu i uruchom Bridge, a następnie sprawdź ponownie.",
+  "00a62bcb330fe7b9": "Ta wersja Peekaboo nie jest obsługiwana.",
+  "60399bbe1402ad85": "T3 Code nie mógł odczytać uprawnień macOS.",
+  "e21a97854d3690bc": "Dostęp Computer Use",
+  "a13bd1739af363d6": "Pozwól agentom obserwować okna aplikacji na Macu i klikać w nich w tym środowisku.",
+  "e8148f0170dba7ec": "Poziom dostępu Peekaboo",
+  "98e813cfbd42963c": "Zarządzaj dostępem",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo na ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Agenci używają Peekaboo przez T3 Code na Macu, który uruchamia ich wątki. Dostęp wybierasz raz dla tego Maca i Twojego użytkownika macOS.",
+  "cd3d5bf5ff721ea0": "Peekaboo wymaga, aby to środowisko działało na Macu z zalogowanym użytkownikiem.",
+  "bfa8f0eeacf43196": [
+    "Dostęp na ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5574c20e473ddb5b": "Pełny dostęp",
+  "599e33741a7214f1": "Tylko obserwacja",
   "aa1b8a90a7b8453e": "Przechwytuj okno, z którego korzystasz.",
   "ee651b1d47da38e8": "Uwzględniaj tekst i kontrolki z przechwyconej aplikacji.",
   "29f56c2d422b090a": "Opcjonalne. Uwzględniaj tekst i kontrolki z przechwyconej aplikacji.",
@@ -22295,6 +22388,7 @@
   "101fae6e491fcc9e": "Dołączane do promptu przy nowych i ponownie generowanych tytułach wątków.",
   "c8d5543577ecec87": "Zresetuj instrukcje tytułów wątków do domyślnych",
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
+  "4721b2266154e6e8": "Wybierz środowisko z dostępem do tych narzędzi.",
   "66029954dc3532cb": "Serwery MCP",
   "1ed037385c0ab77b": "Serwery tego projektu",
   "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
@@ -22917,6 +23011,8 @@
   "4789486105d5b4aa": "model api klucz api openai openrouter anthropic ollama lm studio własny punkt końcowy bazowy url tytuły wątków komunikaty commitów",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
+  "89afc1f641c1d9c9": "wtyczki instalacja włączanie wyłączanie przywracanie wersje hosta",
+  "f66824287d59f629": "obsługa komputera pełny dostęp obserwacja okna kliknięcie nagrywanie ekranu dostępność",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
   "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",

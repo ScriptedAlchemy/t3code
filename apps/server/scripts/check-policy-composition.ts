@@ -73,6 +73,7 @@ import * as DomainStore from "../src/plugins/DomainStore.ts";
 import * as FeatureHostLayers from "../src/plugins/FeatureHostLayers.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
+import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 import * as ThreadPolicyApprovalStore from "../src/plugins/ThreadPolicyApprovalStore.ts";
 import * as ThreadPolicyContinuationStore from "../src/plugins/ThreadPolicyContinuationStore.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
@@ -219,6 +220,7 @@ const layerHost = (
       Layer.provideMerge(DomainCommit.layer),
       Layer.provideMerge(orchestration),
       Layer.provideMerge(FeatureHostLayers.layerEvents),
+      Layer.provide(PeekabooAccess.layerTest(undefined)),
       Layer.provideMerge(stores),
       Layer.provideMerge(platform),
     ),

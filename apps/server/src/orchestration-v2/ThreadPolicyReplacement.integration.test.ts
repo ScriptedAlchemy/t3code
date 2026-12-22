@@ -8,7 +8,7 @@ import {
   EventId,
   MessageId,
   TurnItemId,
-  type RunId,
+  RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
@@ -35,6 +35,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
+import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import {
+  applyThreadStreamItem,
+  initialThreadStreamState,
+} from "../../../../packages/client-runtime/src/state/threadStream.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -42,6 +47,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
+import { buildBoundedThreadProjection, THREAD_HISTORY_PAGE_POLICY } from "./threadHistoryPaging.ts";
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   activate,
@@ -439,6 +445,265 @@ it.effect(
       const after = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
       assert.isUndefined(after.pendingPolicyApprovalItems);
     }).pipe(Effect.provide(layerRuntime("reconnect-approval")), Effect.scoped),
+);
+
+it.effect("shows each later approval after the history an open client already holds", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const continuations = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const { initialMessage: _message, ...parent } = create("later-approval");
+    const { threadId } = parent;
+    const { scope } = identity(threadId);
+    yield* activate(
+      ({ command, snapshot }) => {
+        const next = plan(decodeState(snapshot.state).count + 1, []);
+        return command.text === "review"
+          ? { type: "needs-approval", summary: "Review the request", plan: next }
+          : { type: "augment", plan: next };
+      },
+      ({ snapshot }) => ({
+        type: "needs-approval",
+        summary: "Review the follow-up",
+        decision: { type: "complete", plan: plan(decodeState(snapshot.state).count + 1, []) },
+      }),
+    );
+    yield* createProject();
+    yield* orchestrator.dispatch(parent);
+    const settle = Effect.fn("LaterApproval.settle")(function* (threadId: ThreadId, id: string) {
+      yield* orchestrator.dispatch(send(threadId, id, id));
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            type: "run.updated",
+            id: EventId.make(`${id}:settled`),
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      return run.id;
+    });
+    const { initialMessage: _otherMessage, ...other } = create("busier-thread");
+    yield* orchestrator.dispatch(other);
+    for (const id of ["other-1", "other-2", "other-3"]) yield* settle(other.threadId, id);
+    yield* settle(threadId, "first");
+    const latestRunId = yield* settle(threadId, "second");
+
+    const window = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
+    const bounded = buildBoundedThreadProjection({
+      ...window,
+      policy: { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: 1 },
+    });
+    assert.isTrue(bounded.hasMoreHistory);
+    let client = applyThreadStreamItem(initialThreadStreamState, {
+      kind: "snapshot",
+      snapshotSequence: window.snapshotSequence,
+      ...bounded,
+    });
+    const receive = Effect.gen(function* () {
+      const latest = yield* sink.latestSequence({ threadId });
+      if (latest <= client.sequence) return;
+      const events = yield* sink.stream({ threadId, afterSequence: client.sequence }).pipe(
+        Stream.takeUntil(({ sequence }) => sequence >= latest),
+        Stream.runCollect,
+      );
+      for (const { sequence, event } of events)
+        client = applyThreadStreamItem(client, { kind: "event", sequence, event });
+    });
+    const rows = () =>
+      client.projection!.visibleTurnItems.map(({ sourceItemId, item }) =>
+        item.type === "system_notice" && item.policyApproval
+          ? [sourceItemId, item.ordinal, item.policyApproval.status]
+          : [sourceItemId, item.ordinal],
+      );
+    const expectCard = Effect.fn("LaterApproval.expectCard")(function* (summary: string) {
+      const before = rows();
+      yield* receive;
+      const after = rows();
+      const item = client.projection!.visibleTurnItems.at(-1)?.item;
+      assert(item?.type === "system_notice" && item.policyApproval !== undefined);
+      assert.strictEqual(item.message, summary);
+      assert.deepEqual(after.slice(0, -1), before);
+      assert.strictEqual(item.ordinal, Number(before.at(-1)?.[1]) + 1);
+      assert.strictEqual(after.at(-1)?.[2], "pending");
+      return { approval: item.policyApproval, row: [item.id, item.ordinal], before };
+    });
+
+    const { observation } = (yield* continuations.findByRun(threadId, latestRunId))!;
+    const claim = yield* continuations.claim({
+      observationId: observation.observationId,
+      workerId: "later-approval",
+    });
+    yield* orchestrator.processThreadContinuation(claim!);
+    const continued = yield* expectCard("Review the follow-up");
+    yield* orchestrator.dispatch(send(threadId, "later-approval:review", "review"));
+    const routed = yield* expectCard("Review the request");
+    const decline = {
+      scope,
+      proposalId: continued.approval.id,
+      digest: continued.approval.digest,
+      decision: "decline" as const,
+      commandId: CommandId.make("later-approval:decline"),
+    };
+    for (let answer = 0; answer < 2; answer++) {
+      yield* orchestrator.respondThreadPolicyApproval(decline, scopes, "reviewer");
+      yield* receive;
+      assert.deepEqual(rows(), [
+        ...continued.before,
+        [...continued.row, "declined"],
+        [...routed.row, "pending"],
+      ]);
+    }
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      threadId,
+      commandId: CommandId.make("later-approval:stop"),
+    });
+    yield* receive;
+    // Stop adds its own marker after the card.
+    assert.deepEqual(rows().slice(0, -1), [
+      ...continued.before,
+      [...continued.row, "declined"],
+      [...routed.row, "cancelled"],
+    ]);
+  }).pipe(Effect.provide(layerRuntime("later-approval")), Effect.scoped),
+);
+
+it.effect.each(["parent", "child"] as const)(
+  "rejects a delayed promotion without explicit ownership after %s Stop",
+  (stop) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* activate(undefined, undefined, 10);
+      yield* createProject();
+      const parent = create("stop-fence");
+      yield* orchestrator.dispatch(parent);
+      const [task] = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents;
+      if (!task?.childThreadId) return yield* Effect.die("Expected an owned child");
+      const threadId = task.childThreadId;
+      yield* orchestrator.dispatch(send(parent.threadId, "stop-fence:enqueue", "enqueue"));
+      const execution = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.policyWork?.key === "follow-up",
+      );
+      if (execution?.status !== "queued") return yield* Effect.die("Expected a queued execution");
+      const { policyWork: _owner, ...stale } = execution;
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId: stop === "parent" ? parent.threadId : threadId,
+        commandId: CommandId.make("stop-fence:stop"),
+      });
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const error = yield* sink
+        .write({
+          events: [
+            {
+              id: EventId.make("stop-fence:delayed"),
+              type: "run.updated",
+              threadId,
+              runId: execution.id,
+              occurredAt: yield* DateTime.now,
+              payload: { ...stale, status: "starting" },
+            },
+          ],
+        })
+        .pipe(Effect.flip);
+      assert.include(error.cause, { _tag: "ThreadPolicyRefusal", reason: "stale-decision" });
+      assert.deepEqual(yield* orchestrator.getThreadProjection(threadId), before);
+    }).pipe(Effect.provide(layerRuntime("stop-fence")), Effect.scoped),
+);
+
+it.effect.each(["starting", "queued"] as const)(
+  "keeps the ownership of a run created as %s through its batch after Stop",
+  (created) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* activate(undefined, undefined, 10);
+      yield* createProject();
+      const parent = create("batch-fence");
+      yield* orchestrator.dispatch(parent);
+      const [task] = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents;
+      if (!task?.childThreadId) return yield* Effect.die("Expected an owned child");
+      const threadId = task.childThreadId;
+      yield* orchestrator.dispatch(send(parent.threadId, "batch-fence:enqueue", "enqueue"));
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.policyWork?.key === "follow-up",
+      );
+      if (!queued?.policyWork) return yield* Effect.die("Expected a queued execution");
+      const { policyWork, ...ownerless } = queued;
+      const occurredAt = yield* DateTime.now;
+      const createAndStart = (key: string, ordinal: number) => {
+        const run = {
+          ...ownerless,
+          id: RunId.make(key),
+          userMessageId: MessageId.make(`${key}:message`),
+          ordinal,
+        };
+        const event = { threadId, runId: run.id, occurredAt };
+        return sink.write({
+          events: [
+            {
+              ...event,
+              id: EventId.make(`${key}:created`),
+              type: "run.created",
+              payload: { ...run, status: created, policyWork: { ...policyWork, key } },
+            },
+            {
+              ...event,
+              id: EventId.make(`${key}:started`),
+              type: "run.updated",
+              payload: { ...run, status: "starting" },
+            },
+          ],
+        });
+      };
+      const runs = orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map((child) => new Map(child.runs.map((run) => [String(run.id), run]))));
+
+      yield* createAndStart("before-stop", 50);
+      const live = (yield* runs).get("before-stop");
+      assert.strictEqual(live?.status, "starting");
+      assert.strictEqual(live?.policyWork?.key, "before-stop");
+
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId,
+        commandId: CommandId.make("batch-fence:stop"),
+      });
+      const error = yield* createAndStart("after-stop", 51).pipe(Effect.flip);
+      assert.include(error.cause, { _tag: "ThreadPolicyRefusal", reason: "stale-decision" });
+      assert.isFalse((yield* runs).has("after-stop"));
+
+      // An explicit release hands the run to the user, so the Stop no longer holds it.
+      const event = { threadId, runId: queued.id, occurredAt };
+      yield* sink.write({
+        events: [
+          {
+            ...event,
+            id: EventId.make("batch-fence:released"),
+            type: "run.policy-released",
+            payload: { runId: queued.id },
+          },
+          {
+            ...event,
+            id: EventId.make("batch-fence:user-start"),
+            type: "run.updated",
+            payload: { ...ownerless, status: "starting" },
+          },
+        ],
+      });
+      const released = (yield* runs).get(queued.id);
+      assert.strictEqual(released?.status, "starting");
+      assert.isUndefined(released?.policyWork);
+    }).pipe(Effect.provide(layerRuntime("batch-fence")), Effect.scoped),
 );
 
 it.effect("returns busy for a settled policy execution while its child task remains open", () =>

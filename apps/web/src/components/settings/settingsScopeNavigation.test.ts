@@ -1,4 +1,9 @@
-import { EnvironmentId, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProviderInstanceId,
+  ScheduledTaskId,
+} from "@t3tools/contracts";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -11,9 +16,13 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   redirectSettingsEntry,
   retainSettingsScope,
+  shouldShowSettingsReconnect,
   validateSettingsRouteSearch,
 } from "./settingsScopeNavigation";
 
+import { resolveSettingsScope } from "./settingsScope";
+import { selectSingleEnvironmentScope } from "./settingsScopeAxis";
+import { getToolsSettingsEnvironments } from "./settingsSearch";
 import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
 import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
 
@@ -37,6 +46,7 @@ function createSettingsRouter(initialEntry = "/settings/general") {
     },
   });
   const general = createRoute({ getParentRoute: () => settings, path: "general" });
+  const tools = createRoute({ getParentRoute: () => settings, path: "tools" });
   const projects = createRoute({ getParentRoute: () => settings, path: "projects" });
   const integrations = createRoute({ getParentRoute: () => settings, path: "integrations" });
   const sourceControl = createRoute({ getParentRoute: () => settings, path: "source-control" });
@@ -65,6 +75,7 @@ function createSettingsRouter(initialEntry = "/settings/general") {
     routeTree: root.addChildren([
       settings.addChildren([
         general,
+        tools,
         projects,
         integrations,
         sourceControl,
@@ -88,6 +99,48 @@ describe("settings scope navigation", () => {
       expect.objectContaining({ options: expect.objectContaining({ to }) }),
     );
   });
+
+  it.each(["peekaboo-access", "feature-companions", "mcp-servers"])(
+    "offers connected machines for #%s with an explicit or implicit offline selection",
+    async (hash) => {
+      const offline = EnvironmentId.make("offline");
+      const mac = EnvironmentId.make("mac");
+      const serverConfig = {
+        environment: { capabilities: { featureCompanionManagement: true, peekabooAccess: true } },
+        settings: { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled: true },
+      };
+      const machines = [
+        {
+          environmentId: offline,
+          label: "Offline",
+          connection: { phase: "offline" },
+          serverConfig,
+        },
+        { environmentId: mac, label: "Mac", connection: { phase: "connected" }, serverConfig },
+      ] as const;
+      const tools = getToolsSettingsEnvironments(machines, new Set([offline, mac]), []);
+      for (const [search, primary] of [
+        [{ machine: offline }, mac],
+        [{}, offline],
+      ] as const) {
+        const router = createSettingsRouter();
+        await router.navigate({ to: "/settings/general", search });
+        await router.navigate({ to: "/settings/tools", hash });
+        const location = router.state.location;
+        const selected = selectSingleEnvironmentScope(
+          location.search,
+          resolveSettingsScope(location.search, [], machines),
+          machines,
+          primary,
+        );
+        const scope = resolveSettingsScope(selected, [], machines);
+        expect(scope.environmentIds).toEqual([offline]);
+        expect(shouldShowSettingsReconnect(location.pathname, scope, 0)).toBe(false);
+        expect(tools.get(location.hash)).toEqual([mac]);
+        expect(shouldShowSettingsReconnect("/settings/providers", scope, 0)).toBe(true);
+      }
+    },
+  );
 
   it("clears a checkout when selecting all environments and all projects", async () => {
     const router = createSettingsRouter();

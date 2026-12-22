@@ -54,6 +54,23 @@ const run = {
   contextHandoffId: null,
 } satisfies OrchestrationV2Run;
 
+const policyWork = {
+  parentThreadId: ThreadId.make("policy-parent"),
+  parentRunId: RunId.make("policy-parent-run"),
+  taskId: NodeId.make("policy-task"),
+  owner: {
+    pluginId: "example/review",
+    domainId: "review",
+    kindLocalId: "review",
+    kindContractVersion: "1",
+    bindingRevision: 1,
+    key: "review",
+  },
+  key: "follow-up",
+  commandId: CommandId.make("policy-enqueue"),
+  queuedOrdinal: 0,
+} satisfies NonNullable<OrchestrationV2Run["policyWork"]>;
+
 function commandItem(id: string, output = "done", ordinal = 1): OrchestrationV2TurnItem {
   return {
     id: TurnItemId.make(id),
@@ -120,6 +137,87 @@ const emptyProjection = {
 } as OrchestrationV2ThreadProjection;
 
 describe("applyOrchestrationV2ProjectionEvent", () => {
+  it.each(["run.created", "run.updated"] as const)(
+    "keeps policy ownership released when a delayed %s carries the old owner",
+    (type) => {
+      const owned = { ...run, status: "queued" as const, policyWork };
+      const released = applyOrchestrationV2ProjectionEvent(
+        { ...emptyProjection, runs: [owned] },
+        {
+          id: EventId.make("policy-release"),
+          type: "run.policy-released",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: { runId },
+        },
+      );
+      expect(released?.runs[0]?.policyWork).toBeUndefined();
+      const next = applyOrchestrationV2ProjectionEvent(released, {
+        id: EventId.make("policy-stale-run"),
+        type,
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...owned, status: "running" },
+      });
+      expect(next?.runs[0]?.policyWork).toBeUndefined();
+      expect(next?.runs[0]?.status).toBe("running");
+      expect(next?.runs[0]?.userMessageId).toBe(owned.userMessageId);
+      expect(owned.policyWork).toEqual(policyWork);
+    },
+  );
+
+  it("retains the recorded owner when a lifecycle update omits policy ownership", () => {
+    const next = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [{ ...run, policyWork }] },
+      {
+        id: EventId.make("policy-owner-omitted"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...run, status: "running" },
+      },
+    );
+    expect(next?.runs[0]?.policyWork).toEqual(policyWork);
+    expect(next?.runs[0]?.status).toBe("running");
+  });
+
+  it.each([
+    { threadId: ThreadId.make("different-thread") },
+    { userMessageId: MessageId.make("different-message") },
+  ])("does not transfer policy ownership to changed run identity %j", (identity) => {
+    const next = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [{ ...run, policyWork }] },
+      {
+        id: EventId.make("policy-owner-identity"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...run, ...identity, policyWork },
+      },
+    );
+    expect(next?.runs[0]).toMatchObject({ ...identity, id: runId });
+    expect(next?.runs[0]?.policyWork).toBeUndefined();
+  });
+
+  it("ignores an owner supplied by a later update to a previously unowned run", () => {
+    const next = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [run] },
+      {
+        id: EventId.make("policy-owner-added"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...run, policyWork },
+      },
+    );
+    expect(next?.runs[0]?.policyWork).toBeUndefined();
+  });
+
   it("applies a compact PR sync without replacing other links or thread metadata", () => {
     const link = (number: number): ThreadPullRequestLink => ({
       host: "github.com",
@@ -150,18 +248,52 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.updatedAt).toEqual(projection.updatedAt);
   });
 
-  it.each(["thread.pull-request-synced"] as const)(
-    "keeps the thread's activity time on %s",
-    (type) => {
-      const later = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
-      const next = applyOrchestrationV2ProjectionEvent(emptyProjection, {
-        id: "background-sync" as OrchestrationV2DomainEvent["id"],
+  it.each([
+    ["thread.metadata-updated", "older"],
+    ["thread.metadata-updated", "absent"],
+    ["thread.pull-request-synced", "older"],
+    ["thread.visited", "older"],
+  ] as const)(
+    "keeps the selected policy on %s when the snapshot policy is %s",
+    (type, snapshot) => {
+      const selectedAt = DateTime.add(now, { minutes: 1 });
+      const updatedAt = DateTime.add(now, { minutes: 2 });
+      const occurredAt = DateTime.add(now, { minutes: 3 });
+      const policy = {
+        kind: { pluginId: "example/review", localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        revision: 2,
+      };
+      const bound = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+        id: EventId.make("bind-review"),
+        type: "thread.policy-summary-bound",
+        threadId,
+        occurredAt: selectedAt,
+        payload: { previousRevision: 1, policy },
+      });
+      const payload = {
+        ...emptyProjection.thread,
+        title: "Updated",
+        updatedAt,
+        ...(snapshot === "older"
+          ? { policy: threadPolicySummaryOf(BUILTIN_CHAT_POLICY_BINDING) }
+          : {}),
+      };
+      const next = applyOrchestrationV2ProjectionEvent(bound, {
+        id: EventId.make("background-sync"),
         type,
         threadId,
-        occurredAt: later,
-        payload: emptyProjection.thread,
-      } as OrchestrationV2DomainEvent);
-      expect(next?.updatedAt).toEqual(emptyProjection.thread.updatedAt);
+        occurredAt,
+        payload,
+      });
+      expect(next?.thread).toEqual({ ...payload, policy });
+      expect(next?.updatedAt).toEqual(
+        type === "thread.visited"
+          ? selectedAt
+          : type === "thread.pull-request-synced"
+            ? updatedAt
+            : occurredAt,
+      );
     },
   );
 

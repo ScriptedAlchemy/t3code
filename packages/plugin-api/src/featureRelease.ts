@@ -9,7 +9,6 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { ParseOptions } from "effect/SchemaAST";
-import * as Struct from "effect/Struct";
 import * as SchemaParser from "effect/SchemaParser";
 
 import { ProviderPluginRelease } from "./release.ts";
@@ -41,6 +40,7 @@ import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./feat
 import {
   UiContributionDeclaration,
   BROWSER_UI_CONTRIBUTION_KINDS,
+  BrowserNavigationDenyDeclaration,
   UiPluginRelease,
   UiPluginSelection,
   decodeBrowserUiPluginSelection,
@@ -212,10 +212,15 @@ export function isHostedFeatureRelease(release: FeaturePluginRelease): boolean {
   if (isBundledFeatureRelease(release)) return true;
   return (
     release.format === 29 &&
-    !release.resources &&
+    (!release.resources || release.domains?.some((domain) => domain.tasks.length > 0) === true) &&
     release.contributions.every(({ kind }) => BROWSER_UI_CONTRIBUTION_KINDS.has(kind)) &&
     [release.providedServices, release.requiredServices, release.optionalServices].every(
-      (services) => !services?.some(({ token }) => token.target !== "node"),
+      (services) =>
+        !services?.some(
+          ({ token }) =>
+            token.target === "native" ||
+            (token.target === "web" && release.artifacts.web === undefined),
+        ),
     )
   );
 }
@@ -228,15 +233,25 @@ export const FeaturePluginSelection = Schema.Struct({
 });
 export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 
+const PackableBrowserFeatureRelease = Schema.Struct({
+  ...UiPluginRelease.fields,
+  contributions: Schema.NonEmptyArray(
+    Schema.Union([...UiContributionDeclaration.members, BrowserNavigationDenyDeclaration]),
+  ),
+});
+
 export const PackableFeatureSelection = Schema.Union([
   FeaturePluginSelection,
-  UiPluginSelection.mapFields(
-    Struct.omit(["selectedReplacement", "selectedEditor", "selectedViews"]),
-  ),
+  Schema.Struct({
+    format: Schema.Literal(1),
+    plugins: Schema.Array(
+      Schema.Struct({ enabled: Schema.Boolean, release: PackableBrowserFeatureRelease }),
+    ),
+  }),
 ]);
 
 export const BrowserFeatureRelease = Schema.Struct({
-  ...UiPluginRelease.fields,
+  ...PackableBrowserFeatureRelease.fields,
   effectVersion: releaseFields.effectVersion,
 });
 export type BrowserFeatureRelease = typeof BrowserFeatureRelease.Type;

@@ -4099,8 +4099,6 @@ const fakeContextCoordinator = (
     ) =>
       Effect.gen(function* () {
         deliveries.push(input);
-        if (options.transition && !(yield* input.isCurrent))
-          return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
         input.onPrepared?.("delivery:fake");
         if (options.failure !== undefined) return yield* options.failure;
         const budget =
@@ -4115,6 +4113,8 @@ const fakeContextCoordinator = (
         budgets.push(available);
         if (available === 0)
           return yield* new ContextCoordinator.ContextPreparationError({ reason: "budget" });
+        if (!(yield* input.isCurrent))
+          return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
         return yield* send("PLUGIN_CONTEXT_MARKER");
       }),
     dropped: (deliveryId) => Effect.sync(() => void dropped.push(deliveryId)),
@@ -4282,6 +4282,75 @@ effectIt.effect("dispatches plugin context in the provider prompt after its fina
     harness.interruptRun();
     expect(yield* delivery!.isCurrent).toBe(false);
   }),
+);
+
+effectIt.effect.each(["sender", "text", "payload", "removed", "resume source"] as const)(
+  "rejects a changed message during plugin context preparation (%s)",
+  (change) =>
+    Effect.gen(function* () {
+      const resumed = change === "resume source";
+      const context = (revision: number) => ({
+        version: 1 as const,
+        records: [
+          {
+            version: 1 as const,
+            contextId: ComposerContextId.make("future-record"),
+            kind: "future",
+            label: "Future",
+            payload: { nested: [revision] },
+          },
+        ],
+      });
+      const coordinator = fakeContextCoordinator({
+        duringPreparation: () => {
+          const projection = harness.projection();
+          harness.setProjection({
+            ...projection,
+            messages:
+              change === "removed"
+                ? []
+                : projection.messages.map((message) =>
+                    resumed && message.id !== "original-unsent-message"
+                      ? message
+                      : {
+                          ...message,
+                          ...(change === "payload"
+                            ? { context: context(2) }
+                            : change === "text"
+                              ? { text: "Revised request" }
+                              : { senderThreadId: ThreadId.make("different-sender") }),
+                        },
+                  ),
+          });
+        },
+      });
+      const harness = resumed
+        ? makeLocalCommandHarness({
+            text: "",
+            manualContinuation: true,
+            sideChat: { contextRun: "delivered", unsentResume: true },
+            contextCoordinator: coordinator.service,
+          })
+        : pluginContextHarness(coordinator);
+      if (resumed) harness.startRootRun.mockImplementationOnce(() => Effect.void);
+      const initial = harness.projection();
+      harness.setProjection({
+        ...initial,
+        thread: { ...initial.thread, deletedAt: null },
+        messages: initial.messages.map((message) => ({
+          ...message,
+          ...(change === "payload" ? { context: context(1) } : {}),
+        })),
+      });
+      yield* harness.start;
+      const start = harness.startRootRun.mock.calls[0]![0];
+      const result = yield* Effect.result(dispatchKnowledge(start));
+      expect(coordinator.deliveries).toHaveLength(1);
+      expect(result).toMatchObject({
+        failure: { cause: { _tag: "ContextPreparationError", reason: "stale" } },
+      });
+      expect(harness.nativeStart).not.toHaveBeenCalled();
+    }),
 );
 
 effectIt.effect(
