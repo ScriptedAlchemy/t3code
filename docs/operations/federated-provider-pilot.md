@@ -320,7 +320,11 @@ Restart the server and reload the page, or quit and reopen desktop. Open **Follo
 
 A `workspace.panel` contribution on web or desktop can reveal a pending approval or question with `actions.openResource({ kind: "runtime-request", environmentId, threadId, requestId })`. Pass the request's canonical owning thread. A provider-native child's request can belong to the root thread even when the execution node points to the child. [Workspace resource contract](../../packages/plugin-api/src/activity.ts)
 
-`actions.canOpenResource` reports current availability. Opening rechecks the panel's live session, `orchestration:read` and the pending request in the owner's live thread. The owner must be the panel's root thread or a descendant in its current project and activity scope. Only user-facing approvals and questions have this handoff. The host reveals its existing controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
+A panel can open a pending request in its own thread or a descendant in Activity. If the active release declares a project worker with `evidence: { version: "2" }`, the panel can also look up an unloaded thread in the same project, including a sibling outside Activity. For archived projects, that worker must set `includeArchived: true`.
+
+For an unloaded owner, `actions.canOpenResource` indicates that the host can attempt a lookup. Opening checks the live session and `orchestration:read`. The host verifies both threads belong to the project before and after loading the owner, then checks that the exact approval or question is still pending.
+
+The host reveals the existing composer controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
 
 ## Scoped feature queries
 
