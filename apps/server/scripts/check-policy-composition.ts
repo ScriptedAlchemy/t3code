@@ -74,6 +74,7 @@ import * as FeatureHostLayers from "../src/plugins/FeatureHostLayers.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as ThreadPolicyApprovalStore from "../src/plugins/ThreadPolicyApprovalStore.ts";
+import * as ThreadPolicyContinuationStore from "../src/plugins/ThreadPolicyContinuationStore.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { serveInstalledNode } from "../src/plugins/installedNodeArtifacts.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
@@ -132,8 +133,13 @@ function makeRemotes(missing?: Role) {
       },
       featureNodeShares,
     )) as Remote;
-    NodeAssert.equal(remote.runtimeIdentity.FeatureDomainPlan, FeatureDomainPlan);
-    NodeAssert.equal(remote.runtimeIdentity.effectGen, Effect.gen);
+    const { FeatureDomainPlan: sdkPlan, effectGen } = remote.runtimeIdentity;
+    if (sdkPlan !== FeatureDomainPlan || effectGen !== Effect.gen) {
+      const message = `${release.pluginId} does not share the host's plugin SDK and Effect.`;
+      // The host reports any failed load only as an unavailable plugin.
+      process.stderr.write(`${message}\n`);
+      throw new Error(message);
+    }
     remotes.set(release.pluginId, { remote, before: remote.runtimeIdentity.calls() });
     return remote;
   };
@@ -297,12 +303,12 @@ const startThread = Effect.fn("PolicyComposition.startThread")(function* (
 
 const resultOf = (threadId: ThreadId) => `Result of ${threadId}`;
 
-/** Ends the thread's first run the way its provider would, without starting one. */
-const settle = Effect.fn("PolicyComposition.settle")(function* (threadId: ThreadId) {
+/** Ends a run, by default the thread's first, the way its provider would, without starting one. */
+const settle = Effect.fn("PolicyComposition.settle")(function* (threadId: ThreadId, runId?: RunId) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sink = yield* EventSink.EventSinkV2;
   const projection = yield* orchestrator.getThreadProjection(threadId);
-  const run = projection.runs[0];
+  const run = projection.runs.find((entry) => runId === undefined || entry.id === runId);
   NodeAssert.ok(run);
   const now = yield* DateTime.now;
   const envelope = { threadId, runId: run.id, occurredAt: now };
@@ -765,7 +771,25 @@ const composeWithoutRouting = Effect.fn("PolicyComposition.composeWithoutRouting
     NodeAssert.deepEqual(state.late.observations, late);
     for (const name of ["approved", "declined", "restored", "refused"] as const)
       NodeAssert.deepEqual(state[name], previous.state[name], `${name} is untouched`);
-    return state;
+
+    const [originRunId] = previous.state.followed.runs;
+    const followupRunId = state.followed.runs[1];
+    NodeAssert.ok(followupRunId);
+    yield* settle(threads.followed, followupRunId);
+    const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+    const lineage = (yield* store.findByRun(threads.followed, followupRunId))?.observation.lineage;
+    NodeAssert.deepEqual(
+      [lineage?.originRunId, lineage?.depth, lineage?.maxContinuations],
+      [originRunId, 1, 2],
+      "a follow-up counts toward its origin's limit",
+    );
+    // Stopped here, so the restored host has no continuation left to process.
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("composition:stop-followed"),
+      threadId: threads.followed,
+    });
+    return yield* inspectAll;
   }).pipe(Effect.provide(layerHost(filename, selection, remotes.load)), Effect.scoped);
 });
 
@@ -1023,7 +1047,7 @@ const checkProcessLoss = Effect.fn("PolicyComposition.checkProcessLoss")(functio
   NodeAssert.deepEqual(third.direct, second.direct);
   NodeAssert.deepEqual(recovered.committed, third);
   yield* Console.log(
-    "Policy recovery passed. Three hosts were killed after SQLite committed an observation, two proposals and two approvals. Fresh processes reused the same identities, leases and receipts, called no plugin again and created one child and one follow-up per approval.",
+    "Policy recovery passed. Three hosts were killed after SQLite committed an observation, two proposals and two approvals. Fresh processes found the same identities and receipts, held no lease, called no plugin again and created one child and one follow-up per approval.",
   );
 });
 
