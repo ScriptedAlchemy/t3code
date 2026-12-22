@@ -90,6 +90,24 @@ export interface FeatureProjectWorktrees {
   readonly observedAt: string;
 }
 
+/** Names and sizes only. Hidden names, `node_modules`, links and names that look like credentials
+ * are left out without notice, and so is every folder T3 records as another project's. */
+export interface FeatureProjectFolder {
+  /** Paths are relative to the project folder and use `/`. Files nearest the top come first. */
+  readonly files: ReadonlyArray<{ readonly path: string; readonly size: number }>;
+  /** Where the project's repositories sit in the folder. Their files are not listed here. */
+  readonly repositories: ReadonlyArray<{
+    readonly path: string;
+    /** The matching `readProjectRepositories` id. */
+    readonly repositoryId: string;
+  }>;
+  /** The host stopped at its limit of files, entries, depth or time. */
+  readonly truncated: boolean;
+  /** A folder or file this read covers could not be read, so absence proves nothing. */
+  readonly partial: boolean;
+  readonly observedAt: string;
+}
+
 export interface FeatureOpenPullRequest {
   readonly provider: string;
   readonly host: string;
@@ -154,6 +172,10 @@ export class FeatureServiceInvocation extends Context.Service<
       input: typeof PluginOperationJson.Type,
       worktreeId: string,
     ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
+    /** The project's own folder when no Git repository contains it. Only for project operations that
+     * declare `projectFolder`. Unavailable for a checkout, which `queryProjectRoot` reads, and for
+     * the user's home folder, the folders around it and application data. */
+    readonly readProjectFolder?: Effect.Effect<FeatureProjectFolder, FeatureServiceError>;
     /** Only for project operations that declare `openPullRequests`. Uses the host's credentials,
      * cache and rate limits. */
     readonly readOpenPullRequests?: Effect.Effect<FeatureOpenPullRequests, FeatureServiceError>;

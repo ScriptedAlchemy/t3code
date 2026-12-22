@@ -35,6 +35,8 @@ export const FeatureEvidenceDeclaration = Schema.Struct({
   openPullRequests: Schema.optionalKey(Schema.Literal(true)),
   /** Opt in to listing and querying Git worktrees linked to the project's repositories. */
   projectWorktrees: Schema.optionalKey(Schema.Literal(true)),
+  /** Opt in to file names and sizes in a project folder that is not in a Git repository. */
+  projectFolder: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 

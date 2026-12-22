@@ -56,6 +56,7 @@ export const readProjectWork = defineFeatureOperation({
   input: Schema.Struct({
     worktreeId: Schema.optionalKey(Schema.String),
     root: Schema.optionalKey(Schema.Boolean),
+    folder: Schema.optionalKey(Schema.Literal(true)),
   }),
   output: Schema.Struct({
     worktrees: Schema.NullOr(
@@ -68,6 +69,16 @@ export const readProjectWork = defineFeatureOperation({
     marker: Schema.NullOr(Schema.String),
     /** "read", or why the host refused the project's own folder. */
     root: Schema.NullOr(Schema.String),
+    folder: Schema.NullOr(
+      Schema.Struct({
+        files: Schema.Array(Schema.Struct({ path: Schema.String, size: Schema.Int })),
+        repositories: Schema.Array(
+          Schema.Struct({ path: Schema.String, repositoryId: Schema.String }),
+        ),
+        truncated: Schema.Boolean,
+        partial: Schema.Boolean,
+      }),
+    ),
     pullRequests: Schema.NullOr(
       Schema.Struct({
         pullRequests: Schema.Array(PullRequest),
@@ -86,7 +97,12 @@ export function projectReadsRelease(entry: string, declared = true): FeaturePlug
     ...projectReadsIdentity,
     ...featureHostCompatibility,
     ...(declared && {
-      evidence: { version: "3", openPullRequests: true, projectWorktrees: true },
+      evidence: {
+        version: "3",
+        openPullRequests: true,
+        projectWorktrees: true,
+        projectFolder: true,
+      },
     }),
     projectWorkers: [markerWorker],
     operations: [

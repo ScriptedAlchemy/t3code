@@ -507,6 +507,12 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     if (!release.projectWorkers?.length)
       throw new Error("Project worktree evidence requires a project worker to query.");
   }
+  if (release.evidence?.projectFolder) {
+    if (release.evidence.version !== "3")
+      throw new Error("Project folder evidence requires version 3.");
+    if (!release.projectWorkers?.length)
+      throw new Error("Project folder evidence requires a project worker for its repositories.");
+  }
   if (release.evidence !== undefined && release.format < 22)
     throw new Error("Feature evidence requires manifest format 22 or later.");
   if (release.evidence?.version === "2" && release.format < 28)

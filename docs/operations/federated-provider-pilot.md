@@ -371,27 +371,28 @@ Use recorded identities and relationships to count actors. An execution node and
 
 For the same reads in a project worker, declare `evidence: { version: "2" }` on the worker in the format 29 release. Treat execution changes as coalesced hints to refresh affected owners, including previous owners after a move and owners changed by another thread's stream. Pass the returned project cursor back intact so paging preserves ties between owners at the same sequence. Changes beyond the fixed watermark arrive in the next window. On `resync-required`, such as when a cursor predates complete execution coverage, rebuild from current state before persisting the replacement cursor.
 
-### Read worktrees and open pull requests
+### Read worktrees, plain folders and open pull requests
 
-A project-scoped operation can read Git worktrees linked to the project's repositories and list its open pull requests. Declare each capability you use in a format 29 release:
+A project-scoped operation can read Git worktrees linked to the project's repositories, list the files of a project folder that is not in a Git repository, and list the project's open pull requests. Declare each capability you use in a format 29 release:
 
 ```ts
-evidence: { version: "3", projectWorktrees: true, openPullRequests: true },
+evidence: { version: "3", projectWorktrees: true, projectFolder: true, openPullRequests: true },
 ```
 
-`projectWorktrees` also needs a declared project worker. The host adds these members to `FeatureServiceInvocation`:
+`projectWorktrees` and `projectFolder` also need a declared project worker. The host adds these members to `FeatureServiceInvocation`:
 
 ```ts
-const { readProjectWorktrees, queryProjectWorktree, readOpenPullRequests } =
+const { readProjectWorktrees, queryProjectWorktree, readProjectFolder, readOpenPullRequests } =
   yield * FeatureServiceInvocation;
 if (readProjectWorktrees && queryProjectWorktree) {
   const { worktrees } = yield * readProjectWorktrees;
   for (const { id } of worktrees) yield * queryProjectWorktree("worker", "engine", input, id);
 }
+const folder = readProjectFolder ? yield * readProjectFolder : undefined;
 const open = readOpenPullRequests ? yield * readOpenPullRequests : undefined;
 ```
 
-Treat a missing member as unavailable. Worktree reads need the caller's `filesystem:read` scope, and linked callers get neither capability. A host that predates a declaration refuses the whole release, so publish a release without it for those hosts. [Service API](../../packages/plugin-api/src/featureServices.ts)
+Treat a missing member as unavailable. Worktree and folder reads need the caller's `filesystem:read` scope, and linked callers get none of these. A host that predates a declaration refuses the whole release, so publish a release without it for those hosts. [Service API](../../packages/plugin-api/src/featureServices.ts)
 
 - A worktree is listed only when the link is proven from both ends, starting at the project's own folder. The folder must contain its repository or be named back by it, and the repository and the worktree must name each other. A folder whose `.git` only points at a repository elsewhere proves nothing. Project and thread worker queries, thread repository lists and automatic context queries apply the same check to the folder they read. Linked worktrees, submodules and checkouts made by Android's `repo` tool pass. A repository made with `--separate-git-dir` passes once its `core.worktree` names the folder.
 - Worktrees T3 records under another project are left out without notice: those at or inside its registered root, its task folders or the folders it tracks. The innermost recorded folder decides, and a project's root or task folder counts before a project that only tracks the same folder. A project registered around this one therefore does not claim what sits in this project's folder. A worktree is also left out when only other projects were opened in, or track, a folder somewhere below its root, or when only other projects' threads work in it. Archived threads count and deleted threads do not. One thread of this project working there outweighs other projects' threads, but not their folders. Read the rest through their own project.
@@ -400,10 +401,13 @@ Treat a missing member as unavailable. Worktree reads need the caller's `filesys
 - Worktree IDs are opaque. An ID is refused once its checkout is removed, replaced or moved, or its repository leaves the project. List again after an `unavailable` query. Your worker receives the checkout as `repositoryRoot`, as it does for `queryProjectRepository`.
 - `queryProjectRoot`, `queryProjectRepository` and `queryProjectWorker` fail with the reason `unproven-checkout` when the check finished and the folder's repository does not name it back. The folder is the project's own root, one of its repositories or the thread's checkout. The reason lasts until someone repairs the folder, so offer to check again. Settings shows the folder and the repair in the project's **Repositories** section once a plugin has been refused. Timeouts, Git failures, folders that belong to another project and all worktree reads stay `unavailable`. `readProjectRepositories` leaves an unproven folder out and returns the rest. Keep a default branch for reasons you do not know.
 - The host checks a checkout before your worker runs and again before returning the reply. A checkout still replaced at the second check yields nothing. The worker reads by path, so the host cannot detect a folder that is swapped and put back while it runs. Do not treat a reply as an atomic snapshot of one checkout.
+- `readProjectFolder` serves only a folder that no Git repository contains. `queryProjectRoot` still reads checkouts and nothing else, so a plugin that expects Git never receives a plain folder. The host lists the folder itself and returns names and sizes, because a worker reads by path and would see what T3 withholds. It fails with `unavailable` for a checkout, a folder with a broken or unreadable `.git`, and a folder replaced or turned into a checkout during the read. It also refuses the user's home folder, the folders around it, and hidden or application data folders inside it.
+- A plain folder has no `.gitignore`, so hidden names, `node_modules`, links and names that look like credentials are left out without notice. This is a list of well-known names. It cannot recognize a secret in an ordinary file name.
+- Folders registered as another project's are left out of the listing without notice. With `projectFolder` declared, `readProjectRepositories` also leaves out repositories found in a plain project folder that belong to another project, unless someone added them to this project by hand.
 - Pull requests come from the host's own project list, with its credentials, cache and rate limits. Reads close together share one request. `observedAt` is when the code host was read for the oldest row.
 - `headSha` is null when the code host's list does not report a full commit. No link to a thread or worktree is implied. A fork can reuse a branch name, so do not match a worktree on `headBranch` alone.
 
-To check both reads from an emitted plugin, run:
+To check these reads from an emitted plugin, run:
 
 ```sh
 vp run --filter @t3tools/plugin-thread-context build:project-reads

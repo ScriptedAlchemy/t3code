@@ -58,6 +58,7 @@ const assert = <A>(stage: string, check: () => A) =>
 
 const environmentId = EnvironmentId.make("project-reads-environment");
 const projectId = ProjectId.make("project-reads-project");
+const plainProjectId = ProjectId.make("project-reads-plain");
 const github = SourceControlProviderKind.make("github");
 const headSha = "0123456789abcdef0123456789abcdef01234567";
 const reader = {
@@ -106,6 +107,14 @@ const check = Effect.gen(function* () {
   yield* git(root, "commit", "-m", "initial");
   yield* git(root, "worktree", "add", "-b", "feature/linked", linked);
   yield* mark(linked, "linked checkout");
+  const plain = path.join(directory, "plain");
+  for (const name of ["one", "two"]) {
+    yield* fs.makeDirectory(path.join(plain, name), { recursive: true });
+    yield* git(path.join(plain, name), "init", "--template=", "-b", "main");
+    yield* mark(path.join(plain, name), name);
+  }
+  yield* mark(plain, "loose");
+  yield* fs.writeFileString(path.join(plain, ".env"), "TOKEN=secret");
 
   const example = yield* path.fromFileUrl(
     new URL("../../../examples/plugin-thread-context/", import.meta.url),
@@ -207,9 +216,9 @@ const check = Effect.gen(function* () {
     ),
   );
   const projects = Context.get(infrastructure, ProjectStore.ProjectStoreV2);
-  const event = (sequence: number) => ({
+  const event = (sequence: number, id = projectId) => ({
     aggregateKind: "project" as const,
-    aggregateId: projectId,
+    aggregateId: id,
     occurredAt: at,
     commandId: null,
     causationEventId: null,
@@ -225,6 +234,19 @@ const check = Effect.gen(function* () {
       projectId,
       title: "Project reads",
       workspaceRoot: root,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: at,
+      updatedAt: at,
+    },
+  });
+  yield* projects.apply({
+    ...event(2, plainProjectId),
+    type: "project.created",
+    payload: {
+      projectId: plainProjectId,
+      title: "Plain folder",
+      workspaceRoot: plain,
       defaultModelSelection: null,
       scripts: [],
       createdAt: at,
@@ -280,7 +302,7 @@ const check = Effect.gen(function* () {
       NodeAssert.ok(active?.available && active.generation);
       return active.generation;
     });
-    const read = (input: typeof readProjectWork.input.Type, principal = reader) =>
+    const read = (input: typeof readProjectWork.input.Type, principal = reader, id = projectId) =>
       runtime
         .invoke(
           {
@@ -289,7 +311,7 @@ const check = Effect.gen(function* () {
             operationId: readProjectWork.localId,
             operationVersion: readProjectWork.version,
             requestId: "project-reads-request",
-            scope: { type: "project", environmentId, projectId },
+            scope: { type: "project", environmentId, projectId: id },
             input,
           },
           principal,
@@ -299,12 +321,13 @@ const check = Effect.gen(function* () {
   });
 
   const undeclared = yield* open(false);
-  const nothing = yield* undeclared.read({});
+  const nothing = yield* undeclared.read({ folder: true }, reader, plainProjectId);
   yield* assert("a release without the declarations", () => {
     NodeAssert.deepStrictEqual(nothing, {
       worktrees: null,
       marker: null,
       root: null,
+      folder: null,
       pullRequests: null,
     });
     NodeAssert.equal(hostReads, 0);
@@ -352,6 +375,26 @@ const check = Effect.gen(function* () {
     NodeAssert.equal(withoutFiles.worktrees, null);
     NodeAssert.equal(withoutFiles.pullRequests?.pullRequests.length, 1);
   });
+  const { folder } = yield* read({ folder: true }, reader, plainProjectId);
+  yield* assert("a plain project folder", () => {
+    NodeAssert.deepStrictEqual(folder?.files, [{ path: "marker.txt", size: 5 }]);
+    NodeAssert.deepStrictEqual(
+      folder.repositories.map((entry) => entry.path),
+      ["one", "two"],
+    );
+    NodeAssert.ok(!JSON.stringify(folder).includes(directory), "no folder path is disclosed");
+  });
+  const withoutFolder = yield* read(
+    { folder: true },
+    { ...reader, scopes: [AuthOrchestrationReadScope] },
+    plainProjectId,
+  );
+  yield* assert("a caller without file access gets no folder", () =>
+    NodeAssert.equal(withoutFolder.folder, null),
+  );
+  const folderOfCheckout = yield* read({ folder: true }).pipe(Effect.flip);
+  yield* git(plain, "init", "--template=");
+  const becameCheckout = yield* read({ folder: true }, reader, plainProjectId).pipe(Effect.flip);
   const byPath = yield* read({ worktreeId: linked }).pipe(Effect.flip);
   yield* git(root, "worktree", "remove", "--force", linked);
   yield* git(root, "worktree", "add", linked, "feature/linked");
@@ -389,7 +432,7 @@ const check = Effect.gen(function* () {
     });
   });
   yield* projects.apply({
-    ...event(2),
+    ...event(3),
     type: "project.meta-updated",
     payload: { projectId, updatedAt: at, archivedAt: at },
   });
@@ -398,14 +441,21 @@ const check = Effect.gen(function* () {
   const disabled = yield* read({}).pipe(Effect.flip);
   yield* assert("refusals", () =>
     NodeAssert.deepStrictEqual(
-      [byPath, replaced, archived, disabled].map((refusal) =>
+      [folderOfCheckout, becameCheckout, byPath, replaced, archived, disabled].map((refusal) =>
         "code" in refusal ? refusal.code : refusal._tag,
       ),
-      ["plugin-error", "plugin-error", "invalid-scope", "unavailable"],
+      [
+        "plugin-error",
+        "plugin-error",
+        "plugin-error",
+        "plugin-error",
+        "invalid-scope",
+        "unavailable",
+      ],
     ),
   );
   yield* Console.log(
-    "Emitted project reads passed: shared SDK identity, linked worktree listing and worker query, open pull requests with one host read, undeclared release, missing file access, path and replaced ids, an unreadable repository, an unproven folder and its repair, archived project, and disable.",
+    "Emitted project reads passed: shared SDK identity, linked worktree listing and worker query, open pull requests with one host read, a plain project folder, undeclared release, missing file access, path and replaced ids, an unreadable repository, an unproven folder and its repair, archived project, and disable.",
   );
 });
 

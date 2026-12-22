@@ -110,6 +110,8 @@ export interface ProjectWorkerQueryInput {
   readonly verifyProject: Effect.Effect<ProjectStore.ProjectRow, FeatureServiceError>;
   readonly checkouts: CheckoutIdentity.FeatureCheckoutIdentity["Service"];
   readonly repositories: ProjectRepositories.FeatureProjectRepositories["Service"];
+  /** Set for a release that declares `projectFolder`. */
+  readonly withholdOthers?: boolean;
 }
 
 type ProjectWorkerQueries = Required<
@@ -133,7 +135,11 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
     repositoryId?: string,
   ) {
     const before = yield* verifyProject;
-    const listed = yield* repositories.projectRepositories(before, repositoryId);
+    const listed = yield* repositories.projectRepositories(
+      before,
+      repositoryId,
+      input.withholdOthers,
+    );
     yield* verifyProject;
     return listed;
   });
@@ -192,6 +198,31 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
   );
   return { queryProjectRoot, readProjectRepositories, queryProjectRepository };
 };
+
+/**
+ * The host lists the folder itself: a worker reads by path, so it would see what T3 withholds.
+ */
+export const makeProjectFolderRead = (
+  input: Pick<ProjectWorkerQueryInput, "verifyProject" | "repositories">,
+): Required<Pick<FeatureServiceInvocation["Service"], "readProjectFolder">> => ({
+  readProjectFolder: Effect.gen(function* () {
+    const observedAt = DateTime.formatIso(yield* DateTime.now);
+    const before = yield* input.verifyProject;
+    const { files, repositories, truncated, partial } =
+      yield* input.repositories.projectFolder(before);
+    const after = yield* input.verifyProject;
+    if (!sameProjectFolders(before.trackedFolders, after.trackedFolders)) {
+      return yield* serviceUnavailable();
+    }
+    return Object.freeze({
+      files: Object.freeze(files.map((file) => Object.freeze(file))),
+      repositories: Object.freeze(repositories.map((entry) => Object.freeze(entry))),
+      truncated,
+      partial,
+      observedAt,
+    });
+  }).pipe(Effect.mapError(serviceUnavailable)),
+});
 
 type ProjectWorktreeQueries = Required<
   Pick<FeatureServiceInvocation["Service"], "readProjectWorktrees" | "queryProjectWorktree">

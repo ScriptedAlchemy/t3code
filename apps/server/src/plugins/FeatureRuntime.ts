@@ -116,6 +116,7 @@ import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PeekabooAccess from "./PeekabooAccess.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import {
+  makeProjectFolderRead,
   makeProjectWorkerQueries,
   makeProjectWorktreeQueries,
   makeThreadWorkerQuery,
@@ -239,6 +240,7 @@ interface Activation {
   readonly openIssues?: boolean;
   readonly openPullRequests?: boolean;
   readonly projectWorktrees?: boolean;
+  readonly projectFolder?: boolean;
   readonly hasGenerationTasks?: boolean;
   readonly subscriptions?: ReadonlyMap<string, PluginSubscriptionDeclaration>;
   readonly bindEvidence?: (
@@ -674,6 +676,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           release.evidence?.version === "3" && release.evidence.openPullRequests === true,
         projectWorktrees:
           release.evidence?.version === "3" && release.evidence.projectWorktrees === true,
+        projectFolder: release.evidence?.version === "3" && release.evidence.projectFolder === true,
         hasGenerationTasks:
           release.domains?.some((domain) =>
             domain.tasks.some((task) => task.resourceClass === "generation"),
@@ -1132,6 +1135,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
               ),
               checkouts: checkouts.value,
               repositories: repositories.value,
+              withholdOthers: activation.projectFolder === true,
             }
           : undefined;
       const queries = reads && {
@@ -1139,6 +1143,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         ...(activation.projectWorktrees &&
           peer?.mode !== "incoming" &&
           makeProjectWorktreeQueries(reads)),
+        ...(activation.projectFolder && peer?.mode !== "incoming" && makeProjectFolderRead(reads)),
       };
       const decoded = yield* operation
         .decode(request.input)

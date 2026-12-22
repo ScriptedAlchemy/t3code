@@ -262,6 +262,7 @@ describe("project-scoped feature operations", () => {
                     "readOpenPullRequests",
                     "readProjectWorktrees",
                     "queryProjectWorktree",
+                    "readProjectFolder",
                   ] as const
                 ).filter((name) => invocation[name] !== undefined),
               );
@@ -301,6 +302,7 @@ describe("project-scoped feature operations", () => {
                 openIssues: declared,
                 openPullRequests: declared,
                 projectWorktrees: declared,
+                projectFolder: declared,
               },
             ],
           ]),
@@ -320,7 +322,13 @@ describe("project-scoped feature operations", () => {
       });
       yield* (yield* invoker(false))(request(), reader);
       expect(offered).toEqual([
-        ["readOpenIssues", "readOpenPullRequests", "readProjectWorktrees", "queryProjectWorktree"],
+        [
+          "readOpenIssues",
+          "readOpenPullRequests",
+          "readProjectWorktrees",
+          "queryProjectWorktree",
+          "readProjectFolder",
+        ],
         [],
         [],
       ]);

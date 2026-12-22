@@ -634,7 +634,7 @@ describe("paired feature release admission", () => {
     expect(() => decode({ ...canonical, evidence: { version: "2", openIssues: true } })).toThrow(
       "version 3",
     );
-    const reads = { openPullRequests: true, projectWorktrees: true };
+    const reads = { openPullRequests: true, projectWorktrees: true, projectFolder: true };
     const indexWorker = { localId: "index", version: 1 };
     const projectReads = {
       ...execution,
@@ -642,7 +642,7 @@ describe("paired feature release admission", () => {
       projectWorkers: [indexWorker],
     };
     expect(decode(projectReads).plugins[0]?.release.evidence).toEqual(projectReads.evidence);
-    for (const name of ["openPullRequests", "projectWorktrees"]) {
+    for (const name of ["openPullRequests", "projectWorktrees", "projectFolder"]) {
       expect(() =>
         decode({
           ...canonical,
@@ -651,10 +651,12 @@ describe("paired feature release admission", () => {
         }),
       ).toThrow("version 3");
     }
-    // The worktree reads exist only beside a worker that can query one.
-    expect(() =>
-      decode({ ...execution, evidence: { version: "3", projectWorktrees: true } }),
-    ).toThrow("project worker");
+    // These reads return ids that only a project worker can query.
+    for (const name of ["projectWorktrees", "projectFolder"]) {
+      expect(() => decode({ ...execution, evidence: { version: "3", [name]: true } })).toThrow(
+        "project worker",
+      );
+    }
     // Linked callers arrive only through tools, so a tool must not reach a project operation.
     expect(() =>
       decode({
