@@ -149,6 +149,7 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -614,7 +615,8 @@ type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run
   /** Closes a settled run to late tool calls when it has no provider turn left to interrupt. */
   readonly markSettled?: true;
 };
-const STOP_CHILD_LOCK_WAIT = "2 seconds";
+/** How long one Stop waits for all of its busy children together. */
+const STOP_CHILD_LOCK_WAIT_MS = 2_000;
 
 /** A child that a parent's Stop reached, with its thread lock held. */
 interface StoppedChild {
@@ -21112,12 +21114,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   /**
    * Locks every ordinary child below a thread whose lock the caller holds, ancestors first. Each
    * child's tasks are read under its own lock, so nothing new is delegated below it meanwhile.
-   * A child that stays busy is left, with everything below it, to the Stop's cleanup.
+   * A child still busy when the wait runs out is left, with everything below it, to the Stop's
+   * cleanup. A free child is locked even then.
    */
   const withDelegatedChildLocks = <A, E, R>(
     rootThreadId: ThreadId,
     use: (children: ReadonlyArray<StoppedChild>) => Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E, R> => {
+    let waitedMs = 0;
     const lockBelow = (
       threadId: ThreadId,
       children: ReadonlyArray<StoppedChild>,
@@ -21137,9 +21141,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause,
           }).pipe(Effect.as([])),
         ),
-        Effect.flatMap((found) => {
-          return lockNext([...children, ...found], locked);
-        }),
+        Effect.flatMap((found) => lockNext([...children, ...found], locked)),
       );
     const lockNext = (
       children: ReadonlyArray<StoppedChild>,
@@ -21147,19 +21149,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ): Effect.Effect<A, E, R> => {
       const next = children[locked];
       if (next === undefined) return use(children);
-      return KeyedLock.withLockWithin(
-        threadDispatch,
-        next.threadId,
-        STOP_CHILD_LOCK_WAIT,
-        lockBelow(next.threadId, children, locked + 1),
-        Effect.logWarning("Stop left a busy delegated child to cleanup", {
-          threadId: next.threadId,
-        }).pipe(
-          Effect.andThen(Effect.suspend(() => lockNext(children.toSpliced(locked, 1), locked))),
-        ),
+      return Clock.currentTimeMillis.pipe(
+        Effect.flatMap((startedAt) => {
+          const recordWait = Effect.map(Clock.currentTimeMillis, (now) => {
+            waitedMs += now - startedAt;
+          });
+          return KeyedLock.withLockWithin(
+            threadDispatch,
+            next.threadId,
+            Math.max(0, STOP_CHILD_LOCK_WAIT_MS - waitedMs),
+            recordWait.pipe(Effect.andThen(lockBelow(next.threadId, children, locked + 1))),
+            recordWait.pipe(
+              Effect.andThen(
+                Effect.logWarning("Stop left a busy delegated child to cleanup", {
+                  threadId: next.threadId,
+                }),
+              ),
+              Effect.andThen(Effect.suspend(() => lockNext(children.toSpliced(locked, 1), locked))),
+            ),
+          );
+        }),
       );
     };
-    return lockBelow(rootThreadId, [], 0);
+    return Effect.suspend(() => {
+      waitedMs = 0;
+      return lockBelow(rootThreadId, [], 0);
+    });
   };
 
   // Follow-up intake and Stop serialize on the parent before taking the child lock.

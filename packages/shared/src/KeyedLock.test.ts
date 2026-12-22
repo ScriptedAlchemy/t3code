@@ -69,6 +69,35 @@ describe("KeyedLock", () => {
     }),
   );
 
+  it.effect("takes a free key even with a zero limit", () =>
+    Effect.gen(function* () {
+      const lock = yield* KeyedLock.make<string>();
+      const free = yield* KeyedLock.withLockWithin(
+        lock,
+        "free",
+        0,
+        Effect.succeed("locked"),
+        Effect.succeed("busy"),
+      );
+      assert.equal(free, "locked");
+
+      const holder = yield* lock
+        .withLock("busy", Effect.never)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const busy = yield* KeyedLock.withLockWithin(
+        lock,
+        "busy",
+        0,
+        Effect.succeed("locked"),
+        Effect.succeed("busy"),
+      );
+      assert.equal(busy, "busy");
+
+      yield* Fiber.interrupt(holder);
+      assert.deepEqual(yield* lock.activeKeys, []);
+    }),
+  );
+
   it.effect("runs holders of different keys concurrently", () =>
     Effect.gen(function* () {
       const lock = yield* KeyedLock.make<string>();

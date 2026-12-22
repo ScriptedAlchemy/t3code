@@ -21,6 +21,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
@@ -3390,29 +3391,42 @@ it.effect("a stopped child is not woken by a grandchild that finishes before cle
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a busy grandchild does not hold up Stop, and cleanup still stops it", () =>
-  Effect.gen(function* () {
-    const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-    const parentThreadId = ThreadId.make("thread:busy-grandchild");
-    yield* createWatchingThread(parentThreadId, 1);
-    yield* send(parentThreadId, "parent", "start_immediately");
-    const childThreadId = yield* delegate(parentThreadId, "child");
-    const grandchildThreadId = yield* delegate(childThreadId, "grandchild");
-    const holder = yield* threadDispatch
-      .withLock(grandchildThreadId, Effect.never)
-      .pipe(Effect.forkChild({ startImmediately: true }));
+it.effect(
+  "busy grandchildren hold up Stop for two seconds in all, and cleanup still stops them",
+  () =>
+    Effect.gen(function* () {
+      const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const parentThreadId = ThreadId.make("thread:busy-grandchild");
+      yield* createWatchingThread(parentThreadId, 1);
+      yield* send(parentThreadId, "parent", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "child");
+      const busy = [
+        yield* delegate(childThreadId, "busy-1"),
+        yield* delegate(childThreadId, "busy-2"),
+        yield* delegate(childThreadId, "busy-3"),
+      ];
+      const idle = yield* delegate(childThreadId, "idle");
+      const runsOf = (threadId: ThreadId) => Effect.map(threadState(threadId), ({ runs }) => runs);
+      const holders = yield* Effect.forEach(busy, (threadId) =>
+        threadDispatch
+          .withLock(threadId, Effect.never)
+          .pipe(Effect.forkChild({ startImmediately: true })),
+      );
 
-    const effectId = yield* Effect.raceFirst(
-      stopParent(parentThreadId),
-      Effect.forever(TestClock.adjust("1 second")),
-    );
-    assert.deepEqual((yield* threadState(childThreadId)).runs, ["interrupted"]);
-    assert.notDeepEqual((yield* threadState(grandchildThreadId)).runs, ["interrupted"]);
+      const startedAt = yield* Clock.currentTimeMillis;
+      const effectId = yield* Effect.raceFirst(
+        stopParent(parentThreadId),
+        Effect.forever(TestClock.adjust("1 second")),
+      );
+      assert.isAtMost((yield* Clock.currentTimeMillis) - startedAt, 3_000);
+      for (const threadId of [childThreadId, idle])
+        assert.deepEqual(yield* runsOf(threadId), ["interrupted"]);
+      for (const threadId of busy) assert.notDeepEqual(yield* runsOf(threadId), ["interrupted"]);
 
-    yield* Fiber.interrupt(holder);
-    yield* cleanUpAfterStop(effectId);
-    assert.deepEqual((yield* threadState(grandchildThreadId)).runs, ["interrupted"]);
-  }).pipe(Effect.provide(layerTest)),
+      yield* Fiber.interruptAll(holders);
+      yield* cleanUpAfterStop(effectId);
+      for (const threadId of busy) assert.deepEqual(yield* runsOf(threadId), ["interrupted"]);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("a parent's Stop ends its child's feature previews", () => {
