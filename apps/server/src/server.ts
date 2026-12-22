@@ -127,6 +127,7 @@ import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
+import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as RetiredInference from "./retiredInference.ts";
@@ -1060,6 +1061,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerRepositoryIdentityResolver),
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(FeatureHostLayers.layerEvents.pipe(Layer.provide(layerPersistence))),
+  Layer.provideMerge(PeekabooAccess.layer),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(

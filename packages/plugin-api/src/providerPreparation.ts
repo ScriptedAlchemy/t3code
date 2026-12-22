@@ -84,7 +84,10 @@ export interface ProviderPreparationImplementation<R = never> {
   readonly listPresets?: (input: {
     readonly stateDir: string;
   }) => Effect.Effect<ProviderPreparationPresets, string, FileSystem.FileSystem | Path.Path>;
-  /** Acquired resources live in the provider instance's scope and close on retirement or failure. */
+  /**
+   * Launch resources live until retirement or failure. For catalog providers, an explicit model
+   * refresh repeats preparation in a temporary scope and accepts only catalog content changes.
+   */
   readonly prepare: (
     request: ProviderPreparationRequest,
   ) => Effect.Effect<ProviderPreparationPatch, string, R | Scope.Scope>;

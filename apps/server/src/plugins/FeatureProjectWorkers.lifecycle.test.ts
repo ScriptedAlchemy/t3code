@@ -525,6 +525,136 @@ it.live("resumes project evidence from its stored cursor after an offline messag
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
+it.live("holds the plugin's registration until a closing worker finishes its cleanup", () =>
+  Effect.gen(function* () {
+    const { service, register } = yield* setup();
+    const started = yield* Deferred.make<FeatureProjectWorker["Service"]>();
+    const closing = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const worker: FeatureProjectWorkerImplementation = {
+      declaration: { localId: "index", version: 1 },
+      run: Effect.gen(function* () {
+        const context = yield* FeatureProjectWorker;
+        yield* Effect.addFinalizer(() =>
+          Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+        );
+        yield* Deferred.succeed(started, context);
+        return yield* Effect.never;
+      }).pipe(Effect.scoped),
+    };
+    const first = yield* Scope.make("parallel");
+    yield* register([worker], first);
+    const context = yield* Deferred.await(started);
+    const unload = yield* Scope.close(first, Exit.void).pipe(Effect.forkChild);
+    yield* Deferred.await(closing);
+
+    // Both generations use one cache directory, so they must never overlap.
+    const replacement = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const idle = { ...worker, run: Effect.never };
+    const overlap = yield* register([idle], replacement).pipe(Effect.result);
+    const lateRead = yield* context.worktrees({}).pipe(Effect.result);
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(unload);
+
+    assert.deepInclude(overlap, { _tag: "Failure" });
+    if (overlap._tag === "Failure") assert.strictEqual(overlap.failure.reason, "duplicate");
+    assert.strictEqual(lateRead._tag, "Failure");
+    assert.deepEqual(service.statuses(), []);
+    yield* register([idle], replacement);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("wakes only the projects a commit touches, including both ends of a thread move", () =>
+  Effect.gen(function* () {
+    const { tmp, service } = yield* setup();
+    const path = yield* Path.Path;
+    const sql = yield* SqlClient.SqlClient;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const evidence = yield* Evidence.FeatureEvidenceHost;
+    const destinationId = ProjectId.make("project:wake-destination");
+    const idleId = ProjectId.make("project:wake-idle");
+    yield* createProject(destinationId, path.join(tmp, "destination"));
+    yield* createProject(idleId, path.join(tmp, "idle"));
+    const commit = Effect.fn("FeatureProjectWorkersLifecycleTest.commitWake")(function* (
+      change: OrchestrationV2DomainEvent,
+    ) {
+      const stored = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const stored = yield* events.appendAgentEvents({ events: [change] });
+          yield* projections.apply(change);
+          return stored;
+        }),
+      );
+      yield* events.publishCommitted(stored);
+    });
+
+    const waits = yield* Queue.unbounded<ProjectId>();
+    const pages = new Map<ProjectId, Array<ReadonlyArray<readonly [string, string]>>>();
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    yield* service
+      .register({
+        ...identity,
+        state,
+        resourceRoot: undefined,
+        evidence,
+        isCurrent: () => true,
+        workers: [
+          {
+            declaration: { localId: "index", version: 1, evidence: { version: "2" } },
+            run: Effect.gen(function* () {
+              const { project } = yield* FeatureProjectWorker;
+              const feed = yield* FeatureProjectEvidence;
+              const id = ProjectId.make(project.projectId);
+              const seen: Array<ReadonlyArray<readonly [string, string]>> = [];
+              pages.set(id, seen);
+              let { cursor } = yield* feed.readChanges({ limit: 10 });
+              while (true) {
+                yield* Queue.offer(waits, id);
+                yield* feed.awaitChange(cursor);
+                const page = yield* feed.readChanges({ cursor, limit: 10 });
+                seen.push(page.items.map((item) => [item.threadId ?? "", item.membership ?? ""]));
+                cursor = page.cursor;
+              }
+            }),
+          },
+        ],
+      })
+      .pipe(Scope.provide(registration));
+    const next = (count: number) =>
+      Queue.takeN(waits, count).pipe(Effect.map((ids) => [...ids].toSorted()));
+    assert.deepEqual(yield* next(3), [projectId, destinationId, idleId].toSorted());
+
+    const createdAt = DateTime.makeUnsafe(at);
+    const moved = ThreadId.make("thread:wake-moved");
+    const own = ThreadId.make("thread:wake-idle-own");
+    const thread = makeThread(moved, createdAt, { projectId });
+    yield* commit(threadCreatedEvent("wake:create", thread));
+    assert.deepEqual(yield* next(1), [projectId]);
+    yield* commit({
+      ...threadCreatedEvent("wake:move", { ...thread, projectId: destinationId }),
+      type: "thread.metadata-updated",
+    });
+    assert.deepEqual(yield* next(2), [projectId, destinationId].toSorted());
+    assert.deepEqual(pages.get(idleId), []);
+
+    yield* commit(
+      threadCreatedEvent("wake:idle", makeThread(own, createdAt, { projectId: idleId })),
+    );
+    assert.deepEqual(yield* next(1), [idleId]);
+    assert.deepEqual(pages.get(projectId), [[[moved, "present"]], [[moved, "removed"]]]);
+    // The destination now owns the thread's creation as well as its move.
+    assert.deepEqual(pages.get(destinationId), [
+      [
+        [moved, "present"],
+        [moved, "present"],
+      ],
+    ]);
+    assert.deepEqual(pages.get(idleId), [[[own, "present"]]]);
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
 it.live(
   "closing the registration while resources prepare removes the stage and frees the plugin",
   () =>
