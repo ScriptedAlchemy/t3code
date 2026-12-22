@@ -132,6 +132,7 @@ import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import { unconfirmedSteerNotice } from "./unconfirmedSteer.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -4541,27 +4542,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: {
-              id: idAllocator.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `unread-steer:${message.id}`,
-              }),
-              threadId,
-              runId: run.id,
-              nodeId: item.nodeId,
-              providerThreadId: item.providerThreadId ?? null,
-              providerTurnId: item.providerTurnId ?? null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: item.ordinal,
-              type: "system_notice" as const,
-              status: "completed" as const,
-              title: "Steer delivery not confirmed",
-              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
+            payload: unconfirmedSteerNotice({
+              ...item,
+              messageId: message.id,
+              text: message.text,
+              now,
+              stopped: true,
+            }),
           },
         ]);
         continue;
@@ -8852,6 +8839,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.deletedAt !== null ||
         (yield* stopReachedRun(command, command.threadId, source.id))
       ) {
+        const unsent = projection.messages.find(
+          (message) => message.id === command.messageId && message.runId === source?.id,
+        );
+        // Wakes are offered again; a user's steer that Stop kept back is reported.
+        if (
+          source !== undefined &&
+          unsent !== undefined &&
+          unsent.notification === undefined &&
+          unsent.delegatedCompletion === undefined
+        ) {
+          const now = yield* DateTime.now;
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            runId: source.id,
+            ...(source.rootNodeId === null ? {} : { nodeId: source.rootNodeId }),
+            providerInstanceId: source.providerInstanceId,
+            occurredAt: now,
+            payload: unconfirmedSteerNotice({
+              threadId: command.threadId,
+              runId: source.id,
+              nodeId: source.rootNodeId,
+              providerThreadId: source.providerThreadId,
+              providerTurnId: null,
+              messageId: unsent.id,
+              text: unsent.text,
+              now,
+              stopped: true,
+            }),
+          });
+        }
         yield* emit(
           events,
           command,

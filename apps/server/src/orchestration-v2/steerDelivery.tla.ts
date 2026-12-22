@@ -25,6 +25,8 @@ const RESTART_REPORTS_UNRECORDED: boolean = true;
 const ATTEMPTED_IS_REPORTED: boolean = true;
 // Orchestrator.requeueUnreadSteers: a steer that Stop reached is not sent again.
 const REQUEUE_RESPECTS_STOP: boolean = true;
+// Orchestrator.dispatchMessage and EventSink.commitCommand: a steer that Stop kept back is reported.
+const STOP_REPORTS: boolean = true;
 // Orchestrator.steersReachedByInterrupt: interrupting another run leaves this run's steer.
 const INTERRUPT_SPARES_OTHER_RUNS: boolean = true;
 // unconfirmedSteerNotice: every path that reports a message writes the same notice.
@@ -42,7 +44,7 @@ let item: "completed" | "pending" | "cancelled" = "completed";
 // The agent's copy. `dropped` was certainly never read.
 let copy: "none" | "unread" | "read" | "dropped" = "none";
 let accepted = false;
-let next: "none" | "queued" | "held" | "started" = "none";
+let next: "none" | "queued" | "started" = "none";
 let stopRequested = false;
 let stoppedByUser = false;
 let notices: 0 | 1 | 2 = 0;
@@ -66,8 +68,12 @@ function runNext() {
   request = "none";
   effect = "settled";
   item = "completed";
-  // The follow-up of a stopped run keeps its place, but waits for the user.
-  if (next === "none") next = stopRequested ? "held" : "queued";
+  if (stopRequested) {
+    stoppedByUser = true;
+    if (STOP_REPORTS) report();
+    return;
+  }
+  if (next === "none") next = "queued";
 }
 
 function refuse() {
@@ -256,6 +262,7 @@ export function requestStop() {
   if (effect !== "waiting") return;
   effect = "cancelled";
   stoppedByUser = true;
+  if (STOP_REPORTS) item = "pending";
 }
 
 // Orchestrator: a provider that never confirms the Stop may never answer its steer either.
@@ -268,6 +275,7 @@ export function settleStop() {
   request = "none";
   effect = "cancelled";
   stoppedByUser = true;
+  if (STOP_REPORTS) item = "pending";
 }
 
 export function interruptAnotherRun() {
@@ -285,10 +293,6 @@ export function requeueUnread() {
   }
   item = "completed";
   if (next === "none") next = "queued";
-}
-
-export function continueThread() {
-  if (next === "held") next = "queued";
 }
 
 export function startNext() {
@@ -309,8 +313,7 @@ export function neverLostSilently() {
     (copy === "unread" && (accepted || next === "started")) ||
     next !== "none" ||
     item === "pending" ||
-    notices > 0 ||
-    stoppedByUser
+    notices > 0
   );
 }
 

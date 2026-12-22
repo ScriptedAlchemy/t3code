@@ -9,7 +9,13 @@ export const unconfirmedSteerNotice = (
   input: Pick<
     OrchestrationV2TurnItem,
     "threadId" | "runId" | "nodeId" | "providerThreadId" | "providerTurnId"
-  > & { readonly messageId: MessageId; readonly text: string; readonly now: DateTime.Utc },
+  > & {
+    readonly messageId: MessageId;
+    readonly text: string;
+    readonly now: DateTime.Utc;
+    /** Stop reached the steer before the agent read it. */
+    readonly stopped?: true;
+  },
 ): OrchestrationV2TurnItem => ({
   id: TurnItemId.make(`turn-item:unconfirmed-steer:${input.messageId}`),
   threadId: input.threadId,
@@ -24,7 +30,9 @@ export const unconfirmedSteerNotice = (
   type: "system_notice",
   status: "completed",
   title: "Steer delivery not confirmed",
-  message: `The connection to the agent failed before it confirmed your steer, so it was not sent again. Resend it if the agent does not act on it: "${input.text}"`,
+  message: input.stopped
+    ? `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${input.text}"`
+    : `The connection to the agent failed before it confirmed your steer, so it was not sent again. Resend it if the agent does not act on it: "${input.text}"`,
   startedAt: input.now,
   completedAt: input.now,
   updatedAt: input.now,

@@ -54,6 +54,42 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect.each(["is refused after Stop", "is never answered"] as const)(
+    "tells the user once about a steer that %s",
+    (outcome) => {
+      const t1 = Thread.ref(`stopped-steer-${outcome === "is never answered"}`);
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "redirect")),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.when(Thread.stop(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+        ...(outcome === "is never answered"
+          ? // The provider confirms neither the Stop nor the steer.
+            [Story.advance("2 seconds")]
+          : [
+              Story.emit(Provider.turnInterrupted(t1)),
+              Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+            ]),
+        Story.runs(t1, ["interrupted"]),
+        Story.projection(t1, (p) => {
+          assert.lengthOf(
+            p.turnItems.filter(
+              (item) =>
+                item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+            ),
+            1,
+          );
+        }),
+        // Stop's queue rules still apply to the next send, which runs without the steer.
+        Story.when(Thread.send(t1, "next")),
+        Story.turnStarts(t1, /next$/),
+        Story.runs(t1, ["interrupted", "running"]),
+      );
+    },
+  );
+
   it.effect("a restart does not send or report again a steer that Stop reached", () => {
     const t1 = Thread.ref("stop-then-restart-with-steer");
     return story(

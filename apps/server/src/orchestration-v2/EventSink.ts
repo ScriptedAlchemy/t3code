@@ -1196,16 +1196,16 @@ const layerBase: Layer.Layer<
       );
     });
 
-    // Reads and cancels in one transaction, so no worker can attempt a steer in between.
-    const lostSteerEvents = Effect.fnUntraced(function* (threadId: ThreadId, processLost: boolean) {
-      const steers = [
-        ...(yield* effectOutbox.listUnsettledSteers({ threadId, exceptPolicyWaits: processLost })),
-        ...(processLost ? yield* acceptedUnreadSteers(threadId) : []),
-      ];
+    // Callers read and cancel in one transaction, so no worker can attempt a steer in between.
+    const lostSteerEvents = Effect.fnUntraced(function* (
+      steers: ReadonlyArray<EffectOutbox.OrchestrationEffectV2>,
+      processLost: boolean,
+    ) {
       const events: Array<OrchestrationV2DomainEvent> = [];
       const now = yield* DateTime.now;
       for (const effect of steers) {
         if (effect.request.type !== "provider-turn.steer") continue;
+        const { threadId } = effect;
         const item = yield* projectionStore.getTurnItem({
           threadId,
           itemId: idAllocator.derive.userTurnItem({ messageId: effect.request.messageId }),
@@ -1276,7 +1276,12 @@ const layerBase: Layer.Layer<
       const { cancelledEffectIds } = yield* commitThenPublish(
         [input.threadId],
         Effect.gen(function* () {
-          const events = yield* normalizeEvents(yield* lostSteerEvents(input.threadId, true));
+          const { threadId } = input;
+          const steers = [
+            ...(yield* effectOutbox.listUnsettledSteers({ threadId, exceptPolicyWaits: true })),
+            ...(yield* acceptedUnreadSteers(threadId)),
+          ];
+          const events = yield* normalizeEvents(yield* lostSteerEvents(steers, true));
           const storedEvents = events.length === 0 ? [] : yield* eventStore.append({ events });
           const outcomes = yield* applyStoredEvents(storedEvents);
           const cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
@@ -1380,7 +1385,10 @@ const layerBase: Layer.Layer<
             // Read before the run's own events settle its items.
             const lostSteers =
               input.cancelUnsettledEffects?.settleSteers === true
-                ? yield* lostSteerEvents(input.threadId, false)
+                ? yield* lostSteerEvents(
+                    yield* effectOutbox.listUnsettledSteers({ threadId: input.threadId }),
+                    false,
+                  )
                 : [];
             const normalized = yield* normalizeEvents(
               [
@@ -2604,10 +2612,9 @@ const layerBase: Layer.Layer<
               ? events
               : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
-          const storedEvents = yield* eventStore.append({
-            commandId: input.commandId,
-            events: normalized,
-          });
+          const storedEvents = [
+            ...(yield* eventStore.append({ commandId: input.commandId, events: normalized })),
+          ];
           const featureCancelled =
             featureDomains !== undefined &&
             (input.commandType === "thread.stop" ||
@@ -2658,6 +2665,22 @@ const layerBase: Layer.Layer<
             input.threadId,
             input.cancelUnsettledEffects,
           );
+          // Stop's steers stay pending until their run ends, which reports them.
+          const stoppedSteers =
+            input.commandType === "thread.delete" || coreCancelled.length === 0
+              ? []
+              : yield* lostSteerEvents(
+                  (yield* Effect.forEach(coreCancelled, effectOutbox.get)).flatMap(Option.toArray),
+                  false,
+                );
+          if (stoppedSteers.length > 0) {
+            const stored = yield* eventStore.append({
+              commandId: input.commandId,
+              events: yield* normalizeEvents(stoppedSteers),
+            });
+            yield* applyStoredEvents(stored);
+            storedEvents.push(...stored);
+          }
           yield* effectOutbox.enqueue(effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
