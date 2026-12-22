@@ -705,6 +705,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("judges a policy change against a policy saved while the write waited", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const project = ProjectId.make("project");
+      const save = (
+        policy: "distribution" | null,
+        options?: { readonly allowThreadPolicyDefaultChanges: boolean },
+      ) =>
+        service.updateSettings(
+          {
+            projectSettingsOverrides: { [project]: { defaultThreadPolicySelection: policy } },
+            projectSettingsOverrideKeys: { [project]: ["defaultThreadPolicySelection"] },
+          },
+          options,
+        );
+      yield* save(null);
+      // The second write starts while the policy is still null, then waits for the first.
+      const [, refused] = yield* Effect.all(
+        [
+          save("distribution"),
+          save(null, { allowThreadPolicyDefaultChanges: false }).pipe(Effect.flip),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.strictEqual(refused.operation, "write-thread-policy-default");
+      assert.strictEqual(
+        (yield* service.getSettings).projectSettingsOverrides[project]
+          ?.defaultThreadPolicySelection,
+        "distribution",
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

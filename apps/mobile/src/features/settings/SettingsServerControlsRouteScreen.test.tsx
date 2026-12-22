@@ -286,6 +286,10 @@ describe("SettingsServerControlsRouteScreen", () => {
               project: { [setting]: false },
               "second-checkout": { [setting]: false },
             },
+            projectSettingsOverrideKeys: {
+              project: [setting],
+              "second-checkout": [setting],
+            },
           },
         },
       });
