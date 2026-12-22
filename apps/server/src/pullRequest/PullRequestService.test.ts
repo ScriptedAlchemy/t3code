@@ -383,10 +383,70 @@ it.effect("names every folder that leads to a listed repository", () =>
       providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
       resolveRepositoryIdentity: (cwd) => Effect.succeed(identities.get(cwd) ?? null),
     });
-    assert.deepStrictEqual(yield* service.repositoryFolders(tracking.id), [
+    assert.deepStrictEqual((yield* service.repositoryFolders(tracking.id)).repositories, [
       { host: "github.com", repository: "acme/web", folders: ["/web", "/copy"] },
       { host: "github.com", repository: "acme/api", folders: ["/api"] },
     ]);
+  }),
+);
+
+it.effect("looks a folder's repository up again, and tells a list made from another", () =>
+  Effect.gen(function* () {
+    const identityOf = (repository: string) =>
+      project({ id: "x", title: "x", workspaceRoot: "/api", repository }).repositoryIdentity!;
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [{ name: "api", path: "/api" }],
+    };
+    let actual = "acme/other";
+    let remembered: string | undefined;
+    const service = yield* makeService({
+      projects: [tracking],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.succeed({
+              items: [{ ...changeRequest(1, "2026-07-02T00:00:00Z"), title: repository }],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd, options) => {
+        if (cwd !== "/api") return Effect.succeed(null);
+        if (options?.refresh || remembered === undefined) remembered = actual;
+        return Effect.succeed(identityOf(remembered));
+      },
+    });
+    const list = service.list({ state: "open", projectId: tracking.id });
+    const read = Effect.gen(function* () {
+      const folders = yield* service.repositoryFolders(tracking.id);
+      const page = yield* list;
+      return {
+        folders: folders.repositories.map(({ repository }) => repository),
+        listed: page.entries.map(({ title }) => title).toSorted(),
+        wasListed: folders.wasListed(page),
+      };
+    });
+    yield* list;
+    assert.deepStrictEqual(yield* read, {
+      folders: ["acme/web", "acme/other"],
+      listed: ["acme/other", "acme/web"],
+      wasListed: true,
+    });
+    actual = "acme/api";
+    // The list is still within its cache lifetime.
+    assert.deepStrictEqual(yield* read, {
+      folders: ["acme/web", "acme/api"],
+      listed: ["acme/other", "acme/web"],
+      wasListed: false,
+    });
+    yield* TestClock.adjust("31 seconds");
+    assert.deepStrictEqual(yield* read, {
+      folders: ["acme/web", "acme/api"],
+      listed: ["acme/api", "acme/web"],
+      wasListed: true,
+    });
   }),
 );
 

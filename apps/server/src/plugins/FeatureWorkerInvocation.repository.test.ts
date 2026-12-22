@@ -339,6 +339,7 @@ it.live("reads a zero-thread project's root and registered repositories without 
     const queries = makeProjectQueries(worker);
 
     const listed = yield* queries.readProjectRepositories;
+    expect(listed.incomplete).toBeUndefined();
     expect(listed.map(({ name }) => name).toSorted()).toEqual(
       ["Registered project without threads", "Tracked repository"].toSorted(),
     );
@@ -559,9 +560,9 @@ it.live("says a project's or thread's own folder is unproven, and nothing more",
     expect(
       yield* Effect.flip(project.queryProjectRepository(workerId, resourceId, request, tracked.id)),
     ).toMatchObject(unproven);
-    expect((yield* project.readProjectRepositories).map(({ name }) => name)).toEqual([
-      "Registered project without threads",
-    ]);
+    const remaining = yield* project.readProjectRepositories;
+    expect(remaining.map(({ name }) => name)).toEqual(["Registered project without threads"]);
+    expect(remaining.incomplete).toBe(true);
     // An id that names no folder of this project learns nothing about the one that failed.
     assertServiceUnavailable(
       yield* Effect.flip(

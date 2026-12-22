@@ -69,11 +69,17 @@ interface ProjectInventory {
 export class FeatureProjectRepositories extends Context.Service<
   FeatureProjectRepositories,
   {
-    /** Fails only when an id selects a folder that cannot prove its repository. */
+    /**
+     * Fails only when an id selects a folder that cannot prove its repository. `incomplete` when a
+     * full list leaves out a folder that is gone or whose repository cannot be read or proven.
+     */
     readonly projectRepositories: (
       project: ProjectStore.ProjectRow,
       repositoryId?: string,
-    ) => Effect.Effect<ReadonlyArray<Repository>, FeatureProjectRepositoryError>;
+    ) => Effect.Effect<
+      ReadonlyArray<Repository> & { readonly incomplete?: boolean },
+      FeatureProjectRepositoryError
+    >;
     readonly threadRepositories: (input: {
       readonly scope: PluginOperationScope;
       readonly repositoryId?: string;
@@ -88,11 +94,13 @@ export class FeatureProjectRepositories extends Context.Service<
     readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
     /**
      * The project's folders without those that are gone, have a repository Git cannot read, or
-     * have one that does not name them back. `complete` when none was left out.
+     * have one that does not name them back. Each comes with a key of the checkout that was proven,
+     * empty for a folder without its own. `complete` when none was left out.
      */
-    readonly readableFolders: (
-      project: ProjectStore.ProjectRow,
-    ) => Effect.Effect<{ readonly folders: ReadonlySet<string>; readonly complete: boolean }>;
+    readonly readableFolders: (project: ProjectStore.ProjectRow) => Effect.Effect<{
+      readonly folders: ReadonlyMap<string, string>;
+      readonly complete: boolean;
+    }>;
     /** Linked worktrees of the project's repositories, or the one an id still selects. */
     readonly projectWorktrees: (
       project: ProjectStore.ProjectRow,
@@ -491,6 +499,7 @@ const make = Effect.gen(function* () {
       ) {
         return [];
       }
+      let incomplete = false;
       const sources = yield* repositorySources(project);
       const candidates = yield* Effect.forEach(
         sources,
@@ -498,7 +507,17 @@ const make = Effect.gen(function* () {
           function* ({ original, name }) {
             const key = projectRepositoryKey(project, original);
             if (repositoryId !== undefined && !repositoryId.startsWith(key)) return undefined;
-            const source = yield* resolveOwnCheckout(original);
+            const source = yield* resolveOwnCheckout(original).pipe(
+              Effect.tapError(() =>
+                repositoryId === undefined
+                  ? shouldHaveRepository(original).pipe(
+                      Effect.map((missed) => {
+                        if (missed) incomplete = true;
+                      }),
+                    )
+                  : Effect.void,
+              ),
+            );
             const id = checkoutId(key, source, source);
             return repositoryId === undefined || repositoryId === id
               ? { id, name, root: source.root.path }
@@ -508,10 +527,11 @@ const make = Effect.gen(function* () {
         ),
         { concurrency: 4 },
       );
-      return uniqueBy(
+      const repositories = uniqueBy(
         candidates.filter((entry) => entry !== undefined),
         (entry) => entry.root,
       );
+      return incomplete ? Object.assign(repositories, { incomplete }) : repositories;
     },
   );
 
@@ -519,16 +539,21 @@ const make = Effect.gen(function* () {
     project: ProjectStore.ProjectRow,
   ) {
     const sources = yield* repositorySources(project);
-    const readable = yield* Effect.filter(
+    const checked = yield* Effect.forEach(
       sources.map(({ original }) => original),
       (folder) =>
         worktreeGit.withPermit(resolveOwnCheckout(folder)).pipe(
-          Effect.as(true),
-          Effect.catch(() => shouldHaveRepository(folder).pipe(Effect.map((missed) => !missed))),
+          Effect.map((source) => checkoutId("", source, source)),
+          Effect.catch(() =>
+            shouldHaveRepository(folder).pipe(Effect.map((missed) => (missed ? undefined : ""))),
+          ),
+          Effect.map((key) => [folder, key] as const),
         ),
       { concurrency: 4 },
     );
-    return { folders: new Set(readable), complete: readable.length === sources.length };
+    const folders = new Map<string, string>();
+    for (const [folder, key] of checked) if (key !== undefined) folders.set(folder, key);
+    return { folders, complete: folders.size === sources.length };
   });
 
   const projectWorktrees: FeatureProjectRepositories["Service"]["projectWorktrees"] = Effect.fn(

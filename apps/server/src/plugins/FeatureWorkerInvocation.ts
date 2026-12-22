@@ -160,9 +160,12 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
   const readProjectRepositories = readRepositories().pipe(
     Effect.map((listed) =>
       Object.freeze(
-        listed.map(({ id, name }) =>
-          // A name that looks like a path would disclose the checkout location.
-          Object.freeze({ id, name: /[/\\]/.test(name) ? "Repository" : name }),
+        Object.assign(
+          listed.map(({ id, name }) =>
+            // A name that looks like a path would disclose the checkout location.
+            Object.freeze({ id, name: /[/\\]/.test(name) ? "Repository" : name }),
+          ),
+          listed.incomplete ? { incomplete: true } : {},
         ),
       ),
     ),

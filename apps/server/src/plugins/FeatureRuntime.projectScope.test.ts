@@ -412,7 +412,7 @@ describe("project-scoped feature operations", () => {
                 }),
             },
             pullRequests: {
-              repositoryFolders: () => Effect.succeed([]),
+              repositoryFolders: () => Effect.succeed({ repositories: [], wasListed: () => true }),
               list: (input) =>
                 Effect.sync(() => {
                   calls.push(`pull requests of ${input.projectId}`);

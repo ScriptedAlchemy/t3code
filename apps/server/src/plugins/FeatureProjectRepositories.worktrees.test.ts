@@ -1,7 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
-import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  ProjectId,
+  SourceControlProviderKind,
+  ThreadId,
+} from "@t3tools/contracts";
+import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -14,19 +21,23 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
+import { readOpenPullRequests } from "./FeatureOpenPullRequests.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 
 const environmentId = EnvironmentId.make("environment:project-worktrees");
 const primaryProjectId = ProjectId.make("project:project-worktrees");
 const otherProjectId = ProjectId.make("project:other");
 const at = "2026-11-01T00:00:00.000Z";
+const createdAt = at;
 
 const dependencies = Layer.mergeAll(
   Layer.mergeAll(ProjectStore.layer, ProjectionStore.layer, TaskFolderStore.layer).pipe(
@@ -430,7 +441,8 @@ it.live.each(["git file", "symlink", "commondir"] as const)(
       }
       expect(yield* names(project)).toMatchObject({ names: [], partial: true });
       // The same trust decision guards queryProjectRepository.
-      expect(yield* repositories.projectRepositories(project)).toEqual([]);
+      const left = yield* repositories.projectRepositories(project);
+      expect([left.length, left.incomplete]).toEqual([0, true]);
       expect(
         yield* Effect.flip(repositories.projectRepositories(project, genuine.id)),
       ).toMatchObject({ reason: "unproven-checkout" });
@@ -560,7 +572,7 @@ it.live("tells an unreadable repository from a folder without one", () =>
     const read = Effect.fnUntraced(function* (project: ProjectStore.ProjectRow) {
       const { folders, complete } = yield* repositories.readableFolders(project);
       // A plain folder has no repository to miss.
-      expect([...folders]).toEqual(complete ? [root, tracked, plain] : [root, plain]);
+      expect([...folders.keys()]).toEqual(complete ? [root, tracked, plain] : [root, plain]);
       return [(yield* names(project)).partial, !complete];
     });
     yield* init(tracked);
@@ -661,7 +673,8 @@ it.live(
       });
       expect((yield* threadReads(primaryProjectId, parent, parent)).root).toBe(true);
       const other = yield* makeProject(pointing, [], otherProjectId);
-      expect(yield* repositories.projectRepositories(other)).toEqual([]);
+      const left = yield* repositories.projectRepositories(other);
+      expect([left.length, left.incomplete]).toEqual([0, true]);
       expect((yield* names(other)).names).toEqual([]);
     }).pipe(Effect.provide(testLayer)),
 );
@@ -897,6 +910,167 @@ it.live("calls a folder unproven only when its check finished and said no", () =
     expect(yield* repositories.refusedFolders(otherProjectId)).toEqual([at("misnamed")]);
     expect([yield* reason(separate), yield* reason(at("moved"))]).toEqual(["proven", "proven"]);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("calls a worktree deleted during its check unavailable, not unproven", () =>
+  Effect.gen(function* () {
+    // Deletes the worktree just before one of the files that link it to its repository is read.
+    let deleteAt: { readonly file: string; readonly folder: string } | undefined;
+    const racing = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) =>
+        FileSystem.FileSystem.of({
+          ...fs,
+          readFileString: (file, options) =>
+            Effect.suspend(() => {
+              const race = file === deleteAt?.file ? deleteAt : undefined;
+              const read = fs.readFileString(file, options);
+              return race === undefined
+                ? read
+                : Effect.andThen(
+                    fs.remove(race.folder, { recursive: true }),
+                    // Its admin folder outlives it, as after a plain delete.
+                    read,
+                  );
+            }),
+        }),
+      ),
+    ).pipe(Layer.provide(NodeServices.layer));
+    const raced = Layer.mergeAll(
+      FeatureProjectRepositories.layer,
+      FeatureCheckoutIdentity.layer,
+    ).pipe(Layer.provide(racing), Layer.provideMerge(dependencies));
+    yield* Effect.gen(function* () {
+      const { at, root } = yield* fixture;
+      const checkouts = yield* FeatureCheckoutIdentity.FeatureCheckoutIdentity;
+      const admin = (name: string) => at("primary", ".git", "worktrees", name);
+      for (const [name, file] of [
+        ["first", at("first", ".git")],
+        ["second", admin("second") + "/commondir"],
+        ["third", admin("third") + "/gitdir"],
+      ] as const) {
+        yield* git(root, "worktree", "add", "-b", name, at(name));
+        yield* checkouts.capture(at(name));
+        deleteAt = { file, folder: at(name) };
+        expect([name, (yield* Effect.flip(checkouts.capture(at(name)))).reason]).toEqual([
+          name,
+          "unavailable",
+        ]);
+      }
+    }).pipe(Effect.provide(raced));
+  }),
+);
+
+it.live.each(["tracked", "own", "listed"] as const)(
+  "lists only what a repointed and repaired folder leads to now: %s",
+  (which) =>
+    Effect.gen(function* () {
+      const { at, fs, root, repositories } = yield* fixture;
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const [tracked, other] = [at("tracked"), at("other")];
+      yield* init(tracked);
+      yield* init(other);
+      for (const [folder, name] of [
+        [root, "web"],
+        [tracked, "api"],
+        [other, "secret"],
+      ] as const) {
+        yield* git(folder, "remote", "add", "origin", `https://github.com/acme/${name}.git`);
+      }
+      const project = yield* makeProject(root, [tracked]);
+      let duringList: Effect.Effect<void> = Effect.void;
+      const { service, awaitProjectEnrichment } = yield* makePullRequestServiceHarness({
+        projects: [
+          {
+            id: primaryProjectId,
+            title: project.title,
+            workspaceRoot: root,
+            trackedFolders: project.trackedFolders,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt,
+            updatedAt: createdAt,
+          },
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            listChangeRequests: ({ repository }) =>
+              Effect.suspend(() => duringList).pipe(
+                Effect.as({
+                  items: [
+                    {
+                      number: 1,
+                      title: repository,
+                      url: `https://github.com/${repository}/pull/1`,
+                      author: null,
+                      headBranch: "feature",
+                      headSha: null,
+                      baseBranch: "main",
+                      state: "open" as const,
+                      isDraft: false,
+                      mergeability: "unknown" as const,
+                      additions: 0,
+                      deletions: 0,
+                      createdAt,
+                      updatedAt: createdAt,
+                      reviewRequestLogins: [],
+                      labels: [],
+                    },
+                  ],
+                  truncated: false,
+                  continues: false,
+                }),
+              ),
+          }),
+        ],
+        resolveRepositoryIdentity: resolver.resolve,
+      });
+      const read = readOpenPullRequests(
+        project,
+        { get: () => Effect.succeedSome(project) },
+        service,
+        repositories,
+        Effect.succeed(true),
+      ).pipe(
+        Effect.map(({ pullRequests, failures }) => ({
+          listed: pullRequests.map(({ repository }) => repository).toSorted(),
+          failures,
+        })),
+      );
+      const repoint = Effect.fnUntraced(function* (folder: string) {
+        yield* fs.rename(folder + "/.git", folder + ".saved");
+        yield* fs.writeFileString(folder + "/.git", `gitdir: ${other}/.git\n`);
+      }, Effect.orDie);
+      const repair = Effect.fnUntraced(function* (folder: string) {
+        yield* fs.remove(folder + "/.git");
+        yield* fs.rename(folder + ".saved", folder + "/.git");
+      }, Effect.orDie);
+      if (which === "listed") {
+        // Repointed after its repository was approved, while the code host answers.
+        duringList = Effect.suspend(() => {
+          duringList = Effect.void;
+          return repoint(tracked);
+        });
+        expect(yield* read).toEqual({ listed: ["acme/web"], failures: ["failed"] });
+        return;
+      }
+      const [folder, intact] =
+        which === "own" ? ([root, "acme/api"] as const) : ([tracked, "acme/web"] as const);
+      // Broken when T3 first looks, so every cache remembers the other repository.
+      yield* repoint(folder);
+      expect(yield* read).toEqual({ listed: [intact], failures: ["failed"] });
+      yield* awaitProjectEnrichment(root);
+      yield* repair(folder);
+      // The cached list was made from the other repository, so it says it is not whole.
+      expect(yield* read).toEqual({ listed: [intact], failures: ["failed"] });
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          testLayer,
+          RepositoryIdentityResolver.layer.pipe(Layer.provide(NodeServices.layer)),
+        ),
+      ),
+    ),
 );
 
 it.live("does not call a folder unproven when Git could not finish the check", () =>
