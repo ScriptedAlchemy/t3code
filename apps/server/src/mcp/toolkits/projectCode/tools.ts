@@ -23,7 +23,7 @@ export const ProjectCodeToolkit = Toolkit.make(
       McpInvocationContext.McpInvocationContext,
     ],
     description:
-      "Query the project's multilingual code graph before broad reads. Resolve projectId with t3_project_list and t3_project_read; threadId selects its registered worktree. Operations: bounded search, symbols, callers/callees, references, dependencies, impact, tests (reaching test files), affected (changed declarations, callers, reaching tests), status and freshness (compare checkout without indexing). Check digests, coverage, unresolved refs and edge evidence. Inspect source for partial/stale coverage, ambiguous selections or heuristic edges: static candidates aren't runtime proof.",
+      "Query the project's code graph before broad reads. Resolve projectId with t3_project_list and t3_project_read; threadId selects its registered worktree. Operations: search, symbols, callers/callees, references, dependencies, impact, tests (reaching files), affected (changed declarations, callers, tests), status and freshness (compare checkout without indexing). Check coverage, unresolved refs, edge evidence and sourceDigests (only stale cited files). Inspect source for partial/stale coverage, ambiguous selections or heuristic edges: static candidates aren't runtime proof.",
     parameters: Schema.Struct({
       ...ProjectCodeQueryInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,

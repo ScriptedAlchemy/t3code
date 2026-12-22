@@ -136,6 +136,8 @@ export class ThreadPolicyDelegationRefusal extends Schema.TaggedError<ThreadPoli
   },
 ) {
   override get message(): string {
+    if (this.reason === "unavailable" && this.detail !== undefined)
+      return `${this.detail} No task was created.`;
     return this.reason === "denied"
       ? `Thread policy ${this.policy} denied this delegated task: ${this.detail ?? "no reason given."} No task was created.`
       : `Thread policy ${this.policy} could not check this delegated task, so no task was created. Restore the policy's plugin, or ask the user how to proceed.`;
