@@ -8,6 +8,7 @@ import {
   ScheduledTaskError,
   ScheduledTaskId,
   ThreadId,
+  ThreadPolicyRefusal,
   ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskDeleteInput,
   type ScheduledTaskDeleteResult,
@@ -115,6 +116,7 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const GATE_TIMEOUT = "60 seconds";
@@ -440,6 +442,9 @@ function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   // its message only names the command id and step.
   if (isThreadLaunchError(failure) && typeof failure.cause === "string") {
     return failure.cause;
+  }
+  if (isThreadLaunchError(failure) && isThreadPolicyRefusal(failure.cause)) {
+    return failure.cause.message;
   }
   return errorMessage(failure);
 }
