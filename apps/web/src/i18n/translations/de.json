@@ -24292,6 +24292,37 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "Die Code-Analyse für diesen Arbeitsbereich ist fehlgeschlagen.",
   "496fc9e4772e4714": "Die Codesuche ist auf diesem Server nicht verfügbar.",
+  "3e1749a1f67076a5": [
+    "Die Codesuche mit ",
+    ["plugin"],
+    " hat zu lange gedauert. Versuche eine engere Suche."
+  ],
+  "5b0c76b51989d46e": [
+    "Die Codesuche mit ",
+    ["plugin"],
+    " hat zu viele Ergebnisse für eine Antwort gefunden. Versuche eine engere Suche."
+  ],
+  "52877b48fe2ae5ff": [
+    "Dieser Server soll Code mit ",
+    ["plugin"],
+    " durchsuchen, aber das Plugin ist nicht installiert."
+  ],
+  "c07746aecd121e8b": [
+    "Dieser Server soll Code mit ",
+    ["plugin"],
+    " durchsuchen, aber das Plugin läuft nicht. Möglicherweise ist es deaktiviert."
+  ],
+  "c1942b196a7371d2": [
+    "Dieser Server soll Code mit ",
+    ["plugin"],
+    " durchsuchen, aber das Plugin unterstützt keine Codesuche."
+  ],
+  "394cfc05f613bb47": [
+    "Die Codesuche mit ",
+    ["plugin"],
+    " kann diesen Thread nicht lesen. Möglicherweise ist er archiviert."
+  ],
+  "6125e4b7ccabf199": ["Die Codesuche mit ", ["plugin"], " ist fehlgeschlagen."],
   "73f1387f3b44fd6c": "Diese Verbindung kann keine Projektdateien lesen.",
   "0d63e08e57084f71": "Der Code-Index für dieses Projekt ist noch nicht bereit.",
   "05553073ce882da5": ["Explore ", ["name"]],

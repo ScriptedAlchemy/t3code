@@ -319,7 +319,13 @@ const make = Effect.gen(function* () {
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS item
           WHERE item.thread_id = thread.thread_id AND (
-            (item.type = 'user_message' AND item.status = 'pending')
+            (item.type = 'user_message' AND item.status = 'pending'
+              -- A message removed from the queue keeps its pending prompt, but nothing will send it.
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs AS removed
+                WHERE removed.run_id = item.run_id AND removed.status = 'cancelled'
+                  AND json_extract(removed.payload_json, '$.startedAt') IS NULL
+              ))
             OR (item.type = 'secret_request' AND json_extract(item.payload_json, '$.secretStatus') = 'pending')
           )
         )

@@ -136,7 +136,7 @@ export interface ProviderDriverCreateInput<Config> {
    * allowed. Read it on each probe: it changes without recreating the instance.
    */
   readonly usageAccess?: Effect.Effect<boolean>;
-  /** Exact endpoint model IDs when a preparation supplies the catalog. */
+  /** The host updates this list in place on explicit refresh. Read it at request time. */
   readonly preparedModelIds?: ReadonlyArray<string>;
   readonly config: Config;
 }
