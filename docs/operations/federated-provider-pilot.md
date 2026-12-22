@@ -130,20 +130,39 @@ An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when em
 
 ## Package a provider for offline use
 
-Use a T3 source checkout with [dependencies installed](./00_development.md) at the release you plan to support. The packer marks bundles as portable across all supported platforms. Use it for platform-independent JavaScript providers only.
+Use the `t3` command from the release you plan to support. The packer marks bundles as portable across all supported platforms. Use it for platform-independent JavaScript providers only.
 
 Put `provider.json`, `node/`, and `web/` in one directory. In the descriptor, set the entries to `./node/mf-manifest.json` and `./web/mf-manifest.json`. The packer skips `mf-stats.json` and dotfiles in both targets. Remove other private files before packaging. T3 serves the packaged contents of `web/` to clients.
 
-Run these commands from the T3 repository root to try the reference provider. For your own provider, use your build directory in the second command. Choose a new output directory.
+Run these commands from the T3 repository root to try the reference provider. For your own provider, you need only the second command with your build directory. Choose a new output directory.
 
 ```sh
 vp run --filter @t3tools/provider-fixture build:federation
-node scripts/pack-provider-plugin.ts examples/provider-fixture/dist/federation ./store
+t3 plugins pack examples/provider-fixture/dist/federation ./store
 ```
 
-The packer checks the files and manifests for both targets and prints the SHA-256 digest of `lock.json`. It does not run the plugin. Install the package in a test environment and confirm that the server and browser load the declared exports. An `enabled` status alone only confirms selection.
+The packer runs the installer's checks for both targets and prints the SHA-256 digest of `lock.json` with the install command. It does not run the plugin. Install the package in a test environment and confirm that the server and browser load the declared exports. An `enabled` status alone only confirms selection.
 
 Send the whole output directory to the operator. Share the digest through a separate trusted channel.
+
+`t3 plugins pack` also packages features. Put the release in `feature.json` instead of `provider.json`. A format 29 release needs a build for each platform, so list them all in one `feature.json`. Each `files` value names a subdirectory that contains that platform's `node/`, `web/` and `resources/`. Linux variants also need `libc`, either `glibc` or `musl`.
+
+```json
+{
+  "variants": [
+    { "platform": "darwin", "architecture": "arm64", "files": "darwin-arm64", "release": {} },
+    {
+      "platform": "linux",
+      "libc": "glibc",
+      "architecture": "x64",
+      "files": "linux-x64",
+      "release": {}
+    }
+  ]
+}
+```
+
+Replace each empty `release` with the full release for that platform.
 
 ## Install a local distribution
 
@@ -186,7 +205,7 @@ import { defineFeatureOperation } from "t3_api/feature";
 import { read } from "tools/read";
 ```
 
-T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/contracts` for `@t3tools/contracts` or `t3_api/<name>` for the target's shared `@t3tools/plugin-api/<name>` modules. A provider can import `t3_api/release`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
+T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
 
 Build `example_tools` with an expose named `./read`. Put its manifest, entry and chunks in `tools/` beside the importing manifest and include them in the same target's inventory. Each `./` path resolves from the manifest that declares it. Give every container a unique name. Local installs reject cycles, external child URLs, missing exports and files outside the verified tree.
 
