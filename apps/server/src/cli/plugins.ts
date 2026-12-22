@@ -9,6 +9,10 @@ import * as CliError from "effect/cli/CliError";
 
 import * as ServerConfig from "../config.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import {
+  bundledCompanionSource,
+  listBundledCompanions,
+} from "../plugins/bundledFeatureCompanions.ts";
 import * as FeaturePluginInstaller from "../plugins/FeaturePluginInstaller.ts";
 import * as ProviderPluginInstaller from "../plugins/ProviderPluginInstaller.ts";
 import { baseDirFlag } from "./serverFlags.ts";
@@ -84,13 +88,19 @@ const install = Command.make("install", {
     Argument.withDescription("Local store path or provider release descriptor URL."),
   ),
   lockSha256: lockSha256Flag.pipe(Flag.optional),
+  keepRemotes: Flag.Boolean("keep-remotes").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Keep registered remote providers when replacing the local distribution."),
+  ),
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
     "Replace the provider selection with a local store or a live provider release URL. Restart T3 Code to load it.",
   ),
-  Command.withHandler(({ source, lockSha256, baseDir }) =>
-    run(baseDir, (installer) => installer.install(source, Option.getOrUndefined(lockSha256))),
+  Command.withHandler(({ source, lockSha256, keepRemotes, baseDir }) =>
+    run(baseDir, (installer) =>
+      installer.install(source, Option.getOrUndefined(lockSha256), { keepRemotes }),
+    ),
   ),
 );
 
@@ -129,11 +139,11 @@ function formatFeatureStatus(status: FeatureStatus | undefined) {
   ].join("\n");
 }
 
-const runFeature = Effect.fn("plugins.feature.run")(function* (
+const runFeature = Effect.fn("plugins.feature.run")(function* <R>(
   configuredBaseDir: Option.Option<string>,
   use: (
     installer: FeatureInstaller,
-  ) => Effect.Effect<FeatureStatus | string | undefined, ProviderInstallationError>,
+  ) => Effect.Effect<FeatureStatus | string | undefined, ProviderInstallationError, R>,
 ) {
   const stateDir = yield* resolveStateDir(configuredBaseDir);
   const result = yield* Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
@@ -143,23 +153,56 @@ const runFeature = Effect.fn("plugins.feature.run")(function* (
   yield* Console.log(typeof result === "string" ? result : formatFeatureStatus(result));
 });
 
+const manifestSha256Flag = Flag.String("manifest-sha256").pipe(
+  Flag.withSchema(LocalProviderInstallPointer.fields.lockSha256),
+  Flag.withDescription("Expected SHA-256 of federation-artifacts.json."),
+);
+
 const companionFlags = {
   source: Argument.String("path-or-url").pipe(
     Argument.withDescription("Trusted companion directory or HTTPS URL."),
+    Argument.optional,
   ),
-  manifestSha256: Flag.String("manifest-sha256").pipe(
-    Flag.withSchema(LocalProviderInstallPointer.fields.lockSha256),
-    Flag.withDescription("Expected SHA-256 of federation-artifacts.json."),
+  bundled: Flag.Boolean("bundled").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Use the companion packaged with this t3 executable under the pin."),
   ),
+  manifestSha256: manifestSha256Flag,
   baseDir: baseDirFlag,
 };
+
+const withCompanion = (
+  input: {
+    readonly source: Option.Option<string>;
+    readonly bundled: boolean;
+    readonly manifestSha256: string;
+    readonly baseDir: Option.Option<string>;
+  },
+  use: (
+    installer: FeatureInstaller,
+    source: string,
+  ) => Effect.Effect<FeatureStatus | string, ProviderInstallationError>,
+) =>
+  input.bundled === Option.isSome(input.source)
+    ? Effect.fail(
+        new CliError.UserError({
+          cause: undefined,
+          userMessage: "Pass a companion directory or HTTPS URL, or --bundled.",
+        }),
+      )
+    : runFeature(input.baseDir, (installer) =>
+        Option.match(input.source, {
+          onSome: Effect.succeed,
+          onNone: () => bundledCompanionSource(input.manifestSha256),
+        }).pipe(Effect.flatMap((source) => use(installer, source))),
+      );
 
 const featureStage = Command.make("stage", companionFlags).pipe(
   Command.withDescription(
     "Verify and stage a trusted companion for this host without changing activation.",
   ),
-  Command.withHandler(({ source, manifestSha256, baseDir }) =>
-    runFeature(baseDir, (installer) => installer.stage(source, manifestSha256)),
+  Command.withHandler((input) =>
+    withCompanion(input, (installer, source) => installer.stage(source, input.manifestSha256)),
   ),
 );
 
@@ -167,8 +210,33 @@ const featureEnable = Command.make("enable", companionFlags).pipe(
   Command.withDescription(
     "Add or update a trusted companion for this host. Keep other features. Restart T3 Code to load it.",
   ),
-  Command.withHandler(({ source, manifestSha256, baseDir }) =>
-    runFeature(baseDir, (installer) => installer.enable(source, manifestSha256)),
+  Command.withHandler((input) =>
+    withCompanion(input, (installer, source) => installer.enable(source, input.manifestSha256)),
+  ),
+);
+
+const featureBundled = Command.make("bundled", {}).pipe(
+  Command.withDescription(
+    "List companions packaged with this t3 executable. Compare each digest with the publisher before enabling.",
+  ),
+  Command.withHandler(() =>
+    Effect.gen(function* () {
+      const companions = yield* listBundledCompanions().pipe(
+        Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
+      );
+      if (companions.length === 0) {
+        return yield* Console.log("No companions are packaged with this t3 executable.");
+      }
+      yield* Console.log(
+        companions
+          .map((companion) =>
+            "unavailable" in companion
+              ? `${companion.manifestSha256} unavailable (${companion.unavailable})`
+              : `${companion.manifestSha256} ${companion.pluginId} ${companion.releaseId}`,
+          )
+          .join("\n"),
+      );
+    }),
   ),
 );
 
@@ -242,6 +310,7 @@ const feature = Command.make("feature").pipe(
   Command.withSubcommands([
     featureStage,
     featureEnable,
+    featureBundled,
     featureAdd,
     featureInstall,
     featureStatus,

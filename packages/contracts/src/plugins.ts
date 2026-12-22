@@ -287,6 +287,8 @@ export const ServerFeaturePlugin = Schema.Struct({
   pluginId: Identifier,
   releaseId: Identifier,
   hostApiVersion: Identifier,
+  /** An active project worker can supply canonical owners of pending requests. */
+  projectExecutionEvidence: Schema.optionalKey(Schema.Struct({ includeArchived: Schema.Boolean })),
   available: Schema.Boolean,
   generation: Schema.optionalKey(Identifier),
   operations: Schema.Array(FeatureOperationDeclaration),

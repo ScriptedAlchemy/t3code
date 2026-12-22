@@ -80,7 +80,13 @@ An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when em
 
 ## Install a local distribution
 
-`t3 plugins install` replaces the provider selection, including remotes. To combine a local distribution with remotes, install the directory first, then add each remote. This example assumes `./store` does not include the fixture.
+`t3 plugins install` replaces the provider selection, including remotes. To replace only the local distribution, pass `--keep-remotes`. T3 keeps the saved remote descriptors and their enabled or disabled states without contacting publishers. A duplicate plugin ID or unreadable selection stops the update. Use `t3 plugins rollback` to restore the previous selection.
+
+```sh
+t3 plugins install ./store --keep-remotes --lock-sha256 "$TRUSTED_LOCK_SHA256"
+```
+
+To start fresh, install the directory first, then add each remote. This example assumes `./store` does not include the fixture.
 
 ```sh
 t3 plugins install ./store
@@ -371,6 +377,27 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 - `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
+
+### Package a companion with the standalone CLI
+
+A standalone `t3` archive can carry companions, so an offline host needs no artifact server. Pass each companion directory and its trusted manifest digest to the archive builder. Repeat both flags for more companions.
+
+```sh
+node scripts/build-cli-archive.ts --platform mac --arch arm64 --version "$VERSION" \
+  --feature-companion ./companion --feature-companion-sha256 "$TRUSTED_MANIFEST_SHA256"
+```
+
+The builder selects the variant for the archive's platform and architecture. Linux archives use glibc, and Node-API comes from the Node that builds the executable. It verifies the variant's inventory and files and copies only that variant to `feature-companions/<digest>/` beside the executable. The build fails if no variant matches, the digest differs, or a file has changed. Without these flags, the archive is unchanged.
+
+Packaged companions stay inactive until an operator enables one with the publisher's digest. `t3 plugins feature bundled` lists those that verify on this host. The digests it prints come from the archive, so compare each with the publisher before you trust it.
+
+```sh
+t3 plugins feature enable --bundled --manifest-sha256 "$TRUSTED_MANIFEST_SHA256"
+```
+
+`--bundled` resolves the companion from the real path of the running executable, not from the working directory. `stage` accepts it too. Enabling copies the verified files into the T3 home. Restarts and upgrades then use that copy, even after the archive is removed. An explicit `T3CODE_FEATURE_PLUGINS` and `t3 plugins feature disable` still take precedence.
+
+Inventory the license texts and notices that the companion's code and native libraries require beside the files they cover, for example in the worker's resource directory, so they travel with the verified copy. For macOS distribution, sign native libraries before inventorying them. The archive builder does not re-sign companion files, because that would change the pinned bytes.
 
 ### Run the explicit feature pilot
 
