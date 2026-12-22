@@ -461,7 +461,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
-  const spawn = (command: string, args: ReadonlyArray<string>, cwd = root) =>
+  const spawn = (
+    command: string,
+    args: ReadonlyArray<string>,
+    cwd = root,
+    extraEnv: Record<string, string> = {},
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const [executable, commandArgs] =
@@ -469,7 +474,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         const handle = yield* spawner.spawn(
           ChildProcess.make(executable, commandArgs, {
             cwd,
-            env,
+            env: { ...env, ...extraEnv },
             extendEnv: true,
             forceKillAfter: "5 seconds",
           }),
@@ -620,11 +625,18 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       path.basename(file) === "package.json",
   );
 
-  // Resolve in a temp copy to preserve the working tree and lockfile.
-  // Copy mobile modules too: they are file: dependencies, not workspace packages.
+  // Resolve in a temp copy to preserve the working tree. Mobile modules are file: dependencies.
   // Start from the lockfile, or a newer in-range release strands a patch for the locked version.
+  // Resolve even when it matches the manifests: a clean merge can leave an unused patch recorded,
+  // and pnpm skips the unused-patch check when the lockfile is up to date.
   const checkPatches = Effect.scoped(
     Effect.gen(function* () {
+      if (!(yield* fs.exists(inRoot("pnpm-lock.yaml")))) {
+        return {
+          ok: false,
+          output: "pnpm-lock.yaml is missing. Restore it, or run `vp install` to create it.",
+        };
+      }
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-patch-check-" });
       const copy = Effect.fnUntraced(function* (relative: string) {
         const dest = path.join(temp, relative);
@@ -647,10 +659,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
-      const result = yield* vp(
-        ["install", "--lockfile-only", "--ignore-scripts", "--no-frozen-lockfile"],
-        temp,
-      );
+      // `vp install` has no flag for this setting.
+      const result = yield* spawn("vp", ["install", "--lockfile-only", "--ignore-scripts"], temp, {
+        pnpm_config_prefer_frozen_lockfile: "false",
+      });
       if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
       return {
         ok: false,

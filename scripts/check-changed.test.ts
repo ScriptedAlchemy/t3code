@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- runs the script with spawnSync against temp git repositories built synchronously
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -242,7 +243,9 @@ function launcherFixture() {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, 'export declare const generated: number;\\n');
     }
-    if (process.env.NOISY_STEP === args[0]) {
+    if (args[0] === 'install' && process.env.REAL_VP) {
+      await import(process.env.REAL_VP);
+    } else if (process.env.NOISY_STEP === args[0]) {
       for (let i = 1; i <= 50; i += 1) console.log('✓ ok line ' + i);
       console.log('FAIL packages/example/foo.test.ts');
       console.error('AssertionError: expected 1 to be 2');
@@ -250,7 +253,7 @@ function launcherFixture() {
       console.log('fixture stdout: ' + args[0]);
       console.error('fixture stderr: ' + args[0]);
     }
-    process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
+    if (args[0] !== 'install' || !process.env.REAL_VP) process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
   // Select the Windows launcher without changing the Effect runtime's host platform.
@@ -362,7 +365,6 @@ it.each(["exec"])("reports a failing %s step with its output", (step) => {
     "install",
     "--lockfile-only",
     "--ignore-scripts",
-    "--no-frozen-lockfile",
   ]);
   expect(install?.lockfile).toBe("lockfileVersion: '9.0'\n");
   expect(install?.cwd).not.toBe(project.root);
@@ -373,6 +375,52 @@ it.each(["exec"])("reports a failing %s step with its output", (step) => {
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
+});
+
+// Runs the pinned pnpm. The merged project has no dependencies left, so it needs no registry.
+it("rejects an unused patch that a clean merge left in the lockfile", () => {
+  using project = launcherFixture();
+  const patch =
+    "diff --git a/index.js b/index.js\n--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-1\n+2\n";
+  const { packageManager } = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "../package.json"), "utf8"),
+  );
+  const lockfile = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+patchedDependencies:
+  dropped@1.0.0: ${NodeCrypto.createHash("sha256").update(patch).digest("hex")}
+
+importers:
+
+  .: {}
+
+  packages/example: {}
+
+  packages/web: {}
+`;
+  project.write("package.json", JSON.stringify({ type: "module", packageManager }));
+  project.write("patches/dropped.patch", patch);
+  project.write(
+    "pnpm-workspace.yaml",
+    "packages:\n  - packages/*\npatchedDependencies:\n  dropped@1.0.0: patches/dropped.patch\n",
+  );
+  project.write("pnpm-lock.yaml", lockfile);
+  const env = { REAL_VP: import.meta.resolve("vite-plus/bin") };
+
+  const result = project.run("", [], env);
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  expect(result.stdout).toContain("ERR_PNPM_UNUSED_PATCH");
+  expect(result.stdout).toContain("not used: dropped@1.0.0");
+  expect(NodeFS.readFileSync(NodePath.join(project.root, "pnpm-lock.yaml"), "utf8")).toBe(lockfile);
+
+  NodeFS.rmSync(NodePath.join(project.root, "pnpm-lock.yaml"));
+  const missing = project.run("", [], env);
+  expect(missing.status, missing.stdout + missing.stderr).toBe(1);
+  expect(missing.stdout).toContain("pnpm-lock.yaml is missing.");
 });
 
 it("extracts the first diagnostic line in compactStepOutput and handles non-diagnostic walls", () => {
