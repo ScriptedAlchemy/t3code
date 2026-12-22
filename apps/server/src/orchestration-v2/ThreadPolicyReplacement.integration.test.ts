@@ -386,9 +386,9 @@ it.effect.each(["approve", "decline", "stop"] as const)(
     }).pipe(Effect.provide(layerRuntime("replacement-approval-" + decision)), Effect.scoped),
 );
 
-it.effect(
-  "keeps an unresolved approval actionable beyond the reconnect window only until Stop",
-  () =>
+it.effect.each(["Stop", "its deadline"] as const)(
+  "keeps an unresolved approval actionable beyond the reconnect window only until %s",
+  (end) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
@@ -435,14 +435,30 @@ it.effect(
       assert.lengthOf(restored, 1);
       assert.isTrue(restored[0]?.outsideHistoryWindow);
       assert.isTrue(bounded.projection.turnItems.some((item) => item.id === notice.id));
-      yield* orchestrator.dispatch({
-        type: "thread.stop",
-        threadId,
-        commandId: CommandId.make("stop-reconnected"),
-      });
+      if (end === "Stop") {
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          threadId,
+          commandId: CommandId.make("stop-reconnected"),
+        });
+      } else {
+        const sweep = yield* ThreadPolicyApprovalWorker.makeSweep;
+        yield* sweep();
+        yield* TestClock.adjust("24 hours");
+        yield* sweep();
+      }
       const after = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
       assert.isUndefined(after.pendingPolicyApprovalItems);
-    }).pipe(Effect.provide(layerRuntime("reconnect-approval")), Effect.scoped),
+      const loaded = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
+      const card = loaded.projection.turnItems.find((item) => item.id === notice.id);
+      assert.strictEqual(
+        card?.type === "system_notice" ? card.policyApproval?.status : undefined,
+        end === "Stop" ? "cancelled" : "expired",
+      );
+    }).pipe(
+      Effect.provide(Layer.merge(layerRuntime("reconnect-approval"), ThreadCommandExecutor.layer)),
+      Effect.scoped,
+    ),
 );
 
 it.effect.each(["parent", "child"] as const)(
@@ -795,6 +811,72 @@ it.effect(
       assert.isEmpty(projection.providerTurns);
       assert.isNull(yield* domains.inspect(identity(parent.threadId)));
     }).pipe(Effect.provide(layerRuntime("replacement-expiry")), Effect.scoped),
+);
+
+it.effect.each([
+  { name: "at the deadline, before the server records it", early: false, answerFirst: true },
+  { name: "at the deadline, after the server records it", early: false, answerFirst: false },
+  { name: "just before the deadline", early: true, answerFirst: true },
+])("gives an approval sent $name exactly one outcome", ({ early, answerFirst }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const { parent, source } = makeSource("deadline-answer", "Review before starting");
+    const { threadId } = parent;
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    yield* activate(routeReplacement, undefined, 21);
+    yield* createProject();
+    yield* orchestrator.dispatch(parent);
+    yield* orchestrator
+      .dispatch(source)
+      .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, "reviewer"));
+    const [proposal] = yield* orchestrator.listThreadPolicyApprovals(
+      { scope: identity(threadId).scope },
+      scopes,
+    );
+    if (proposal === undefined) return yield* Effect.die("Expected a pending approval");
+    const sweep = yield* ThreadPolicyApprovalWorker.makeSweep;
+    const answer = orchestrator
+      .respondThreadPolicyApproval(
+        {
+          scope: proposal.scope,
+          proposalId: proposal.id,
+          digest: proposal.digest,
+          decision: "approve",
+          commandId: CommandId.make("deadline-answer"),
+        },
+        scopes,
+        "reviewer",
+      )
+      .pipe(Effect.map(({ approval }) => approval.status));
+    yield* TestClock.adjust("23 hours");
+    yield* TestClock.adjust(early ? "3599999 millis" : "1 hour");
+    const [answered] = answerFirst
+      ? yield* Effect.all([answer, sweep()], { concurrency: "unbounded" })
+      : (yield* Effect.all([sweep(), answer], { concurrency: "unbounded" })).toReversed();
+    yield* TestClock.adjust("11 minutes");
+    yield* sweep();
+
+    const status = early ? "approved" : "expired";
+    assert.strictEqual(answered, status);
+    const [stored] = yield* orchestrator.listThreadPolicyApprovals(
+      { scope: proposal.scope },
+      scopes,
+    );
+    assert.strictEqual(stored?.status, status);
+    const settled = yield* sql<{ readonly status: string }>`
+      SELECT json_extract(payload_json, '$.policyApproval.status') AS status
+      FROM orchestration_events
+      WHERE stream_id = ${threadId} AND event_type = 'turn-item.updated'
+        AND json_extract(payload_json, '$.policyApproval.status') != 'pending'
+    `;
+    assert.deepEqual(settled, [{ status }]);
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.lengthOf(runs, early ? 1 : 0);
+  }).pipe(
+    Effect.provide(Layer.merge(layerRuntime("deadline-answer"), ThreadCommandExecutor.layer)),
+    Effect.scoped,
+  ),
 );
 
 it.effect.each(["approve", "decline", "stop", "expire", "stale"] as const)(

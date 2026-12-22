@@ -21,6 +21,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import {
+  AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -172,14 +174,18 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly sharedSecrets?: ServerSecretStore.ServerSecretStore["Service"];
+    /** The same server again: its environment id lives in this config's folder. */
+    readonly configContext?: Context.Context<ServerConfig.ServerConfig>;
   } = {},
 ) {
   const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const configContext = yield* Layer.build(
-    ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3code-agent-awareness-relay-test-",
-    }).pipe(Layer.provide(NodeServices.layer)),
-  );
+  const configContext =
+    options.configContext ??
+    (yield* Layer.build(
+      ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3code-agent-awareness-relay-test-",
+      }).pipe(Layer.provide(NodeServices.layer)),
+    ));
   const layerConfig = Layer.succeedContext(configContext);
   const layerSecretStore = ServerSecretStore.layer.pipe(
     Layer.provide(layerConfig),
@@ -1271,6 +1277,194 @@ it.effect("sends an unconfirmed completed update after a restart", () =>
 it.effect("sends an unconfirmed failed update after a restart", () =>
   runTerminalRestartCase("failed"),
 );
+
+type Shell = OrchestrationV2ThreadShell | null;
+
+/** One server that restarts: each `run` starts it on `shells[0]`, publishes the rest, then stops. */
+const makeRestartingServer = Effect.gen(function* () {
+  const configContext = yield* Layer.build(
+    ServerConfig.layerTest(process.cwd(), {
+      prefix: "t3code-agent-awareness-approval-restart-test-",
+    }).pipe(Layer.provide(NodeServices.layer)),
+  );
+  const { secrets } = yield* makeTestRelay({ configContext });
+  // The relay above only linked the environment; the first real start has no record yet.
+  yield* secrets.remove(AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET);
+  const run = (shells: ReadonlyArray<Shell>, respond?: () => Response) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("1 minute");
+      const [first = null] = shells;
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        configContext,
+        sharedSecrets: secrets,
+        catchUpThreads: first === null ? [] : [first],
+        ...(respond === undefined ? {} : { respond }),
+      });
+      // Startup waits a second; results and clears are confirmed after a five second hold.
+      const settle = TestClock.adjust("1 second").pipe(
+        Effect.andThen(relay.drain),
+        Effect.andThen(TestClock.adjust("5 seconds")),
+        Effect.andThen(relay.drain),
+      );
+      yield* Ref.set(currentShell, first);
+      yield* relay.start();
+      yield* settle;
+      for (const next of shells.slice(1)) {
+        yield* Ref.set(currentShell, next);
+        yield* relay.publishThread(THREAD_ID);
+        yield* settle;
+      }
+      const phases = publications.map(({ state }) => state?.phase ?? null);
+      // While the relay refuses, the worker keeps retrying the same state.
+      return respond === undefined ? phases : [...new Set(phases)];
+    }).pipe(Effect.scoped);
+  return { run };
+});
+
+// A plugin approval waits for up to a day, so it can outlive the server that announced it.
+describe("a waiting approval across restarts", () => {
+  const at = (minutes: number) => DateTime.makeUnsafe(minutes * 60_000);
+  const thread = (input: {
+    readonly done?: number;
+    readonly asks?: string;
+    readonly run?: string;
+  }) =>
+    shell({
+      status: input.done === undefined ? "running" : "completed",
+      latestRunId: RunId.make(input.run ?? "run-1"),
+      latestRunCompletedAt: input.done === undefined ? null : at(input.done),
+      pendingRuntimeRequest:
+        input.asks === undefined
+          ? null
+          : {
+              id: RuntimeRequestId.make(input.asks),
+              kind: "permission",
+              createdAt: at(1.1),
+              blocking: false,
+              userOnly: true,
+            },
+    });
+  const ask = "waiting_for_approval";
+  const down = () => new Response("unavailable", { status: 503 });
+
+  // Server starts are a minute apart, the first at minute 1.
+  it.effect.each<{
+    readonly name: string;
+    readonly runs: ReadonlyArray<{
+      readonly shells: ReadonlyArray<Shell>;
+      readonly sent: ReadonlyArray<string | null>;
+      readonly respond?: () => Response;
+    }>;
+  }>([
+    {
+      name: "is announced once, and its end does not repeat the result",
+      runs: [
+        {
+          shells: [thread({}), thread({ done: 1.05 }), thread({ done: 1.05, asks: "a" })],
+          sent: ["running", "completed", ask],
+        },
+        { shells: [thread({ done: 1.05, asks: "a" })], sent: [] },
+        { shells: [thread({ done: 1.05, asks: "a" }), thread({ done: 1.05 })], sent: [null] },
+        { shells: [thread({ done: 1.05 })], sent: [] },
+      ],
+    },
+    {
+      name: "does not swallow a result it hid, even behind a second approval",
+      runs: [
+        { shells: [thread({ asks: "a" }), thread({ done: 1.2, asks: "a" })], sent: [ask] },
+        {
+          shells: [thread({ done: 1.2, asks: "a" }), thread({ done: 1.2, asks: "b" })],
+          sent: [ask],
+        },
+        {
+          shells: [thread({ done: 1.2, asks: "b" }), thread({ done: 1.2 })],
+          sent: ["completed"],
+        },
+        { shells: [thread({ done: 1.2 })], sent: [] },
+      ],
+    },
+    {
+      name: "is cleared when it ended while the server was down",
+      runs: [
+        {
+          shells: [thread({}), thread({ done: 1.05 }), thread({ done: 1.05, asks: "a" })],
+          sent: ["running", "completed", ask],
+        },
+        { shells: [thread({ done: 1.05 })], sent: [null] },
+        { shells: [thread({ done: 1.05 })], sent: [] },
+      ],
+    },
+    {
+      name: "is cleared when its thread was deleted while the server was down",
+      runs: [
+        { shells: [thread({ asks: "a" })], sent: [ask] },
+        { shells: [null], sent: [null] },
+        { shells: [null], sent: [] },
+      ],
+    },
+    {
+      name: "repeats once, not on every start, when the server stopped before the relay answered",
+      runs: [
+        { shells: [thread({ asks: "a" })], sent: [ask], respond: down },
+        { shells: [thread({ asks: "a" })], sent: [ask] },
+        { shells: [thread({ asks: "a" })], sent: [] },
+      ],
+    },
+    {
+      name: "is cleared even when the relay never confirmed it",
+      runs: [
+        { shells: [thread({}), thread({ done: 1.05 })], sent: ["running", "completed"] },
+        { shells: [thread({ done: 1.05, asks: "a" })], sent: [ask], respond: down },
+        { shells: [thread({ done: 1.05 })], sent: [null] },
+      ],
+    },
+    {
+      name: "gives way to a run that starts while it waits",
+      runs: [
+        {
+          shells: [thread({ asks: "a" }), thread({ done: 1.2, asks: "a" })],
+          sent: [ask],
+        },
+        {
+          shells: [thread({ run: "run-2", asks: "a" }), thread({ run: "run-2" })],
+          sent: ["running"],
+        },
+      ],
+    },
+    {
+      name: "stays quiet when it is older than the first version that keeps this record",
+      runs: [
+        {
+          shells: [
+            shell({
+              ...thread({ done: 0.5, asks: "a" }),
+              pendingRuntimeRequest: {
+                id: RuntimeRequestId.make("a"),
+                kind: "permission",
+                createdAt: at(0.6),
+                blocking: false,
+                userOnly: true,
+              },
+            }),
+            thread({ done: 0.5 }),
+          ],
+          sent: [null],
+        },
+      ],
+    },
+  ])("$name", ({ runs }) =>
+    Effect.gen(function* () {
+      const server = yield* makeRestartingServer;
+      const sent = yield* Effect.forEach(runs, ({ shells, respond }) =>
+        server.run(shells, respond),
+      );
+      assert.deepEqual(
+        sent,
+        runs.map((run) => run.sent),
+      );
+    }),
+  );
+});
 
 it.effect("catches up after startup without polling after success", () =>
   Effect.gen(function* () {
