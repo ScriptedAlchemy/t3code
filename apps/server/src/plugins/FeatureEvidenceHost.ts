@@ -695,11 +695,15 @@ const make = Effect.gen(function* () {
                 };
               }
               case "activity": {
-                const { nextRemarks, remarksReadAt, ...value } =
-                  yield* pullRequests.value.activity(reference);
+                const {
+                  nextRemarks,
+                  remarksReadAt: _remarksReadAt,
+                  activityObservedAt,
+                  ...value
+                } = yield* pullRequests.value.activity(reference);
                 return {
                   part: "activity" as const,
-                  observedAt: yield* observedAt(remarksReadAt),
+                  observedAt: yield* observedAt(activityObservedAt),
                   value: {
                     ...value,
                     commentsTruncated: value.commentsTruncated || nextRemarks !== undefined,

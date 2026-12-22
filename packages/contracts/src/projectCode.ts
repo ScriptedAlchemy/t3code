@@ -123,6 +123,18 @@ export const ProjectCodeIndexEvent = Schema.Struct({
 });
 export type ProjectCodeIndexEvent = typeof ProjectCodeIndexEvent.Type;
 
+/** Why the plugin selected for saved-thread code queries gave no answer. */
+export const ProjectCodePluginFailure = Schema.Literals([
+  "timed-out",
+  "too-large",
+  "not-installed",
+  "not-running",
+  "no-code-query",
+  "thread-unavailable",
+  "plugin-error",
+]);
+export type ProjectCodePluginFailure = typeof ProjectCodePluginFailure.Type;
+
 export const ProjectCodeError = Schema.Union([
   Schema.TaggedStruct("project-not-found", { projectId: ProjectId }),
   Schema.TaggedStruct("thread-project-mismatch", { projectId: ProjectId, threadId: ThreadId }),
@@ -138,6 +150,10 @@ export const ProjectCodeError = Schema.Union([
   Schema.TaggedStruct("analysis-failed", {
     path: BoundedPath,
     reason: Schema.Literals(["worker-failed", "invalid-result"]),
+    // Beside `reason`, not in it: older clients reject reasons they do not know.
+    plugin: Schema.optionalKey(
+      Schema.Struct({ id: Schema.String, failure: ProjectCodePluginFailure }),
+    ),
   }),
 ]);
 export type ProjectCodeError = typeof ProjectCodeError.Type;
