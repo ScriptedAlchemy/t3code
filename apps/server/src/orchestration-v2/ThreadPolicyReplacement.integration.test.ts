@@ -12,6 +12,7 @@ import {
   MessageId,
   TurnItemId,
   RunId,
+  RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
@@ -36,6 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { makeSqlStatementCounter } from "../../benchmarks/SqlStatementCounter.integration.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
@@ -49,6 +51,9 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ThreadPolicyApprovalWorker from "./ThreadPolicyApprovalWorker.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 import { buildBoundedThreadProjection, THREAD_HISTORY_PAGE_POLICY } from "./threadHistoryPaging.ts";
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
@@ -440,9 +445,13 @@ it.effect.each(["approve", "decline", "stop", "reset"] as const)(
     }).pipe(Effect.provide(layerRuntime("replacement-approval-" + decision)), Effect.scoped),
 );
 
-it.effect.each(["user", "agent"] as const)(
-  "returns a declined message's sender (%s), context and attachments",
-  (createdBy) =>
+it.effect.each([
+  { createdBy: "user", end: "declined" },
+  { createdBy: "agent", end: "declined" },
+  { createdBy: "user", end: "expired" },
+] as const)(
+  "returns the sender ($createdBy), context and attachments of a message whose approval $end",
+  ({ createdBy, end }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { parent, source: request } = makeSource("approval-attachments", "Read these notes");
@@ -498,29 +507,52 @@ it.effect.each(["user", "agent"] as const)(
       assert.include(streamed, proposal.summary);
       for (const secret of [source.text, "held-notes", "private-notes.txt"])
         assert.notInclude(streamed, secret);
-      yield* orchestrator.respondThreadPolicyApproval(
+      if (end === "expired") {
+        const sweep = yield* ThreadPolicyApprovalWorker.makeSweep;
+        yield* sweep();
+        yield* TestClock.adjust("24 hours");
+        yield* sweep();
+      }
+      // After the server recorded the expiry, a late answer sends nothing and changes nothing.
+      const { approval } = yield* orchestrator.respondThreadPolicyApproval(
         {
           scope,
           proposalId: proposal.id,
           digest: proposal.digest,
-          decision: "decline",
-          commandId: CommandId.make("decline-attachments"),
+          decision: end === "expired" ? "approve" : "decline",
+          commandId: CommandId.make("answer-attachments"),
         },
         scopes,
         principal,
       );
+      assert.strictEqual(approval.status, end);
+      const { runs, messages } = yield* orchestrator.getThreadProjection(parent.threadId);
+      assert.isEmpty(runs);
+      assert.isEmpty(messages);
+      const approvals = yield* ThreadPolicyApprovalStore.ThreadPolicyApprovalStore;
+      assert.deepEqual(yield* approvals.getThreadAttachmentIds(parent.threadId), [
+        attachments[0]!.id,
+      ]);
       assert.deepEqual(
         yield* orchestrator.getThreadPolicyApprovalMessage({ scope, proposalId: proposal.id }, [
           AuthOrchestrationReadScope,
         ]),
         { createdBy, text: source.text, context, attachments },
       );
-    }).pipe(Effect.provide(layerRuntime("approval-attachments-" + createdBy)), Effect.scoped),
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerRuntime(`approval-attachments-${createdBy}-${end}`),
+          ThreadCommandExecutor.layer,
+        ),
+      ),
+      Effect.scoped,
+    ),
 );
 
-it.effect(
-  "keeps an unresolved approval actionable beyond the reconnect window only until Stop",
-  () =>
+it.effect.each(["Stop", "its deadline"] as const)(
+  "keeps an unresolved approval actionable beyond the reconnect window only until %s",
+  (end) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
@@ -581,14 +613,30 @@ it.effect(
         reset.pendingPolicyApprovalItems?.map((item) => item.id),
         [notice.id],
       );
-      yield* orchestrator.dispatch({
-        type: "thread.stop",
-        threadId,
-        commandId: CommandId.make("stop-reconnected"),
-      });
+      if (end === "Stop") {
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          threadId,
+          commandId: CommandId.make("stop-reconnected"),
+        });
+      } else {
+        const sweep = yield* ThreadPolicyApprovalWorker.makeSweep;
+        yield* sweep();
+        yield* TestClock.adjust("24 hours");
+        yield* sweep();
+      }
       const after = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
       assert.isUndefined(after.pendingPolicyApprovalItems);
-    }).pipe(Effect.provide(layerRuntime("reconnect-approval")), Effect.scoped),
+      const loaded = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
+      const card = loaded.projection.turnItems.find((item) => item.id === notice.id);
+      assert.strictEqual(
+        card?.type === "system_notice" ? card.policyApproval?.status : undefined,
+        end === "Stop" ? "cancelled" : "expired",
+      );
+    }).pipe(
+      Effect.provide(Layer.merge(layerRuntime("reconnect-approval"), ThreadCommandExecutor.layer)),
+      Effect.scoped,
+    ),
 );
 
 it.effect("shows each later approval after the history an open client already holds", () =>
@@ -1084,6 +1132,263 @@ it.effect(
       assert.isEmpty(projection.providerTurns);
       assert.isNull(yield* domains.inspect(identity(parent.threadId)));
     }).pipe(Effect.provide(layerRuntime("replacement-expiry")), Effect.scoped),
+);
+
+it.effect.each([
+  { name: "at the deadline, before the server records it", early: false, answerFirst: true },
+  { name: "at the deadline, after the server records it", early: false, answerFirst: false },
+  { name: "just before the deadline", early: true, answerFirst: true },
+])("gives an approval sent $name exactly one outcome", ({ early, answerFirst }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const { parent, source } = makeSource("deadline-answer", "Review before starting");
+    const { threadId } = parent;
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    yield* activate(routeReplacement, undefined, 21);
+    yield* createProject();
+    yield* orchestrator.dispatch(parent);
+    yield* orchestrator
+      .dispatch(source)
+      .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, "reviewer"));
+    const [proposal] = yield* orchestrator.listThreadPolicyApprovals(
+      { scope: identity(threadId).scope },
+      scopes,
+    );
+    if (proposal === undefined) return yield* Effect.die("Expected a pending approval");
+    const sweep = yield* ThreadPolicyApprovalWorker.makeSweep;
+    const answer = orchestrator
+      .respondThreadPolicyApproval(
+        {
+          scope: proposal.scope,
+          proposalId: proposal.id,
+          digest: proposal.digest,
+          decision: "approve",
+          commandId: CommandId.make("deadline-answer"),
+        },
+        scopes,
+        "reviewer",
+      )
+      .pipe(Effect.map(({ approval }) => approval.status));
+    yield* TestClock.adjust("23 hours");
+    yield* TestClock.adjust(early ? "3599999 millis" : "1 hour");
+    const [answered] = answerFirst
+      ? yield* Effect.all([answer, sweep()], { concurrency: "unbounded" })
+      : (yield* Effect.all([sweep(), answer], { concurrency: "unbounded" })).toReversed();
+    yield* TestClock.adjust("11 minutes");
+    yield* sweep();
+
+    const status = early ? "approved" : "expired";
+    assert.strictEqual(answered, status);
+    const [stored] = yield* orchestrator.listThreadPolicyApprovals(
+      { scope: proposal.scope },
+      scopes,
+    );
+    assert.strictEqual(stored?.status, status);
+    const settled = yield* sql<{ readonly status: string }>`
+      SELECT json_extract(payload_json, '$.policyApproval.status') AS status
+      FROM orchestration_events
+      WHERE stream_id = ${threadId} AND event_type = 'turn-item.updated'
+        AND json_extract(payload_json, '$.policyApproval.status') != 'pending'
+    `;
+    assert.deepEqual(settled, [{ status }]);
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.lengthOf(runs, early ? 1 : 0);
+  }).pipe(
+    Effect.provide(Layer.merge(layerRuntime("deadline-answer"), ThreadCommandExecutor.layer)),
+    Effect.scoped,
+  ),
+);
+
+it.effect.each(["approve", "decline", "stop", "expire", "stale"] as const)(
+  "marks the thread summary as waiting for approval until %s",
+  (end) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { parent, source } = makeSource("summary-" + end, "Review before starting");
+      const { threadId } = parent;
+      const principal = "summary-session";
+      const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+      yield* activate(routeReplacement, undefined, 21);
+      yield* createProject();
+      yield* orchestrator.dispatch(parent);
+      const readSummaries = Effect.gen(function* () {
+        const shell = yield* projections.getThreadShell(threadId);
+        const { threads } = yield* projections.getShellSnapshot();
+        const awareness = yield* projections.getAgentAwarenessSnapshot(undefined, {
+          completedAfter: DateTime.formatIso(yield* DateTime.now),
+        });
+        const [indexed] = yield* projections.listActiveShellIndex();
+        const pending = shell?.pendingRuntimeRequest ?? null;
+        assert.deepEqual(threads[0]?.pendingRuntimeRequest, pending);
+        return {
+          pending,
+          notified: awareness.threads.map((thread) => thread.pendingRuntimeRequest),
+          mayBeLive: indexed?.mayBeLive,
+          autoSettles: (yield* projections.getSettlementCandidates(threadId)).length === 1,
+        };
+      });
+      const idle = { pending: null, notified: [], mayBeLive: false, autoSettles: true };
+      assert.deepEqual(yield* readSummaries, idle);
+      const snooze = (id: string) =>
+        Effect.gen(function* () {
+          return yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            threadId,
+            commandId: CommandId.make(id),
+            snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+          });
+        });
+      const settle = (id: string) =>
+        orchestrator.dispatch({ type: "thread.settle", threadId, commandId: CommandId.make(id) });
+      yield* settle("settle-idle");
+
+      yield* orchestrator
+        .dispatch(source)
+        .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, principal));
+      const [proposal] = yield* orchestrator.listThreadPolicyApprovals(
+        { scope: identity(threadId).scope },
+        scopes,
+      );
+      if (proposal === undefined) return yield* Effect.die("Expected a pending approval");
+      // The whole request, so nothing from the proposal can reach a thread list unnoticed.
+      const request = {
+        id: RuntimeRequestId.make(ProjectionStore.policyApprovalNoticeId(proposal.id)),
+        kind: "permission" as const,
+        createdAt: DateTime.makeUnsafe(proposal.requestedAt),
+        blocking: false,
+        userOnly: true,
+      };
+      assert.deepEqual(yield* readSummaries, {
+        pending: request,
+        notified: [request],
+        mayBeLive: true,
+        autoSettles: false,
+      });
+      assert.isNull((yield* projections.getThread(threadId)).settledOverride);
+      assert.isTrue(Result.isFailure(yield* snooze("snooze-waiting").pipe(Effect.result)));
+      assert.isTrue(Result.isFailure(yield* settle("settle-waiting").pipe(Effect.result)));
+
+      if (end === "stop") {
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          threadId,
+          commandId: CommandId.make("stop-summary"),
+        });
+      } else if (end === "expire") {
+        yield* TestClock.adjust("24 hours");
+      } else {
+        if (end === "stale")
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            threadId,
+            commandId: CommandId.make("change-mode"),
+            runtimeMode: "approval-required",
+          });
+        const outcome = yield* orchestrator.respondThreadPolicyApproval(
+          {
+            scope: proposal.scope,
+            proposalId: proposal.id,
+            digest: proposal.digest,
+            decision: end === "decline" ? "decline" : "approve",
+            commandId: CommandId.make("respond-summary"),
+          },
+          scopes,
+          principal,
+        );
+        assert.strictEqual(
+          outcome.approval.status,
+          end === "approve" ? "approved" : end === "decline" ? "declined" : "stale",
+        );
+      }
+      assert.isNull((yield* readSummaries).pending);
+      if (end !== "approve") {
+        yield* snooze("snooze-after");
+        yield* settle("settle-after");
+      }
+    }).pipe(Effect.provide(layerRuntime("summary-" + end)), Effect.scoped),
+);
+
+it.effect("publishes a waiting approval once after an upgrade and expires it while offline", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-approval-summary-" });
+    const { parent, source } = makeSource("summary-restart", "Review before starting");
+    const { threadId } = parent;
+    const restarted = <A, E, R>(use: Effect.Effect<A, E, R>) =>
+      use.pipe(
+        Effect.provide(
+          Layer.merge(
+            layerRuntime("summary-restart", undefined, undefined, path.join(root, "state.sqlite")),
+            ThreadCommandExecutor.layer,
+          ),
+        ),
+        Effect.scoped,
+      );
+    const read = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const [latest] = yield* sql<{ readonly sequence: number }>`
+        SELECT MAX(sequence) AS sequence FROM orchestration_events WHERE stream_id = ${threadId}
+      `;
+      const items = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId}
+      `;
+      const shell = yield* projections.getThreadShell(threadId);
+      return { sequence: latest!.sequence, items, shell };
+    });
+
+    // A server without the worker leaves the request pending behind every client's cursor.
+    const before = yield* restarted(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* activate(routeReplacement, undefined, 21);
+        yield* createProject(root);
+        yield* orchestrator.dispatch(parent);
+        yield* orchestrator
+          .dispatch(source)
+          .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, "reviewer"));
+        return yield* read;
+      }),
+    );
+    const upgraded = yield* restarted(
+      Effect.gen(function* () {
+        const sweep = yield* ThreadPolicyApprovalWorker.makeSweep;
+        yield* sweep();
+        const first = yield* read;
+        yield* TestClock.adjust("11 minutes");
+        yield* sweep();
+        assert.deepEqual(yield* read, first);
+        return first;
+      }),
+    );
+    assert.strictEqual(upgraded.sequence, before.sequence + 1);
+    assert.deepEqual({ ...upgraded, sequence: before.sequence }, before);
+    assert.strictEqual(upgraded.shell?.pendingRuntimeRequest?.kind, "permission");
+
+    yield* restarted(
+      Effect.gen(function* () {
+        yield* (yield* ThreadPolicyApprovalWorker.makeSweep)();
+        assert.deepEqual(yield* read, upgraded);
+      }),
+    );
+    yield* TestClock.adjust("24 hours");
+    yield* restarted(
+      Effect.gen(function* () {
+        const offline = yield* read;
+        assert.strictEqual(offline.sequence, upgraded.sequence);
+        assert.isNull(offline.shell?.pendingRuntimeRequest);
+        yield* (yield* ThreadPolicyApprovalWorker.makeSweep)();
+        const expired = yield* read;
+        assert.strictEqual(expired.sequence, upgraded.sequence + 1);
+        assert.include(expired.items[0]?.payload_json, '"status":"expired"');
+        assert.isNull(expired.shell?.pendingRuntimeRequest);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("bounds database work for ordinary and routed message dispatch", () =>

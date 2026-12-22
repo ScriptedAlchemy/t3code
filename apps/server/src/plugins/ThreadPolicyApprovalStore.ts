@@ -93,6 +93,11 @@ export class ThreadPolicyApprovalStore extends Context.Service<
       now: string,
       resultSequence?: number,
     ) => Effect.Effect<ReadonlyArray<ThreadPolicyApproval>, ApprovalStoreError>;
+    /** Every pending proposal its thread can still answer, expired ones included. */
+    readonly listPending: Effect.Effect<
+      ReadonlyArray<Pick<ThreadPolicyApproval, "id" | "scope" | "expiresAt">>,
+      ApprovalStoreError
+    >;
     readonly purgeThread: (threadId: ThreadId) => Effect.Effect<void, ApprovalStoreError>;
     readonly recordResponse: (
       request: ThreadPolicyApprovalRespondRequest,
@@ -114,6 +119,7 @@ interface ApprovalRow {
 }
 
 const decodeStored = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredApproval));
+const decodeScope = Schema.decodeUnknownEffect(ThreadPolicyScope);
 const decodeAttachmentIds = Schema.decodeUnknownEffect(Schema.Array(ChatAttachmentId));
 const decodeResult = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ThreadPolicyApprovalRespondResult),
@@ -338,6 +344,33 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("cancel-thread")),
   );
 
+  const listPending = sql<{
+    readonly id: string;
+    readonly expiresAt: string;
+    readonly environmentId: string;
+    readonly projectId: string;
+    readonly threadId: string;
+  }>`
+    SELECT approval.proposal_id AS "id", approval.expires_at AS "expiresAt",
+      approval.environment_id AS "environmentId", approval.project_id AS "projectId",
+      approval.thread_id AS "threadId"
+    FROM plugin_thread_policy_approvals AS approval
+      INDEXED BY plugin_thread_policy_approvals_pending
+    JOIN orchestration_v2_projection_threads AS thread
+      ON thread.thread_id = approval.thread_id AND thread.project_id = approval.project_id
+    JOIN projection_projects AS project ON project.project_id = thread.project_id
+    WHERE approval.status = 'pending'
+      AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
+  `.pipe(
+    Effect.flatMap(
+      Effect.forEach(({ id, expiresAt, ...scope }) =>
+        decodeScope(scope).pipe(Effect.map((scope) => ({ id, expiresAt, scope }))),
+      ),
+    ),
+    Effect.mapError(storageError("list-pending")),
+    Effect.withSpan("ThreadPolicyApprovalStore.listPending"),
+  );
+
   const purgeThread = Effect.fn("ThreadPolicyApprovalStore.purgeThread")(
     function* (threadId: ThreadId) {
       const currentThreadId = yield* capture(ThreadId, threadId, "purge-thread");
@@ -434,6 +467,7 @@ const make = Effect.gen(function* () {
     finalize,
     expire,
     cancelThread,
+    listPending,
     purgeThread,
     recordResponse,
     recoverResponse,
