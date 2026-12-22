@@ -181,6 +181,8 @@ export const ProviderAdapterEvent = Schema.Union([
     status: Schema.Literals(["pending", "completed", "cancelled"]),
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
+    /** `completed` only because the steer stopped waiting here; nothing shows that the agent read it. */
+    unconfirmed: Schema.optional(Schema.Literal(true)),
   }),
   // Start before the root terminal; clear only after the final covered projection.
   // Consumer lifetime cannot depend on a producer probe that runs ahead of its queue.
@@ -452,6 +454,7 @@ export class ProviderAdapterSteerRunUnsupportedError extends Schema.TaggedError<
   }
 }
 
+/** The steer was provably never sent, so the host runs it as the next turn instead of retrying. */
 export class ProviderAdapterSteerDeclinedError extends Schema.TaggedError<ProviderAdapterSteerDeclinedError>()(
   "ProviderAdapterSteerDeclinedError",
   {

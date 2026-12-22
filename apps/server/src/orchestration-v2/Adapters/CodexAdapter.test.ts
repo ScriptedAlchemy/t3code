@@ -1531,17 +1531,34 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         .steer("Use the smaller change.", { messageId: steerMessageId })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
+      if (Exit.isFailure(steered)) {
+        assert.propertyVal(
+          Cause.squash(steered.cause),
+          "_tag",
+          "ProviderAdapterSteerDeclinedError",
+        );
+      }
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
+      const late = yield* turn.steer("Too late.").pipe(Effect.flip);
+      assert.equal(late._tag, "ProviderAdapterSteerDeclinedError");
       assert.deepEqual(
         harness.eventsOf("steer.updated").map((event) => ({
           messageId: event.messageId,
           status: event.status,
           runId: event.runId,
+          ...(event.unconfirmed ? { unconfirmed: true } : {}),
         })),
         [
           { messageId: steerMessageId, status: "pending", runId: turn.runId },
           ...(scenario.rejected || scenario.recorded
-            ? [{ messageId: steerMessageId, status: "completed", runId: turn.runId }]
+            ? [
+                {
+                  messageId: steerMessageId,
+                  status: "completed",
+                  runId: turn.runId,
+                  ...(scenario.rejected ? { unconfirmed: true } : {}),
+                },
+              ]
             : []),
         ],
       );

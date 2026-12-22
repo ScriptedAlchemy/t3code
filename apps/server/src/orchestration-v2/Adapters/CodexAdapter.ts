@@ -10316,11 +10316,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               while (activeTurn?.turnRetryPending !== undefined) {
                 activeTurn = yield* Deferred.await(activeTurn.turnRetryPending);
               }
-              if (activeTurn === undefined) {
-                return yield* toProtocolError(
-                  `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
-                );
-              }
+              const declined = new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: CODEX_PROVIDER,
+                providerThreadId: turnInput.providerThread.id,
+                providerTurnId: turnInput.providerTurnId,
+              });
+              if (activeTurn === undefined) return yield* declined;
 
               yield* applyServiceTier(threadId, turnInput.modelSelection);
               const codexInput = yield* toCodexInput(
@@ -10364,8 +10365,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   // A steer Codex did not take is not waiting to be read; the caller handles the failure.
                   Effect.onError(() =>
                     pendingSteers.delete(clientUserMessageId)
-                      ? emitProviderEvent({ ...pendingSteer, status: "completed" })
+                      ? emitProviderEvent({
+                          ...pendingSteer,
+                          status: "completed",
+                          unconfirmed: true,
+                        })
                       : Effect.void,
+                  ),
+                  // An error reply is Codex refusing the steer; a lost reply proves nothing.
+                  Effect.mapError((cause) =>
+                    cause._tag === "CodexAppServerRequestError" ? declined : cause,
                   ),
                 );
               if (unsentNotes.length > 0) {
@@ -10386,14 +10395,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             },
             (effect, turnInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterSteerRunError({
-                      driver: CODEX_PROVIDER,
-                      providerThreadId: turnInput.providerThread.id,
-                      providerTurnId: turnInput.providerTurnId,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterSteerRunError({
+                        driver: CODEX_PROVIDER,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: turnInput.providerTurnId,
+                        cause,
+                      }),
                 ),
               ),
           ),

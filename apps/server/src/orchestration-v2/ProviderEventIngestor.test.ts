@@ -1,6 +1,7 @@
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { assert, describe, it } from "@effect/vitest";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -1444,7 +1445,7 @@ layer("ProviderEventIngestorV2", (it) => {
         threadId: threadEvent.threadId,
         itemId: steer.id,
       });
-      const steerUpdated = (status: "pending" | "completed") =>
+      const steerUpdated = (status: "pending" | "completed", unconfirmed = false) =>
         ingest({
           type: "steer.updated",
           driver: CODEX_DRIVER,
@@ -1453,11 +1454,21 @@ layer("ProviderEventIngestorV2", (it) => {
           messageId,
           status,
           ...(atPromptStart && status === "completed" ? { atPromptStart: true } : {}),
+          ...(unconfirmed ? { unconfirmed: true } : {}),
         });
 
       yield* ingest({ type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: steer });
       yield* steerUpdated("pending");
       assert.deepInclude(yield* projected, { status: "pending", completedAt: null });
+      if (!atPromptStart) {
+        // Readers take a completion after the start as proof that the agent read the steer.
+        yield* TestClock.adjust("1 second");
+        yield* steerUpdated("completed", true);
+        const unconfirmed = yield* projected;
+        assert.equal(unconfirmed?.status, "completed");
+        assert.deepEqual(unconfirmed?.completedAt, unconfirmed?.startedAt);
+        yield* steerUpdated("pending");
+      }
       const firstPosition = (yield* projected)!.ordinal;
       const answer: OrchestrationV2TurnItem = {
         id: TurnItemId.make("turn-item:answer-before-steer"),

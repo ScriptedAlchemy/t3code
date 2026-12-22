@@ -1799,6 +1799,105 @@ it.effect.each(declinedSteerTimings)(
     }),
 );
 
+// An ended turn can stay "running" in the projection long after the adapter closed it, so the
+// provider refuses every attempt while the run still looks steerable.
+it.effect.each([
+  { attempts: "every attempt is refused unsent", fails: 0, notice: false, runs: 2 },
+  { attempts: "one attempt is lost, then refused", fails: 1, notice: true, runs: 1 },
+  { attempts: "every attempt is lost", fails: 5, notice: true, runs: 1 },
+])("never loses or repeats a steer the turn could not take: $attempts", ({ fails, notice, runs }) =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      `steering-unread-${fails}`,
+      false,
+      true,
+      Effect.void,
+      true,
+      undefined,
+      (turn) =>
+        Effect.suspend(() => {
+          calls += 1;
+          const target = {
+            driver,
+            providerThreadId: turn.providerThread.id,
+            providerTurnId: turn.providerTurnId,
+          };
+          return Effect.fail(
+            calls <= fails
+              ? new ProviderAdapter.ProviderAdapterSteerRunError(target)
+              : new ProviderAdapter.ProviderAdapterSteerDeclinedError(target),
+          );
+        }),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const first = started[0]!;
+      const messageId = MessageId.make("message:unread");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("steer"),
+        threadId,
+        messageId,
+        text: "stop the queue",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: first.runId },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        yield* worker.drain();
+        yield* TestClock.adjust("30 seconds");
+      }
+      const waiting = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(calls, Math.min(5, fails + 1));
+      assert.equal(waiting.runs.find((run) => run.id === first.runId)?.status, "running");
+      assert.lengthOf(
+        waiting.turnItems.filter(
+          (item) => item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+        ),
+        notice ? 1 : 0,
+      );
+
+      const settled = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === first.runId &&
+            event.payload.status === "completed",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      const turn = waiting.providerTurns[0]!;
+      yield* Queue.offer(events, {
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+      });
+      yield* Queue.offer(events, {
+        type: "turn.terminal",
+        driver,
+        providerThreadId: turn.providerThreadId,
+        providerTurnId: turn.id,
+        runOrdinal: first.runOrdinal,
+        status: "completed",
+        failure: null,
+        threadDisposition: "reusable",
+      });
+      yield* Fiber.join(settled);
+      yield* worker.drain();
+      yield* orchestrator.resumeQueuedRuns;
+      yield* worker.drain();
+      assert.lengthOf(started, runs);
+      if (runs === 2) assert.equal(started[1]?.message.messageId, messageId);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 // regression: #41509 a declined steer of a delegated completion wake must still queue the wake
 it.effect("queues a delegated completion wake whose steer the provider declined", () =>
   Effect.gen(function* () {

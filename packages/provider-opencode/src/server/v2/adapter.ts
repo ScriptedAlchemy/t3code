@@ -5904,9 +5904,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             turn.providerTurn.id !== steerInput.providerTurnId ||
             turn.interrupted
           ) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: OPENCODE_PROVIDER,
-              detail: `OpenCode turn ${steerInput.providerTurnId} is not active`,
+            return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+              driver,
+              providerThreadId: steerInput.providerThread.id,
+              providerTurnId: steerInput.providerTurnId,
             });
           }
           const inboxID = steerPromptId(sessionId, steerInput.message.messageId);

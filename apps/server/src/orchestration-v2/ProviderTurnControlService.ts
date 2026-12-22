@@ -27,6 +27,7 @@ import {
 } from "@t3tools/provider-core/server/messageProvenance";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
+  EventId,
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -39,11 +40,12 @@ import {
   RunAttemptId,
   ThreadId,
   ThreadPolicyRefusal,
+  TurnItemId,
   isBuiltinChatPolicy,
   sameThreadPolicy,
   threadPolicyOf,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -88,6 +90,7 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     operation: Schema.Literals(["interrupt", "restart", "steer"]),
     providerTurnId: ProviderTurnId,
     turnCompleted: Schema.optional(Schema.Boolean),
+    /** The steer never reached the provider, so sending it as the next turn cannot repeat it. */
     steerDeclined: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
@@ -142,6 +145,13 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelSelection?: ModelSelection;
+  }) => Effect.Effect<void, ProviderTurnControlError>;
+  /** Tells the user about a steer that may or may not have arrived, since sending it again could repeat it. */
+  readonly reportUnconfirmedSteer: (input: {
+    readonly threadId: ThreadId;
+    readonly providerThreadId: ProviderThreadId;
+    readonly providerTurnId: ProviderTurnId;
+    readonly messageId: MessageId;
   }) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
@@ -349,6 +359,7 @@ export const layer: Layer.Layer<
           threadId: input.threadId,
           operation: input.operation,
           providerTurnId: input.providerTurnId,
+          ...(input.operation === "steer" ? { steerDeclined: true } : {}),
           cause: "The recorded provider execution target is no longer valid.",
         });
       }
@@ -369,7 +380,9 @@ export const layer: Layer.Layer<
             threadId: input.threadId,
             operation: "steer",
             providerTurnId: input.providerTurnId,
-            turnCompleted: providerTurn.status === "completed",
+            ...(providerTurn.status === "completed"
+              ? { turnCompleted: true }
+              : { steerDeclined: true }),
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }
@@ -408,6 +421,7 @@ export const layer: Layer.Layer<
           threadId: input.threadId,
           operation: input.operation,
           providerTurnId: input.providerTurnId,
+          ...(input.operation === "steer" ? { steerDeclined: true } : {}),
           cause: `Provider session ${input.providerSessionId} is not active.`,
         });
       }
@@ -777,6 +791,60 @@ export const layer: Layer.Layer<
                     providerTurnId: input.providerTurnId,
                     cause,
                   }),
+            ),
+          ),
+      ),
+      reportUnconfirmedSteer: Effect.fn("ProviderTurnControlService.reportUnconfirmedSteer")(
+        function* (input) {
+          const { message, run } = yield* projections.getProviderControlContext(
+            input.threadId,
+            input,
+          );
+          if (message === undefined || run === undefined) return;
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`event:unconfirmed-steer:${message.id}`),
+                type: "turn-item.updated",
+                threadId: input.threadId,
+                runId: run.id,
+                ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`turn-item:unconfirmed-steer:${message.id}`),
+                  threadId: input.threadId,
+                  runId: run.id,
+                  nodeId: run.rootNodeId,
+                  providerThreadId: input.providerThreadId,
+                  providerTurnId: input.providerTurnId,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  // EventSink allocates the real position, after the run's existing items.
+                  ordinal: 0,
+                  type: "system_notice",
+                  status: "completed",
+                  title: "Steer delivery not confirmed",
+                  message: `The agent did not confirm your steer, so it was not sent again. Resend it if the agent does not act on it: "${message.text}"`,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        },
+        (effect, input) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "steer",
+                  providerTurnId: input.providerTurnId,
+                  cause,
+                }),
             ),
           ),
       ),

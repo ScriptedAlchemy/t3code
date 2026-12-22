@@ -460,20 +460,55 @@ export const layerExecutor: Layer.Layer<
                 Effect.gen(function* () {
                   if (
                     !isProviderTurnControlError(error) ||
-                    (!error.turnCompleted && !error.steerDeclined) ||
                     effect.request.type !== "provider-turn.steer"
                   ) {
                     return yield* error;
                   }
+                  const runsNext = error.turnCompleted === true || error.steerDeclined === true;
+                  // A steer held back by its thread's policy keeps waiting whatever its attempt count.
+                  if (
+                    !runsNext &&
+                    (options?.willRetry !== false || hasThreadPolicyFailure(Cause.fail(error)))
+                  ) {
+                    return yield* error;
+                  }
+                  const messageId = effect.request.messageId;
                   const projection = yield* threads.getThreadRecords(
                     effect.threadId,
                     ["messages", "runs"],
-                    { messageIds: [effect.request.messageId] },
+                    { messageIds: [messageId] },
                   );
-                  const messageId = effect.request.messageId;
                   const message = projection.messages.find((item) => item.id === messageId);
                   const run = projection.runs.find((item) => item.id === message?.runId);
                   if (message === undefined || run === undefined) return yield* error;
+                  // Wakes may repeat, because they are offered until the agent reads them.
+                  const mayRepeat =
+                    message.delegatedCompletion !== undefined || message.notification !== undefined;
+                  // A refusal only proves this attempt was not sent; an earlier one may have been.
+                  const mayHaveArrived =
+                    !runsNext || (error.steerDeclined === true && effect.attemptCount > 1);
+                  if (mayHaveArrived && !mayRepeat) {
+                    // A steer left pending is sent when its run ends, so it needs no notice.
+                    const { turnItems } = yield* threads.getThreadRecords(
+                      effect.threadId,
+                      ["turnItems"],
+                      { turnItemTypes: ["user_message"], turnItemStatuses: ["pending"] },
+                    );
+                    if (
+                      !turnItems.some(
+                        (item) => item.type === "user_message" && item.messageId === messageId,
+                      )
+                    ) {
+                      yield* providerTurnControl.reportUnconfirmedSteer({
+                        threadId: effect.threadId,
+                        providerThreadId: effect.request.providerThreadId,
+                        providerTurnId: effect.request.providerTurnId,
+                        messageId,
+                      });
+                    }
+                    if (runsNext) return;
+                  }
+                  if (!runsNext) return yield* error;
                   // A turn can complete while Stop is in flight. Keep the source run so the
                   // orchestrator checks its Stop marker instead of treating this as a new send.
                   yield* threads

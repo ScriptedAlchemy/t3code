@@ -4075,6 +4075,46 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["ended turn", "failed offer", "result without an echo"] as const)(
+    "never reports an unread steer as read: %s",
+    (scenario) =>
+      Effect.gen(function* () {
+        let failOffer = false;
+        const h = yield* makeClaudeHarness({
+          query: {
+            onOffer: () =>
+              failOffer ? Effect.fail(claudeRunnerError("offer", "rejected offer")) : Effect.void,
+          },
+        });
+        const turn = yield* h.startTurn("Run the slow build.");
+        if (scenario === "ended turn") {
+          yield* h.claude.emitAndWait(
+            F.result({ result: "Built.", userMessageUuid: h.claude.promptUuid(0) }),
+          );
+          yield* h.awaitTerminal(1);
+        }
+        failOffer = scenario === "failed offer";
+        const steered = h.steerTurn(turn, "Stop the queue.");
+        if (scenario === "result without an echo") {
+          yield* steered;
+          yield* h.claude.emitAndWait(F.result({ result: "Built." }));
+          yield* h.awaitTerminal(1);
+        } else {
+          assert.equal((yield* Effect.flip(steered))._tag, "ProviderAdapterSteerDeclinedError");
+          assert.lengthOf(h.claude.offers(), 1);
+        }
+        assert.deepEqual(
+          h.harness.eventsOf("steer.updated").map((e) => [e.status, e.unconfirmed === true]),
+          scenario === "ended turn"
+            ? []
+            : [
+                ["pending", false],
+                ["completed", true],
+              ],
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "sends the model id Claude Code reported for the selected catalog model and pins alias custom models",
     () =>

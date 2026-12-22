@@ -855,7 +855,13 @@ export const layer: Layer.Layer<
                   payload: {
                     ...item,
                     status: input.event.status,
-                    completedAt: input.event.status === "pending" ? null : occurredAt,
+                    // Only a completion later than the start counts as read, so an unconfirmed one keeps it.
+                    completedAt:
+                      input.event.status === "pending"
+                        ? null
+                        : input.event.unconfirmed
+                          ? item.startedAt
+                          : occurredAt,
                     updatedAt: occurredAt,
                   },
                   runId: item.runId,

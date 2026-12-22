@@ -2310,7 +2310,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               !validateThread(args.providerThread) ||
               turn.compact
             )
-              return yield* protocolError("This Muse turn cannot be steered");
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: MUSE_PROVIDER,
+                providerThreadId: args.providerThread.id,
+                providerTurnId: args.providerTurnId,
+              });
             const parts = yield* prompt(args.message);
             const result = yield* request("turn/steer", {
               expectedTurnId: turn.nativeId,
@@ -2322,14 +2326,15 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           (effect, args) =>
             effect.pipe(
               commands.withPermits(1),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterSteerRunError({
-                    driver: MUSE_PROVIDER,
-                    providerThreadId: args.providerThread.id,
-                    providerTurnId: args.providerTurnId,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                cause._tag === "ProviderAdapterSteerDeclinedError"
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver: MUSE_PROVIDER,
+                      providerThreadId: args.providerThread.id,
+                      providerTurnId: args.providerTurnId,
+                      cause,
+                    }),
               ),
             ),
         ),

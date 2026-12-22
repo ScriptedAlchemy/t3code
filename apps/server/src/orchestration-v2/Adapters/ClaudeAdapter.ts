@@ -10971,7 +10971,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           context: ActiveClaudeTurnContext,
           messageId: MessageId,
           status: "pending" | "completed" | "cancelled",
-          atPromptStart = false,
+          detail: { readonly atPromptStart?: true; readonly unconfirmed?: true } = {},
         ) =>
           emitProviderEvent({
             type: "steer.updated",
@@ -10980,7 +10980,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             runId: context.input.runId,
             messageId,
             status,
-            ...(atPromptStart ? { atPromptStart: true } : {}),
+            ...detail,
           });
 
         // A held result's usage joins the steered segments once another result settles the turn.
@@ -11129,7 +11129,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               context,
               steer.messageId,
               "completed",
-              message.type !== "result",
+              message.type === "result" ? {} : { atPromptStart: true },
             );
           }
           // Claude removed the steer before reading it. Its item stays pending, so the orchestrator
@@ -11212,6 +11212,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               input.context,
               messageId,
               input.status === "completed" ? "completed" : "cancelled",
+              input.status === "completed" ? { unconfirmed: true } : {},
             );
           }
           if (input.context.compaction?.status === "running") {
@@ -16594,31 +16595,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const steerTurn = Effect.fn("ClaudeAdapter.steerTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterSteerInput) {
+            const declined = new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+              driver: CLAUDE_PROVIDER,
+              providerThreadId: turnInput.providerThread.id,
+              providerTurnId: turnInput.providerTurnId,
+            });
             modelCatalog = yield* loadModelCatalog;
             const existing = yield* Ref.get(queryContext);
-            if (existing === null) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CLAUDE_PROVIDER,
-                detail: `Claude provider thread ${turnInput.providerThread.id} has no live query.`,
-              });
-            }
+            if (existing === null) return yield* declined;
             const currentTurn = yield* Ref.get(activeTurn);
-            if (currentTurn?.providerTurnId !== turnInput.providerTurnId) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CLAUDE_PROVIDER,
-                detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
-              });
-            }
+            // The host can show a turn as running long after Claude ended it, so a retry may never succeed.
+            if (currentTurn?.providerTurnId !== turnInput.providerTurnId) return yield* declined;
             // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
             if (hasClaudeSkillMention(turnInput.message.text)) {
               const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
               if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
-                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                  driver: CLAUDE_PROVIDER,
-                  providerThreadId: turnInput.providerThread.id,
-                  providerTurnId: turnInput.providerTurnId,
-                });
+                return yield* declined;
               }
             }
             // Claude echoes this uuid once it accepts the steer.
@@ -16704,17 +16697,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // The turn can end while the message is prepared or the selection changes.
             // A steer offered then would start a new turn the orchestrator never
-            // asked for, so the steer fails and the orchestrator starts the follow-up turn.
+            // asked for, so the steer is declined and the orchestrator starts the follow-up turn.
             if (
               (yield* Ref.get(activeTurn))?.providerTurnId !== turnInput.providerTurnId ||
               (yield* Ref.get(queryContext)) !== existing ||
               // No yield between this check and the set below.
               currentTurn.steersClosed
             ) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CLAUDE_PROVIDER,
-                detail: `Claude provider turn ${turnInput.providerTurnId} ended before the steer was sent.`,
-              });
+              return yield* declined;
             }
             // Register before offering: Claude can start the steer and end the turn before offer returns.
             const messageId = turnInput.message.messageId;
@@ -16740,9 +16730,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ).pipe(
               Effect.onError(() =>
                 currentTurn.pendingSteers.delete(steerUuid)
-                  ? emitSteerStatus(currentTurn, messageId, "completed")
+                  ? emitSteerStatus(currentTurn, messageId, "completed", { unconfirmed: true })
                   : Effect.void,
               ),
+              Effect.mapError((cause) => (offerCommitted ? cause : declined)),
             );
             yield* scheduleSteerBackgroundMoves(currentTurn, existing);
           },
