@@ -394,25 +394,15 @@ const make = Effect.gen(function* () {
       recorded !== undefined && !recorded.has(project.projectId);
     const claims = (identity: string | undefined) =>
       identity === undefined ? undefined : (owners.get(identity) ?? followers.get(identity));
-    const placeOf = (folder: string) =>
-      canonical(folder).pipe(Effect.map(Option.getOrElse(() => path.resolve(folder))));
-    const ownerOf = (start: string) =>
-      innermost(start, (identity) => Effect.succeed(claims(identity)));
     const contains = Effect.fnUntraced(function* (worktree: string) {
-      const start = yield* placeOf(worktree);
-      const owner = yield* ownerOf(start);
+      const start = Option.getOrElse(yield* canonical(worktree), () => path.resolve(worktree));
+      const owner = yield* innermost(start, (identity) => Effect.succeed(claims(identity)));
       const identity = (yield* identify(start)) ?? "";
       return [owner, opened.get(identity), users.get(identity)].some(isOthers);
     });
-    /**
-     * Whether another project holds this repository's folder. Unlike a worktree, what others open
-     * below it or do in it leaves the repository where it is.
-     */
-    const holds = (folder: string) =>
-      placeOf(folder).pipe(Effect.flatMap(ownerOf), Effect.map(isOthers));
     /** Whether another project's folder starts exactly here. */
     const startsAt = (identity: string) => isOthers(claims(identity));
-    return { contains, holds, startsAt };
+    return { contains, startsAt };
   });
 
   const repositorySources = Effect.fn("FeatureProjectRepositories.repositorySources")(function* (
@@ -537,8 +527,10 @@ const make = Effect.gen(function* () {
     );
     const isChosen = ({ original, primary }: RepositorySource) => primary || added.has(original);
     if (sources.every(isChosen)) return sources;
+    // Only the folder at or around a repository decides. Unlike for a worktree, what others open
+    // below it or do in it is not looked up, so nothing is passed here.
     const others = yield* readOtherProjects(project, []);
-    const isOwn = (folder: string) => others.holds(folder).pipe(Effect.map((theirs) => !theirs));
+    const isOwn = (folder: string) => others.contains(folder).pipe(Effect.map((theirs) => !theirs));
     const checkouts = (yield* taskFolders.list.pipe(Effect.mapError(asUnavailable)))
       .filter((task) => task.projectId === project.projectId)
       .flatMap((task) => task.repositories);
