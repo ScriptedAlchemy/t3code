@@ -12,29 +12,39 @@ import type { ProjectRow, ProjectStoreV2 } from "../orchestration-v2/ProjectStor
 const limit = 24;
 const unavailable = () => new FeatureServiceError({ reason: "unavailable" });
 
+type AdmittedProject = Pick<ProjectRow, "projectId" | "createdAt" | "workspaceRoot">;
+
+/** Fails unless the invocation is current and the project is still the admitted, unarchived one. */
+export const verifyAdmittedProject = Effect.fn("verifyAdmittedProject")(function* (
+  { projectId, createdAt, workspaceRoot }: AdmittedProject,
+  projects: Pick<ProjectStoreV2["Service"], "get">,
+  isCurrent: Effect.Effect<boolean>,
+) {
+  if (!(yield* isCurrent)) return yield* unavailable();
+  const latest = yield* projects.get(projectId).pipe(Effect.mapError(unavailable));
+  if (
+    Option.isNone(latest) ||
+    latest.value.projectId !== projectId ||
+    latest.value.archivedAt !== null ||
+    latest.value.deletedAt !== null ||
+    latest.value.createdAt !== createdAt ||
+    latest.value.workspaceRoot !== workspaceRoot ||
+    !(yield* isCurrent)
+  ) {
+    return yield* unavailable();
+  }
+  return latest.value;
+});
+
 /** The invocation owns the live permission and caller checks. */
 export function readOpenIssues(
-  project: Pick<ProjectRow, "projectId" | "createdAt" | "workspaceRoot">,
+  project: AdmittedProject,
   projects: Pick<ProjectStoreV2["Service"], "get">,
   service: Pick<IssueService["Service"], "list">,
   isCurrent: Effect.Effect<boolean>,
 ): NonNullable<FeatureServiceInvocation["Service"]["readOpenIssues"]> {
-  const { projectId, createdAt, workspaceRoot } = project;
-  const verifyProject = Effect.gen(function* () {
-    if (!(yield* isCurrent)) return yield* unavailable();
-    const latest = yield* projects.get(projectId).pipe(Effect.mapError(unavailable));
-    if (
-      Option.isNone(latest) ||
-      latest.value.projectId !== projectId ||
-      latest.value.archivedAt !== null ||
-      latest.value.deletedAt !== null ||
-      latest.value.createdAt !== createdAt ||
-      latest.value.workspaceRoot !== workspaceRoot ||
-      !(yield* isCurrent)
-    ) {
-      return yield* unavailable();
-    }
-  });
+  const { projectId } = project;
+  const verifyProject = verifyAdmittedProject(project, projects, isCurrent);
 
   return Effect.gen(function* () {
     yield* verifyProject;

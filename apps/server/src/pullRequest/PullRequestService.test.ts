@@ -73,7 +73,7 @@ function project(input: {
   };
 }
 
-function changeRequest(number: number, updatedAt: string): ProviderChangeRequest {
+function changeRequest(number: number, updatedAt: string): Omit<ProviderChangeRequest, "headSha"> {
   return {
     number,
     title: `Change request ${number}`,
@@ -322,6 +322,54 @@ it.effect(
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),
+);
+
+it.effect("stops serving a repository's cached rows once the project no longer tracks it", () =>
+  Effect.gen(function* () {
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [{ name: "api", path: "/api" }],
+    };
+    const { repositoryIdentity } = project({
+      id: "x",
+      title: "x",
+      workspaceRoot: "/api",
+      repository: "acme/api",
+    });
+    const reads: Array<string> = [];
+    const { service, bumpProjectTopology } = yield* makePullRequestServiceHarness({
+      projects: [tracking],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.sync(() => {
+              reads.push(repository);
+              return {
+                items: [
+                  { ...changeRequest(1, "2026-07-02T00:00:00Z"), headSha: `head-of-${repository}` },
+                ],
+                truncated: false,
+                continues: false,
+              };
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(cwd === "/api" ? (repositoryIdentity ?? null) : null),
+    });
+    const list = service
+      .list({ state: "open", projectId: tracking.id })
+      .pipe(Effect.map(({ entries }) => entries.map(({ headSha }) => headSha).toSorted()));
+    // Readers asking together, and again within the cache lifetime, cost one read per repository.
+    const together = yield* Effect.all([list, list, list], { concurrency: "unbounded" });
+    for (const heads of [...together, yield* list]) {
+      assert.deepStrictEqual(heads, ["head-of-acme/api", "head-of-acme/web"]);
+    }
+    assert.deepStrictEqual(reads.toSorted(), ["acme/api", "acme/web"]);
+
+    yield* bumpProjectTopology({ ...tracking, trackedFolders: [] });
+    assert.deepStrictEqual(yield* list, ["head-of-acme/web"]);
+  }),
 );
 
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>

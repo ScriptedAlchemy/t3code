@@ -489,6 +489,14 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   }
   if (release.evidence?.openIssues && release.evidence.version !== "3")
     throw new Error("Open issue evidence requires version 3.");
+  if (release.evidence?.openPullRequests && release.evidence.version !== "3")
+    throw new Error("Open pull request evidence requires version 3.");
+  if (release.evidence?.projectWorktrees) {
+    if (release.evidence.version !== "3")
+      throw new Error("Project worktree evidence requires version 3.");
+    if (!release.projectWorkers?.length)
+      throw new Error("Project worktree evidence requires a project worker to query.");
+  }
   if (release.evidence !== undefined && release.format < 22)
     throw new Error("Feature evidence requires manifest format 22 or later.");
   if (release.evidence?.version === "2" && release.format < 28)

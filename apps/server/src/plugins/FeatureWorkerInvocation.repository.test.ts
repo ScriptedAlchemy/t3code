@@ -22,7 +22,11 @@ import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
-import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
+import {
+  makeProjectWorkerQueries,
+  makeProjectWorktreeQueries,
+  makeThreadWorkerQuery,
+} from "./FeatureWorkerInvocation.ts";
 
 const environmentId = EnvironmentId.make("environment:worker-repository");
 const projectId = ProjectId.make("project:worker-repository");
@@ -151,10 +155,49 @@ const fixture = Effect.gen(function* () {
       repositories,
     });
 
+  const runGit = Effect.fn("test.workerRepository.git")(function* (
+    root: string,
+    ...args: ReadonlyArray<string>
+  ) {
+    yield* vcs.run({
+      operation: "test.workerRepository.git",
+      command: "git",
+      cwd: root,
+      spawnCwd,
+      args: ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args],
+      env: {
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
+      },
+    });
+  });
+  const worktreeRoot = path.join(tmp, "linked");
+
   return {
     trackedRoot,
     zeroThreadRoot,
     makeProjectQueries,
+    zeroThreadProject,
+    worktreeRoot,
+    addWorktree: runGit(trackedRoot, "commit", "--allow-empty", "-m", "initial").pipe(
+      Effect.andThen(runGit(trackedRoot, "worktree", "add", "-b", "linked", worktreeRoot)),
+    ),
+    replaceWorktree: runGit(trackedRoot, "worktree", "remove", worktreeRoot).pipe(
+      Effect.andThen(runGit(trackedRoot, "worktree", "add", worktreeRoot, "linked")),
+      Effect.orDie,
+    ),
+    makeWorktreeQueries: (
+      query: QueryProjectWorker,
+      verifyProject: Effect.Effect<ProjectStore.ProjectRow, FeatureServiceError> = Effect.succeed(
+        zeroThreadProject,
+      ),
+    ) =>
+      makeProjectWorktreeQueries({
+        query,
+        project: zeroThreadProject,
+        verifyProject,
+        repositories,
+      }),
     replaceZeroThreadRoot: fs
       .rename(zeroThreadRoot, path.join(tmp, "retired-zero-thread"))
       .pipe(Effect.andThen(initRepository(zeroThreadRoot)), Effect.orDie),
@@ -338,5 +381,98 @@ it.live("refuses every project read once the admitted project changes", () =>
       ),
     );
     expect(worker).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("queries a linked worktree by an opaque id and discloses no path", () =>
+  Effect.gen(function* () {
+    const { addWorktree, makeWorktreeQueries, worktreeRoot, trackedRoot } = yield* fixture;
+    yield* addWorktree;
+    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const queries = makeWorktreeQueries(worker);
+
+    const listed = yield* queries.readProjectWorktrees;
+    expect(listed).toEqual({
+      worktrees: [
+        {
+          id: expect.any(String),
+          repositoryId: expect.any(String),
+          name: "linked",
+          branch: "linked",
+          head: expect.stringMatching(/^[a-f0-9]{40}$/u),
+        },
+      ],
+      truncated: false,
+      partial: false,
+      observedAt: expect.any(String),
+    });
+    const id = listed.worktrees[0]!.id;
+    expect(yield* queries.queryProjectWorktree(workerId, resourceId, request, id)).toBe(reply);
+    expect(worker.mock.calls).toEqual([
+      [zeroThreadProjectId, null, workerId, resourceId, request, worktreeRoot],
+    ]);
+    for (const wrong of [worktreeRoot, trackedRoot, listed.worktrees[0]!.repositoryId, 42]) {
+      assertServiceUnavailable(
+        yield* Effect.flip(
+          queries.queryProjectWorktree(workerId, resourceId, request, wrong as string),
+        ),
+      );
+    }
+    expect(worker).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("withholds worktree reads when the checkout or access changes while they run", () =>
+  Effect.gen(function* () {
+    const { addWorktree, makeWorktreeQueries, replaceWorktree, zeroThreadProject } = yield* fixture;
+    yield* addWorktree;
+    const { worktrees } = yield* makeWorktreeQueries(() => Effect.succeed(reply))
+      .readProjectWorktrees;
+    const id = worktrees[0]!.id;
+
+    let allowed = true;
+    let current = zeroThreadProject;
+    const verifyProject = Effect.suspend(() =>
+      allowed
+        ? Effect.succeed(current)
+        : Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+    );
+    const during = (change: () => void) =>
+      makeWorktreeQueries(() => Effect.sync(change).pipe(Effect.as(reply)), verifyProject)
+        .queryProjectWorktree(workerId, resourceId, request, id)
+        .pipe(Effect.flip);
+    assertServiceUnavailable(yield* during(() => (allowed = false)));
+    const never = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const revoked = makeWorktreeQueries(never, verifyProject);
+    assertServiceUnavailable(yield* Effect.flip(revoked.readProjectWorktrees));
+    assertServiceUnavailable(
+      yield* Effect.flip(revoked.queryProjectWorktree(workerId, resourceId, request, id)),
+    );
+    expect(never).not.toHaveBeenCalled();
+    allowed = true;
+    assertServiceUnavailable(
+      yield* during(() => (current = { ...zeroThreadProject, trackedFolders: [] })),
+    );
+
+    // The project stops tracking the folder, or loses access, between the listing's own checks.
+    for (const after of [
+      Effect.succeed({ ...zeroThreadProject, trackedFolders: [] }),
+      Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+    ]) {
+      let checks = 0;
+      const changing = Effect.suspend(() =>
+        checks++ === 0 ? Effect.succeed(zeroThreadProject) : after,
+      );
+      assertServiceUnavailable(
+        yield* Effect.flip(
+          makeWorktreeQueries(() => Effect.succeed(reply), changing).readProjectWorktrees,
+        ),
+      );
+    }
+    assertServiceUnavailable(
+      yield* makeWorktreeQueries(() => replaceWorktree.pipe(Effect.as(reply)))
+        .queryProjectWorktree(workerId, resourceId, request, id)
+        .pipe(Effect.flip),
+    );
   }).pipe(Effect.provide(testLayer)),
 );

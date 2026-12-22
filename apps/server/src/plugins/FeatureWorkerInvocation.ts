@@ -8,9 +8,11 @@ import {
   FeatureServiceError,
   type FeatureServiceInvocation,
 } from "@t3tools/plugin-api/feature-services";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import type * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import type * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
@@ -155,4 +157,64 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
     Effect.mapError(serviceUnavailable),
   );
   return { queryProjectRoot, readProjectRepositories, queryProjectRepository };
+};
+
+type ProjectWorktreeQueries = Required<
+  Pick<FeatureServiceInvocation["Service"], "readProjectWorktrees" | "queryProjectWorktree">
+>;
+
+/**
+ * Reads of Git worktrees linked to the project's repositories, with the same checks around each
+ * read as `makeProjectWorkerQueries`. A folder untracked during a read withdraws its worktrees.
+ */
+export const makeProjectWorktreeQueries = (
+  input: Omit<ProjectWorkerQueryInput, "checkouts">,
+): ProjectWorktreeQueries => {
+  const { query, project, verifyProject, repositories } = input;
+  const readWorktrees = Effect.fn("FeatureServiceInvocation.readWorktrees")(function* (
+    worktreeId?: string,
+  ) {
+    const before = yield* verifyProject;
+    const inventory = yield* repositories.projectWorktrees(before, worktreeId);
+    const after = yield* verifyProject;
+    if (!sameProjectFolders(before.trackedFolders, after.trackedFolders)) {
+      return yield* serviceUnavailable();
+    }
+    return inventory;
+  });
+  const readProjectWorktrees = Effect.gen(function* () {
+    const observedAt = DateTime.formatIso(yield* DateTime.now);
+    const { worktrees, truncated, partial } = yield* readWorktrees();
+    return Object.freeze({
+      worktrees: Object.freeze(
+        worktrees.map(({ id, repositoryId, name, branch, head }) =>
+          Object.freeze({ id, repositoryId, name, branch, head }),
+        ),
+      ),
+      truncated,
+      partial,
+      observedAt,
+    });
+  }).pipe(Effect.mapError(serviceUnavailable));
+  const queryProjectWorktree = Effect.fn("FeatureServiceInvocation.queryProjectWorktree")(
+    function* (workerId: string, resourceId: string, value: Json, worktreeId: string) {
+      // Without a well-formed id the host would list every worktree, which selects none.
+      if (typeof worktreeId !== "string") return yield* serviceUnavailable();
+      const [worktree] = (yield* readWorktrees(worktreeId)).worktrees;
+      if (worktree === undefined) return yield* serviceUnavailable();
+      const result = yield* query(
+        project.projectId,
+        null,
+        workerId,
+        resourceId,
+        value,
+        worktree.root,
+      );
+      const [after] = (yield* readWorktrees(worktreeId)).worktrees;
+      if (after?.root !== worktree.root) return yield* serviceUnavailable();
+      return result;
+    },
+    Effect.mapError(serviceUnavailable),
+  );
+  return { readProjectWorktrees, queryProjectWorktree };
 };

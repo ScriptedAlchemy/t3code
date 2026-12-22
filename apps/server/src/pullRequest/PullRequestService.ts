@@ -1739,6 +1739,7 @@ const make = Effect.gen(function* () {
       url: input.item.url,
       author: input.item.author,
       headBranch: input.item.headBranch,
+      ...(input.item.headSha ? { headSha: input.item.headSha } : {}),
       baseBranch: input.item.baseBranch,
       state: input.item.state,
       isDraft: input.item.isDraft,
@@ -3844,35 +3845,42 @@ const make = Effect.gen(function* () {
     },
   );
   const list: PullRequestService["Service"]["list"] = (input) => {
-    const key = JSON.stringify([
-      listingsEpoch,
-      input.state,
-      input.involvement ?? null,
-      input.filters === undefined
-        ? null
-        : [
-            input.filters.draft ?? null,
-            input.filters.review ?? null,
-            input.filters.checks ?? null,
-            input.filters.author ?? null,
-            input.filters.labels ?? null,
-            input.filters.excludedLabels ?? null,
-          ],
-      input.projectId ?? null,
-      input.projectIds === undefined ? null : [...input.projectIds].sort(),
-      input.host ?? null,
-      input.limit ?? null,
-      // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
-      input.query?.normalize("NFC") ?? null,
-      input.cursors === undefined
-        ? null
-        : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
-    ]);
+    const keyAt = (topologyRevision: number) =>
+      JSON.stringify([
+        // A folder the project no longer tracks must not keep serving its repository's rows.
+        [listingsEpoch, topologyRevision],
+        input.state,
+        input.involvement ?? null,
+        input.filters === undefined
+          ? null
+          : [
+              input.filters.draft ?? null,
+              input.filters.review ?? null,
+              input.filters.checks ?? null,
+              input.filters.author ?? null,
+              input.filters.labels ?? null,
+              input.filters.excludedLabels ?? null,
+            ],
+        input.projectId ?? null,
+        input.projectIds === undefined ? null : [...input.projectIds].sort(),
+        input.host ?? null,
+        input.limit ?? null,
+        // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
+        input.query?.normalize("NFC") ?? null,
+        input.cursors === undefined
+          ? null
+          : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
+      ]);
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
-      Effect.catchCauseIf(
-        (cause) => Cause.hasInterruptsOnly(cause),
-        (_cause) => Cache.get(listCache, key),
+    return projects.topologyRevision.pipe(
+      Effect.map(keyAt),
+      Effect.flatMap((key) =>
+        Cache.get(listCache, key).pipe(
+          Effect.catchCauseIf(
+            (cause) => Cause.hasInterruptsOnly(cause),
+            (_cause) => Cache.get(listCache, key),
+          ),
+        ),
       ),
     );
   };

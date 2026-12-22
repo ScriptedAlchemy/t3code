@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Repository keys must use the same deterministic SHA-256 as previous bindings.
 import * as NodeCrypto from "node:crypto";
 
-import type { PluginOperationScope } from "@t3tools/contracts";
+import { type PluginOperationScope, VcsProcessExitError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -10,7 +10,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -39,6 +41,19 @@ interface ThreadRepository extends Repository {
   readonly projectRepositoryId: string;
 }
 
+interface ProjectWorktree extends Repository {
+  readonly repositoryId: string;
+  readonly branch: string | null;
+  readonly head: string | null;
+}
+
+interface ProjectWorktrees {
+  readonly worktrees: ReadonlyArray<ProjectWorktree>;
+  readonly truncated: boolean;
+  /** A repository or registered worktree could not be read. */
+  readonly partial: boolean;
+}
+
 interface RepositoryCheckout {
   readonly repositoryId: string;
   readonly checkout: string;
@@ -63,6 +78,11 @@ export class FeatureProjectRepositories extends Context.Service<
       readonly repositoryId?: string;
       readonly threadCheckoutOnly: boolean;
     }) => Effect.Effect<ReadonlyArray<ThreadRepository>, FeatureProjectRepositoryError>;
+    /** Linked worktrees of the project's repositories, or the one an id still selects. */
+    readonly projectWorktrees: (
+      project: ProjectStore.ProjectRow,
+      worktreeId?: string,
+    ) => Effect.Effect<ProjectWorktrees, FeatureProjectRepositoryError>;
     readonly projectInventory: (
       project: ProjectStore.ProjectRow,
     ) => Effect.Effect<ProjectInventory>;
@@ -76,10 +96,51 @@ interface RepositorySource {
 }
 
 const repositoryIdPattern = /^[a-f0-9]{64}\.[a-f0-9]{64}$/;
+const worktreeIdPattern = /^[a-f0-9]{64}\.[a-f0-9]{64}\.[a-f0-9]{64}$/;
+const gitObjectIdPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+/** One repository can hold hundreds of agent worktrees. */
+export const PROJECT_WORKTREE_LIMIT = 512;
+const WORKTREE_READ_TIMEOUT = "20 seconds";
+/** Shared by every plugin's worktree reads, so they leave Git capacity for the user's own work. */
+const WORKTREE_GIT_CONCURRENCY = 2;
 const hash = (value: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const isExitError = Schema.is(VcsProcessExitError);
 const asUnavailable = (cause: unknown) =>
   new FeatureProjectRepositoryError({ reason: "unavailable", cause });
+
+const isMissing = (error: FeatureProjectRepositoryError) =>
+  PlatformError.isPlatformError(error.cause) && error.cause.reason._tag === "NotFound";
+/** The folder is not a Git checkout, as opposed to one that could not be read this time. */
+const isNotCheckout = (error: FeatureProjectRepositoryError) =>
+  error.cause === undefined || isMissing(error) || isExitError(error.cause);
+
+interface WorktreeCandidate {
+  readonly path: string;
+  readonly branch: string | null;
+  readonly head: string | null;
+}
+
+/** Parses `git worktree list --porcelain -z`. The first record is the main or bare repository. */
+const parseLinkedWorktrees = (output: string): ReadonlyArray<WorktreeCandidate> =>
+  output
+    .split("\0\0")
+    .slice(1)
+    .flatMap((record) => {
+      const fields = record.split("\0");
+      const value = (label: string) =>
+        fields.find((field) => field.startsWith(label + " "))?.slice(label.length + 1);
+      const worktree = value("worktree");
+      const head = value("HEAD");
+      if (worktree === undefined) return [];
+      return [
+        {
+          path: worktree,
+          branch: value("branch")?.replace(/^refs\/heads\//, "") ?? null,
+          head: head && gitObjectIdPattern.test(head) && !/^0+$/.test(head) ? head : null,
+        },
+      ];
+    });
 
 const uniqueBy = <A>(entries: ReadonlyArray<A>, key: (entry: A) => string) => {
   const unique = new Map<string, A>();
@@ -101,6 +162,11 @@ const make = Effect.gen(function* () {
   const environmentId = yield* identity.getEnvironmentId;
   const platform = yield* HostProcess.Platform;
   const spawnCwd = yield* HostProcess.WorkingDirectory;
+  const gitEnv = {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
+    GIT_NO_LAZY_FETCH: "1",
+  };
 
   const directory = Effect.fn("FeatureProjectRepositories.directory")(function* (
     candidate: string,
@@ -140,11 +206,7 @@ const make = Effect.gen(function* () {
           "--git-common-dir",
           "--absolute-git-dir",
         ],
-        env: {
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
-          GIT_NO_LAZY_FETCH: "1",
-        },
+        env: gitEnv,
         timeoutMs: 5_000,
         maxOutputBytes: 16_384,
         outputMode: "error",
@@ -175,6 +237,107 @@ const make = Effect.gen(function* () {
   });
 
   type Checkout = Effect.Success<ReturnType<typeof resolveCheckout>>;
+
+  const worktreeGit = yield* Semaphore.make(WORKTREE_GIT_CONCURRENCY);
+
+  const listLinkedWorktrees = Effect.fn("FeatureProjectRepositories.listLinkedWorktrees")(
+    function* (source: Checkout) {
+      const list = (...args: ReadonlyArray<string>) =>
+        worktreeGit.withPermit(
+          git.run({
+            operation: "FeatureProjectRepositories.listLinkedWorktrees",
+            command: "git",
+            cwd: source.root.path,
+            spawnCwd,
+            args: [
+              "--no-optional-locks",
+              ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+              "-C",
+              source.root.path,
+              "worktree",
+              "list",
+              "--porcelain",
+              ...args,
+            ],
+            env: gitEnv,
+            timeoutMs: 10_000,
+            maxOutputBytes: 1_048_576,
+            outputMode: "error",
+          }),
+        );
+      // Pre-2.36 Git rejects worktree list -z; normalize its line output to NUL records.
+      const result = yield* list("-z").pipe(
+        Effect.catchTags({
+          VcsProcessExitError: () =>
+            list().pipe(
+              Effect.map((output) => ({
+                ...output,
+                stdout: output.stdout.replaceAll("\n", "\0"),
+              })),
+            ),
+        }),
+        Effect.mapError(asUnavailable),
+      );
+      return {
+        candidates: parseLinkedWorktrees(result.stdout),
+        readable: result.stdoutInvalidUtf8 !== true && !result.stdoutTruncated,
+      };
+    },
+  );
+
+  /** Reads the path one of Git's small link files holds, resolved against that file's folder. */
+  const readLink = Effect.fn("FeatureProjectRepositories.readLink")(function* (
+    file: string,
+    prefix = "",
+  ) {
+    const stat = yield* fs.lstat(file).pipe(Effect.mapError(asUnavailable));
+    if (stat.type !== "File" || stat.size > 16_384n) {
+      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+    }
+    const content = (yield* fs.readFileString(file).pipe(Effect.mapError(asUnavailable))).replace(
+      /\r?\n$/,
+      "",
+    );
+    if (!content.startsWith(prefix) || content.length === prefix.length) {
+      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+    }
+    return path.resolve(path.dirname(file), content.slice(prefix.length));
+  });
+
+  /**
+   * Resolves a listed worktree only when both sides agree: the checkout names an admin folder of
+   * this repository, and that folder names the checkout back. Files are read directly because a
+   * Git process per worktree would cost hundreds of spawns. Undefined means another repository's.
+   */
+  const resolveLinkedWorktree = Effect.fn("FeatureProjectRepositories.resolveLinkedWorktree")(
+    function* (source: Checkout, candidate: string) {
+      if (!path.isAbsolute(candidate) || candidate.length > 8_192) {
+        return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+      }
+      const root = yield* directory(path.resolve(candidate));
+      const gitDirectory = yield* directory(
+        yield* readLink(path.join(root.path, ".git"), "gitdir: "),
+      );
+      const container = path.dirname(gitDirectory.path);
+      const owner = yield* directory(path.dirname(container));
+      const common = yield* directory(yield* readLink(path.join(gitDirectory.path, "commondir")));
+      if (
+        path.basename(container) !== "worktrees" ||
+        owner.identity !== source.common.identity ||
+        common.identity !== source.common.identity
+      ) {
+        return undefined;
+      }
+      const backlink = yield* readLink(path.join(gitDirectory.path, "gitdir"));
+      if (
+        path.basename(backlink) !== ".git" ||
+        (yield* directory(path.dirname(backlink))).identity !== root.identity
+      ) {
+        return undefined;
+      }
+      return { root, common: source.common, gitDirectory };
+    },
+  );
 
   const repositorySources = Effect.fn("FeatureProjectRepositories.repositorySources")(function* (
     project: ProjectStore.ProjectRow,
@@ -280,6 +443,9 @@ const make = Effect.gen(function* () {
   const projectRepositoryId = (project: ProjectStore.ProjectRow, root: string) =>
     hash([environmentId, project.projectId, project.createdAt, root]);
 
+  const projectRepositoryKey = (project: ProjectStore.ProjectRow, original: string) =>
+    hash(["project", environmentId, project.projectId, project.createdAt, original]);
+
   const projectRepositories = Effect.fn("FeatureProjectRepositories.projectRepositories")(
     function* (project: ProjectStore.ProjectRow, repositoryId?: string) {
       if (
@@ -293,13 +459,7 @@ const make = Effect.gen(function* () {
         sources,
         Effect.fnUntraced(
           function* ({ original, name }) {
-            const key = hash([
-              "project",
-              environmentId,
-              project.projectId,
-              project.createdAt,
-              original,
-            ]);
+            const key = projectRepositoryKey(project, original);
             if (repositoryId !== undefined && !repositoryId.startsWith(key)) return undefined;
             const source = yield* resolveCheckout(original);
             const id = checkoutId(key, source, source);
@@ -316,6 +476,103 @@ const make = Effect.gen(function* () {
         (entry) => entry.root,
       );
     },
+  );
+
+  const projectWorktrees: FeatureProjectRepositories["Service"]["projectWorktrees"] = Effect.fn(
+    "FeatureProjectRepositories.projectWorktrees",
+  )(
+    function* (project, worktreeId) {
+      const nothing = { worktrees: [], truncated: false, partial: false };
+      if (
+        !path.isAbsolute(project.workspaceRoot) ||
+        (worktreeId !== undefined && !worktreeIdPattern.test(worktreeId))
+      ) {
+        return nothing;
+      }
+      let partial = false;
+      /** Drops what cannot be read, and reports the listing partial unless it is truly absent. */
+      const present = <A>(
+        read: Effect.Effect<A, FeatureProjectRepositoryError>,
+        isAbsent: (error: FeatureProjectRepositoryError) => boolean = () => false,
+      ) =>
+        read.pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              if (!isAbsent(error)) partial = true;
+              return undefined;
+            }),
+          ),
+        );
+      const registered = yield* Effect.forEach(
+        yield* repositorySources(project),
+        Effect.fnUntraced(function* ({ original }) {
+          const key = projectRepositoryKey(project, original);
+          if (worktreeId !== undefined && !worktreeId.startsWith(key)) return undefined;
+          const source = yield* present(
+            worktreeGit.withPermit(resolveCheckout(original)),
+            isNotCheckout,
+          );
+          return source && { key, source };
+        }),
+        { concurrency: 4 },
+      );
+      const sources = registered.filter((entry) => entry !== undefined);
+      const listed = yield* Effect.forEach(
+        // Two registered checkouts of one repository share its worktrees.
+        uniqueBy(sources, ({ source }) => source.common.identity),
+        Effect.fnUntraced(function* ({ key, source }) {
+          const linked = yield* present(listLinkedWorktrees(source));
+          if (linked?.readable === false) partial = true;
+          return (linked?.candidates ?? []).map((candidate) => ({ key, source, candidate }));
+        }),
+        { concurrency: 4 },
+      );
+      const repositoryRoots = new Set(sources.map(({ source }) => source.root.identity));
+      const resolved = yield* Effect.forEach(
+        listed.flat(),
+        Effect.fnUntraced(function* ({ key, source, candidate }) {
+          const worktreeKey = hash([key, source.common.path, candidate.path]);
+          if (worktreeId !== undefined && !worktreeId.startsWith(key + "." + worktreeKey)) {
+            return undefined;
+          }
+          // A pruned, unmounted or deleted checkout is absent, not unreadable.
+          const target = yield* present(resolveLinkedWorktree(source, candidate.path), isMissing);
+          if (target === undefined || repositoryRoots.has(target.root.identity)) return undefined;
+          const id = key + "." + checkoutId(worktreeKey, source, target);
+          if (worktreeId !== undefined) {
+            if (worktreeId !== id) return undefined;
+            // Git must agree before a worker reads here: worktree config can redirect the root.
+            const checkout = yield* present(
+              worktreeGit.withPermit(resolveCheckout(target.root.path)),
+              isNotCheckout,
+            );
+            if (checkout?.gitDirectory.identity !== target.gitDirectory.identity) return undefined;
+          }
+          return {
+            id,
+            repositoryId: checkoutId(key, source, source),
+            name: path.basename(target.root.path),
+            branch: candidate.branch,
+            head: candidate.head,
+            root: target.root.path,
+          };
+        }),
+        { concurrency: 8 },
+      );
+      const worktrees = uniqueBy(
+        resolved.filter((entry) => entry !== undefined),
+        (entry) => entry.root,
+      );
+      return {
+        worktrees: worktrees.slice(0, PROJECT_WORKTREE_LIMIT),
+        truncated: worktrees.length > PROJECT_WORKTREE_LIMIT,
+        partial,
+      };
+    },
+    Effect.timeoutOrElse({
+      duration: WORKTREE_READ_TIMEOUT,
+      orElse: () => Effect.fail(new FeatureProjectRepositoryError({ reason: "unavailable" })),
+    }),
   );
 
   const threadRepositories: FeatureProjectRepositories["Service"]["threadRepositories"] = Effect.fn(
@@ -479,6 +736,7 @@ const make = Effect.gen(function* () {
 
   return FeatureProjectRepositories.of({
     projectRepositories,
+    projectWorktrees,
     threadRepositories,
     projectInventory,
   });

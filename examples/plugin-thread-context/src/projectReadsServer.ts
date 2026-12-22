@@ -1,0 +1,47 @@
+import {
+  implementFeatureOperation,
+  type ServerFeaturePlugin,
+} from "@t3tools/plugin-api/feature-server";
+import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import {
+  markerResource,
+  markerWorker,
+  projectReadsIdentity,
+  readProjectWork,
+} from "./projectReadsMetadata.ts";
+
+export const runtimeIdentity = { FeatureServiceInvocation, effectGen: Effect.gen };
+
+const decodeMarker = Schema.decodeUnknownEffect(Schema.Struct({ marker: Schema.String }));
+
+const read = Effect.fn("ProjectReads.read")(
+  function* (input: typeof readProjectWork.input.Type) {
+    const { readProjectWorktrees, queryProjectWorktree, readOpenPullRequests } =
+      yield* FeatureServiceInvocation;
+    const marker =
+      input.worktreeId === undefined || !queryProjectWorktree
+        ? null
+        : (yield* queryProjectWorktree(
+            markerWorker.localId,
+            markerResource.localId,
+            null,
+            input.worktreeId,
+          ).pipe(Effect.flatMap(decodeMarker))).marker;
+    return {
+      worktrees: readProjectWorktrees ? yield* readProjectWorktrees : null,
+      marker,
+      pullRequests: readOpenPullRequests ? yield* readOpenPullRequests : null,
+    };
+  },
+  Effect.mapError(() => "unavailable" as const),
+);
+
+export const featurePlugin = {
+  ...projectReadsIdentity,
+  target: "node",
+  projectWorkers: [{ declaration: markerWorker, run: Effect.never }],
+  activate: Effect.succeed([implementFeatureOperation(readProjectWork, read)]),
+} satisfies ServerFeaturePlugin;

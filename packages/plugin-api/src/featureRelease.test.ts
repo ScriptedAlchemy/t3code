@@ -566,6 +566,31 @@ describe("paired feature release admission", () => {
     expect(() => decode({ ...canonical, evidence: { version: "2", openIssues: true } })).toThrow(
       "version 3",
     );
+    const reads = { openPullRequests: true, projectWorktrees: true };
+    const indexWorker = { localId: "index", version: 1 };
+    const projectReads = {
+      ...execution,
+      evidence: { version: "3", ...reads },
+      projectWorkers: [indexWorker],
+    };
+    expect(decode(projectReads).plugins[0]?.release.evidence).toEqual(projectReads.evidence);
+    for (const name of ["openPullRequests", "projectWorktrees"]) {
+      expect(() =>
+        decode({
+          ...canonical,
+          projectWorkers: [indexWorker],
+          evidence: { version: "2", [name]: true },
+        }),
+      ).toThrow("version 3");
+    }
+    // The worktree reads exist only beside a worker that can query one.
+    expect(() =>
+      decode({ ...execution, evidence: { version: "3", projectWorktrees: true } }),
+    ).toThrow("project worker");
+    // How an older host refuses a capability it does not know.
+    expect(() =>
+      decode({ ...execution, evidence: { version: "3", laterCapability: true } }),
+    ).toThrow("excess property");
   });
 
   it("bounds services, contexts and thread kinds across the whole selection", () => {

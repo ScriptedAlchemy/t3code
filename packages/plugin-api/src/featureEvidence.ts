@@ -31,6 +31,10 @@ const limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 export const FeatureEvidenceDeclaration = Schema.Struct({
   /** Opt in to a bounded, read-only list from the invoking project's configured trackers. */
   openIssues: Schema.optionalKey(Schema.Literal(true)),
+  /** Opt in to a bounded, read-only list of open pull requests in the project's repositories. */
+  openPullRequests: Schema.optionalKey(Schema.Literal(true)),
+  /** Opt in to listing and querying Git worktrees linked to the project's repositories. */
+  projectWorktrees: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 

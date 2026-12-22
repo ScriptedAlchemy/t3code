@@ -72,9 +72,11 @@ import * as FeatureTaskResources from "./FeatureTaskResources.ts";
 import { serveInstalledNode } from "./installedNodeArtifacts.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { IssueService } from "../issue/IssueService.ts";
+import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { FeatureProviders } from "../textGeneration/FeatureProviders.ts";
 import { readGenerationModels } from "./FeatureGenerationModels.ts";
-import { readOpenIssues } from "./FeatureOpenIssues.ts";
+import { readOpenIssues, verifyAdmittedProject } from "./FeatureOpenIssues.ts";
+import { readOpenPullRequests } from "./FeatureOpenPullRequests.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
@@ -110,7 +112,11 @@ import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
-import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
+import {
+  makeProjectWorkerQueries,
+  makeProjectWorktreeQueries,
+  makeThreadWorkerQuery,
+} from "./FeatureWorkerInvocation.ts";
 import { authorizeWorkerRead } from "./FeatureWorkerAncestry.ts";
 import {
   sameAdmittedThread,
@@ -221,6 +227,8 @@ interface Activation {
   readonly projectStorage?: ProjectStorageBinding;
   readonly readDomain?: ReadDomain;
   readonly openIssues?: boolean;
+  readonly openPullRequests?: boolean;
+  readonly projectWorktrees?: boolean;
   readonly hasGenerationTasks?: boolean;
   readonly subscriptions?: ReadonlyMap<string, PluginSubscriptionDeclaration>;
   readonly bindEvidence?: (
@@ -652,6 +660,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         operations,
         bindingsForTools,
         openIssues: release.evidence?.version === "3" && release.evidence.openIssues === true,
+        openPullRequests:
+          release.evidence?.version === "3" && release.evidence.openPullRequests === true,
+        projectWorktrees:
+          release.evidence?.version === "3" && release.evidence.projectWorktrees === true,
         hasGenerationTasks:
           release.domains?.some((domain) =>
             domain.tasks.some((task) => task.resourceClass === "generation"),
@@ -748,6 +760,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   );
   const dispatch = yield* makeFeatureDispatch(activations, () => closed, tools, {
     issues: Option.getOrUndefined(yield* Effect.serviceOption(IssueService)),
+    pullRequests: Option.getOrUndefined(yield* Effect.serviceOption(PullRequestService)),
     providers: Option.getOrUndefined(yield* Effect.serviceOption(FeatureProviders)),
     previews,
   });
@@ -900,6 +913,7 @@ interface DescendantCall {
 
 interface HostReads {
   readonly issues?: Pick<IssueService["Service"], "list"> | undefined;
+  readonly pullRequests?: Pick<PullRequestService["Service"], "list"> | undefined;
   readonly providers?: Pick<FeatureProviders["Service"], "models"> | undefined;
   readonly previews?: FeaturePreviews.FeaturePreviews["Service"] | undefined;
 }
@@ -908,7 +922,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
   activations: ReadonlyMap<string, Activation>,
   isClosed: () => boolean,
   bindings: ReadonlyArray<FeatureToolBinding>,
-  { issues, providers, previews }: HostReads = {},
+  { issues, pullRequests, providers, previews }: HostReads = {},
 ) {
   const tools = Object.freeze([...bindings]);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -1055,34 +1069,18 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
       const project = found.value;
       const lifetime = yield* Effect.scope;
       const serviceUnavailable = () => new FeatureServiceError({ reason: "unavailable" });
-      const verifyProject = Effect.gen(function* () {
-        if (!isCurrent()) return yield* serviceUnavailable();
-        const latest = yield* projects
-          .get(project.projectId)
-          .pipe(Effect.mapError(serviceUnavailable));
-        if (
-          Option.isNone(latest) ||
-          latest.value.projectId !== project.projectId ||
-          latest.value.deletedAt !== null ||
-          latest.value.archivedAt !== null ||
-          latest.value.createdAt !== project.createdAt ||
-          latest.value.workspaceRoot !== project.workspaceRoot ||
-          !isCurrent()
-        )
-          return yield* serviceUnavailable();
-        return latest.value;
-      });
+      const verifyProject = verifyAdmittedProject(project, projects, Effect.sync(isCurrent));
       const verifyDelivery = verifyProject.pipe(
         Effect.asVoid,
         Effect.mapError(() => failure("unavailable")),
       );
       // The project row and its registered repositories are the authority. No thread is read.
-      const queries =
+      const reads =
         activation.queryWorker !== undefined &&
         Option.isSome(checkouts) &&
         Option.isSome(repositories) &&
         principal.scopes.includes(AuthFilesystemReadScope)
-          ? makeProjectWorkerQueries({
+          ? {
               query: activation.queryWorker,
               project,
               verifyProject: verifyProject.pipe(
@@ -1096,8 +1094,14 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
               ),
               checkouts: checkouts.value,
               repositories: repositories.value,
-            })
-          : {};
+            }
+          : undefined;
+      const queries = reads && {
+        ...makeProjectWorkerQueries(reads),
+        ...(activation.projectWorktrees &&
+          peer?.mode !== "incoming" &&
+          makeProjectWorktreeQueries(reads)),
+      };
       const decoded = yield* operation
         .decode(request.input)
         .pipe(Effect.mapError(() => failure("invalid-input")));
@@ -1107,24 +1111,30 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         environmentId,
         projectId: project.projectId,
       });
+      const invocationCurrent = Effect.serviceOption(FeatureServiceInvocation).pipe(
+        Effect.map(
+          (context) =>
+            Option.isSome(context) &&
+            context.value.scope === scope &&
+            lifetime.state._tag !== "Closed" &&
+            isCurrent(),
+        ),
+      );
       const invocation = FeatureServiceInvocation.of({
         scope,
         ...(activation.openIssues &&
           peer?.mode !== "incoming" &&
           issues && {
-            readOpenIssues: readOpenIssues(
+            readOpenIssues: readOpenIssues(project, projects, issues, invocationCurrent),
+          }),
+        ...(activation.openPullRequests &&
+          peer?.mode !== "incoming" &&
+          pullRequests && {
+            readOpenPullRequests: readOpenPullRequests(
               project,
               projects,
-              issues,
-              Effect.serviceOption(FeatureServiceInvocation).pipe(
-                Effect.map(
-                  (context) =>
-                    Option.isSome(context) &&
-                    context.value.scope === scope &&
-                    lifetime.state._tag !== "Closed" &&
-                    isCurrent(),
-                ),
-              ),
+              pullRequests,
+              invocationCurrent,
             ),
           }),
         principal: Object.freeze({ sessionId: principal.sessionId }),

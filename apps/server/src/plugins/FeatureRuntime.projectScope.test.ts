@@ -7,6 +7,7 @@ import {
   IssueTrackerKind,
   ProviderInstanceId,
   ProjectId,
+  SourceControlProviderKind,
   ThreadId,
   type PluginOperationInput,
 } from "@t3tools/contracts";
@@ -249,13 +250,17 @@ describe("project-scoped feature operations", () => {
         ),
       );
       let retainedIssues: FeatureServiceInvocation["Service"]["readOpenIssues"];
+      let retainedPullRequests: FeatureServiceInvocation["Service"]["readOpenPullRequests"];
       let retainedModels: FeatureInvocation["Service"]["generationModels"];
       const operations = compileFeatureOperations(
         [
           projectReader(
             Effect.gen(function* () {
-              const { readOpenIssues } = yield* FeatureServiceInvocation;
-              if (!readOpenIssues) return;
+              const { readOpenIssues, readOpenPullRequests } = yield* FeatureServiceInvocation;
+              expect(readOpenPullRequests === undefined).toBe(readOpenIssues === undefined);
+              if (!readOpenIssues || !readOpenPullRequests) return;
+              retainedPullRequests = readOpenPullRequests;
+              expect((yield* readOpenPullRequests.pipe(Effect.orDie)).pullRequests).toEqual([]);
               retainedIssues = readOpenIssues;
               expect((yield* readOpenIssues.pipe(Effect.orDie)).issues).toEqual([]);
             }),
@@ -288,6 +293,7 @@ describe("project-scoped feature operations", () => {
                 operations,
                 queryWorker: undefined,
                 openIssues: allowed,
+                openPullRequests: allowed,
                 hasGenerationTasks: allowed,
               },
             ],
@@ -316,6 +322,29 @@ describe("project-scoped feature operations", () => {
                   };
                 }),
             },
+            pullRequests: {
+              list: (input) =>
+                Effect.sync(() => {
+                  calls.push(`pull requests of ${input.projectId}`);
+                  return {
+                    viewers: {},
+                    providers: [
+                      {
+                        host: "fixture",
+                        kind: SourceControlProviderKind.make("github"),
+                        searchesOnHost: false,
+                        projectCount: 1,
+                        configured: true,
+                        detail: null,
+                      },
+                    ],
+                    entries: [],
+                    errors: [],
+                    truncated: false,
+                    nextCursors: {},
+                  };
+                }),
+            },
             providers: {
               models: (id) =>
                 Effect.sync(() => {
@@ -339,12 +368,24 @@ describe("project-scoped feature operations", () => {
           }),
           principal,
         );
-        expect(calls).toEqual(allowed ? [zeroThreadProjectId, projectId] : []);
+        expect(calls).toEqual(
+          allowed
+            ? [`pull requests of ${zeroThreadProjectId}`, zeroThreadProjectId, projectId]
+            : [],
+        );
       }
-      if (!retainedIssues || !retainedModels) return yield* Effect.die("missing read ports");
+      if (!retainedIssues || !retainedPullRequests || !retainedModels)
+        return yield* Effect.die("missing read ports");
+      expect(yield* retainedPullRequests.pipe(Effect.flip)).toMatchObject({
+        reason: "unavailable",
+      });
       expect(yield* retainedIssues.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });
       expect(yield* retainedModels.pipe(Effect.flip)).toMatchObject({ reason: "unavailable" });
-      expect(calls).toEqual([zeroThreadProjectId, projectId]);
+      expect(calls).toEqual([
+        `pull requests of ${zeroThreadProjectId}`,
+        zeroThreadProjectId,
+        projectId,
+      ]);
     }).pipe(Effect.scoped),
   );
 

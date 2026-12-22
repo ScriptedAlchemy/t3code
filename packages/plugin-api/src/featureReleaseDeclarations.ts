@@ -117,6 +117,8 @@ export const FeatureContextDeclaration = Schema.Struct({
 
 export const FeatureEvidenceDeclaration = Schema.Struct({
   openIssues: Schema.optionalKey(Schema.Literal(true)),
+  openPullRequests: Schema.optionalKey(Schema.Literal(true)),
+  projectWorktrees: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 

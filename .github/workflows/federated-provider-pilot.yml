@@ -24,6 +24,7 @@ on:
       - apps/server/tsconfig.json
       - apps/server/vite.config.ts
       - apps/server/scripts/check-feature-services-runtime.ts
+      - apps/server/scripts/check-feature-project-reads-runtime.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
@@ -359,6 +360,12 @@ jobs:
           vp run --filter @t3tools/plugin-thread-context build:node-services
           node apps/server/scripts/check-feature-services-runtime.ts --order forward
           node apps/server/scripts/check-feature-services-runtime.ts --order reverse
+
+      - name: Verify worktree and pull request reads from an emitted plugin
+        timeout-minutes: 3
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:project-reads
+          node apps/server/scripts/check-feature-project-reads-runtime.ts
 
       - name: Test thread policy binding and dispatch
         working-directory: apps/server

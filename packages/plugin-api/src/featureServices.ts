@@ -1,4 +1,5 @@
 import {
+  type SourceControlFailureReason,
   type ThreadIssueKey,
   type PluginOperationJson,
   PluginOperationDeclaration,
@@ -67,6 +68,58 @@ export type FeatureServiceScope =
     }
   | ({ readonly type: "thread" } & PluginOperationScope);
 
+/** One linked worktree. Its id is opaque, and is refused once that checkout is removed, replaced
+ * or moved. */
+export interface FeatureProjectWorktree {
+  readonly id: string;
+  /** The matching `readProjectRepositories` id. */
+  readonly repositoryId: string;
+  /** The checkout's folder name, for display. */
+  readonly name: string;
+  /** Null when HEAD is detached. */
+  readonly branch: string | null;
+  /** Null before the first commit. */
+  readonly head: string | null;
+}
+
+export interface FeatureProjectWorktrees {
+  readonly worktrees: ReadonlyArray<FeatureProjectWorktree>;
+  /** More worktrees exist than the host lists. */
+  readonly truncated: boolean;
+  /** A repository or worktree could not be read, so absence proves nothing. */
+  readonly partial: boolean;
+  readonly observedAt: string;
+}
+
+export interface FeatureOpenPullRequest {
+  readonly provider: string;
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly title: string;
+  readonly state: "open";
+  readonly isDraft: boolean;
+  readonly author: string | null;
+  readonly headBranch: string;
+  readonly baseBranch: string;
+  /** The full head commit, or null when the host's list does not report one. */
+  readonly headSha: string | null;
+  readonly url: string;
+  readonly updatedAt: string;
+}
+
+export interface FeatureOpenPullRequests {
+  /** Most recently updated first. No link to a thread, branch or worktree is implied. */
+  readonly pullRequests: ReadonlyArray<FeatureOpenPullRequest>;
+  /** More open pull requests exist than are listed. */
+  readonly truncated: boolean;
+  /** Why some repositories or rows are missing. Empty when every repository was read. */
+  readonly failures: ReadonlyArray<SourceControlFailureReason | "unsupported" | "failed">;
+  /** When the code host was read for the oldest row, which may come from the host's cache.
+   * Null when nothing is listed. */
+  readonly observedAt: string | null;
+}
+
 export class FeatureServiceInvocation extends Context.Service<
   FeatureServiceInvocation,
   {
@@ -91,6 +144,20 @@ export class FeatureServiceInvocation extends Context.Service<
       input: typeof PluginOperationJson.Type,
       repositoryId: string,
     ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
+    /** Git worktrees linked to the project's registered repositories, checked from both sides. Only
+     * for project operations that declare `projectWorktrees`. Main checkouts and worktrees already
+     * registered as repositories are left to `readProjectRepositories`. */
+    readonly readProjectWorktrees?: Effect.Effect<FeatureProjectWorktrees, FeatureServiceError>;
+    /** `queryProjectRepository` for a listed worktree. */
+    readonly queryProjectWorktree?: (
+      workerId: string,
+      resourceId: string,
+      input: typeof PluginOperationJson.Type,
+      worktreeId: string,
+    ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
+    /** Only for project operations that declare `openPullRequests`. Uses the host's credentials,
+     * cache and rate limits. */
+    readonly readOpenPullRequests?: Effect.Effect<FeatureOpenPullRequests, FeatureServiceError>;
     /** Available only during admitted project operations that declare open issue evidence. */
     readonly readOpenIssues?: Effect.Effect<
       {

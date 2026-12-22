@@ -348,6 +348,41 @@ Use recorded identities and relationships to count actors. An execution node and
 
 For the same reads in a project worker, declare `evidence: { version: "2" }` on the worker in the format 29 release. Treat execution changes as coalesced hints to refresh affected owners, including previous owners after a move and owners changed by another thread's stream. Pass the returned project cursor back intact so paging preserves ties between owners at the same sequence. Changes beyond the fixed watermark arrive in the next window. On `resync-required`, such as when a cursor predates complete execution coverage, rebuild from current state before persisting the replacement cursor.
 
+### Read worktrees and open pull requests
+
+A project-scoped operation can read Git worktrees linked to the project's repositories and list its open pull requests. Declare each capability you use in a format 29 release:
+
+```ts
+evidence: { version: "3", projectWorktrees: true, openPullRequests: true },
+```
+
+`projectWorktrees` also needs a declared project worker. The host adds these members to `FeatureServiceInvocation`:
+
+```ts
+const { readProjectWorktrees, queryProjectWorktree, readOpenPullRequests } =
+  yield * FeatureServiceInvocation;
+if (readProjectWorktrees && queryProjectWorktree) {
+  const { worktrees } = yield * readProjectWorktrees;
+  for (const { id } of worktrees) yield * queryProjectWorktree("worker", "engine", input, id);
+}
+const open = readOpenPullRequests ? yield * readOpenPullRequests : undefined;
+```
+
+Treat a missing member as unavailable. Worktree reads need the caller's `filesystem:read` scope, and linked callers get neither capability. A host that predates a declaration refuses the whole release, so publish a release without it for those hosts. [Service API](../../packages/plugin-api/src/featureServices.ts)
+
+- A worktree is listed only when its checkout and the repository's own records name each other. Deleted and pruned worktrees are left out, as are main checkouts and repositories the project already registers. A locked worktree is listed while its folder exists.
+- Worktree IDs are opaque. An ID is refused once its checkout is removed, replaced or moved, or its repository leaves the project. List again after an `unavailable` query. Your worker receives the checkout as `repositoryRoot`, as it does for `queryProjectRepository`.
+- `partial` on a worktree list, or any entry in a pull request list's `failures`, means something could not be read. Do not treat what is missing as removed. `truncated` means the host stopped at its limit. A read that produced nothing usable fails with `unavailable`.
+- Pull requests come from the host's own project list, with its credentials, cache and rate limits. Reads close together share one request. `observedAt` is when the code host was read for the oldest row.
+- `headSha` is null when the code host's list does not report a full commit. No link to a thread or worktree is implied. A fork can reuse a branch name, so do not match a worktree on `headBranch` alone.
+
+To check both reads from an emitted plugin, run:
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:project-reads
+node apps/server/scripts/check-feature-project-reads-runtime.ts
+```
+
 ### Install a paired release
 
 A stock self-hosted web app or bundled desktop client can load a feature from its local installation. Both halves run as trusted code. For a distribution from someone else, obtain the SHA-256 of `lock.json` independently from a publisher you trust. A digest bundled with the files only checks consistency.
