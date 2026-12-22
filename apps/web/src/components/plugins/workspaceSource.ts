@@ -233,9 +233,9 @@ export function createWorkspaceSourceAction(
         : null,
     );
     const load = Effect.gen(function* () {
-      const config = yield* session.initialConfig;
-      if (workspaceRuntimeRequestGeneration(config, host, host.entry) !== generation)
-        return refused("inactive");
+      // Only waits for the server. `current` compares generations, because a plugin that starts
+      // late is missing from the session's first config.
+      yield* session.initialConfig;
       const beforeOwner = current();
       if (beforeOwner) return beforeOwner;
       const cwd = yield* checkout;
