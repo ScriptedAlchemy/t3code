@@ -18,7 +18,8 @@ try {
       // Without a prepared cache the server decides for itself; its first start must run uncached.
       enablePreparedServerCache(process.argv[1] ?? "", directory);
     } else {
-      NodeModule.enableCompileCache(directory);
+      // Where a T3 AppImage's clean-up does not reach; see the server's cliCompileCache.ts.
+      NodeModule.enableCompileCache(NodePath.join(directory, "installs"));
     }
   }
 } catch {}

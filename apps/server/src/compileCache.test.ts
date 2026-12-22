@@ -21,7 +21,8 @@ const listen = async (server: NodeHttp.Server) => {
 };
 
 // Whichever process writes the cache holds its own thread until the server answers a request, then
-// stops short of writing, so any entry found after the server quits came from the server.
+// waits for the server to kill it, because Node also writes on exit. Any entry found after the
+// server quits then came from the server.
 // A server that writes the cache itself can never answer; the timeout only ends that deadlock.
 const holdCacheWrite = (serverPort: number, reportPort: number) => `
 import { spawnSync } from "node:child_process";
@@ -34,7 +35,9 @@ const probe = \`
 \`;
 NodeModule.default.flushCompileCache = () => {
   spawnSync(process.execPath, ["--input-type=module", "-e", probe]);
-  process.exit();
+  if (process.argv.includes("__warm-compile-cache")) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+  }
 };
 NodeModule.syncBuiltinESMExports();
 `;
@@ -114,6 +117,72 @@ it.each([
     server.kill();
     await exited;
     reports.close();
+    await NodeFSP.rm(home, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+const cacheScript = (body: string) => `
+import * as NodeModule from "node:module";
+import * as Cache from ${JSON.stringify(new URL("./cliCompileCache.ts", import.meta.url).href)};
+const cli = ${JSON.stringify(new URL("./bin.ts", import.meta.url).href)};
+const load = () => import(${JSON.stringify(new URL("./cliVersion.ts", import.meta.url).href)});
+${body}
+`;
+
+const warmUp = "await Cache.writeServerCompileCache(cli, load);";
+
+it.each([
+  {
+    name: "a T3 AppImage's clean-up leaves another install's cache alone",
+    steps: [
+      { body: warmUp, env: {} },
+      { body: "Cache.enableCliCompileCache();", env: { APPIMAGE: "/T3.AppImage" } },
+    ],
+    warmUpNeeded: "false",
+  },
+  {
+    name: "a warm-up whose writes all failed is repeated",
+    steps: [
+      {
+        body: `
+NodeModule.default.flushCompileCache = () => {};
+NodeModule.syncBuiltinESMExports();
+${warmUp}
+process.kill(process.pid, "SIGKILL");`,
+        env: {},
+      },
+    ],
+    warmUpNeeded: "true",
+  },
+  {
+    name: "a cache that lost an entry is written again",
+    steps: [{ body: warmUp, env: {} }],
+    lost: 1,
+    warmUpNeeded: "true",
+  },
+])("$name, and the next server writes nothing", async ({ steps, lost = 0, warmUpNeeded }) => {
+  const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-compile-cache-"));
+  const run = (body: string, env: NodeJS.ProcessEnv = {}) =>
+    NodeChildProcess.spawnSync(process.execPath, ["--input-type=module", "-e", cacheScript(body)], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, XDG_CACHE_HOME: home, ...env },
+    });
+  const entries = async () =>
+    (await NodeFSP.readdir(home, { recursive: true }))
+      .filter((file) => /[\\/][0-9a-f]{8}$/.test(file))
+      .sort();
+  try {
+    for (const { body, env } of steps) run(body, env);
+    for (const entry of (await entries()).slice(0, lost)) {
+      await NodeFSP.rm(NodePath.join(home, entry));
+    }
+    const before = await entries();
+    const server = run(
+      "Cache.enableServerCompileCache(cli); await load(); console.log(Cache.compileCacheNeedsWarmUp());",
+    );
+    assert.strictEqual(server.stdout.trim(), warmUpNeeded, server.stderr);
+    assert.deepStrictEqual(await entries(), before);
+  } finally {
     await NodeFSP.rm(home, { recursive: true, force: true, maxRetries: 5 });
   }
 });
