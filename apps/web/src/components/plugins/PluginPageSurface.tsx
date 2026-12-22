@@ -12,7 +12,7 @@ import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import type { PluginPageScope } from "@t3tools/plugin-api/ui";
+import { PluginHostProvider, type PluginPageScope } from "@t3tools/plugin-api/ui";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import { T } from "gt-react";
 
@@ -29,6 +29,7 @@ import {
 } from "./pluginPageNavigation";
 import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
 import { pluginSettingsPageLink, pluginSettingsSearch } from "./pluginPageSettings";
+import { PluginRequestDialog } from "./PluginRequestDialog";
 import { usePluginPresentation } from "./pluginPresentation";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 import { usePluginPageRequestActions } from "./usePluginPageRequestActions";
@@ -207,17 +208,25 @@ function RegisteredPage({
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
   const presentation = usePluginPresentation(page, scope.environmentId);
-  const [visit, setVisit] = useState(() => createProjectVisit(router, scope.projectId));
-  if (visit.projectId !== scope.projectId) setVisit(createProjectVisit(router, scope.projectId));
+  const [visits] = useState(() => createProjectVisits(router));
+  const [visit, setVisit] = useState(() => visits.open(scope.projectId));
+  const away =
+    useLocation({ select: (location) => validatePluginPageSearch(location.search).projectId }) !==
+    scope.projectId;
+  const [left, setLeft] = useState(away);
+  if (left !== away) setLeft(away);
+  // A visit the route left is over, even when the navigation was abandoned before React moved.
+  if (visit.projectId !== scope.projectId || (retained && left && !away))
+    setVisit(visits.open(scope.projectId));
   const { mounted } = visit;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A retained callback must stay revoked after returning to the same URL.
   useLayoutEffect(() => visit.mount(), [visit]);
-  const projectNavigation = useProjectNavigation({
+  const { projectNavigation, admitProject } = useProjectNavigation({
     entry: page,
     scope,
     originIsCurrent: () => router.latestLocation.href === href,
   });
-  const { actions, sourceHost } = usePluginPageRequestActions(page, scope, href);
+  const { actions, request } = usePluginPageRequestActions(page, scope, href, visit, admitProject);
   const openPluginView = (qualifiedPageId: string) =>
     openSiblingPage({
       registry,
@@ -237,15 +246,17 @@ function RegisteredPage({
       },
     });
   const content = (
-    <page.Component
-      scope={scope}
-      openPluginView={openPluginView}
-      pageInstance={pageInstance}
-      {...(presentation && { presentation })}
-      {...(resultKey !== undefined && { resultKey })}
-      {...(projectNavigation && { projectNavigation })}
-      {...(actions && { actions })}
-    />
+    <PluginHostProvider surface={{ scope, projectNavigation, actions, presentation }}>
+      <page.Component
+        scope={scope}
+        openPluginView={openPluginView}
+        pageInstance={pageInstance}
+        {...(presentation && { presentation })}
+        {...(resultKey !== undefined && { resultKey })}
+        {...(projectNavigation && { projectNavigation })}
+        {...(actions && { actions })}
+      />
+    </PluginHostProvider>
   );
   return (
     <PluginPageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>
@@ -265,23 +276,34 @@ function RegisteredPage({
           content
         )}
       </Suspense>
-      <WorkspaceSourceDialog host={sourceHost} />
+      <WorkspaceSourceDialog host={visit} />
+      {request && <PluginRequestDialog request={request} />}
     </PluginPageBoundary>
   );
 }
 
-/** One stay in a project. Returning to the same project is a new visit. */
-function createProjectVisit(router: ReturnType<typeof useRouter>, projectId: string | undefined) {
-  const mounted = { current: false };
+/** A visit is one stay in a project. Returning to the same project is a new visit. */
+function createProjectVisits(router: ReturnType<typeof useRouter>) {
+  let latest: object | undefined;
   return {
-    projectId,
-    mounted,
-    // The router moves before React renders, so the old client is refused before a new scope shows.
-    isCurrent: () => validatePluginPageSearch(router.latestLocation.search).projectId === projectId,
-    mount: () => {
-      mounted.current = true;
-      return () => {
-        mounted.current = false;
+    open: (projectId: string | undefined) => {
+      const mounted = { current: false };
+      const before = latest;
+      return {
+        projectId,
+        mounted,
+        // The router moves before React renders, so the old client is refused before a new scope
+        // shows. A client from a render that never mounted ends once another visit mounts.
+        isCurrent: () =>
+          (latest === mounted || latest === before) &&
+          validatePluginPageSearch(router.latestLocation.search).projectId === projectId,
+        mount: () => {
+          latest = mounted;
+          mounted.current = true;
+          return () => {
+            mounted.current = false;
+          };
+        },
       };
     },
   };

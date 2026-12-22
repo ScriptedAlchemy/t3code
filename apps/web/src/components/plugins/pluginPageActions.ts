@@ -39,6 +39,8 @@ export interface PluginPageActionHost {
   readonly projectId: ProjectId;
   /** The page's own thread scope, which must also belong to the project. */
   readonly sourceThreadId?: ThreadId;
+  /** The page's project when `projectId` is another one it may open requests from. */
+  readonly sourceProjectId?: ProjectId;
   readonly entry: Pick<RegisteredPluginPage, "pluginId" | "releaseId">;
   readonly generation: string;
   readonly view: Window;
@@ -101,6 +103,7 @@ export function createPageRequestAction(host: PluginPageActionHost): OpenRuntime
       requestId,
       entry: host.entry,
       ...(host.sourceThreadId && { sourceThreadId: host.sourceThreadId }),
+      ...(host.sourceProjectId && { sourceProjectId: host.sourceProjectId }),
       session,
       generation: host.generation,
       signal: controller.signal,

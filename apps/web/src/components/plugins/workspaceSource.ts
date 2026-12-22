@@ -16,6 +16,7 @@ import {
 import { sha256 as hash } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type {
+  OpenWorkspaceSource,
   WorkspaceResource,
   WorkspaceSourceLocation,
   WorkspaceSourceResult,
@@ -33,6 +34,7 @@ import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import { isThreadPoppedOut } from "~/threadPopoutStore";
+import type { AdmitProject } from "./useProjectNavigation";
 import { captureSourceOrigin, revealWorkspaceSource } from "./WorkspaceSourceDialog";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
@@ -92,6 +94,34 @@ const appSourceIo = {
   reveal: revealWorkspaceSource,
 };
 export type WorkspaceSourceIo = typeof appSourceIo;
+
+type WorkspaceSourceHost = Parameters<typeof createWorkspaceSourceAction>[0];
+
+/**
+ * Opens sources of the surface's own project with `own`, and of any project its navigation admits
+ * in the surface's own dialog. Each request is bound to the project it was admitted for.
+ */
+export function openSourceAcrossProjects(
+  own: OpenWorkspaceSource,
+  host: Omit<WorkspaceSourceHost, "allowed" | "parent" | "surface"> & {
+    readonly allowed: () => boolean;
+    readonly surface: object;
+    readonly admitProject: AdmitProject;
+  },
+): OpenWorkspaceSource {
+  return async (source) => {
+    const location = { ...source };
+    if (location.projectId === host.projectId || location.environmentId !== host.environmentId)
+      return own(location);
+    const project = host.admitProject(location.projectId);
+    if (project.status === "refused") return project;
+    return createWorkspaceSourceAction({
+      ...host,
+      projectId: project.projectId,
+      allowed: () => host.allowed() && project.isCurrent(),
+    }).openSource(location);
+  };
+}
 
 export function createWorkspaceSourceAction(
   host: {

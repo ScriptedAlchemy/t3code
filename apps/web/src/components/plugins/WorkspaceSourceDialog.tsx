@@ -10,12 +10,13 @@ import type { WorkspaceSourceLocation, WorkspaceSourceResult } from "@t3tools/pl
 import { VirtualizedFile } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
-import { lazy, Suspense, use, useLayoutEffect, useRef } from "react";
+import { lazy, Suspense, use, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { useAtomSubscribe } from "@effect/atom-react";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { subscribeProjects } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
@@ -250,11 +251,13 @@ function SourceDialog({ source }: { source: Destination }) {
     revalidate,
   );
   useAtomSubscribe(serverEnvironment.configValueAtom(source.target.environmentId), revalidate);
+  // Another project's source stays open over its page, so its project can go away on its own.
+  const isCurrent = useSyncExternalStore(subscribeProjects, source.isCurrent);
   const readFiles = useEnvironmentScope(source.target.environmentId, AuthFilesystemReadScope);
   const readThreads = useEnvironmentScope(source.target.environmentId, AuthOrchestrationReadScope);
   const mounted = useRef<Destination | null>(null);
   const revealed = useRef<Destination | null>(null);
-  const available = readFiles && readThreads && source.isCurrent();
+  const available = readFiles && readThreads && isCurrent;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retires the host navigation when the owner leaves or loses access
   useLayoutEffect(() => {
     if (available) {

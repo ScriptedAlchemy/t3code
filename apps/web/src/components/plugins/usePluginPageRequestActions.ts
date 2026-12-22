@@ -36,13 +36,20 @@ import {
 import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { toastManager } from "../ui/toast";
-import { createPageRequestAction, type PageThreadRoute } from "./pluginPageActions";
+import {
+  createPageRequestAction,
+  type PageThreadRoute,
+  type PluginPageActionHost,
+} from "./pluginPageActions";
+import { loadRequestThread, type PluginRequestView } from "./PluginRequestDialog";
+import type { AdmitProject, ProjectAdmission } from "./useProjectNavigation";
 import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
 import {
   readRuntimeRequestSession,
   workspaceRuntimeRequestGeneration,
 } from "./workspaceRuntimeRequests";
-import { createWorkspaceSourceAction } from "./workspaceSource";
+import { createWorkspaceSourceAction, openSourceAcrossProjects } from "./workspaceSource";
+import { captureSourceOrigin } from "./WorkspaceSourceDialog";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -76,7 +83,14 @@ export function usePluginPageRequestActions(
   page: RegisteredPluginPage | undefined,
   scope: PluginPageScope,
   href: string,
-): { readonly actions: PluginPageProps["actions"]; readonly sourceHost: object } {
+  /** A retained page outlives its project, but its actions and open source must not. */
+  visit: object,
+  admitProject: AdmitProject,
+): {
+  readonly actions: PluginPageProps["actions"];
+  /** Another project's request, shown over the page. */
+  readonly request: PluginRequestView | null;
+} {
   const gt = useGT();
   const router = useRouter();
   const environmentId = isEnvironmentId(scope.environmentId) ? scope.environmentId : null;
@@ -90,9 +104,12 @@ export function usePluginPageRequestActions(
       ? workspaceRuntimeRequestGeneration(config, { environmentId: environment }, page)
       : null,
   );
-  // A retained page outlives its project, but its actions and open source must not.
-  const [visit, setVisit] = useState(() => ({ projectId }));
-  if (visit.projectId !== projectId) setVisit({ projectId });
+  const [request, setRequest] = useState<PluginRequestView | null>(null);
+  const shownRequest = useRef<PluginRequestView | null>(null);
+  const showRequest = (next: PluginRequestView | null) => {
+    shownRequest.current = next;
+    setRequest(next);
+  };
   const navigation = useRef<AbortController | null>(null);
   const mounted = useRef<{ instanceId: number; href: string; visit: object } | null>(null);
   const instanceId = page?.instanceId;
@@ -122,7 +139,7 @@ export function usePluginPageRequestActions(
     !canRead ||
     (sourceThreadId !== undefined && !isThreadId(sourceThreadId))
   )
-    return { actions: undefined, sourceHost: visit };
+    return { actions: undefined, request: null };
 
   const hostIsCurrent = () => {
     const project = readProject(scopeProjectRef(environmentId, projectId));
@@ -166,7 +183,7 @@ export function usePluginPageRequestActions(
     };
   };
   const reportUnavailable = () => toastManager.add({ type: "error", title: gt`Unavailable` });
-  const openRuntimeRequest = createPageRequestAction({
+  const requestHost: PluginPageActionHost = {
     environmentId,
     projectId,
     ...(sourceThreadId !== undefined && { sourceThreadId }),
@@ -198,8 +215,60 @@ export function usePluginPageRequestActions(
     },
     focus: focusPort,
     reportUnavailable,
-  });
-  const { openSource } = createWorkspaceSourceAction({
+  };
+  const openOwnRequest = createPageRequestAction(requestHost);
+  // The user stays on this page: another project's thread opens over it, not by route.
+  const openOtherRequest = (project: Extract<ProjectAdmission, { status: "admitted" }>) => {
+    const { invoker } = captureSourceOrigin({ view: window, projectId, panel: null });
+    const admitted = () => hostIsCurrent() && project.isCurrent();
+    return createPageRequestAction({
+      ...requestHost,
+      projectId: project.projectId,
+      sourceProjectId: projectId,
+      hostIsCurrent: admitted,
+      prepareThread: () => undefined,
+      threadRoute: (target) => {
+        let opened = false;
+        const view: PluginRequestView = {
+          target,
+          invoker,
+          isCurrent: () => pageIsCurrent() && admitted(),
+          close: () => {
+            if (shownRequest.current === view) showRequest(null);
+          },
+        };
+        return {
+          reveal: () => {
+            opened = true;
+            showRequest(view);
+          },
+          atOrigin: () => !opened,
+          isCurrent: () => shownRequest.current === view && view.isCurrent(),
+          back: view.close,
+        };
+      },
+    });
+  };
+  const openRuntimeRequest: typeof openOwnRequest = async (resource) => {
+    const request = { ...resource };
+    if (
+      request.projectId === undefined ||
+      request.projectId === projectId ||
+      request.environmentId !== environmentId
+    )
+      return openOwnRequest(request);
+    const project = admitProject(request.projectId);
+    if (project.status === "refused") return project;
+    const open = openOtherRequest(project);
+    // The time allowed for the request to take focus must not include loading the chat.
+    try {
+      await loadRequestThread();
+    } catch {
+      return { status: "failed" };
+    }
+    return open(request);
+  };
+  const sourceHost = {
     environmentId,
     projectId,
     entry: page,
@@ -214,6 +283,10 @@ export function usePluginPageRequestActions(
       isCurrent: pageIsCurrent,
       onUnavailable: reportUnavailable,
     }),
+  };
+  const openSource = openSourceAcrossProjects(createWorkspaceSourceAction(sourceHost).openSource, {
+    ...sourceHost,
+    admitProject,
   });
-  return { actions: { openRuntimeRequest, openSource }, sourceHost: visit };
+  return { actions: { openRuntimeRequest, openSource }, request };
 }

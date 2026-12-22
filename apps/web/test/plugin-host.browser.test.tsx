@@ -1,0 +1,564 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import {
+  AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  RuntimeRequestId,
+  TurnItemId,
+  WS_METHODS,
+  type AuthEnvironmentScope,
+  type OrchestrationV2RuntimeRequest,
+  type ProjectReadFileInput,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import {
+  createActivityController,
+  WorkspacePanelSurface,
+  type WorkspacePanelProps,
+  type WorkspaceSourceLocation,
+} from "@t3tools/plugin-api/ui";
+import type { BrowserUiPluginSelection } from "@t3tools/plugin-api/ui-release";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
+import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { AppRoot } from "~/AppRoot";
+import "~/components/ChatView";
+import { pluginPageLink } from "~/components/plugins/pluginPageNavigation";
+import { composeUiPlugins } from "~/federation/uiPlugins";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentProjects } from "~/state/projects";
+import { environmentSession } from "~/state/session";
+import {
+  ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
+  dispatchedCommands,
+  dropConnection,
+  installFakeEnvironment,
+  publishFeaturePlugins,
+  threadWithHistory,
+  type FakeThread,
+} from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
+import type { HostReading } from "./fixtures/plugin-host/probe";
+import { installedEntry } from "./pluginHostEntries";
+import { act, render } from "./render";
+
+const names = ["alpha", "beta"] as const;
+const selection: BrowserUiPluginSelection = {
+  format: 1,
+  plugins: names.map((name) => ({
+    enabled: true,
+    release: {
+      format: 1,
+      pluginId: `example/${name}`,
+      releaseId: "v1",
+      ...uiHostCompatibility,
+      contributions: [
+        { kind: "navigation.page", localId: "page", title: `${name} page`, order: 0 },
+        { kind: "workspace.panel", localId: "panel", title: `${name} panel`, order: 0 },
+        { kind: "view.contribution", localId: "file", surface: "file.preview", order: 0 },
+      ],
+      artifacts: { web: { entry: installedEntry(name), expose: "./ui" } },
+    },
+  })),
+};
+const advertised = names.map((name) => ({
+  pluginId: `example/${name}`,
+  releaseId: "v1",
+  hostApiVersion: featureHostCompatibility.hostApiVersion,
+  generation: "active",
+  available: true,
+  operations: [],
+  projectExecutionEvidence: { includeArchived: false },
+}));
+const other = { id: ProjectId.make("project-other"), title: "Other project" };
+const pageId = "example/alpha/page";
+const checkoutDigest = "a".repeat(64);
+const refused = (reason: string) => ({ status: "refused", reason });
+
+function withApproval(thread: FakeThread): FakeThread {
+  const source = thread.items.at(-1)!;
+  const request = {
+    id: RuntimeRequestId.make(`${thread.id}-request`),
+    kind: "command",
+    nodeId: NodeId.make(`${thread.id}-node`),
+    providerTurnId: null,
+    nativeRequestRef: null,
+    status: "pending",
+    responseCapability: { type: "not_resumable", reason: "Provider session ended" },
+    createdAt: source.updatedAt,
+    resolvedAt: null,
+  } satisfies OrchestrationV2RuntimeRequest;
+  return {
+    ...thread,
+    runtimeRequests: [request],
+    items: [
+      ...thread.items,
+      {
+        ...source,
+        id: TurnItemId.make(`${thread.id}-approval`),
+        nodeId: request.nodeId,
+        ordinal: source.ordinal + 1,
+        status: "waiting",
+        completedAt: null,
+        type: "approval_request",
+        requestKind: "command",
+        requestId: request.id,
+        prompt: `Approve ${thread.id}`,
+      } as FakeThread["items"][number],
+    ],
+  };
+}
+
+const grant = (scopes: ReadonlyArray<AuthEnvironmentScope>) => {
+  const atom = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  const current = AsyncResult.getOrThrow(appAtomRegistry.get(atom));
+  appAtomRegistry
+    .ensureNode(atom)
+    .setInitialValue(AsyncResult.success({ ...current, scopes: [...scopes] }));
+};
+
+const archive = (projectId: ProjectId) => {
+  const atom = environmentProjects.projectAtom({ environmentId: ENVIRONMENT_ID, projectId });
+  appAtomRegistry.ensureNode(atom).setInitialValue({
+    ...appAtomRegistry.get(atom)!,
+    archivedAt: "2026-02-01T00:00:00.000Z",
+  });
+};
+
+/** Opens the app on alpha's page, or on a thread whose panel shows alpha. */
+async function openHost(at: "page" | "thread" = "page") {
+  await using stack = new AsyncDisposableStack();
+  await page.viewport(1360, 900);
+  createTestFederationHost();
+  globalThis.hostReadings = new Map();
+  const own = threadWithHistory("own", 1);
+  const foreign = withApproval({ ...threadWithHistory("foreign", 1), projectId: other.id });
+  const threads = [own, foreign];
+  stack.use(
+    installFakeEnvironment(threads, { featurePlugins: advertised, extraProjects: [other] }),
+  );
+  const members = { gate: Promise.resolve(), started: 0 };
+  const projectOf = (id: ThreadId) =>
+    threads.find((thread) => thread.id === id)?.projectId ?? PROJECT_ID;
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+      ({ threadIds }: { threadIds: ReadonlyArray<ThreadId> }) => {
+        members.started += 1;
+        return Effect.promise(() => members.gate).pipe(
+          Effect.as(
+            Object.fromEntries(
+              threadIds.map((id) => [id, { title: id, projectId: projectOf(id) }]),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+      ({ threadId }: { threadId: ThreadId }) =>
+        Effect.succeed({
+          thread: {
+            id: threadId,
+            projectId: projectOf(threadId),
+            worktreePath: null,
+            deletedAt: null,
+          },
+        }),
+    ),
+  );
+  const reads: Array<{ readonly input: ProjectReadFileInput; readonly answer: () => void }> = [];
+  const held = { files: false };
+  stack.use(
+    answerRpc(WS_METHODS.projectsReadFile, (input: ProjectReadFileInput) => {
+      const reply = Promise.withResolvers<void>();
+      reads.push({ input, answer: reply.resolve });
+      if (!held.files) reply.resolve();
+      const contents = `bytes of ${input.cwd}`;
+      return Effect.promise(() => reply.promise).pipe(
+        Effect.as({
+          relativePath: input.relativePath,
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+          sourceIdentity: { checkoutDigest, sha256: "b".repeat(64) },
+        }),
+        Effect.uninterruptible,
+      );
+    }),
+  );
+  // The session outlives each test's environment, so a revoked grant would reach the next one.
+  stack.defer(() => grant(AuthStandardClientScopes));
+  let installed = await composeUiPlugins(selection);
+  expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
+  stack.defer(() => installed.dispose());
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const link = (projectId: ProjectId) =>
+    pluginPageLink({ id: pageId }, { environmentId: ENVIRONMENT_ID, projectId });
+  const router = getRouter(
+    createMemoryHistory({
+      initialEntries: [
+        at === "page"
+          ? `/extensions/${pageId}?environmentId=${ENVIRONMENT_ID}&projectId=${PROJECT_ID}`
+          : `/${ENVIRONMENT_ID}/${own.id}`,
+      ],
+    }),
+  );
+  stack.defer(startWorkspaceFocus(router));
+  await router.load();
+  const screen = stack.use(
+    await render(<AppRoot router={router} />, {
+      container: Object.assign(document.createElement("div"), { id: "root" }),
+      // AppRoot owns the application router.
+      router: false,
+    }),
+  );
+  if (at === "thread") {
+    const ref = { environmentId: ENVIRONMENT_ID, threadId: own.id };
+    await act(() =>
+      useRightPanelStore.getState().openPluginPanel(ref, "example/alpha/panel", "alpha panel"),
+    );
+  }
+  const reading = (name: string): HostReading => {
+    const value = globalThis.hostReadings?.get(name);
+    if (!value) throw new Error(`${name} has not rendered.`);
+    return value;
+  };
+  await vi.waitFor(() => {
+    expect(reading("alpha:child").actions).toBeDefined();
+    expect(reading("alpha:child").presentation).toBeDefined();
+    expect(reading("alpha:nested").navigation?.getSnapshot()).toHaveLength(2);
+  }, 10_000);
+  const source = (projectId: string = other.id): WorkspaceSourceLocation => ({
+    kind: "workspace",
+    environmentId: ENVIRONMENT_ID,
+    projectId,
+    threadId: projectId === PROJECT_ID ? own.id : foreign.id,
+    checkoutDigest,
+    path: "src/main.ts",
+  });
+  const request = (projectId: string = other.id) =>
+    ({
+      kind: "runtime-request",
+      environmentId: ENVIRONMENT_ID,
+      projectId,
+      threadId: foreign.id,
+      requestId: foreign.runtimeRequests![0]!.id,
+    }) as const;
+  return {
+    app: stack.move(),
+    screen,
+    router,
+    link,
+    own,
+    foreign,
+    reads,
+    reading,
+    source,
+    request,
+    visits: screen.getByRole("button", { name: /^alpha visits/ }),
+    registry: () => installed.registry,
+    members,
+    holdFiles: () => {
+      held.files = true;
+    },
+    disable: () => installed.dispose(),
+    reload: async () => {
+      installed = await composeUiPlugins(selection);
+    },
+  };
+}
+
+const approvalSelector = `[data-runtime-request-id="foreign-request"]`;
+
+it("gives nested components and a nested remote the hooks of the surface that contains them", async () => {
+  const host = await openHost();
+  await using _app = host.app;
+  const nested = host.reading("alpha:nested");
+  const child = host.reading("alpha:child");
+  expect(nested.scope).toEqual({ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID });
+  expect(nested.navigation!.getSnapshot()).toMatchObject([
+    { projectId: other.id },
+    { projectId: PROJECT_ID },
+  ]);
+  // The child was built separately and imports T3's own remote, yet reads the same instance.
+  expect(child.scope).toBe(nested.scope);
+  expect(child.navigation).toBe(nested.navigation);
+  expect(child.presentation).toBe(nested.presentation);
+
+  await host.visits.click();
+  await act(() => nested.navigation!.openProject(other.id, pageId));
+  await expect.element(host.screen.getByText(`alpha child of ${other.id}`)).toBeVisible();
+  // The page stayed mounted, and every hook below it moved to the new project.
+  await expect.element(host.visits).toHaveTextContent("alpha visits 1");
+  const moved = host.reading("alpha:child");
+  expect(moved.scope.projectId).toBe(other.id);
+  expect(moved.navigation).not.toBe(child.navigation);
+  expect(moved.presentation).toBe(child.presentation);
+});
+
+it("opens another project's file over the page and returns focus to the control", async () => {
+  const host = await openHost();
+  await using _app = host.app;
+  await host.visits.click();
+  const { actions } = host.reading("alpha:child");
+  await expect(actions!.openSource!(host.source())).resolves.toEqual({ status: "completed" });
+  const dialog = page.getByRole("dialog", { name: /src\/main\.ts/ });
+  await expect.element(dialog).toBeVisible();
+  expect(host.reads.map(({ input }) => input.cwd)).toEqual([`/workspace/${other.title}`]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(host.visits).toHaveFocus();
+  await expect.element(host.visits).toHaveTextContent("alpha visits 1");
+});
+
+it("opens another project's request over the page and returns focus to the control", async () => {
+  const host = await openHost();
+  await using _app = host.app;
+  await host.visits.click();
+  const path = host.router.history.location.href;
+  const { actions } = host.reading("alpha:child");
+  await expect(actions!.openRuntimeRequest(host.request())).resolves.toEqual({
+    status: "completed",
+  });
+  const dialog = page.getByRole("dialog", { name: host.foreign.title });
+  await expect.element(dialog).toBeVisible();
+  expect(dialog.element().querySelector(approvalSelector)).toBe(document.activeElement);
+  expect(host.router.history.location.href).toBe(path);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(host.visits).toHaveFocus();
+  await expect.element(host.visits).toHaveTextContent("alpha visits 1");
+  expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
+
+it("opens another project's file and request from a panel", async () => {
+  const host = await openHost("thread");
+  await using _app = host.app;
+  await host.visits.click();
+  const { actions } = host.reading("alpha:child");
+  await expect(actions!.openSource!(host.source("unlisted"))).resolves.toEqual(
+    refused("scope-mismatch"),
+  );
+  await expect(actions!.openRuntimeRequest(host.request("unlisted"))).resolves.toEqual(
+    refused("scope-mismatch"),
+  );
+  await expect(actions!.openSource!(host.source())).resolves.toEqual({ status: "completed" });
+  const dialog = page.getByRole("dialog", { name: /src\/main\.ts/ });
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(host.visits).toHaveFocus();
+  await expect.element(host.visits).toHaveTextContent("alpha visits 1");
+
+  await expect(actions!.openRuntimeRequest(host.request())).resolves.toEqual({
+    status: "completed",
+  });
+  const pane = document.querySelector(`[data-side-chat-pane="${host.foreign.id}"]`);
+  expect(pane?.querySelector(approvalSelector)).toBe(document.activeElement);
+  expect(host.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${host.own.id}`);
+});
+
+it.for(["page", "thread"] as const)(
+  "ends a request lookup from a %s when the other project goes away",
+  async (at) => {
+    const host = await openHost(at);
+    await using _app = host.app;
+    const membership = Promise.withResolvers<void>();
+    host.members.gate = membership.promise;
+    const pending = host.reading("alpha:nested").actions!.openRuntimeRequest(host.request());
+    await vi.waitFor(() => expect(host.members.started).toBeGreaterThan(0));
+    await act(() => archive(other.id));
+    membership.resolve();
+    // Refused before the owner's thread was opened, so nothing had to be taken back.
+    await expect(pending).resolves.toEqual(refused("inactive"));
+    expect(document.querySelector(`[data-side-chat-pane="${host.foreign.id}"]`)).toBeNull();
+  },
+);
+
+it("refuses a project outside the current navigation snapshot without reading anything", async () => {
+  const host = await openHost();
+  await using _app = host.app;
+  const { actions } = host.reading("alpha:nested");
+  await expect(actions!.openSource!(host.source("unlisted"))).resolves.toEqual(
+    refused("scope-mismatch"),
+  );
+  await expect(actions!.openRuntimeRequest(host.request("unlisted"))).resolves.toEqual(
+    refused("scope-mismatch"),
+  );
+  // A listed project does not vouch for a thread of another one.
+  await expect(actions!.openSource!({ ...host.source(), threadId: host.own.id })).resolves.toEqual(
+    refused("scope-mismatch"),
+  );
+  await expect(
+    actions!.openRuntimeRequest({ ...host.request(), threadId: host.own.id }),
+  ).resolves.toEqual(refused("unavailable"));
+  await act(() => archive(other.id));
+  await expect(actions!.openSource!(host.source())).resolves.toMatchObject({ status: "refused" });
+  await expect(actions!.openRuntimeRequest(host.request())).resolves.toMatchObject({
+    status: "refused",
+  });
+  expect(host.reads).toEqual([]);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it.for([
+  "disable",
+  "reload",
+  "generation",
+  "permission",
+  "session",
+  "own project",
+  "other project",
+  "travel",
+] as const)("ends saved hooks and an action in flight on %s", async (interruption) => {
+  const host = await openHost();
+  await using _app = host.app;
+  host.holdFiles();
+  const saved = host.reading("alpha:child");
+  const pending = saved.actions!.openSource!(host.source());
+  await vi.waitFor(() => expect(host.reads).toHaveLength(1));
+  await act(async () => {
+    if (interruption === "disable") host.disable();
+    if (interruption === "reload") await host.reload();
+    if (interruption === "generation")
+      publishFeaturePlugins(advertised.map((plugin) => ({ ...plugin, generation: "next" })));
+    if (interruption === "permission")
+      grant(AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope));
+    if (interruption === "session")
+      dropConnection(new ConnectionTransientError({ reason: "network", detail: "Dropped" }));
+    if (interruption === "own project") archive(PROJECT_ID);
+    if (interruption === "other project") archive(other.id);
+    if (interruption === "travel") await host.router.navigate(host.link(other.id));
+  });
+  host.reads[0]!.answer();
+  await expect(pending).resolves.toMatchObject({ status: "refused" });
+  await expect(saved.actions!.openSource!(host.source())).resolves.toMatchObject({
+    status: "refused",
+  });
+  await expect(saved.actions!.openRuntimeRequest(host.request())).resolves.toMatchObject({
+    status: "refused",
+  });
+  await expect(saved.navigation!.openProject(other.id, pageId)).resolves.toMatchObject({
+    status: "refused",
+  });
+  if (interruption !== "other project") expect(saved.navigation!.getSnapshot()).toEqual([]);
+  expect(host.reads).toHaveLength(1);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it.for(["file", "request"] as const)(
+  "closes another project's open %s when that project goes away",
+  async (kind) => {
+    const host = await openHost();
+    await using _app = host.app;
+    const { actions } = host.reading("alpha:nested");
+    await expect(
+      kind === "file"
+        ? actions!.openSource!({ ...host.source(), line: 1, sha256: "b".repeat(64) })
+        : actions!.openRuntimeRequest(host.request()),
+    ).resolves.toEqual({ status: "completed" });
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    await act(() => archive(other.id));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(host.visits).toBeVisible();
+  },
+);
+
+it("keeps a panel's scope from another plugin's view inside it", async () => {
+  const host = await openHost("thread");
+  await using _app = host.app;
+  using _silenced = vi.spyOn(console, "error").mockImplementation(() => {});
+  await host.screen.getByRole("button", { name: "alpha view file" }).click();
+  await vi.waitFor(() =>
+    expect(host.registry().getSnapshot().diagnostics).toContainEqual(
+      expect.objectContaining({
+        contributionId: "example/beta/file",
+        stage: "render",
+        message: "usePluginScope must be called inside a plugin page, settings page or panel.",
+      }),
+    ),
+  );
+  expect(globalThis.hostReadings?.has("beta view:nested")).toBe(false);
+  await expect.element(host.visits).toBeVisible();
+});
+
+it("gives two plugins on screen their own scope and actions", async () => {
+  createTestFederationHost();
+  globalThis.hostReadings = new Map();
+  const { registry, dispose } = await composeUiPlugins(selection);
+  using _plugins = { [Symbol.dispose]: dispose };
+  const opened: string[] = [];
+  const panelProps = (name: string): WorkspacePanelProps => {
+    const scope = { environmentId: "env", projectId: `${name}-project`, threadId: name };
+    return {
+      scope,
+      presentation: { name },
+      activity: createActivityController({
+        scope,
+        status: "live",
+        sequence: 0,
+        actors: [],
+        entries: [],
+        truncated: false,
+      }).controller,
+      parts: { ResourceView: () => null, ActionButton: () => null },
+      labels: {} as WorkspacePanelProps["labels"],
+      actions: {
+        attachObservation: () => ({ status: "failed" }),
+        openResource: () => {
+          opened.push(name);
+          return { status: "completed" };
+        },
+      },
+    };
+  };
+  await using _screen = await render(
+    names.map((name) => (
+      <WorkspacePanelSurface
+        key={name}
+        registry={registry}
+        contributionId={`example/${name}/panel`}
+        panelProps={panelProps(name)}
+      />
+    )),
+  );
+  const read = (name: string) => globalThis.hostReadings!.get(name)!;
+  await vi.waitFor(() => expect(read("alpha:child")).toBeDefined(), 10_000);
+  expect(read("alpha:child").scope.projectId).toBe("alpha-project");
+  expect(read("alpha:nested").scope.projectId).toBe("alpha-project");
+  expect(read("beta:nested").scope.projectId).toBe("beta-project");
+  expect(read("beta:nested").presentation).toEqual({ name: "beta" });
+  const request = {
+    kind: "runtime-request",
+    environmentId: "env",
+    threadId: "t",
+    requestId: "r",
+  } as const;
+  const [alpha, beta] = [read("alpha:child").actions!, read("beta:nested").actions!];
+  await alpha.openRuntimeRequest(request);
+  await beta.openRuntimeRequest(request);
+  expect(opened).toEqual(["alpha", "beta"]);
+  await act(dispose);
+  await expect(alpha.openRuntimeRequest(request)).resolves.toEqual(refused("inactive"));
+  expect(opened).toEqual(["alpha", "beta"]);
+});

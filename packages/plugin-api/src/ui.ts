@@ -121,6 +121,15 @@ export {
   type WorkspacePanelProps,
 } from "./workspace.ts";
 export {
+  PluginHostProvider,
+  usePluginActions,
+  usePluginPresentation,
+  usePluginProjectNavigation,
+  usePluginScope,
+  type PluginActions,
+  type PluginHostSurface,
+} from "./uiHost.ts";
+export {
   createActivityController,
   workspaceResourceKey,
   type ActivityController,
@@ -223,7 +232,7 @@ export type UiContribution =
       readonly kind: "navigation.page";
       /** Keep the page mounted when only its project changes. The host revokes the previous
        * project's client first, then passes the new scope, client and navigation in one update.
-       * Drop everything read from the previous project when `scope` changes. */
+       * Drop everything read from the previous project when `scope.projectId` changes. */
       readonly retainAcrossProjects?: true;
       readonly Component: ComponentType<PluginPageProps>;
     }
@@ -287,9 +296,7 @@ export interface PluginPageProps {
     readonly openSource?: OpenWorkspaceSource;
     /** Opens the canonical pending request after current host scope and permission checks. */
     readonly openRuntimeRequest: (
-      resource: Extract<WorkspaceResource, { kind: "runtime-request" }> & {
-        readonly projectId?: string;
-      },
+      resource: Extract<WorkspaceResource, { kind: "runtime-request" }>,
     ) => Promise<WorkspaceActionResult>;
   };
 }

@@ -183,6 +183,7 @@ function setup() {
   const open = createPageRequestAction(host);
   const target = scopeThreadRef(environmentId, owner);
   return {
+    host,
     open,
     request: (threadId = owner, requestId: string = wanted) =>
       open({ kind: "runtime-request", environmentId, threadId, requestId, projectId }),
@@ -262,6 +263,32 @@ describe("project page request travel", () => {
     expect(fixture.held).toEqual([]);
     expect(fixture.routes).toEqual([]);
     expect(fixture.focus).not.toHaveBeenCalled();
+  });
+
+  it("checks the page thread and another project's owner against their own projects", async () => {
+    using fixture = setup();
+    fixture.membership.set(owner, otherProjectId);
+    fixture.states.set(owner, liveThread(owner, [pending(wanted)], otherProjectId));
+    const open = createPageRequestAction({
+      ...fixture.host,
+      projectId: otherProjectId,
+      sourceProjectId: projectId,
+    });
+    const request = {
+      kind: "runtime-request",
+      environmentId,
+      projectId: otherProjectId,
+      threadId: owner,
+      requestId: wanted,
+    } as const;
+    fixture.membership.set(pageThread, otherProjectId);
+    await expect(open(request)).resolves.toEqual({ status: "refused", reason: "unavailable" });
+    expect(fixture.routes).toEqual([]);
+    fixture.membership.set(pageThread, projectId);
+    const result = open(request);
+    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    fixture.lifecycle().onSettled("focused");
+    await expect(result).resolves.toEqual({ status: "completed" });
   });
 
   it("refuses when the page thread scope belongs to another project", async () => {

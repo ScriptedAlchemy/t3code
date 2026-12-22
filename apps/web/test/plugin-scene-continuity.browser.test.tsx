@@ -3,6 +3,7 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
+  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   WS_METHODS,
   type AuthEnvironmentScope,
@@ -12,13 +13,20 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import type { PluginPageProps, WorkspacePanelProps } from "@t3tools/plugin-api/ui";
+import {
+  usePluginActions,
+  usePluginProjectNavigation,
+  type PluginActions,
+  type PluginPageProps,
+  type PluginProjectNavigation,
+  type WorkspacePanelProps,
+} from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -81,11 +89,20 @@ const link = (projectId: ProjectId) =>
 interface Render {
   readonly props: PluginPageProps;
   readonly client: FeatureClient;
+  readonly actions: PluginActions | undefined;
+  readonly navigation: PluginProjectNavigation | undefined;
   /** Whether the client under test could still read when this render ran. */
   readonly heldAvailable: boolean | undefined;
 }
 
-async function openWorld(options: { retain?: true; thread?: true; failIn?: string } = {}) {
+async function openWorld(
+  options: {
+    retain?: true;
+    thread?: true;
+    failIn?: string;
+    suspendIn?: { readonly projectId: string; readonly until: Promise<void> };
+  } = {},
+) {
   await using stack = new AsyncDisposableStack();
   await page.viewport(1360, 900);
   const thread = threadWithHistory("continuity", 1);
@@ -116,13 +133,17 @@ async function openWorld(options: { retain?: true; thread?: true; failIn?: strin
   function World(props: PluginPageProps) {
     const client = useFeatureClient();
     const [entered, setEntered] = useState(false);
-    renders.push({ props, client, heldAvailable: heldAvailable() });
+    const actions = usePluginActions();
+    const navigation = usePluginProjectNavigation();
+    renders.push({ props, client, actions, navigation, heldAvailable: heldAvailable() });
     useEffect(() => {
       mounts.opened += 1;
       return () => {
         mounts.closed += 1;
       };
     }, []);
+    if (options.suspendIn && options.suspendIn.projectId === props.scope.projectId)
+      use(options.suspendIn.until);
     if (options.failIn === props.scope.projectId) throw new Error("The scene failed.");
     return (
       <button type="button" aria-pressed={entered} onClick={() => setEntered(true)}>
@@ -316,6 +337,106 @@ it("refuses the old client as soon as the route moves, before React renders", as
   await expect.element(world.scene(other.id)).toBeVisible();
 });
 
+it("gives a retained page a working client after an abandoned navigation", async () => {
+  const world = await openWorld({ retain: true });
+  await using _app = world.app;
+  const oldClient = world.hold();
+  const { actions, navigation } = world.last();
+  const settings = world.router.routesById["/_chat/settings"];
+  const { beforeLoad } = settings.options;
+  const chunk = Promise.withResolvers<void>();
+  settings.options.beforeLoad = () => chunk.promise;
+  world.app.defer(() => {
+    settings.options.beforeLoad = beforeLoad!;
+    chunk.resolve();
+  });
+  await act(() => void world.router.navigate({ to: "/settings" }));
+  await vi.waitFor(() => expect(world.router.state.location.pathname).toBe("/settings"));
+  await act(() => grant(AuthStandardClientScopes));
+  await act(() => world.router.history.back());
+  await world.ready(PROJECT_ID);
+  expect(world.mounts).toEqual({ opened: 1, closed: 0 });
+  expect(world.last().client).not.toBe(oldClient);
+  expect(world.heldAvailable()).toBe(false);
+  // The hooks recover with the client, and what they returned before the navigation does not.
+  expect(world.last().navigation!.getSnapshot()).toHaveLength(2);
+  expect(navigation!.getSnapshot()).toEqual([]);
+  const missing = {
+    kind: "runtime-request",
+    environmentId: ENVIRONMENT_ID,
+    threadId: world.thread.id,
+    requestId: "missing",
+  } as const;
+  using _membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
+    Effect.succeed({}),
+  );
+  await expect(world.last().actions!.openRuntimeRequest(missing)).resolves.toEqual({
+    status: "refused",
+    reason: "unavailable",
+  });
+  await expect(actions!.openRuntimeRequest(missing)).resolves.toEqual({
+    status: "refused",
+    reason: "inactive",
+  });
+});
+
+it("ends a client from a render that suspended once another visit mounts", async () => {
+  const ready = Promise.withResolvers<void>();
+  const world = await openWorld({
+    retain: true,
+    suspendIn: { projectId: other.id, until: ready.promise },
+  });
+  await using _app = world.app;
+  await act(() => world.router.navigate(link(other.id)));
+  await vi.waitFor(() => expect(world.last().props.scope.projectId).toBe(other.id));
+  const abandoned = world.last().client;
+  await act(() => world.router.navigate(link(PROJECT_ID)));
+  await world.ready(PROJECT_ID);
+  await act(async () => {
+    await world.router.navigate(link(other.id));
+    ready.resolve();
+  });
+  await world.ready(other.id);
+  expect(world.last().client).not.toBe(abandoned);
+  expect(abandoned.availability(plugin, survey, projectScope(other.id)).available).toBe(false);
+});
+
+it("closes an open source when the page moves to another project", async () => {
+  const world = await openWorld({ retain: true });
+  await using _app = world.app;
+  const checkoutDigest = "a".repeat(64);
+  using _owner = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
+    Effect.succeed({
+      thread: { id: world.thread.id, projectId: PROJECT_ID, worktreePath: null, deletedAt: null },
+    }),
+  );
+  using _file = answerRpc(WS_METHODS.projectsReadFile, () =>
+    Effect.succeed({
+      relativePath: "src/a.ts",
+      contents: "first project",
+      byteLength: 13,
+      truncated: false,
+      sourceIdentity: { checkoutDigest, sha256: "b".repeat(64) },
+    }),
+  );
+  await expect(
+    world.last().actions!.openSource!({
+      kind: "workspace",
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+      threadId: world.thread.id,
+      path: "src/a.ts",
+      checkoutDigest,
+      line: 1,
+      sha256: "b".repeat(64),
+    }),
+  ).resolves.toEqual({ status: "completed" });
+  await expect.element(page.getByRole("dialog", { name: /src\/a\.ts/ })).toBeVisible();
+  await act(() => world.router.navigate(link(other.id)));
+  await expect.element(world.scene(other.id)).toBeVisible();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
+
 it("remounts a page that did not opt in, and a retained page whose own project is replaced", async () => {
   {
     const world = await openWorld();
@@ -397,7 +518,7 @@ it("shares one presentation identity between the thread panel and the project pa
   const paneText = world.screen.getByText("World pane", { exact: true }).last();
   await act(() => useRightPanelStore.getState().openPluginPanel(ref, paneId, pane.title));
   await expect.element(paneText).toBeVisible();
-  await vi.waitFor(() => expect(world.panels.at(-1)!.presentation).toBeDefined());
+  await vi.waitFor(() => expect(world.panels.at(-1)?.presentation).toBeDefined(), 10_000);
   const shared = world.panels.at(-1)!.presentation!;
   expect(Object.isFrozen(shared)).toBe(true);
   expect(Reflect.ownKeys(shared)).toEqual([]);

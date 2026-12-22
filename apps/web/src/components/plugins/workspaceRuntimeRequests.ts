@@ -224,6 +224,8 @@ export function revealProjectRuntimeRequest(
     readonly requestId: RuntimeRequestResource["requestId"];
     readonly entry: RequestContribution;
     readonly sourceThreadId?: ThreadId;
+    /** The source thread's project when the request belongs to another one. */
+    readonly sourceProjectId?: ProjectId;
     readonly session: Pick<RuntimeRequestSession, "initialConfig">;
     readonly generation: string;
     readonly isCurrent: () => boolean;
@@ -241,7 +243,11 @@ export function revealProjectRuntimeRequest(
   const source = input.sourceThreadId ?? target.threadId;
   const threadIds = source === target.threadId ? [source] : [source, target.threadId];
   const belongsToProject = Effect.map(io.membership(target.environmentId, threadIds), (rows) =>
-    threadIds.every((threadId) => rows[threadId]?.projectId === projectId),
+    threadIds.every(
+      (threadId) =>
+        rows[threadId]?.projectId ===
+        (threadId === target.threadId ? projectId : (input.sourceProjectId ?? projectId)),
+    ),
   );
   const holdLiveDetail = Effect.acquireRelease(
     Effect.sync(() => io.holdOwner(target)),

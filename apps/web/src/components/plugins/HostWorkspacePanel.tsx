@@ -67,7 +67,8 @@ import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
 import { usePluginPresentation } from "./pluginPresentation";
 import { useProjectNavigation } from "./useProjectNavigation";
 import { followedFile } from "./useFollowWorkspacePanel";
-import { createWorkspaceSourceAction } from "./workspaceSource";
+import { createWorkspaceSourceAction, openSourceAcrossProjects } from "./workspaceSource";
+import { WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
 import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
@@ -242,21 +243,25 @@ function WorkspacePanelInstance(props: {
     );
   };
   const router = useRouter();
-  const projectNavigation = useProjectNavigation({
+  const { projectNavigation, admitProject } = useProjectNavigation({
     entry: props.entry,
     scope,
     originIsCurrent: captures.isActive,
   });
-  const sourceActions = createWorkspaceSourceAction({
+  const reportUnavailable = () => toastManager.add({ type: "error", title: gt`Unavailable` });
+  const sourceHost = {
     environmentId,
     projectId: props.projectId,
     entry: props.entry,
     hostIsCurrent,
     originIsCurrent: captures.isActive,
-    allowed: (target) => projectRootIsLive() && activitySources().includes(target.threadId),
     navigation: () => navigation,
-    parent: props.threadRef,
     view,
+  };
+  const sourceActions = createWorkspaceSourceAction({
+    ...sourceHost,
+    allowed: (target) => projectRootIsLive() && activitySources().includes(target.threadId),
+    parent: props.threadRef,
     destination: (target) => {
       if (target.threadId === props.threadRef.threadId) return;
       const panels = useRightPanelStore.getState();
@@ -282,10 +287,22 @@ function WorkspacePanelInstance(props: {
         // the panel back while it still shows the side chat this request opened.
         onUnavailable: () => {
           if (origin && isCurrent()) panels.activateSurface(props.threadRef, origin.id);
-          toastManager.add({ type: "error", title: gt`Unavailable` });
+          reportUnavailable();
         },
       };
     },
+  });
+  // Another project's file opens over the panel, so its thread never joins this one's tabs.
+  const openSource = openSourceAcrossProjects(sourceActions.openSource, {
+    ...sourceHost,
+    allowed: () => projectRootIsLive(),
+    surface: captures,
+    admitProject,
+    destination: () => ({
+      reveal: () => undefined,
+      isCurrent: captures.isActive,
+      onUnavailable: reportUnavailable,
+    }),
   });
   const navigationKey = `${props.entry.instanceId}:${scopedThreadKey(props.threadRef)}`;
   const revealRequest = (
@@ -340,6 +357,9 @@ function WorkspacePanelInstance(props: {
       },
     });
   };
+  /** Admission of the project a request names when that is not the panel's own. */
+  const otherProject = ({ projectId }: RuntimeRequestResource) =>
+    projectId === undefined || projectId === props.projectId ? undefined : admitProject(projectId);
   const openRuntimeRequest = (
     resource: RuntimeRequestResource,
   ): ReturnType<WorkspacePanelProps["actions"]["openResource"]> => {
@@ -350,8 +370,10 @@ function WorkspacePanelInstance(props: {
       return { status: "refused", reason: "permission-denied" };
     if (!isThreadId(threadId) || !isRuntimeRequestId(requestId))
       return { status: "refused", reason: "unavailable" };
+    const other = otherProject(resource);
+    if (other?.status === "refused") return other;
     const target = scopeThreadRef(environmentId, threadId);
-    const inActivity = activitySources().includes(threadId);
+    const inActivity = !other && activitySources().includes(threadId);
     const resolveActivityRequest = () =>
       resolveRequest({ kind: "runtime-request", ...target, requestId });
     const request = inActivity ? resolveActivityRequest() : null;
@@ -388,7 +410,8 @@ function WorkspacePanelInstance(props: {
       readFeatureGeneration() === generation &&
       projectEvidence(appAtomRegistry.get(configAtom))?.includeArchived ===
         evidence.includeArchived &&
-      projectRootIsLive(evidence.includeArchived);
+      projectRootIsLive(evidence.includeArchived) &&
+      (other?.isCurrent() ?? true);
     const lookupIsCurrent = () =>
       isCurrent() &&
       readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
@@ -399,7 +422,8 @@ function WorkspacePanelInstance(props: {
       if (requestLookup.current === controller) requestLookup.current = null;
     };
     const result = revealProjectRuntimeRequest({
-      projectId: props.projectId,
+      projectId: other?.projectId ?? props.projectId,
+      sourceProjectId: props.projectId,
       target,
       requestId,
       entry: props.entry,
@@ -524,7 +548,9 @@ function WorkspacePanelInstance(props: {
         !isRuntimeRequestId(requestId)
       )
         return false;
-      const inActivity = activitySources().includes(threadId);
+      const other = otherProject(resource);
+      if (other?.status === "refused") return false;
+      const inActivity = !other && activitySources().includes(threadId);
       if (inActivity && resolveRequest(resource) !== null) return true;
       if (
         featureGeneration === null ||
@@ -708,7 +734,7 @@ function WorkspacePanelInstance(props: {
       attachObservation,
       openResource,
       canOpenResource,
-      openSource: sourceActions.openSource,
+      openSource,
     },
     labels: {
       agents: gt`Agents`,
@@ -802,6 +828,7 @@ function WorkspacePanelInstance(props: {
             fallback={<PanelUnavailable />}
           />
         </div>
+        <WorkspaceSourceDialog host={captures} />
       </HostFeatureClientProvider>
     </WorkspaceHostContext>
   );

@@ -16,6 +16,7 @@ import type {
   WorkspaceResource,
 } from "./activity.ts";
 import type { FeatureClient } from "./featureClient.ts";
+import { panelHostSurface, PluginHostProvider } from "./uiHost.ts";
 import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "./uiRegistry.ts";
 
 export type WorkspaceSourceLocation = ActivityScope &
@@ -382,8 +383,9 @@ function WorkspacePanelInstance(props: {
     () => scopeWorkspacePanelProps(props.panelProps, props.registry, props.entry),
     [props.panelProps, props.registry, props.entry],
   );
+  const surface = useMemo(() => panelHostSurface(scoped), [scoped]);
   // createElement copies the scoped getters into plain values.
-  return jsx(props.entry.Component, scoped);
+  return createElement(PluginHostProvider, { surface }, jsx(props.entry.Component, scoped));
 }
 
 export function WorkspacePanelSurface(props: {

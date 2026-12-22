@@ -333,6 +333,34 @@ A page or panel that draws an expensive scene can avoid rebuilding it when the u
 
 A retained component keeps its own React state. Drop everything read from the previous project when `scope.projectId` changes, and call `useFeatureClient()` in render instead of storing the client. Thread-scoped pages, search results, a replaced checkout, a lost permission, a reload and a disabled plugin still unmount the page. [Page contract](../../packages/plugin-api/src/ui.ts)
 
+### Use the host from any component
+
+A component below a `navigation.page`, `settings.page` or `workspace.panel` can call hooks instead of taking those surfaces' props. The hooks return what the surface's own props hold, with the same limits.
+
+```tsx
+import * as T3 from "@t3tools/plugin-api/ui";
+
+function OpenElsewhere({ source }: { source: T3.WorkspaceSourceLocation }) {
+  const { projectId } = T3.usePluginScope();
+  const projects = T3.usePluginProjectNavigation()?.getSnapshot() ?? [];
+  const actions = T3.usePluginActions();
+  const listed = projects.some((project) => project.projectId === source.projectId);
+  if (!actions?.openSource || !listed) return null;
+  return (
+    <button onClick={() => void actions.openSource?.(source)}>
+      {source.projectId === projectId ? "Open" : "Open from another project"}
+    </button>
+  );
+}
+```
+
+Keep `@t3tools/plugin-api/ui` in `shared` with `import: false`, as [the sharing configuration](../../packages/plugin-api/src/uiSharing.ts) does. A nested remote can import the same instance from `t3_api/ui`. Do not add an `exposes` entry to the host for this: Module Federation gives an exposed module its own runtime, so a plugin would get a second copy with its own React contexts.
+
+- `openSource` and `openRuntimeRequest` accept a `projectId` from the current `projectNavigation` snapshot. The file or thread opens over the plugin page, which stays mounted, and closing it returns focus. From a panel, a request opens in the side panel, and the release must declare project execution evidence. Other projects are refused with `scope-mismatch`.
+- What a hook returned stops working when the plugin, its release, the session, the permission, the project or the page visit ends. Call the hooks in render rather than storing their results.
+- A hook throws outside those three surfaces. That includes a file view that another plugin's panel displays.
+- An older host lacks the hooks. Check `"usePluginScope" in T3` before rendering a component that calls them, and pass props instead. A host with the hooks also opens other projects' files and requests.
+
 ## Scoped feature queries
 
 The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.

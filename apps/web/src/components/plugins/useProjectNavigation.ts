@@ -63,6 +63,21 @@ type NavigationEntry = RegisteredPluginPage | RegisteredWorkspacePanel;
 type EntryIdentity = Pick<NavigationEntry, "id" | "pluginId" | "releaseId" | "instanceId">;
 type ProjectPageLink = ReturnType<typeof pluginPageLink>;
 
+/** One listed project a host action may use. `isCurrent` outlives the page that asked. */
+export type ProjectAdmission =
+  | {
+      readonly status: "admitted";
+      readonly projectId: ProjectId;
+      readonly isCurrent: () => boolean;
+    }
+  | Extract<WorkspaceActionResult, { status: "refused" }>;
+export type AdmitProject = (projectId: string) => ProjectAdmission;
+
+const refuseOtherProjects: AdmitProject = () => ({
+  status: "refused",
+  reason: "scope-mismatch",
+});
+
 const empty: ReadonlyArray<PluginProjectDestination> = Object.freeze([]);
 const inactive = { status: "refused", reason: "inactive" } as const;
 const noSession: ReturnType<typeof environmentSession.transportSessionAtom> = Atom.make(
@@ -114,6 +129,19 @@ export function bindProjectNavigation(input: {
     for (const listener of listeners) listener();
   };
   const isCurrent = () => active && input.isCurrent();
+  const admitProject: AdmitProject = (projectId) => {
+    if (!isCurrent()) return inactive;
+    const destination = refresh().incarnations.get(projectId);
+    if (!destination) return { status: "refused", reason: "scope-mismatch" };
+    const previous = listed.get(projectId);
+    if (previous && previous.generation !== destination.generation)
+      return { status: "refused", reason: "stale-observation" };
+    return {
+      status: "admitted",
+      projectId: ProjectId.make(projectId),
+      isCurrent: () => refresh().incarnations.get(projectId) === destination,
+    };
+  };
 
   const access = input.projectReads;
   const readProject: FeatureClient["invoke"] = async (identity, operation, payload, options) => {
@@ -182,14 +210,8 @@ export function bindProjectNavigation(input: {
       };
     },
     openProject: async (projectId, qualifiedPageId) => {
-      if (!isCurrent()) return inactive;
-      const { incarnations } = refresh();
-      const destination = incarnations.get(projectId);
-      if (!destination) return { status: "refused", reason: "scope-mismatch" };
-      const previous = listed.get(projectId);
-      if (previous && previous.generation !== destination.generation) {
-        return { status: "refused", reason: "stale-observation" };
-      }
+      const destination = admitProject(projectId);
+      if (destination.status === "refused") return destination;
       const pageIsCurrent = () =>
         input
           .readPages()
@@ -197,14 +219,13 @@ export function bindProjectNavigation(input: {
       if (!pageIsCurrent()) return { status: "refused", reason: "unavailable" };
       const link = pluginPageLink(
         { id: qualifiedPageId },
-        { environmentId: input.environmentId, projectId: ProjectId.make(projectId) },
+        { environmentId: input.environmentId, projectId: destination.projectId },
       );
       try {
         return (
-          (await input.navigate(
-            link,
-            () => refresh().incarnations.get(projectId) === destination && pageIsCurrent(),
-          )) ?? { status: "completed" }
+          (await input.navigate(link, () => destination.isCurrent() && pageIsCurrent())) ?? {
+            status: "completed",
+          }
         );
       } catch {
         return { status: "failed" };
@@ -213,6 +234,7 @@ export function bindProjectNavigation(input: {
   });
   return {
     controller,
+    admitProject,
     mount: () => {
       active = true;
       refresh();
@@ -389,7 +411,10 @@ export function useProjectNavigation(input: {
   readonly scope: PluginPageScope;
   readonly originIsCurrent: () => boolean;
   readonly subscribeOrigin?: (listener: () => void) => () => void;
-}): PluginProjectNavigation | undefined {
+}): {
+  readonly projectNavigation: PluginProjectNavigation | undefined;
+  readonly admitProject: AdmitProject;
+} {
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
   const registry = useUiComposition();
@@ -437,5 +462,8 @@ export function useProjectNavigation(input: {
   if (!shallow(binding.key, key)) setBinding(bind());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke retained navigation when its mounted scope, session or release changes
   useLayoutEffect(() => binding.navigation?.mount(), [binding]);
-  return binding.navigation?.controller;
+  return {
+    projectNavigation: binding.navigation?.controller,
+    admitProject: binding.navigation?.admitProject ?? refuseOtherProjects,
+  };
 }
