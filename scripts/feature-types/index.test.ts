@@ -47,6 +47,11 @@ it.live.each(["web", "node"] as const)(
       `
           : `
         import { implementFeatureOperation } from "t3_api/feature-server";
+        import { parseCliArgs } from "t3_api/cli-args";
+        import type { ProviderHost } from "t3_api/provider-host";
+        const positionals: string[] = parseCliArgs("a").positionals;
+        // @ts-expect-error a host module keeps its real type
+        const host: ProviderHost["Service"] = "host";
         import * as Effect from "effect/Effect";
         implementFeatureOperation(op, s => Effect.succeed(s.length));
         // @ts-expect-error operation output must be numeric
