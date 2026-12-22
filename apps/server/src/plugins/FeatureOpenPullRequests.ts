@@ -77,14 +77,21 @@ export function readOpenPullRequests(
   projects: Pick<ProjectStoreV2["Service"], "get">,
   service: Pick<PullRequestService["Service"], "list" | "repositoryFolders">,
   /** Absent when the host reads no project folders for plugins. */
-  repositories: Pick<FeatureProjectRepositories["Service"], "readableFolders"> | undefined,
+  repositories:
+    | Pick<FeatureProjectRepositories["Service"], "ownFolders" | "readableFolders">
+    | undefined,
   isCurrent: Effect.Effect<boolean>,
 ): NonNullable<FeatureServiceInvocation["Service"]["readOpenPullRequests"]> {
   const verifyProject = verifyAdmittedProject(admitted, projects, isCurrent);
 
+  const ownFolders = (project: ProjectRow) =>
+    (repositories?.ownFolders(project) ?? Effect.undefined).pipe(Effect.mapError(unavailable));
+
   return Effect.gen(function* () {
     const before = yield* verifyProject;
-    const page = yield* service.list({ projectId: admitted.projectId, state: "open" }).pipe(
+    // Another project's repository is never asked about, so its failures cannot hint at it either.
+    const own = yield* ownFolders(before);
+    const page = yield* service.list({ projectId: admitted.projectId, state: "open" }, own).pipe(
       // A plugin may not spend the quota reserved for what the user does.
       Effect.provideService(SourceControlRateLimit.Interactive, false),
       // A host that answered for no repository still says why.
@@ -104,12 +111,12 @@ export function readOpenPullRequests(
     }
     // The list follows whatever remote a folder's `.git` leads to, so a folder that cannot prove
     // its repository contributes nothing. Several folders can be checkouts of one repository.
-    const readable = yield* repositories?.readableFolders(before) ?? Effect.undefined;
+    const readable = yield* repositories?.readableFolders(before, own) ?? Effect.undefined;
     let listed: ReadonlySet<string> | undefined;
     if (readable?.complete === false) {
       failures.add("failed");
       const sources = yield* service
-        .repositoryFolders(admitted.projectId)
+        .repositoryFolders(admitted.projectId, own)
         .pipe(Effect.mapError(unavailable));
       listed = new Set(
         sources
@@ -135,7 +142,10 @@ export function readOpenPullRequests(
       if (row.observedAt !== undefined) oldest = Math.min(oldest ?? Infinity, row.observedAt);
     }
     const after = yield* verifyProject;
-    if (!sameProjectFolders(before.trackedFolders, after.trackedFolders)) {
+    if (
+      !sameProjectFolders(before.trackedFolders, after.trackedFolders) ||
+      (yield* ownFolders(after))?.join("\0") !== own?.join("\0")
+    ) {
       return yield* unavailable();
     }
     return {

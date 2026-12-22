@@ -23,8 +23,10 @@ import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import effectPackageJson from "effect/package.json" with { type: "json" };
@@ -333,6 +335,151 @@ describe("project-scoped feature operations", () => {
         [],
       ]);
     }).pipe(Effect.scoped),
+  );
+
+  it.live.each([false, true])(
+    "hides another project's repository from pull request reads, with the folder read declared: %s",
+    (projectFolder) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const vcs = yield* VcsProcess.VcsProcess;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-plain-scope-" }),
+        );
+        const names = ["alpha", "beta"];
+        for (const name of names) {
+          const cwd = path.join(root, name);
+          yield* fs.makeDirectory(cwd);
+          const args = ["-C", cwd, "init", "--template="];
+          yield* vcs.run({ operation: "test.plain-scope", command: "git", cwd, args });
+        }
+        const context = yield* Layer.build(
+          Layer.mergeAll(
+            FeatureCheckoutIdentity.layer,
+            FeatureProjectRepositories.layer.pipe(Layer.provide(TaskFolderStore.layer)),
+          ).pipe(Layer.provideMerge(Layer.mergeAll(layerRecords, layerIdentity))),
+        );
+        const projects = Context.get(context, ProjectStore.ProjectStoreV2);
+        yield* updateProject(projects, { workspaceRoot: root });
+        const github = SourceControlProviderKind.make("github");
+        const at = DateTime.formatIso(now);
+        const list = (folders: ReadonlyArray<string>) => ({
+          viewers: {},
+          providers: [
+            {
+              host: "fixture",
+              kind: github,
+              searchesOnHost: false,
+              projectCount: 1,
+              configured: true,
+              detail: null,
+            },
+          ],
+          entries: folders.map((name, number) => ({
+            provider: github,
+            host: "fixture",
+            projectId: zeroThreadProjectId,
+            projectTitle: "Registered project",
+            repository: name,
+            number: number + 1,
+            title: name,
+            url: `https://fixture.example/${name}`,
+            author: null,
+            headBranch: "topic",
+            baseBranch: "main",
+            state: "open" as const,
+            isDraft: false,
+            mergeability: "mergeable" as const,
+            additions: 0,
+            deletions: 0,
+            createdAt: at,
+            updatedAt: at,
+            viewerReviewRequested: false,
+            labels: [],
+          })),
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        });
+        const seen: string[][] = [];
+        const operations = compileFeatureOperations(
+          [
+            projectReader(
+              Effect.gen(function* () {
+                const { readOpenPullRequests, readProjectFolder } = yield* FeatureServiceInvocation;
+                expect(readProjectFolder !== undefined).toBe(projectFolder);
+                const read = yield* readOpenPullRequests!.pipe(Effect.orDie);
+                expect(read.failures).toEqual([]);
+                seen.push(read.pullRequests.map(({ repository }) => repository));
+              }),
+            ),
+            readThread,
+          ],
+          release,
+        );
+        const invoke = yield* makeFeatureInvoker(
+          new Map([
+            [
+              release.pluginId,
+              {
+                releaseId: release.releaseId,
+                generation,
+                scope: yield* Scope.fork(yield* Effect.scope),
+                operations,
+                queryWorker: () => Effect.die("No worker is asked."),
+                openPullRequests: true,
+                projectFolder,
+              },
+            ],
+          ]),
+          () => false,
+          {
+            pullRequests: {
+              list: (_input, folders?: ReadonlyArray<string>) =>
+                Effect.succeed(
+                  list(names.filter((name) => folders?.includes(path.join(root, name)) !== false)),
+                ),
+              repositoryFolders: () =>
+                Effect.succeed(
+                  names.map((name) => ({
+                    host: "fixture",
+                    repository: name,
+                    folders: [path.join(root, name)],
+                  })),
+                ),
+            },
+          },
+        ).pipe(Effect.provide(context));
+        const reader = { ...principal, scopes: [...principal.scopes, AuthFilesystemReadScope] };
+        yield* invoke(request(), reader);
+        yield* projects.apply({
+          aggregateKind: "project",
+          aggregateId: ProjectId.make("project:beta"),
+          occurredAt: at,
+          sequence: 4,
+          eventId: EventId.make("event:project:beta"),
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId: ProjectId.make("project:beta"),
+            title: "Beta",
+            workspaceRoot: path.join(root, "beta"),
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        yield* invoke(request(), reader);
+        expect(seen).toEqual([["alpha", "beta"], ["alpha"]]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+      ),
   );
 
   it.effect("binds issue and model reads to a declared local invocation only", () =>

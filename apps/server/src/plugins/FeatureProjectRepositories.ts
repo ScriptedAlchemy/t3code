@@ -101,11 +101,19 @@ export class FeatureProjectRepositories extends Context.Service<
     /** Folders this project works in that plugins are refused until someone repairs them. */
     readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
     /**
-     * The project's folders without those that are gone, have a repository Git cannot read, or
-     * have one that does not name them back. `complete` when none was left out.
+     * The project's folders without repositories found in it that T3 records as another project's,
+     * or undefined when there are none. One this project has a task checkout of stays.
+     */
+    readonly ownFolders: (
+      project: ProjectStore.ProjectRow,
+    ) => Effect.Effect<ReadonlyArray<string> | undefined, FeatureProjectRepositoryError>;
+    /**
+     * The project's folders, or those among `folders`, without those that are gone, have a repository Git
+     * cannot read, or have one that does not name them back. `complete` when none was left out.
      */
     readonly readableFolders: (
       project: ProjectStore.ProjectRow,
+      folders?: ReadonlyArray<string>,
     ) => Effect.Effect<{ readonly folders: ReadonlySet<string>; readonly complete: boolean }>;
     /** Linked worktrees of the project's repositories, or the one an id still selects. */
     readonly projectWorktrees: (
@@ -322,7 +330,10 @@ const make = Effect.gen(function* () {
       root: entry.workspaceRoot,
     }));
     const tracked = registered.flatMap(({ projectId, trackedFolders }) =>
-      trackedFolders.map((folder) => ({ projectId, root: folder.path })),
+      trackedFolders
+        // The stored list also holds repositories T3 found in the project, which nobody follows.
+        .filter(({ discovered }) => discovered !== true)
+        .map((folder) => ({ projectId, root: folder.path })),
     );
     const owners = new Map<string, Set<string>>();
     // Tracking a folder someone else opened does not make it shared.
@@ -501,25 +512,54 @@ const make = Effect.gen(function* () {
   const projectRepositoryKey = (project: ProjectStore.ProjectRow, original: string) =>
     hash(["project", environmentId, project.projectId, project.createdAt, original]);
 
-  /** Drops repositories another project has, unless someone added them to this one by hand. */
+  /**
+   * Drops repositories another project has, unless someone added them to this one by hand.
+   * `checkouts` maps a repository's folder to other checkouts that also make it this project's.
+   */
+  const ownSources = Effect.fn("FeatureProjectRepositories.ownSources")(function* (
+    project: ProjectStore.ProjectRow,
+    sources: ReadonlyArray<RepositorySource>,
+    checkouts?: ReadonlyMap<string, ReadonlyArray<string>>,
+  ) {
+    const added = new Set(
+      project.trackedFolders
+        .filter(({ discovered }) => discovered !== true)
+        .map((folder) => path.resolve(folder.path)),
+    );
+    const isChosen = ({ original, primary }: RepositorySource) => primary || added.has(original);
+    if (sources.every(isChosen)) return sources;
+    const others = yield* readOtherProjects(
+      project,
+      sources.flatMap(({ original }) => [original, ...(checkouts?.get(original) ?? [])]),
+    );
+    const isOwn = (folder: string) => others.contains(folder).pipe(Effect.map((theirs) => !theirs));
+    return yield* Effect.filter(
+      sources,
+      Effect.fnUntraced(function* (source) {
+        if (isChosen(source) || (yield* isOwn(source.original))) return true;
+        for (const checkout of checkouts?.get(source.original) ?? []) {
+          if ((yield* isOwn(checkout)) && (yield* sharesRepository(source.original, checkout))) {
+            return true;
+          }
+        }
+        return false;
+      }),
+    );
+  });
+
+  /** Whether both folders are proven checkouts of one repository. */
+  const sharesRepository = (left: string, right: string) =>
+    Effect.forEach([left, right], (folder) =>
+      worktreeGit.withPermit(resolveCheckout(folder).pipe(Effect.tap(requireOwnRepository))),
+    ).pipe(
+      Effect.map(([a, b]) => a!.common.identity === b!.common.identity),
+      Effect.orElseSucceed(() => false),
+    );
+
   const withoutOthers = Effect.fn("FeatureProjectRepositories.withoutOthers")(
     function* (project: ProjectStore.ProjectRow, sources: ReadonlyArray<RepositorySource>) {
       const root = yield* plainFolder.capture(project.workspaceRoot).pipe(Effect.option);
-      if (Option.isNone(root)) return sources;
-      const others = yield* readOtherProjects(
-        project,
-        sources.map(({ original }) => original),
-      );
-      const added = new Set(
-        project.trackedFolders
-          .filter(({ discovered }) => discovered !== true)
-          .map((folder) => path.resolve(folder.path)),
-      );
-      return yield* Effect.filter(sources, ({ original }) =>
-        added.has(original)
-          ? Effect.succeed(true)
-          : others.contains(original).pipe(Effect.map((others) => !others)),
-      );
+      return Option.isNone(root) ? sources : yield* ownSources(project, sources);
     },
     // Without the records nothing proves a repository is not another project's.
     Effect.orElseSucceed((): ReadonlyArray<RepositorySource> => []),
@@ -587,12 +627,41 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const readableFolders = Effect.fn("FeatureProjectRepositories.readableFolders")(function* (
+  const ownFolders = Effect.fn("FeatureProjectRepositories.ownFolders")(function* (
     project: ProjectStore.ProjectRow,
   ) {
-    const sources = yield* repositorySources(project);
+    // The stored list, which the pull request list reads, can still name what the disk lost.
+    const stored = project.trackedFolders.map((folder): RepositorySource => ({
+      original: path.resolve(folder.path),
+      name: folder.name,
+      primary: false,
+    }));
+    const sources = uniqueBy(
+      [...(yield* repositorySources(project)), ...stored],
+      ({ original }) => original,
+    );
+    const tasks = yield* taskFolders.list.pipe(Effect.mapError(asUnavailable));
+    const checkouts = new Map<string, Array<string>>();
+    for (const task of tasks) {
+      if (task.projectId !== project.projectId) continue;
+      for (const { repositoryPath, worktreePath } of task.repositories) {
+        const original = path.resolve(repositoryPath);
+        checkouts.set(original, [...(checkouts.get(original) ?? []), worktreePath]);
+      }
+    }
+    const own = yield* ownSources(project, sources, checkouts);
+    return own.length === sources.length ? undefined : own.map(({ original }) => original);
+  });
+
+  const readableFolders = Effect.fn("FeatureProjectRepositories.readableFolders")(function* (
+    project: ProjectStore.ProjectRow,
+    folders?: ReadonlyArray<string>,
+  ) {
+    const sources = (yield* repositorySources(project))
+      .map(({ original }) => original)
+      .filter((original) => folders?.includes(original) !== false);
     const readable = yield* Effect.filter(
-      sources.map(({ original }) => original),
+      sources,
       (folder) =>
         worktreeGit.withPermit(resolveOwnCheckout(folder)).pipe(
           Effect.as(true),
@@ -911,6 +980,7 @@ const make = Effect.gen(function* () {
   return FeatureProjectRepositories.of({
     projectRepositories,
     projectFolder,
+    ownFolders,
     readableFolders,
     projectWorktrees,
     threadRepositories,

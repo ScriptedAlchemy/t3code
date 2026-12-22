@@ -93,6 +93,7 @@ const repositoryFolders = () =>
     { host: "github.example", repository: "owner/repo", folders: [project.workspaceRoot] },
   ]);
 const allReadable = {
+  ownFolders: () => Effect.undefined,
   readableFolders: () => Effect.succeed({ folders: new Set<string>(), complete: true }),
 };
 
@@ -107,6 +108,7 @@ const read = (
     { get: () => Effect.succeedSome(project) },
     { list: () => Effect.succeed(result), repositoryFolders: () => sources },
     {
+      ownFolders: () => Effect.undefined,
       readableFolders: () =>
         Effect.succeed({ folders: new Set(readable), complete: readable === undefined }),
     },
@@ -336,19 +338,25 @@ describe("readOpenPullRequests", () => {
 
   it.effect("withholds the list when access or the project changes during the read", () =>
     Effect.gen(function* () {
-      const changes: ReadonlyArray<{ readonly row?: Partial<ProjectRow>; readonly revoke?: true }> =
-        [
-          { revoke: true },
-          { row: { archivedAt: now } },
-          { row: { deletedAt: now } },
-          { row: { createdAt: "2026-12-18T00:01:00.000Z" } },
-          { row: { workspaceRoot: "/elsewhere" } },
-          { row: { trackedFolders: [] } },
-        ];
+      const changes: ReadonlyArray<{
+        readonly row?: Partial<ProjectRow>;
+        readonly revoke?: true;
+        readonly own?: ReadonlyArray<string>;
+      }> = [
+        { revoke: true },
+        { row: { archivedAt: now } },
+        { row: { deletedAt: now } },
+        { row: { createdAt: "2026-12-18T00:01:00.000Z" } },
+        { row: { workspaceRoot: "/elsewhere" } },
+        { row: { trackedFolders: [] } },
+        // Another project opened one of its repositories.
+        { own: [project.workspaceRoot] },
+      ];
       for (const change of changes) {
         let current = true;
         let row = project;
         let calls = 0;
+        let own: ReadonlyArray<string> | undefined;
         const attempt = readOpenPullRequests(
           project,
           { get: () => Effect.sync(() => Option.some(row)) },
@@ -358,11 +366,12 @@ describe("readOpenPullRequests", () => {
                 calls += 1;
                 if (change.revoke) current = false;
                 row = { ...row, ...change.row };
+                own = change.own;
                 return page([entry(1)]);
               }),
             repositoryFolders,
           },
-          allReadable,
+          { ...allReadable, ownFolders: () => Effect.sync(() => own) },
           Effect.sync(() => current),
         );
         expect(yield* Effect.flip(attempt)).toMatchObject({ reason: "unavailable" });

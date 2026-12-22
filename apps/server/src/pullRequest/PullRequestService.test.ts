@@ -390,6 +390,57 @@ it.effect("names every folder that leads to a listed repository", () =>
   }),
 );
 
+it.effect("lists a project as if it had only the given folders, apart from its full list", () =>
+  Effect.gen(function* () {
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [
+        { name: "api", path: "/api" },
+        { name: "broken", path: "/broken" },
+      ],
+    };
+    const { repositoryIdentity } = project({
+      id: "x",
+      title: "x",
+      workspaceRoot: "/api",
+      repository: "acme/api",
+    });
+    const service = yield* makeService({
+      projects: [tracking],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        cwd === "/api"
+          ? Effect.succeed(repositoryIdentity ?? null)
+          : Effect.fail(new RepositoryIdentityUnavailableError({ cwd })),
+    });
+    const list = (folders?: ReadonlyArray<string>) =>
+      service
+        .list({ state: "open", projectId: tracking.id }, folders)
+        .pipe(
+          Effect.map(({ entries, errors }) => [
+            entries.map(({ repository }) => repository).toSorted(),
+            errors.length,
+          ]),
+        );
+    const full = [["acme/api", "acme/web"], 1];
+    assert.deepStrictEqual(yield* list(), full);
+    assert.deepStrictEqual(yield* list(["/web"]), [["acme/web"], 0]);
+    assert.deepStrictEqual(yield* list(), full);
+    assert.deepStrictEqual(yield* service.repositoryFolders(tracking.id, ["/web"]), [
+      { host: "github.com", repository: "acme/web", folders: ["/web"] },
+    ]);
+  }),
+);
+
 it.effect("says why a repository is missing when the host cannot tell who is signed in", () =>
   Effect.gen(function* () {
     const reasons = ["rate-limited", "unauthenticated", "failed"] as const;

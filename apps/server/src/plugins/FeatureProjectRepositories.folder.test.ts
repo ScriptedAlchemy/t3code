@@ -1,8 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  ProjectId,
+  SourceControlProviderKind,
+  type ProjectTrackedFolder,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -17,6 +26,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
+import { readOpenPullRequests } from "./FeatureOpenPullRequests.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 
 const environmentId = EnvironmentId.make("environment:project-folder");
@@ -45,7 +55,7 @@ const git = Effect.fn("ProjectFolderTest.git")(function* (
 const makeProject = Effect.fn("ProjectFolderTest.makeProject")(function* (
   workspaceRoot: string,
   projectId = primaryProjectId,
-  tracked: ReadonlyArray<string> = [],
+  tracked: ReadonlyArray<string | ProjectTrackedFolder> = [],
 ) {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const sequence = (yield* projects.list()).length + 1;
@@ -66,7 +76,9 @@ const makeProject = Effect.fn("ProjectFolderTest.makeProject")(function* (
       workspaceRoot,
       defaultModelSelection: null,
       scripts: [],
-      trackedFolders: tracked.map((path) => ({ path, name: "Added" })),
+      trackedFolders: tracked.map((folder) =>
+        typeof folder === "string" ? { path: folder, name: "Added" } : folder,
+      ),
       createdAt: at,
       updatedAt: at,
     },
@@ -344,6 +356,10 @@ it.live("withholds a folder another project follows, unless this one follows it 
         files: ownFiles,
         repositories: ["alpha"],
       });
+      // T3 finding a repository in this folder is not this project following it.
+      const stored = ["alpha", "beta"].map((name) => found(path.join(root, name)));
+      const synced = yield* makeProject(root, ProjectId.make("project:synced"), stored);
+      expect((yield* read(synced)).repositories).toEqual(["alpha"]);
       const both = yield* makeProject(root, ProjectId.make("project:both"), follows);
       expect(yield* read(both)).toMatchObject({
         files: ["notes.md", "team/readme.md", "docs/deep/plan.txt"],
@@ -410,6 +426,217 @@ it.live("stops at its limits, nearest files first, and says so", () =>
       expect(wide).toMatchObject({ truncated: true });
       expect(wide.files).toHaveLength(10_000);
       expect(wide.files.every((file) => !file.includes("/"))).toBe(true);
+    }),
+  ),
+);
+
+/** T3 stores the repositories it finds in a project folder along with the added ones. */
+const found = (path: string) => ({ path, name: "Found", discovered: true });
+
+/** Reads open pull requests through the real list. Every folder is a clone of `acme/<its name>`. */
+const readPullRequests = Effect.fn("ProjectFolderTest.readPullRequests")(function* (
+  { path, repositories }: Fixture,
+  project: ProjectStore.ProjectRow,
+  broken: ReadonlyArray<string> = [],
+) {
+  const github = SourceControlProviderKind.make("github");
+  const asked: string[] = [];
+  const { service } = yield* makePullRequestServiceHarness({
+    projects: [
+      {
+        id: project.projectId,
+        title: project.title,
+        workspaceRoot: project.workspaceRoot,
+        trackedFolders: project.trackedFolders,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: at,
+        updatedAt: at,
+      },
+    ],
+    resolveRepositoryIdentity: (cwd) => {
+      if (cwd === project.workspaceRoot) return Effect.succeed(null);
+      const name = `acme/${path.basename(cwd)}`;
+      return Effect.succeed({
+        canonicalKey: `github.com/${name}`,
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: `https://github.com/${name}.git`,
+        },
+        provider: github,
+        displayName: name,
+      });
+    },
+    providers: [
+      fakePullRequestProvider("github", {
+        listChangeRequests: ({ repository }) => {
+          asked.push(repository);
+          return broken.includes(repository)
+            ? Effect.fail(
+                new PullRequestProviderError({
+                  provider: github,
+                  operation: "listChangeRequests",
+                  reason: "rate-limited",
+                  detail: "The host did not answer.",
+                }),
+              )
+            : Effect.succeed({
+                items: [
+                  {
+                    number: 1,
+                    title: "Synthetic",
+                    url: `https://github.com/${repository}/pull/1`,
+                    author: null,
+                    headBranch: "topic",
+                    headSha: "0123456789abcdef0123456789abcdef01234567",
+                    baseBranch: "main",
+                    state: "open",
+                    isDraft: false,
+                    mergeability: "mergeable",
+                    additions: 0,
+                    deletions: 0,
+                    createdAt: at,
+                    updatedAt: at,
+                    reviewRequestLogins: [],
+                    labels: [],
+                  },
+                ],
+                truncated: false,
+                continues: false,
+              });
+        },
+      }),
+    ],
+  });
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const { pullRequests, failures, truncated } = yield* readOpenPullRequests(
+    project,
+    projects,
+    service,
+    repositories,
+    Effect.succeed(true),
+  );
+  return {
+    listed: pullRequests.map(({ repository }) => repository).toSorted(),
+    asked: asked.toSorted(),
+    failures,
+    truncated,
+  };
+}, Effect.scoped);
+const onlyAlpha = {
+  listed: ["acme/alpha"],
+  asked: ["acme/alpha"],
+  failures: [],
+  truncated: false,
+};
+
+it.live.each(["root", "task folder", "followed folder"] as const)(
+  "leaves out pull requests of a repository in another project's %s, without a trace",
+  (claim) =>
+    withFixture((built) =>
+      Effect.gen(function* () {
+        const { fs, inside, path, root } = built;
+        const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
+        const project = yield* makeProject(root, primaryProjectId, [found(alpha), found(beta)]);
+        expect((yield* readPullRequests(built, project)).listed).toEqual([
+          "acme/alpha",
+          "acme/beta",
+        ]);
+        const other = ProjectId.make("project:other");
+        const elsewhere = inside("elsewhere");
+        yield* makeProject(
+          claim === "root" ? beta : elsewhere,
+          other,
+          claim === "followed folder" ? [beta] : [],
+        );
+        if (claim === "task folder") {
+          yield* (yield* TaskFolderStore.TaskFolderStore).put({
+            root: beta,
+            projectId: other,
+            projectRoot: elsewhere,
+            anchor: beta,
+            projectPath: beta,
+            projectIsWorktree: false,
+            repositories: [],
+          });
+        }
+        // The code host failing for it must not show either.
+        expect(yield* readPullRequests(built, project, ["acme/beta"])).toEqual(onlyAlpha);
+        // Nor its folder being broken.
+        yield* fs.remove(path.join(beta, ".git"), { recursive: true });
+        yield* fs.writeFileString(path.join(beta, ".git"), "not a link");
+        expect(yield* readPullRequests(built, project)).toEqual(onlyAlpha);
+      }),
+    ),
+);
+
+it.live("answers for a folder of withheld repositories as for one without any", () =>
+  withFixture((built) =>
+    Effect.gen(function* () {
+      const { fs, inside, path, root } = built;
+      const folders = [path.join(root, "alpha"), path.join(root, "beta")];
+      const project = yield* makeProject(root, primaryProjectId, folders.map(found));
+      yield* makeProject(inside("elsewhere"), ProjectId.make("project:follower"), folders);
+      const withheld = yield* Effect.flip(readPullRequests(built, project));
+      yield* fs.makeDirectory(inside("empty"));
+      const empty = yield* makeProject(inside("empty"), ProjectId.make("project:empty"));
+      expect(withheld).toEqual(yield* Effect.flip(readPullRequests(built, empty)));
+    }),
+  ),
+);
+
+it.live("keeps pull requests of a repository this project has a checkout of", () =>
+  withFixture((built) =>
+    Effect.gen(function* () {
+      const { fs, init, inside, path, root } = built;
+      const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
+      yield* makeProject(beta, ProjectId.make("project:beta"));
+      const both = { listed: ["acme/alpha", "acme/beta"], failures: [], truncated: false };
+      const added = yield* makeProject(root, ProjectId.make("project:added"), [found(alpha), beta]);
+      expect(yield* readPullRequests(built, added)).toMatchObject(both);
+
+      // Another clone of the same repository, which no other project has.
+      const clone = path.join(root, "copies", "beta");
+      yield* init(clone);
+      const cloned = yield* makeProject(
+        root,
+        ProjectId.make("project:cloned"),
+        [alpha, beta, clone].map(found),
+      );
+      expect(yield* readPullRequests(built, cloned)).toMatchObject(both);
+      yield* fs.remove(path.dirname(clone), { recursive: true });
+
+      const project = yield* makeProject(root, primaryProjectId, [found(alpha), found(beta)]);
+      expect(yield* readPullRequests(built, project)).toEqual(onlyAlpha);
+      const task = inside("tasks", "one");
+      const worktree = path.join(task, "beta");
+      yield* (yield* TaskFolderStore.TaskFolderStore).put({
+        root: task,
+        projectId: primaryProjectId,
+        projectRoot: root,
+        anchor: task,
+        projectPath: task,
+        projectIsWorktree: false,
+        repositories: [{ repositoryPath: beta, worktreePath: worktree, name: "beta" }],
+      });
+      // A record alone is not a checkout, and neither is another repository in its place.
+      yield* init(worktree);
+      expect(yield* readPullRequests(built, project)).toEqual(onlyAlpha);
+      yield* fs.remove(worktree, { recursive: true });
+      yield* git(
+        beta,
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "start",
+      );
+      yield* git(beta, "worktree", "add", "-b", "one", worktree);
+      expect(yield* readPullRequests(built, project)).toMatchObject(both);
     }),
   ),
 );
