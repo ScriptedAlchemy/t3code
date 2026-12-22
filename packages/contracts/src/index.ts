@@ -33,6 +33,7 @@ export * from "./keybindings.ts";
 export * from "./server.ts";
 export * from "./plugins.ts";
 export * from "./pluginPreview.ts";
+export * from "./peekabooAccess.ts";
 export * from "./threadPolicy.ts";
 export * from "./settings.ts";
 export * from "./managedPolicy.ts";

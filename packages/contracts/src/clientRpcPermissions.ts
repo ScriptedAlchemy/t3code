@@ -15,6 +15,7 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
+import { PeekabooAccessInput } from "./peekabooAccess.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -46,6 +47,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   [WS_METHODS.serverManageProviderPlugins]: AuthTerminalOperateScope,
   [WS_METHODS.serverManageFeatureCompanions]: AuthSettingsWriteScope,
+  [WS_METHODS.serverManagePeekabooAccess]: AuthSettingsWriteScope,
   // Refreshing moves skill folders in the host's harness homes, as the switch does.
   [WS_METHODS.serverRefreshSkillsLibrary]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
@@ -141,6 +143,7 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const decodePeekabooAccess = Schema.decodeUnknownSync(PeekabooAccessInput);
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -168,6 +171,12 @@ export function clientRpcRequiredScopes(
       (payload.action === "create_pr" || payload.action === "commit_push_pr")
     )
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
+  }
+  // Granting Peekaboo input takes holding native input, as handing out any access does.
+  if (method === WS_METHODS.serverManagePeekabooAccess && input !== undefined) {
+    const payload = decodePeekabooAccess(input);
+    if (payload.action === "enable" || (payload.action === "set-level" && payload.level === "full"))
+      return [AuthSettingsWriteScope, AuthNativeInputScope];
   }
   // Handing out access takes holding it: the caller gets back a credential it can spend itself.
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
