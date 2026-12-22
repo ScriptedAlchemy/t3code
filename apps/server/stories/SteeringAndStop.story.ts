@@ -54,6 +54,30 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect("a restart does not send or report again a steer that Stop reached", () => {
+    const t1 = Thread.ref("stop-then-restart-with-steer");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "redirect")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.reconcile("startup", { abortInFlightCalls: true }),
+      Story.projection(t1, (p) => {
+        assert.lengthOf(p.runs, 1);
+        // Stop's own notice, once.
+        assert.deepEqual(
+          p.turnItems.flatMap((item) =>
+            item.type === "system_notice" && item.title === "Steer delivery not confirmed"
+              ? [item.message.includes("before Stop")]
+              : [],
+          ),
+          [true],
+        );
+      }),
+    );
+  });
+
   it.effect("keeps the queue held when a steer fails after Stop and provider completion", () => {
     const t1 = Thread.ref("stop-before-steer-failure");
     return story(
