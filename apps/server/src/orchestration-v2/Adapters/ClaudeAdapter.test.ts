@@ -4101,7 +4101,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           yield* h.awaitTerminal(1);
         } else {
           assert.equal((yield* Effect.flip(steered))._tag, "ProviderAdapterSteerDeclinedError");
-          assert.lengthOf(h.claude.offers(), 1);
+          // The fake also records the attempt it rejects.
+          assert.lengthOf(h.claude.offers(), scenario === "failed offer" ? 2 : 1);
+        }
+        if (scenario !== "ended turn") {
+          yield* h.harness.awaitEventOf("steer.updated", (e) => e.status === "completed");
         }
         assert.deepEqual(
           h.harness.eventsOf("steer.updated").map((e) => [e.status, e.unconfirmed === true]),
