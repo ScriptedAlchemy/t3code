@@ -73,6 +73,28 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect(
+    "keeps a person's agent-edited message for them when a steer does not deliver it",
+    () => {
+      const t1 = Thread.ref("edited-steer");
+      return Story.make({ name: "edited-steer" })(
+        Story.runningTurn(t1, "active"),
+        Story.when(
+          Thread.queue(t1, "mine"),
+          Thread.editQueued(t1, 0, { text: "rewritten", createdBy: "agent" }),
+          Thread.promoteQueued(t1, 0),
+        ),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.emit(Provider.turnFailed(t1, { message: "transient 502" })),
+        Story.runs(t1, ["failed", "cancelled", "queued:held"]),
+        Story.when(Thread.settle(t1)),
+        Story.rejected("OrchestratorDispatchError", /has a queued message/),
+        Story.runs(t1, ["failed", "cancelled", "queued:held"]),
+      );
+    },
+  );
+
   it.effect.each(["the reset passes", "the user resumes"] as const)(
     "holds a limited provider's queue through another provider's turn until %s",
     (release) => {

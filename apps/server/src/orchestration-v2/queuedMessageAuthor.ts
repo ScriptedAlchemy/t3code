@@ -43,3 +43,12 @@ export function queuedMessageOwner(
 ) {
   return message.authorBeforeAgentEdit?.createdBy ?? message.createdBy;
 }
+
+/** Carries that owner over when a stored message is rebuilt, such as when it is sent as a steer. */
+export function keptQueuedMessageOwner(
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  messageId: OrchestrationV2ConversationMessage["id"],
+): Pick<OrchestrationV2ConversationMessage, "authorBeforeAgentEdit"> {
+  const kept = messages.find((message) => message.id === messageId)?.authorBeforeAgentEdit;
+  return kept === undefined ? {} : { authorBeforeAgentEdit: kept };
+}

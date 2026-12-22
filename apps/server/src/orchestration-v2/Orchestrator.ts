@@ -130,7 +130,11 @@ import {
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
-import { queuedMessageOwner, withQueuedEditAuthor } from "./queuedMessageAuthor.ts";
+import {
+  keptQueuedMessageOwner,
+  queuedMessageOwner,
+  withQueuedEditAuthor,
+} from "./queuedMessageAuthor.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -8459,6 +8463,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
           ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
           ...(input.idleCompaction === undefined ? {} : { idleCompaction: input.idleCompaction }),
+          ...keptQueuedMessageOwner(input.projection.messages, input.messageId),
           id: input.messageId,
           threadId: input.command.threadId,
           runId: messageInput.runId,
@@ -9975,6 +9980,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         ...(followsThreadSelection ? { followsThreadSelection: true as const } : {}),
+        ...keptQueuedMessageOwner(projection.messages, command.messageId),
         id: command.messageId,
         threadId: command.threadId,
         runId,
@@ -10406,6 +10412,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         ...(followsThreadSelection ? { followsThreadSelection: true as const } : {}),
+        ...keptQueuedMessageOwner(projection.messages, command.messageId),
         id: command.messageId,
         threadId: command.threadId,
         runId,
@@ -11276,6 +11283,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
       ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
       ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
+      ...keptQueuedMessageOwner(projection.messages, command.messageId),
       id: command.messageId,
       threadId: command.threadId,
       runId,
