@@ -219,7 +219,7 @@ Ordinary web tests do not require a federation build. The explicit configuration
 
 ### Delegated Stop and recovery
 
-The federation workflow exercises the server's Stop and recovery suites with controlled providers. The Stop cases verify that cleanup preserves later child work, that a legacy Stop without a saved scope cannot interrupt the current child, and that a stopped source cannot delegate locally or start a remote follow-up after cleanup finishes. The replacement cases exercise exact child interruption after the routing plugin unloads and owned execution recovery after SQLite reopens. These cases run inside the host test harness and use no live provider calls.
+The federation workflow exercises the server's Stop and recovery suites with controlled providers. The Stop cases verify that cleanup preserves later child work, that a legacy Stop without a saved scope cannot interrupt the current child, and that a captured source run that cleanup stops or marks cannot delegate locally or start a remote follow-up afterwards. They also verify that a workspace preparation the user retries after the Stop is neither interrupted nor kept from delegating once cleanup finishes. A finished child with no later work and nothing left to stop is skipped by cleanup and gets no marker, so the suite makes no claim about it. The replacement cases exercise exact child interruption after the routing plugin unloads and owned execution recovery after SQLite reopens. These cases run inside the host test harness and use no live provider calls.
 
 ### Packaged desktop evidence
 

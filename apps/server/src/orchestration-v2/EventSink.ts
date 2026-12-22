@@ -1503,6 +1503,7 @@ const layerBase: Layer.Layer<
             }),
           );
         if (!records) continue;
+        const capturedSources = new Map(records.runs.map((run) => [run.id, run]));
         if (next.threadId !== rootThreadId) {
           // Ordinary children own their Stop event. The pending scope closes
           // delegation while the outbox walk is in flight.
@@ -1512,9 +1513,16 @@ const layerBase: Layer.Layer<
               runStatuses: [],
               includeLatestExecutedRun: true,
             });
-            for (const run of executed.runs) pendingChildSources.add(run.id);
+            for (const run of executed.runs) {
+              pendingChildSources.add(run.id);
+              capturedSources.set(run.id, run);
+            }
             const sourceId = (yield* projectionStore.getThreadShell(next.threadId))?.latestRunId;
-            if (sourceId != null) pendingChildSources.add(sourceId);
+            if (sourceId != null) {
+              pendingChildSources.add(sourceId);
+              const source = yield* projectionStore.getRun(next.threadId, sourceId);
+              if (source !== undefined) capturedSources.set(source.id, source);
+            }
             if (
               records.subagents.some(
                 (task) => task.origin === "app_owned" && task.remoteChild !== undefined,
@@ -1540,7 +1548,10 @@ const layerBase: Layer.Layer<
               (ordinal, run) => Math.max(ordinal, run.ordinal),
               0,
             ),
-            runs: records.runs.map((run) => ({ runId: run.id, attemptId: run.activeAttemptId })),
+            runs: Array.from(capturedSources.values(), (run) => ({
+              runId: run.id,
+              attemptId: run.activeAttemptId,
+            })),
           });
         const policyChildren = new Set(
           records.subagents.flatMap((task) =>
