@@ -6,18 +6,21 @@ import {
   EventId,
   ProjectId,
   SourceControlProviderKind,
+  ThreadId,
   type ProjectTrackedFolder,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -28,6 +31,8 @@ import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import { readOpenPullRequests } from "./FeatureOpenPullRequests.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
+import { FOLDER_LIMITS, makeProjectFolderListing } from "./projectFolderListing.ts";
+import * as CheckoutOwnership from "./checkoutOwnership.ts";
 
 const environmentId = EnvironmentId.make("environment:project-folder");
 const primaryProjectId = ProjectId.make("project:project-folder");
@@ -97,17 +102,25 @@ const fixture = Effect.gen(function* () {
   const inside = (...names: ReadonlyArray<string>) => path.join(tmp, ...names);
   const root = inside("home", "workspace");
   const hook = { path: "", run: Effect.void as Effect.Effect<void> };
+  const volumes = new Set<string>();
   const fs = FileSystem.FileSystem.of({
     ...real,
     lstat: (target) =>
       Effect.suspend(() => {
+        if (volumes.has(target)) {
+          return Effect.map(real.lstat(target), (stat) => ({ ...stat, dev: stat.dev + 1n }));
+        }
         if (target !== hook.path) return real.lstat(target);
         hook.path = "";
         return Effect.andThen(hook.run, real.lstat(target));
       }),
   });
   const context = yield* Layer.build(
-    Layer.mergeAll(FeatureProjectRepositories.layer, FeatureCheckoutIdentity.layer).pipe(
+    Layer.mergeAll(
+      FeatureProjectRepositories.layer,
+      FeatureCheckoutIdentity.layer,
+      CheckoutOwnership.layer,
+    ).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           Layer.mergeAll(ProjectStore.layer, ProjectionStore.layer, TaskFolderStore.layer).pipe(
@@ -147,7 +160,30 @@ const fixture = Effect.gen(function* () {
         repositories: placed.map((entry) => entry.path),
       })),
     );
-  return { context, fs: real, hook, init, inside, path, read, repositories, root, write };
+  const { directory } = Context.get(context, CheckoutOwnership.CheckoutOwnership);
+  /** Lists the workspace alone, with a limit small enough to reach. */
+  const listWithin = (
+    limits: Partial<typeof FOLDER_LIMITS>,
+    isWithheld: (folder: string) => boolean = () => false,
+  ) =>
+    Effect.gen(function* () {
+      const listing = yield* makeProjectFolderListing(directory, { ...FOLDER_LIMITS, ...limits });
+      return yield* listing.list(yield* directory(root), (folder) => isWithheld(folder.path));
+    }).pipe(Effect.provide(context), Effect.provide(services));
+  return {
+    context,
+    listWithin,
+    fs: real,
+    hook,
+    init,
+    inside,
+    path,
+    read,
+    repositories,
+    root,
+    volumes,
+    write,
+  };
 });
 
 type Fixture = Effect.Success<typeof fixture>;
@@ -271,6 +307,25 @@ it.live("refuses the home folder, the folders around it and application data", (
   ),
 );
 
+it.live("refuses the home folder however its path is spelled", () =>
+  withFixture((built) =>
+    Effect.gen(function* () {
+      const { fs, inside, read } = built;
+      yield* fs.makeDirectory(inside("home", "Library", "Mail"), { recursive: true });
+      const spellings = [inside("HOME"), inside("HOME", "library", "mail")];
+      for (const around of ["", inside(), inside("home"), inside("home", "Library", "Mail")]) {
+        spellings.push("/System/Volumes/Data" + around);
+      }
+      for (const [index, folder] of spellings.entries()) {
+        // Only macOS has the second volume, and only some file systems ignore case.
+        if (!(yield* fs.exists(folder))) continue;
+        const project = yield* makeProject(folder, ProjectId.make(`project:spelled-${index}`));
+        expect([folder, yield* Effect.isFailure(read(project))]).toEqual([folder, true]);
+      }
+    }),
+  ),
+);
+
 it.live("leaves out hidden files, credentials and links without saying so", () =>
   withFixture((built) =>
     Effect.gen(function* () {
@@ -292,18 +347,57 @@ it.live("leaves out hidden files, credentials and links without saying so", () =
         "api_keys.txt",
         "secrets/anything.txt",
         "vault.kdbx",
+        "credentials.json.bak",
+        "passwords.txt.old",
+        "mypasswords.txt",
+        "id_rsa.bak",
+        "id_ed25519 copy",
+        "id_ed25519_work",
+        "github-token",
+        "github_token.txt",
+        "prod.env.local",
+        "env.production",
+        "secrets.yaml.enc",
+        "seed phrase.txt",
+        "cookies.sqlite",
+        "auth.json",
+        "pass.txt",
+        "kubeconfig.yaml",
+        "wallet.dat.bak",
+        "credentials 2.csv",
+        "htpasswd",
+        "server.crt",
+        "app.mobileprovision",
+        "dump.sql",
+        "firebase-adminsdk.json",
       ]) {
         yield* write(name);
       }
       yield* write("src/secrets.ts");
       yield* write("src/tokenizer.json");
+      // Ordinary names that only look close.
+      const ordinary = [
+        "src/env.d.ts",
+        "src/env.ts",
+        "src/schema.sql",
+        "src/auth/login.ts",
+        "src/design-tokens.json",
+        "src/report (2).pdf",
+      ];
+      yield* Effect.forEach(ordinary, (name) => write(name));
       yield* fs.makeDirectory(inside("elsewhere"));
       yield* fs.writeFileString(inside("elsewhere", "private.txt"), "private");
       yield* fs.symlink(inside("elsewhere"), path.join(root, "linked-folder"));
       yield* fs.symlink(inside("elsewhere", "private.txt"), path.join(root, "linked.txt"));
       expect(yield* read(yield* makeProject(root))).toEqual({
         ...complete,
-        files: ["notes.md", "src/secrets.ts", "src/tokenizer.json", "docs/deep/plan.txt"],
+        files: expect.toSatisfy(
+          (files: ReadonlyArray<string>) =>
+            files.toSorted().join() ===
+            ["notes.md", "docs/deep/plan.txt", "src/secrets.ts", "src/tokenizer.json", ...ordinary]
+              .toSorted()
+              .join(),
+        ),
         repositories: ["alpha", "beta"],
       });
     }),
@@ -379,6 +473,133 @@ it.live("keeps a repository someone added to the project by hand", () =>
       const added = yield* makeProject(root, ProjectId.make("project:added"), [beta]);
       // The discovered entry for the same folder must not undo the choice.
       expect((yield* read(added)).repositories).toEqual(["alpha", "beta"]);
+    }),
+  ),
+);
+
+it.live(
+  "lists a repository added by hand inside another project's folder, and nothing around it",
+  () =>
+    withFixture((built) =>
+      Effect.gen(function* () {
+        const { init, path, read, repositories, root, write } = built;
+        const gamma = path.join(root, "team", "gamma");
+        yield* init(gamma);
+        yield* write("team/readme.md");
+        yield* makeProject(path.join(root, "team"), ProjectId.make("project:team"));
+        const project = yield* makeProject(root, primaryProjectId, [gamma]);
+        expect(yield* read(project)).toEqual({
+          ...complete,
+          files: ownFiles,
+          repositories: ["alpha", "beta", "team/gamma"],
+        });
+        const listed = yield* repositories.projectRepositories(project, undefined, true);
+        expect(listed.map(({ root }) => root)).toContain(gamma);
+      }),
+    ),
+);
+
+it.live("keeps a repository another project only opened a folder of, or works in", () =>
+  withFixture((built) =>
+    Effect.gen(function* () {
+      const { fs, inside, path, read, root } = built;
+      const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
+      const project = yield* makeProject(root, primaryProjectId, [found(alpha), found(beta)]);
+      yield* fs.makeDirectory(path.join(beta, "packages", "x"), { recursive: true });
+      yield* makeProject(path.join(beta, "packages", "x"), ProjectId.make("project:sub"));
+      const worker = ProjectId.make("project:worker");
+      yield* makeProject(inside("elsewhere"), worker);
+      const thread = makeThread(ThreadId.make("thread:worker"), DateTime.makeUnsafe(at), {
+        projectId: worker,
+        worktreePath: alpha,
+      });
+      yield* (yield* ProjectionStore.ProjectionStoreV2).apply(
+        threadCreatedEvent("event:thread:worker", thread),
+      );
+      expect((yield* read(project)).repositories).toEqual(["alpha", "beta"]);
+      expect((yield* readPullRequests(built, project)).listed).toEqual(["acme/alpha", "acme/beta"]);
+    }),
+  ),
+);
+
+it.live("hides another project's repository whatever the project's own folder is", () =>
+  withFixture((built) =>
+    Effect.gen(function* () {
+      const { init, inside, path, repositories } = built;
+      for (const folder of [inside("home"), inside("home", ".tools"), inside("mono")]) {
+        const nested = path.join(folder, "nested");
+        yield* init(nested);
+        if (folder === inside("mono")) yield* init(folder);
+        const project = yield* makeProject(folder, ProjectId.make(`project:${folder}`));
+        const roots = repositories
+          .projectRepositories(project, undefined, true)
+          .pipe(Effect.map((listed) => listed.map(({ root }) => root)));
+        expect(yield* roots).toContain(nested);
+        yield* makeProject(nested, ProjectId.make(`project:${nested}`));
+        expect(yield* roots).not.toContain(nested);
+      }
+    }),
+  ),
+);
+
+it.live("stays on the volume the project folder is on", () =>
+  withFixture(({ path, read, root, volumes, write }) =>
+    Effect.gen(function* () {
+      yield* write("mounted/on-the-volume.md");
+      volumes.add(path.join(root, "mounted"));
+      expect((yield* read(yield* makeProject(root))).files).toEqual(ownFiles);
+    }),
+  ),
+);
+
+it.live("lists nothing from a subfolder replaced while it is read", () =>
+  withFixture(({ fs, hook, inside, path, read, root }) =>
+    Effect.gen(function* () {
+      const deep = path.join(root, "docs", "deep");
+      hook.path = path.join(deep, "plan.txt");
+      hook.run = fs
+        .rename(deep, inside("moved"))
+        .pipe(
+          Effect.andThen(fs.makeDirectory(deep)),
+          Effect.andThen(fs.writeFileString(path.join(deep, "plan.txt"), "another")),
+          Effect.orDie,
+        );
+      expect(yield* read(yield* makeProject(root))).toMatchObject({
+        truncated: false,
+        partial: true,
+        files: ["notes.md"],
+      });
+    }),
+  ),
+);
+
+it.live("lists no files of a folder it could not finish, which may be a repository", () =>
+  withFixture((built) =>
+    Effect.gen(function* () {
+      const { fs, init, listWithin, path, root } = built;
+      const large = path.join(root, "large");
+      yield* init(large);
+      yield* Effect.forEach(
+        Array.from({ length: 300 }, (_, index) => index),
+        (index) => fs.writeFileString(path.join(large, `file-${index}`), ""),
+        { concurrency: 32, discard: true },
+      );
+      const { files, truncated } = yield* listWithin({ entries: 20 });
+      expect(truncated).toBe(true);
+      expect(files.filter((file) => file.path.startsWith("large/"))).toEqual([]);
+    }),
+  ),
+);
+
+it.live("does not call the list cut off when only a withheld folder is past a limit", () =>
+  withFixture((built) =>
+    Effect.gen(function* () {
+      const { listWithin, path, root, write } = built;
+      yield* write("one/two/three.md");
+      const hidden = new Set([path.join(root, "one", "two"), path.join(root, "docs", "deep")]);
+      expect((yield* listWithin({ depth: 1 })).truncated).toBe(true);
+      const withheld = yield* listWithin({ depth: 1 }, (folder) => hidden.has(folder));
+      expect(withheld.truncated).toBe(false);
     }),
   ),
 );
@@ -588,10 +809,10 @@ it.live("answers for a folder of withheld repositories as for one without any", 
   ),
 );
 
-it.live("keeps pull requests of a repository this project has a checkout of", () =>
+it.live("keeps a repository this project has a checkout of, in every read", () =>
   withFixture((built) =>
     Effect.gen(function* () {
-      const { fs, init, inside, path, root } = built;
+      const { fs, init, inside, path, read, root } = built;
       const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
       yield* makeProject(beta, ProjectId.make("project:beta"));
       const both = { listed: ["acme/alpha", "acme/beta"], failures: [], truncated: false };
@@ -639,6 +860,7 @@ it.live("keeps pull requests of a repository this project has a checkout of", ()
       );
       yield* git(beta, "worktree", "add", "-b", "one", worktree);
       expect(yield* readPullRequests(built, project)).toMatchObject(both);
+      expect((yield* read(project)).repositories).toEqual(["alpha", "beta"]);
     }),
   ),
 );

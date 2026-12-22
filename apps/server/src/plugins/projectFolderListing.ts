@@ -6,24 +6,19 @@ import * as Path from "effect/Path";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A folder is read entry by entry so one huge folder cannot exceed the budget.
 import * as NodeFSP from "node:fs/promises";
 
-import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   asUnavailable,
   FeatureProjectRepositoryError,
   type CheckoutOwnership,
 } from "./checkoutOwnership.ts";
 
-const FILE_LIMIT = 10_000;
-const ENTRY_LIMIT = 40_000;
-const DEPTH_LIMIT = 16;
 const TIME_LIMIT_MS = 5_000;
+export const FOLDER_LIMITS = { files: 10_000, entries: 40_000, depth: 16 };
 /** What Git itself looks for to recognize a repository without a `.git`. */
 const BARE_REPOSITORY = ["HEAD", "objects", "refs"];
 
 export interface FolderListing {
   readonly files: ReadonlyArray<{ readonly path: string; readonly size: number }>;
-  /** Folders with a repository of their own. Nothing below them is read. */
-  readonly repositories: ReadonlyArray<string>;
   readonly truncated: boolean;
   readonly partial: boolean;
 }
@@ -33,31 +28,44 @@ type Directory = Effect.Success<ReturnType<ReadDirectory>>;
 
 /** Folders that hold other applications' data without a leading dot in their name. */
 const APPLICATION_DATA = new Set(["library", "appdata", "application data"]);
+/** What editors, people and backup or encryption tools add to a name without changing what it holds. */
+const COPY_SUFFIX =
+  /(?:\.(?:backup|bak|old|orig|save|copy|tmp|swp|enc|age|local|\d+)|~|[-_ ](?:copy|backup|old)(?: \d+)?| \d+| ?\(\d+\))$/;
 const CREDENTIAL_EXTENSION =
-  /\.(?:pem|key|p8|p12|pfx|ppk|jks|keystore|kdbx?|agilekeychain|1pif|1pux|opvault|keychain(?:-db)?|gpg|pgp|ovpn|env|tfstate|tfvars|htpasswd|pgpass)$/;
+  /\.(?:pem|key|p8|p12|pfx|ppk|jks|keystore|kdbx?|agilekeychain|1pif|1pux|opvault|keychain(?:-db)?|gpg|pgp|ovpn|env|tfstate|tfvars|htpasswd|pgpass|crt|cer|der|mobileprovision|provisionprofile)$/;
 const CREDENTIAL_NAME =
-  /^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?(?:\.pub)?|_?netrc|kubeconfig|env|wallet\.dat)$/;
+  /^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:[-_. ].*)?|_?netrc|wallet\.dat|(?:.+\.)?env\.(?:ci|dev|development|example|prod|production|sample|stag(?:e|ing)|test))$/;
 const DATA_EXTENSION =
-  /\.(?:json|ya?ml|toml|ini|cfg|conf|config|txt|csv|xml|properties|md|docx?|xlsx?|numbers|pages|rtf|pdf)$/;
+  /\.(?:json|ya?ml|toml|ini|cfg|conf|config|txt|csv|xml|properties|md|docx?|xlsx?|numbers|pages|rtf|pdf|log|sql|db|sqlite3?)$/;
 const CREDENTIAL_WORDS =
-  /(?:^|[-_. ])(?:credentials?|secrets?|passwords?|passwd|(?:api|access|private)[-_ ]?keys?|service[-_ ]?account|(?:recovery|backup)[-_ ]?codes?)(?:[-_. ]|$)|^(?:tokens?|keys?)$/;
+  /(?:^|[-_. ])(?:credentials?|secrets?|(?:api|access|private|signing|encryption)[-_ ]?keys?|(?:access|api|auth|bearer|bot|github|gitlab|npm|refresh|slack)[-_ ]?tokens?|service[-_ ]?account|adminsdk|(?:recovery|backup)[-_ ]?codes?|(?:seed|recovery)[-_ ]?phrases?|mnemonics?)(?:[-_. ]|$)|passwords?|passwd|^(?:tokens?|keys?|env|kubeconfig)$/;
+/** Too common as folder names, so only a data file with this name is left out. */
+const CREDENTIAL_DATA = /^(?:auth|cookies|dump|pass)$/;
 
 /** Names no plugin is told about. Leaving one out is never reported. */
 const isPrivateName = (name: string) => {
-  const lower = name.toLowerCase();
-  const stem = lower.replace(DATA_EXTENSION, "");
+  let lower = name.toLowerCase();
+  // terraform.tfstate.backup and "passwords 2.txt" hold what the original held.
+  for (let next = lower; ; lower = next) {
+    next = lower.replace(COPY_SUFFIX, "");
+    if (next === lower || next === "") break;
+  }
+  const stem = lower.replace(DATA_EXTENSION, "").replace(COPY_SUFFIX, "");
   return (
     lower.startsWith(".") ||
     lower === "node_modules" ||
-    // terraform.tfstate.backup and secrets.env.old hold what the original held.
-    CREDENTIAL_EXTENSION.test(lower.replace(/\.(?:backup|bak|old|orig|save)$/, "")) ||
+    CREDENTIAL_EXTENSION.test(lower) ||
     CREDENTIAL_NAME.test(lower) ||
+    (DATA_EXTENSION.test(lower) && CREDENTIAL_DATA.test(stem)) ||
     // Source such as secrets.ts keeps its extension here and is listed.
     (!/\.[a-z0-9]+$/.test(stem) && CREDENTIAL_WORDS.test(stem))
   );
 };
 // Control characters could forge lines in a list, and U+FFFD stands for bytes that are not UTF-8.
 const isPrintable = (name: string) => !/[\p{Cc}\uFFFD\\]/u.test(name);
+
+/** A directory's identity starts with its device. */
+const volumeOf = ({ identity }: Directory) => identity.slice(0, identity.indexOf(":"));
 
 const entriesOf = async (folder: string, limit: number, signal: AbortSignal) => {
   const entries = [];
@@ -71,6 +79,7 @@ const entriesOf = async (folder: string, limit: number, signal: AbortSignal) => 
 
 export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(function* (
   directory: ReadDirectory,
+  limits = FOLDER_LIMITS,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -95,23 +104,40 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
   });
 
   /**
-   * Admits a registered folder that no repository contains. The home folder, the folders around
-   * it and application data are refused: their names alone tell too much, and no one works there.
+   * Whether this is the home folder, a folder around it, or a hidden or application data folder in
+   * it. Folders are compared by identity: `/Users/Ann`, `/users/ann` and
+   * `/System/Volumes/Data/Users/ann` are one folder.
+   */
+  const isPersonal = Effect.fnUntraced(function* (root: Directory) {
+    const userHome = yield* directory(home);
+    const isHome = (folder: string) =>
+      directory(folder).pipe(
+        Effect.map(({ identity }) => identity === userHome.identity),
+        Effect.orElseSucceed(() => false),
+      );
+    // Home sits below any folder around it by the last parts of its own path, whatever comes first.
+    const parts = userHome.path.slice(path.parse(userHome.path).root.length).split(path.sep);
+    for (let count = 0; count <= parts.length; count++) {
+      if (yield* isHome(path.join(root.path, ...parts.slice(parts.length - count)))) return true;
+    }
+    const inside: string[] = [];
+    for (let folder = root.path; path.dirname(folder) !== folder; folder = path.dirname(folder)) {
+      inside.push(path.basename(folder).toLowerCase());
+      if (yield* isHome(path.dirname(folder))) {
+        return inside.some((name) => name.startsWith(".") || APPLICATION_DATA.has(name));
+      }
+    }
+    return false;
+  });
+
+  /**
+   * Admits a registered folder that no repository contains. Personal folders are refused: their
+   * names alone tell too much, and no one works there.
    */
   const capture = Effect.fn("ProjectFolderListing.capture")(function* (registered: string) {
     if (!path.isAbsolute(registered)) return yield* refused();
     const root = yield* directory(registered);
-    const userHome = yield* fs.realPath(home).pipe(Effect.mapError(asUnavailable));
-    if (isWithinRoot(path, userHome, root.path)) return yield* refused();
-    if (
-      isWithinRoot(path, root.path, userHome) &&
-      path
-        .relative(userHome, root.path)
-        .split(path.sep)
-        .some((name) => name.startsWith(".") || APPLICATION_DATA.has(name.toLowerCase()))
-    ) {
-      return yield* refused();
-    }
+    if (yield* isPersonal(root)) return yield* refused();
     if (yield* isInRepository(root.path)) return yield* refused();
     return root;
   });
@@ -128,8 +154,9 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
   });
 
   /**
-   * Lists names and sizes breadth first, so a limit cuts the deepest files. Links are left out,
-   * and `isWithheld` folders are skipped before anything could mark the listing incomplete.
+   * Lists names and sizes breadth first, so a limit cuts the deepest files. Links and other
+   * volumes are left out, and nothing below a repository is read. `isWithheld` folders are skipped
+   * before anything could mark the listing incomplete.
    */
   const list = Effect.fn("ProjectFolderListing.list")(function* (
     root: Directory,
@@ -137,29 +164,26 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
   ) {
     const deadline = (yield* Clock.currentTimeMillis) + TIME_LIMIT_MS;
     const files: Array<FolderListing["files"][number]> = [];
-    const repositories: string[] = [];
     let truncated = false;
     let partial = false;
-    let budget = ENTRY_LIMIT;
+    let budget = limits.entries;
     let level = [""];
     for (let depth = 0; level.length > 0; depth++) {
-      if (depth > DEPTH_LIMIT) {
-        truncated = true;
-        break;
-      }
       const next: string[] = [];
       for (const relative of level) {
-        if (
-          budget <= 0 ||
-          files.length >= FILE_LIMIT ||
-          (yield* Clock.currentTimeMillis) > deadline
-        ) {
-          return { files, repositories, truncated: true, partial };
-        }
         const below = (name: string) => (relative === "" ? name : `${relative}/${name}`);
         const expected = relative === "" ? root.path : path.join(root.path, relative);
         const before = yield* directory(expected).pipe(Effect.orElseSucceed(() => undefined));
-        if (before !== undefined && isWithheld(before)) continue;
+        if (before !== undefined && (isWithheld(before) || volumeOf(before) !== volumeOf(root)))
+          continue;
+        if (
+          depth > limits.depth ||
+          budget <= 0 ||
+          files.length >= limits.files ||
+          (yield* Clock.currentTimeMillis) > deadline
+        ) {
+          return { files, truncated: true, partial };
+        }
         // A folder that became a link resolves elsewhere.
         if (before?.path !== expected || (relative === "" && before.identity !== root.identity)) {
           partial = true;
@@ -177,7 +201,6 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
         const names = new Set(read.entries.map((entry) => entry.name));
         const hasGit = read.entries.some((entry) => entry.name.toLowerCase() === ".git");
         if (relative !== "" && (hasGit || BARE_REPOSITORY.every((name) => names.has(name)))) {
-          repositories.push(relative);
           continue;
         }
         if (!read.complete) {
@@ -188,7 +211,7 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
         const visible = read.entries
           .filter((entry) => !isPrivateName(entry.name))
           .toSorted((a, b) => (a.name < b.name ? -1 : 1));
-        const room = FILE_LIMIT - files.length;
+        const room = limits.files - files.length;
         const candidates = visible.filter((entry) => entry.isFile() && isPrintable(entry.name));
         if (candidates.length > room) truncated = true;
         const measured = yield* Effect.forEach(
@@ -222,7 +245,7 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
       }
       level = next;
     }
-    return { files, repositories, truncated, partial } satisfies FolderListing;
+    return { files, truncated, partial } satisfies FolderListing;
   });
 
   return { capture, verify, list };

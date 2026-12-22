@@ -513,6 +513,52 @@ it.layer(layerTest)("ProjectService", (it) => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("a folder someone added stays added when it is also found inside the project", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-chosen-" }),
+      );
+      for (const name of ["api", "web"]) {
+        yield* fileSystem.makeDirectory(`${root}/${name}/.git`, { recursive: true });
+      }
+      const projectId = ProjectId.make("project:chosen");
+      const web = { path: `${root}/web`, name: "web", discovered: true };
+      const api = { path: `${root}/api`, name: "api", discovered: true };
+      const chosen = { path: `${root}/api`, name: "Chosen" };
+      const update = (key: string, change: Partial<ProjectService.ProjectUpdateInput>) =>
+        service.update({
+          commandId: CommandId.make(`command:chosen:${key}`),
+          projectId,
+          ...change,
+        });
+      const saved = service
+        .getById(projectId)
+        .pipe(Effect.map((project) => Option.getOrThrow(project).trackedFolders));
+
+      const created = yield* service.create({
+        commandId: CommandId.make("command:chosen:create"),
+        projectId,
+        title: "Chosen",
+        workspaceRoot: root,
+        trackedFolders: [chosen],
+      });
+      assert.deepEqual(created.trackedFolders, [web, chosen]);
+      assert.deepEqual(yield* saved, [web, chosen]);
+      assert.deepEqual((yield* update("rename", { title: "Renamed" })).trackedFolders, [
+        web,
+        chosen,
+      ]);
+      const removed = yield* update("untrack", { untrackFolders: [chosen.path] });
+      assert.deepEqual(removed.trackedFolders, [api, web]);
+      assert.deepEqual((yield* update("track", { trackFolders: [chosen] })).trackedFolders, [
+        web,
+        chosen,
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("a finished clone opens at its subfolder when the checkout has it", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;

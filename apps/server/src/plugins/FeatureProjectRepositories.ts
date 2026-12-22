@@ -75,8 +75,8 @@ export class FeatureProjectRepositories extends Context.Service<
   FeatureProjectRepositories,
   {
     /**
-     * `withholdOthers` also leaves out repositories found in a plain project folder that T3 records
-     * as another project's, so this list never names one the folder listing withholds.
+     * `withholdOthers` also leaves out repositories found in the project folder that T3 records as
+     * another project's, so this list never names one the folder listing withholds.
      * Fails only when an id selects a folder that cannot prove its repository.
      */
     readonly projectRepositories: (
@@ -102,7 +102,7 @@ export class FeatureProjectRepositories extends Context.Service<
     readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
     /**
      * The project's folders without repositories found in it that T3 records as another project's,
-     * or undefined when there are none. One this project has a task checkout of stays.
+     * or undefined when there are none.
      */
     readonly ownFolders: (
       project: ProjectStore.ProjectRow,
@@ -394,15 +394,25 @@ const make = Effect.gen(function* () {
       recorded !== undefined && !recorded.has(project.projectId);
     const claims = (identity: string | undefined) =>
       identity === undefined ? undefined : (owners.get(identity) ?? followers.get(identity));
+    const placeOf = (folder: string) =>
+      canonical(folder).pipe(Effect.map(Option.getOrElse(() => path.resolve(folder))));
+    const ownerOf = (start: string) =>
+      innermost(start, (identity) => Effect.succeed(claims(identity)));
     const contains = Effect.fnUntraced(function* (worktree: string) {
-      const start = Option.getOrElse(yield* canonical(worktree), () => path.resolve(worktree));
-      const owner = yield* innermost(start, (identity) => Effect.succeed(claims(identity)));
+      const start = yield* placeOf(worktree);
+      const owner = yield* ownerOf(start);
       const identity = (yield* identify(start)) ?? "";
       return [owner, opened.get(identity), users.get(identity)].some(isOthers);
     });
+    /**
+     * Whether another project holds this repository's folder. Unlike a worktree, what others open
+     * below it or do in it leaves the repository where it is.
+     */
+    const holds = (folder: string) =>
+      placeOf(folder).pipe(Effect.flatMap(ownerOf), Effect.map(isOthers));
     /** Whether another project's folder starts exactly here. */
     const startsAt = (identity: string) => isOthers(claims(identity));
-    return { contains, startsAt };
+    return { contains, holds, startsAt };
   });
 
   const repositorySources = Effect.fn("FeatureProjectRepositories.repositorySources")(function* (
@@ -513,13 +523,12 @@ const make = Effect.gen(function* () {
     hash(["project", environmentId, project.projectId, project.createdAt, original]);
 
   /**
-   * Drops repositories another project has, unless someone added them to this one by hand.
-   * `checkouts` maps a repository's folder to other checkouts that also make it this project's.
+   * Drops repositories another project holds, unless someone added them to this one by hand or one
+   * of this project's task folders has a checkout of them. Every plugin read uses this rule.
    */
   const ownSources = Effect.fn("FeatureProjectRepositories.ownSources")(function* (
     project: ProjectStore.ProjectRow,
     sources: ReadonlyArray<RepositorySource>,
-    checkouts?: ReadonlyMap<string, ReadonlyArray<string>>,
   ) {
     const added = new Set(
       project.trackedFolders
@@ -528,17 +537,21 @@ const make = Effect.gen(function* () {
     );
     const isChosen = ({ original, primary }: RepositorySource) => primary || added.has(original);
     if (sources.every(isChosen)) return sources;
-    const others = yield* readOtherProjects(
-      project,
-      sources.flatMap(({ original }) => [original, ...(checkouts?.get(original) ?? [])]),
-    );
-    const isOwn = (folder: string) => others.contains(folder).pipe(Effect.map((theirs) => !theirs));
+    const others = yield* readOtherProjects(project, []);
+    const isOwn = (folder: string) => others.holds(folder).pipe(Effect.map((theirs) => !theirs));
+    const checkouts = (yield* taskFolders.list.pipe(Effect.mapError(asUnavailable)))
+      .filter((task) => task.projectId === project.projectId)
+      .flatMap((task) => task.repositories);
     return yield* Effect.filter(
       sources,
       Effect.fnUntraced(function* (source) {
         if (isChosen(source) || (yield* isOwn(source.original))) return true;
-        for (const checkout of checkouts?.get(source.original) ?? []) {
-          if ((yield* isOwn(checkout)) && (yield* sharesRepository(source.original, checkout))) {
+        for (const { repositoryPath, worktreePath } of checkouts) {
+          if (
+            path.resolve(repositoryPath) === source.original &&
+            (yield* isOwn(worktreePath)) &&
+            (yield* sharesRepository(source.original, worktreePath))
+          ) {
             return true;
           }
         }
@@ -556,15 +569,6 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const withoutOthers = Effect.fn("FeatureProjectRepositories.withoutOthers")(
-    function* (project: ProjectStore.ProjectRow, sources: ReadonlyArray<RepositorySource>) {
-      const root = yield* plainFolder.capture(project.workspaceRoot).pipe(Effect.option);
-      return Option.isNone(root) ? sources : yield* ownSources(project, sources);
-    },
-    // Without the records nothing proves a repository is not another project's.
-    Effect.orElseSucceed((): ReadonlyArray<RepositorySource> => []),
-  );
-
   const projectRepositories = Effect.fn("FeatureProjectRepositories.projectRepositories")(
     function* (project: ProjectStore.ProjectRow, repositoryId?: string, withholdOthers = false) {
       if (
@@ -575,7 +579,12 @@ const make = Effect.gen(function* () {
       }
       const sources = yield* repositorySources(project);
       const candidates = yield* Effect.forEach(
-        withholdOthers ? yield* withoutOthers(project, sources) : sources,
+        withholdOthers
+          ? yield* ownSources(project, sources).pipe(
+              // Without the records nothing proves a repository is not another project's.
+              Effect.orElseSucceed((): ReadonlyArray<RepositorySource> => []),
+            )
+          : sources,
         Effect.fnUntraced(
           function* ({ original, name }) {
             const key = projectRepositoryKey(project, original);
@@ -613,11 +622,15 @@ const make = Effect.gen(function* () {
       yield* plainFolder.verify(project.workspaceRoot, root);
       return {
         ...listing,
-        // One that is not listed as the project's is left out here too, without notice.
-        repositories: listing.repositories.flatMap((relative) => {
-          const repositoryId = visible.get(path.join(root.path, relative));
-          return repositoryId === undefined ? [] : [{ path: relative, repositoryId }];
-        }),
+        // From the project's own list, so both reads agree. One added by hand can sit inside
+        // another project's folder, which the listing does not enter.
+        repositories: [...visible]
+          .filter(([folder]) => folder !== root.path && isWithinRoot(path, folder, root.path))
+          .map(([folder, repositoryId]) => ({
+            path: path.relative(root.path, folder).split(path.sep).join("/"),
+            repositoryId,
+          }))
+          .toSorted((a, b) => (a.path < b.path ? -1 : 1)),
       };
     },
     (read) => folderReads.withPermit(read),
@@ -640,16 +653,7 @@ const make = Effect.gen(function* () {
       [...(yield* repositorySources(project)), ...stored],
       ({ original }) => original,
     );
-    const tasks = yield* taskFolders.list.pipe(Effect.mapError(asUnavailable));
-    const checkouts = new Map<string, Array<string>>();
-    for (const task of tasks) {
-      if (task.projectId !== project.projectId) continue;
-      for (const { repositoryPath, worktreePath } of task.repositories) {
-        const original = path.resolve(repositoryPath);
-        checkouts.set(original, [...(checkouts.get(original) ?? []), worktreePath]);
-      }
-    }
-    const own = yield* ownSources(project, sources, checkouts);
+    const own = yield* ownSources(project, sources);
     return own.length === sources.length ? undefined : own.map(({ original }) => original);
   });
 
