@@ -387,7 +387,9 @@ describe("Regressions: Restart Continuation", () => {
       setup,
       [...restart, loads],
       [...restart, loads],
-      restart,
+      [...restart, loads],
+      // A quit during the last allowed resend is not another crash. The harness sends it at once.
+      Story.reconcile("shutdown", { abortInFlightCalls: true }),
       loads,
       Story.succeed(Provider.ensureThread),
       Story.turnStarts(t1, /Found leak in cache\.ts[\s\S]*Continue where you left off/),
@@ -395,6 +397,26 @@ describe("Regressions: Restart Continuation", () => {
       Story.runs(t1, ["cancelled", "completed"]),
       restart,
       Story.runs(t1, ["cancelled", "completed"]),
+    );
+  });
+
+  it.effect("[#528] does not resend a continuation the provider may already have", () => {
+    const t1 = Thread.ref("prompted-continuation");
+    const { story, loads, restart, setup } = unstartedContinuation(t1);
+    return story(
+      setup,
+      Story.succeed(Provider.ensureThread),
+      Story.call(Provider.startTurn, { threadId: t1 }),
+      restart,
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.runs.slice(0, 2).map((run) => run.status),
+          ["cancelled", "cancelled"],
+        );
+        assert.equal(p.runs[2]?.restartContinuationOfRunId, p.runs[1]?.id);
+      }),
+      loads,
+      Story.succeed(Provider.ensureThread),
     );
   });
 

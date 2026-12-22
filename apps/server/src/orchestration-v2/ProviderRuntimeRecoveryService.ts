@@ -542,7 +542,10 @@ export const make = Effect.gen(function* () {
         // A prompt whose start keeps crashing the server would otherwise be sent forever. A start
         // that an orderly shutdown cut crashed nothing.
         const crashes = earlierResends.filter(
-          (effect) => effect.attemptCount > 0 && effect.lastError !== cancelledDetail("shutdown"),
+          (effect) =>
+            effect.attemptCount > 0 &&
+            effect.lastError !== cancelledDetail("shutdown") &&
+            !(trigger === "shutdown" && effect.status === "running"),
         );
         if (crashes.length >= MAX_RESENDS) {
           yield* Effect.logWarning("Not resending a prompt that restarts cut too many times", {
