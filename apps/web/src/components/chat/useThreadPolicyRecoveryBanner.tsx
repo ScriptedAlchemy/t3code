@@ -97,22 +97,24 @@ export function useThreadPolicyRecoveryBanner(input: {
     ...(unavailable
       ? {
           description: (
-            <>
-              <T>
-                Messages can't be sent until this thread uses a policy that can load. Reset it to
-                the built-in chat policy to continue.
-              </T>
-              {input.approvalsWaiting ? (
-                <>
-                  {" "}
-                  <T>
-                    After the reset, messages waiting for approval can no longer be approved, but
-                    you can put them back in the composer.
-                  </T>
-                </>
-              ) : null}
-            </>
+            <T>
+              Messages can't be sent until this thread uses a policy that can load. Reset it to the
+              built-in chat policy to continue.
+            </T>
           ),
+          // The description is cut to one line, and this must be read before resetting.
+          ...(input.approvalsWaiting
+            ? {
+                children: (
+                  <p className="text-muted-foreground">
+                    <T>
+                      After the reset, messages waiting for approval can no longer be approved, but
+                      you can put them back in the composer.
+                    </T>
+                  </p>
+                ),
+              }
+            : {}),
         }
       : {}),
     actions: (
