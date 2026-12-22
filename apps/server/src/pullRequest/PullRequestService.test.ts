@@ -3199,6 +3199,24 @@ const activityListing = (
     }),
 });
 
+it.effect("keeps the time activity was read when a cached reply is served", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), activityListing()),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    yield* TestClock.setTime(1_000);
+    expect((yield* service.activity(ref)).activityObservedAt).toBe(1_000);
+    yield* TestClock.adjust("1 second");
+    expect((yield* service.activity(ref)).activityObservedAt).toBe(1_000);
+    yield* TestClock.adjust("61 seconds");
+    expect((yield* service.activity(ref)).activityObservedAt).toBe(63_000);
+  }),
+);
+
 it.effect("reads a commit's diff only for a commit the change request lists", () =>
   Effect.gen(function* () {
     const listed = "a".repeat(40);

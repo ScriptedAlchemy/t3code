@@ -111,6 +111,7 @@ import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as PeekabooAccess from "./PeekabooAccess.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import {
   makeProjectWorkerQueries,
@@ -931,6 +932,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   const sql = yield* SqlClient.SqlClient;
   const checkouts = yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity);
   const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
+  const peekabooAccess = yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess);
   const environmentId = yield* identity.getEnvironmentId;
   const delegationLinks = (caller: AdmissionThread) =>
     threads.readDelegationLinks({
@@ -986,6 +988,9 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         native.sessionId !== principal.sessionId ||
         previews?.peekabooRequests(requestScope.threadId)?.get(native.request.runId) !==
           native.request ||
+        // Stop stays available after revocation. Everything else needs the saved grant.
+        (request.operationId !== "peekaboo_stop" &&
+          Option.getOrUndefined(peekabooAccess)?.current() === undefined) ||
         !(yield* native.isCurrent))
     )
       return yield* failure("forbidden");
@@ -1664,10 +1669,15 @@ export const layerInstalled = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
-    const { stateDir, featureActivation } = yield* ServerConfig.ServerConfig;
-    const installed = yield* readFeatureInstallation(stateDir, featureActivation).pipe(
-      Effect.catch(() =>
-        Effect.logWarning("Cannot read installed features. Run t3 plugins feature status.").pipe(
+    const { stateDir, featureActivation, packagedPluginDefaults } =
+      yield* ServerConfig.ServerConfig;
+    const installed = yield* readFeatureInstallation(
+      stateDir,
+      featureActivation,
+      packagedPluginDefaults,
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Cannot read the feature plugin selection.", error.problem).pipe(
           Effect.as(undefined),
         ),
       ),

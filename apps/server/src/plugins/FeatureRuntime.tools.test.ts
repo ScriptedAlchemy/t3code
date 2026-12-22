@@ -10,6 +10,7 @@ import {
   EventId,
   PluginOperationJson,
   ProjectId,
+  type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
@@ -42,16 +43,22 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import { McpSchema, McpServer } from "effect/ai";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { liveThreadShell, liveThreadsLayer } from "../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -68,7 +75,12 @@ import {
   FeatureProjectRepositoryError,
 } from "./FeatureProjectRepositories.ts";
 import { unavailableProjectStorage } from "./FeatureProjectStorageStore.ts";
-import { compileFeatureOperations, makeFeatureDispatch } from "./FeatureRuntime.ts";
+import {
+  compileFeatureOperations,
+  FeatureRuntime,
+  layerEmpty,
+  makeFeatureDispatch,
+} from "./FeatureRuntime.ts";
 import { compileFeatureTools } from "./FeatureToolDispatch.ts";
 
 const environmentId = EnvironmentId.make("environment:tools");
@@ -79,6 +91,8 @@ const reader = { sessionId: "session:read", scopes: [AuthOrchestrationReadScope]
 const files = { ...reader, scopes: [AuthOrchestrationReadScope, AuthFilesystemReadScope] };
 const operator = { sessionId: "session:operate", scopes: [AuthOrchestrationOperateScope] };
 const generation = "generation-1";
+/** The caller session each `save` decision saw, in order. `setup` clears it. */
+const decisions: Array<string | undefined> = [];
 const child = makeThread(ThreadId.make("thread:child"), now, {
   projectId,
   worktreePath: "/child",
@@ -122,8 +136,9 @@ const domain = validateFeatureDomainImplementation(
         input: Schema.Struct({ queue: Schema.Boolean }),
         output: Schema.Int,
         error: Schema.Never,
-        decide: ({ command }) =>
-          Result.succeed({
+        decide: ({ command, principal }) => {
+          decisions.push(principal?.sessionId);
+          return Result.succeed({
             state: 1,
             events: [{ localId: "saved", version: 1, payload: 1 }],
             intents: [],
@@ -131,7 +146,8 @@ const domain = validateFeatureDomainImplementation(
               ? [{ localId: "record", version: 1, key: "one", serializationKey: "one", payload: 1 }]
               : [],
             result: 1,
-          }),
+          });
+        },
       }),
     ],
   },
@@ -236,6 +252,7 @@ const layer = services.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 // Exercise registration and dispatch with a controlled activation lifetime.
 const setup = Effect.fn("test.featureTools")(function* () {
+  decisions.length = 0;
   const sink = yield* EventSink.EventSinkV2;
   const commandId = CommandId.make("create:tools");
   const at = DateTime.formatIso(now);
@@ -892,5 +909,256 @@ describe("feature tool dispatch", () => {
         ).toMatchObject({ code: "conflict" });
         expect(yield* rows).toHaveLength(1);
       }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+});
+
+const mcpClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "feature-command-tools-test", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "feature-command-tools-test", version: "1" },
+  },
+  getClient: Effect.die("Unexpected client request"),
+});
+const agent: McpInvocationContext.McpInvocationScope = {
+  environmentId,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 0,
+  requestNamespace: "client:agent",
+  thread: undefined,
+  client: { sessionId: "client:agent", label: "Agent", access: "full-access" },
+};
+const callerWith = (
+  access: "read-only" | "approval-required" | "full-access",
+  sessionId = "client:agent",
+): McpInvocationContext.McpInvocationScope => ({
+  ...agent,
+  client: { ...agent.client!, access, sessionId },
+});
+
+// Serves the fixture's command tools through the real MCP access wrappers. The access check reads
+// the same projection EventSink reads under its commit lock.
+const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
+  const { runtime, state } = yield* setup();
+  const commits = yield* DomainCommit.DomainCommit;
+  const projection = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const empty = yield* FeatureRuntime.pipe(Effect.provide(layerEmpty));
+  const hooks = { afterAccessCheck: Effect.void as Effect.Effect<void> };
+  const context = yield* Layer.build(
+    McpHttpServer.layerFeatureToolkit.pipe(
+      Layer.provide(Layer.succeed(FeatureRuntime, { ...empty, ...runtime })),
+      Layer.provide(Layer.succeed(DomainCommit.DomainCommit, commits)),
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(SecureRandom.layerWebCrypto),
+      Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
+        ...threads,
+        getThreadShell: (id: ThreadId) =>
+          projection.findThread(id).pipe(
+            Effect.orDie,
+            Effect.map((thread) => ({
+              ...liveThreadShell(id, { runtimeMode: thread!.runtimeMode, activeRunId: null }),
+              projectId,
+            })),
+            Effect.tap(() => {
+              const hook = hooks.afterAccessCheck;
+              hooks.afterAccessCheck = Effect.void;
+              return hook;
+            }),
+          ),
+      })),
+      Layer.provide(liveThreadsLayer),
+    ),
+  );
+  const server = Context.get(context, McpServer.McpServer);
+  const nameOf = (localId: "save" | "queue") =>
+    runtime.tools.find((tool) => tool.declaration.localId === localId)!.name;
+  const textOf = (result: McpSchema.CallToolResult) =>
+    result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+  /** Calls a command tool and returns its JSON result or failure, or the protocol error. */
+  const call = (
+    localId: "save" | "queue",
+    args: { readonly commandId?: string; readonly input?: { readonly queue: boolean } } = {},
+    scope = agent,
+  ) =>
+    server
+      .callTool({
+        name: nameOf(localId),
+        arguments: {
+          threadId,
+          commandId: args.commandId ?? "remember",
+          input: args.input ?? { queue: localId === "queue" },
+        },
+      })
+      .pipe(
+        Effect.map((result): Record<string, unknown> => JSON.parse(textOf(result))),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        Effect.catch((error) => Effect.succeed({ protocolError: error.message })),
+      );
+  const visible = (scope: McpInvocationContext.McpInvocationScope) =>
+    Effect.sync(() =>
+      server.tools
+        .filter(({ annotations }) => {
+          const enabled = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+          return enabled === undefined || enabled(mcpClient.initializePayload);
+        })
+        .map(({ tool }) => tool.name),
+    ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope));
+  const count = (table: "orchestration_v2_effect_outbox" | "plugin_domain_commands") =>
+    sql<{ readonly n: number }>`SELECT COUNT(*) AS n FROM ${sql(table)}`.pipe(
+      Effect.map((rows) => rows[0]!.n),
+    );
+  const revision = commits
+    .snapshot({
+      pluginId: release.pluginId,
+      domainId: "ledger",
+      scope: { environmentId, projectId, threadId },
+    })
+    .pipe(Effect.map((snapshot) => snapshot.revision));
+  const setRuntimeMode = (mode: RuntimeMode) =>
+    sql`UPDATE orchestration_v2_projection_threads
+      SET runtime_mode = ${mode}, payload_json = json_set(payload_json, '$.runtimeMode', ${mode})
+      WHERE thread_id = ${threadId}`.pipe(Effect.orDie, Effect.asVoid);
+  return { call, visible, nameOf, count, revision, setRuntimeMode, hooks, state };
+});
+
+describe("feature command tools over MCP", () => {
+  it.effect("refuses read-only and capability-less callers before the decision", () =>
+    Effect.gen(function* () {
+      const { call, revision } = yield* serveCommandTools();
+      expect(yield* call("save", {}, callerWith("read-only"))).toMatchObject({
+        code: "capability_denied",
+      });
+      expect(yield* call("save", {}, { ...agent, capabilities: new Set() })).toMatchObject({
+        code: "capability_denied",
+      });
+      expect(decisions).toEqual([]);
+      expect(yield* revision).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("neither shows nor runs a command tool for a linked caller", () =>
+    Effect.gen(function* () {
+      const { call, visible, nameOf, revision } = yield* serveCommandTools();
+      const linked = { ...agent, client: { ...agent.client!, linked: true } };
+      expect(yield* visible(agent)).toEqual(expect.arrayContaining([nameOf("save")]));
+      expect(yield* visible(linked)).not.toContain(nameOf("save"));
+      expect(yield* visible(linked)).not.toContain(nameOf("queue"));
+      expect(yield* call("save", {}, linked)).toHaveProperty("protocolError");
+      expect(yield* call("queue", {}, linked)).toHaveProperty("protocolError");
+      expect(decisions).toEqual([]);
+      expect(yield* revision).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("requires the broadest access for a host-effect command before its decision", () =>
+    Effect.gen(function* () {
+      const { call, count, setRuntimeMode } = yield* serveCommandTools();
+      // The thread is within this caller's modes, so only the host-effect rule can refuse it.
+      yield* setRuntimeMode("approval-required");
+      const limited = callerWith("approval-required");
+      expect(yield* call("queue", {}, limited)).toMatchObject({ code: "capability_denied" });
+      expect(decisions).toEqual([]);
+      expect(yield* count("orchestration_v2_effect_outbox")).toBe(0);
+      expect(yield* call("save", {}, limited)).toMatchObject({ revision: 1, replayed: false });
+      expect(decisions).toEqual(["client:agent"]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("passes the caller's MCP session to the domain decision", () =>
+    Effect.gen(function* () {
+      const { call } = yield* serveCommandTools();
+      yield* call("save", { commandId: "one" });
+      yield* call("save", { commandId: "two" }, callerWith("full-access", "client:other"));
+      expect(decisions).toEqual(["client:agent", "client:other"]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("replays a retried commandId from the same caller without deciding again", () =>
+    Effect.gen(function* () {
+      const { call, revision } = yield* serveCommandTools();
+      expect(yield* call("save")).toMatchObject({
+        commandId: "remember",
+        revision: 1,
+        replayed: false,
+      });
+      expect(yield* call("save")).toMatchObject({
+        commandId: "remember",
+        revision: 1,
+        replayed: true,
+      });
+      expect(decisions).toHaveLength(1);
+      expect(yield* revision).toBe(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("keeps one outbox row when a host-effect command is retried", () =>
+    Effect.gen(function* () {
+      const { call, count } = yield* serveCommandTools();
+      expect(yield* call("queue")).toMatchObject({ revision: 1, replayed: false });
+      expect(yield* count("orchestration_v2_effect_outbox")).toBe(1);
+      expect(yield* call("queue")).toMatchObject({ revision: 1, replayed: true });
+      expect(yield* count("orchestration_v2_effect_outbox")).toBe(1);
+      expect(decisions).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("refuses the same commandId with different input as a conflict", () =>
+    Effect.gen(function* () {
+      const { call, revision } = yield* serveCommandTools();
+      yield* call("save");
+      expect(yield* call("save", { input: { queue: true } })).toMatchObject({
+        commandId: "remember",
+        code: "command-conflict",
+      });
+      expect(decisions).toHaveLength(1);
+      expect(yield* revision).toBe(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("gives another caller's identical commandId its own command", () =>
+    Effect.gen(function* () {
+      const { call } = yield* serveCommandTools();
+      yield* call("save");
+      expect(yield* call("save", {}, callerWith("full-access", "client:other"))).toMatchObject({
+        commandId: "remember",
+        revision: 2,
+        replayed: false,
+      });
+      expect(decisions).toEqual(["client:agent", "client:other"]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "refuses under the commit lock when the thread's mode rises after the access check",
+    () =>
+      Effect.gen(function* () {
+        const { call, count, revision, setRuntimeMode, hooks } = yield* serveCommandTools();
+        yield* setRuntimeMode("approval-required");
+        hooks.afterAccessCheck = setRuntimeMode("full-access");
+        expect(yield* call("save", {}, callerWith("approval-required"))).toMatchObject({
+          code: "runtime_mode_escalation_denied",
+        });
+        // The access check passed and the decision ran; the commit refused it.
+        expect(decisions).toEqual(["client:agent"]);
+        expect(yield* count("plugin_domain_commands")).toBe(0);
+        expect(yield* revision).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("refuses a call to a disabled release before any decision", () =>
+    Effect.gen(function* () {
+      const { call, visible, nameOf, count, state } = yield* serveCommandTools();
+      state.current = false;
+      expect(yield* visible(agent)).not.toContain(nameOf("save"));
+      expect(yield* call("save")).toHaveProperty("protocolError");
+      expect(decisions).toEqual([]);
+      expect(yield* count("plugin_domain_commands")).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

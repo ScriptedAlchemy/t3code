@@ -396,6 +396,74 @@ describe("format 29 feature declarations", () => {
   });
 });
 
+describe("feature command tool declarations", () => {
+  const domain = {
+    localId: "decisions",
+    stateVersion: 1,
+    commands: [{ localId: "record", version: "1" }],
+    events: [],
+    tasks: [],
+  } as const;
+  const command = {
+    localId: "record",
+    title: "Record decision",
+    description: "Record a decision on the thread.",
+    access: "command",
+    effects: "data",
+    domainId: "decisions",
+    commandId: "record",
+    commandVersion: "1",
+  } as const;
+  const writable = {
+    ...release,
+    format: 24,
+    domains: [domain],
+    tools: [command],
+  } satisfies FeaturePluginRelease;
+  const decode = (candidate: unknown) =>
+    decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: candidate }] });
+
+  it.each(["data", "host"] as const)(
+    "admits a %s command tool bound to a declared command version",
+    (effects) => {
+      const candidate = { ...writable, tools: [{ ...command, effects }] };
+      expect(decode(candidate).plugins[0]?.release).toEqual(candidate);
+    },
+  );
+
+  it.each([
+    ["a manifest format below 24", { format: 23 }, "require manifest format 24"],
+    [
+      "a missing domain",
+      { tools: [{ ...command, domainId: "missing" }] },
+      "unavailable command version",
+    ],
+    [
+      "another command version",
+      { tools: [{ ...command, commandVersion: "2" }] },
+      "unavailable command version",
+    ],
+    [
+      "a duplicate local ID",
+      {
+        tools: [
+          command,
+          {
+            localId: "record",
+            title: "Read",
+            description: "Read.",
+            access: "read",
+            operationId: "summary",
+          },
+        ],
+      },
+      "declared more than once",
+    ],
+  ] as const)("refuses a command tool with %s", (_case, change, message) => {
+    expect(() => decode({ ...writable, ...change })).toThrow(message);
+  });
+});
+
 describe("paired feature release admission", () => {
   it("requires the state manifest format before loading while preserving the UI contract", () => {
     const state: FeatureStateDeclaration = {
@@ -687,6 +755,22 @@ describe("paired feature release admission", () => {
       const withinLimit = [0, 1, 2, 3].map((index) => plugin(index, { [field]: 32 }));
       expect(decode(withinLimit).plugins).toHaveLength(4);
       expect(() => decode([...withinLimit, plugin(4, { [field]: 1 })])).toThrow(limit);
+    }
+  });
+
+  it("refuses native-target services without pointing to an unavailable runtime", () => {
+    const token = { id: "example/native", version: "1", scope: "thread", target: "native" };
+    for (const declaration of [
+      { providedServices: [{ localId: "native", token }] },
+      { requiredServices: [{ localId: "native", token, providers: ["example/provider"] }] },
+      { optionalServices: [{ localId: "native", token, providers: ["example/provider"] }] },
+    ]) {
+      expect(() =>
+        decodeFeaturePluginSelection({
+          format: 1,
+          plugins: [{ enabled: true, release: { ...release, format: 29, ...declaration } }],
+        }),
+      ).toThrow("Native-target feature services are not supported yet.");
     }
   });
 
