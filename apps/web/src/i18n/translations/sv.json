@@ -17180,6 +17180,39 @@
   "73c2ae7a56f0cb77": "Funktionstillägg",
   "f035cb826ddb9cae": "Versioner på värden",
   "ea1f9aef834ede55": "Aktivera eller inaktivera verifierade tillägg i den här miljön eller återställ det föregående valet.",
+  "24fedc173d78b4da": [
+    "Tillägget ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är konfigurerat och verifierat."
+  ],
+  "a75dbb05f4f52168": [
+    "Behöver tillägget ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Aktivera det om det finns i listan ovan, eller kör ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 plugins feature companion"
+    },
+    " på den här värden."
+  ],
+  "d2b11c6218172633": [
+    "Tillägget som krävs är skadat eller saknar filer. Reparera det genom att köra ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3 plugins feature companion"
+    },
+    " på den här värden."
+  ],
+  "fcf1ff9d3971a6ba": "Använder tillägget som valdes när T3 Code startades på den här värden.",
+  "f7fc8db5c329ebab": "Bara några av tilläggets miljövariabler är angivna på den här värden. Ange alla eller inga och starta sedan om T3 Code.",
   "de0d06f057459f58": "Hantera tillägg",
   "ea92a5fc43bd4333": "Funktionstillägg",
   "701aa1b1d2d4a0d4": [
@@ -17193,8 +17226,6 @@
   "df0b13d74a5eae90": "Aktivera",
   "298ff7a5cf4e2568": "Inte tillgängligt",
   "1c1ddbbd4567f2ab": "Inaktiverat",
-  "1c897015b5c9dfa9": "Tillägget som krävs är inte konfigurerat. Konfigurera det med kommandot t3 på den här värden.",
-  "e48a4a8091ea4f4c": "Tillägget som krävs är skadat eller saknar filer. Konfigurera det igen med kommandot t3 på den här värden.",
   "ee01c9f48207db74": "Värden åsidosätter det sparade funktionsvalet.",
   "a4ada5b9652d6b6c": [
     "Sparat. Starta om T3 Code på ",

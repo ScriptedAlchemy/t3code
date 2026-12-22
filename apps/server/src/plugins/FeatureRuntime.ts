@@ -50,7 +50,10 @@ import {
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
 import {
+  featureInstallationRoot,
+  readFeatureCompanionPins,
   readFeatureInstallation,
+  resolveFeatureCompanion,
   type FeatureInstallation,
 } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -264,7 +267,7 @@ export class FeatureResourceRoots extends Context.Reference<ReadonlyMap<string, 
   { defaultValue: () => new Map() },
 ) {}
 
-/** Verified companion files by the plugin that runs them. */
+/** Approved companion files by the plugin that runs them. */
 export class FeatureCompanions extends Context.Reference<
   ReadonlyMap<string, FeatureCompanionFiles>
 >("t3/plugins/FeatureRuntime/FeatureCompanions", { defaultValue: () => new Map() }) {}
@@ -1691,7 +1694,7 @@ export class InstalledFeatures extends Context.Reference<FeatureInstallation | u
   { defaultValue: () => undefined },
 ) {}
 
-export const layerInstalled = Layer.effect(
+const layerInstalledSelection = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
@@ -1711,16 +1714,35 @@ export const layerInstalled = Layer.effect(
     for (const unavailable of installed?.unavailable ?? []) {
       yield* Effect.logWarning("Selected feature plugin is unavailable.", unavailable);
     }
-    for (const [pluginId, companion] of installed?.companions ?? []) {
-      if (companion.state === "ready") continue;
-      yield* Effect.logWarning("Feature plugin has no usable companion.", {
-        pluginId,
-        ...companion,
-      });
-    }
     return installed;
   }),
 );
+
+const layerCompanions = Layer.effect(
+  FeatureCompanions,
+  Effect.gen(function* () {
+    const uses = (yield* InstalledFeatures)?.companionUses ?? new Map<string, never>();
+    const companions = new Map<string, FeatureCompanionFiles>();
+    if (uses.size === 0) return companions;
+    const root = yield* featureInstallationRoot((yield* ServerConfig.ServerConfig).stateDir);
+    const pins = yield* Effect.result(readFeatureCompanionPins(root));
+    for (const [pluginId, use] of uses) {
+      const files = yield* Effect.fromResult(pins).pipe(
+        Effect.flatMap((saved) => resolveFeatureCompanion(root, use, saved.get(pluginId))),
+        Effect.catch(({ problem }) =>
+          Effect.logWarning("Cannot use the feature's saved companion.", {
+            pluginId,
+            problem,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+      if (files) companions.set(pluginId, files);
+    }
+    return companions;
+  }),
+);
+
+export const layerInstalled = layerCompanions.pipe(Layer.provideMerge(layerInstalledSelection));
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
@@ -1752,18 +1774,6 @@ export const layer = Layer.unwrap(
           configured
             ? new Map<string, string>()
             : (installation?.resourceRoots ?? new Map<string, string>()),
-        ),
-      ),
-      Layer.provide(
-        Layer.succeed(
-          FeatureCompanions,
-          new Map(
-            configured
-              ? []
-              : [...(installation?.companions ?? [])].flatMap(([pluginId, companion]) =>
-                  companion.state === "ready" ? [[pluginId, companion.files] as const] : [],
-                ),
-          ),
         ),
       ),
       Layer.provide(

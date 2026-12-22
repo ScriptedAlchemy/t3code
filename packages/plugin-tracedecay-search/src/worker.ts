@@ -190,7 +190,9 @@ async function stageResources(
 }
 
 export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
-  const companion = yield* FeatureCompanion;
+  // The host supplies this module at run time. Older hosts have no such export and use the variables.
+  const reference: typeof FeatureCompanion | undefined = FeatureCompanion;
+  const companion = reference && (yield* reference);
   const directory = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-symbol-search-")),

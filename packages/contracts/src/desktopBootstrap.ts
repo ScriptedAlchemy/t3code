@@ -20,10 +20,6 @@ const FeatureDistributionPointer = Schema.Struct({
   format: Schema.Literal(1),
   lockSha256: LocalProviderInstallPointer.fields.lockSha256,
   environment: Schema.Struct({ T3CODE_FEATURE_PLUGINS: Schema.String }),
-  /** The operator's pin for the companion this feature runs. A distribution cannot supply it. */
-  companion: Schema.optionalKey(
-    Schema.Struct({ lockSha256: LocalProviderInstallPointer.fields.lockSha256 }),
-  ),
 });
 
 export const LocalFeatureInstallPointer = Schema.Union([

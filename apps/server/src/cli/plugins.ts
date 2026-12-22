@@ -142,15 +142,19 @@ const rollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
 );
 
 function formatCompanion(companion: FeatureStatus["companions"][number] | undefined) {
-  switch (companion?.state) {
-    case undefined:
-      return "";
+  if (!companion) return "";
+  const setup = `run "t3 plugins feature companion ${companion.pluginId} <path-or-url> --manifest-sha256 <digest>"`;
+  switch (companion.state) {
     case "ready":
       return `, companion ${companion.manifestSha256} verified`;
     case "missing":
-      return `, companion not set up (run "t3 plugins feature companion ${companion.pluginId}")`;
+      return `, companion not set up (${setup})`;
     case "invalid":
-      return `, companion unavailable (${companion.reason})`;
+      return `, companion unavailable (${companion.reason} To repair it, ${setup})`;
+    case "override":
+      return ", companion set by this shell's environment and not checked";
+    case "partial-override":
+      return `, companion unavailable (this shell sets only some of ${companion.environment.join(", ")}; set all or none)`;
   }
 }
 
@@ -267,6 +271,20 @@ const featureCompanion = Command.make("companion", {
   ),
 );
 
+const featureForgetCompanion = Command.make("forget-companion", {
+  pluginId: Argument.String("plugin-id").pipe(
+    Argument.withDescription("Feature plugin ID with a saved companion."),
+  ),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Stop using the saved companion for one feature. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.forgetCompanion(pluginId)),
+  ),
+);
+
 const featureBundled = Command.make("bundled", {}).pipe(
   Command.withDescription(
     "List companions packaged with this t3 executable. Compare each digest with the publisher before enabling.",
@@ -363,6 +381,7 @@ const feature = Command.make("feature").pipe(
     featureStage,
     featureEnable,
     featureCompanion,
+    featureForgetCompanion,
     featureBundled,
     featureAdd,
     featureInstall,

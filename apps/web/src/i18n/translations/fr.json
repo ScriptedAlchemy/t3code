@@ -17357,6 +17357,39 @@
   "73c2ae7a56f0cb77": "Modules complémentaires",
   "f035cb826ddb9cae": "Versions sur l’hôte",
   "ea1f9aef834ede55": "Activez ou désactivez les modules vérifiés sur cet environnement, ou rétablissez la sélection précédente.",
+  "24fedc173d78b4da": [
+    "Le module complémentaire ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est configuré et vérifié."
+  ],
+  "a75dbb05f4f52168": [
+    "Nécessite le module complémentaire ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Activez-le s’il figure ci-dessus, ou exécutez ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 plugins feature companion"
+    },
+    " sur cet hôte."
+  ],
+  "d2b11c6218172633": [
+    "Son module complémentaire est endommagé ou incomplet. Pour le réparer, exécutez ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3 plugins feature companion"
+    },
+    " sur cet hôte."
+  ],
+  "fcf1ff9d3971a6ba": "Utilise le module complémentaire choisi au démarrage de T3 Code sur cet hôte.",
+  "f7fc8db5c329ebab": "Seules certaines variables d’environnement de son module complémentaire sont définies sur cet hôte. Définissez-les toutes ou aucune, puis redémarrez T3 Code.",
   "de0d06f057459f58": "Gérer les modules",
   "ea92a5fc43bd4333": "Modules complémentaires",
   "701aa1b1d2d4a0d4": [
@@ -17370,8 +17403,6 @@
   "df0b13d74a5eae90": "Activer",
   "298ff7a5cf4e2568": "Indisponible",
   "1c1ddbbd4567f2ab": "Désactivé",
-  "1c897015b5c9dfa9": "Son module complémentaire n’est pas configuré. Configurez-le avec la commande t3 sur cet hôte.",
-  "e48a4a8091ea4f4c": "Son module complémentaire est endommagé ou incomplet. Configurez-le à nouveau avec la commande t3 sur cet hôte.",
   "ee01c9f48207db74": "L’hôte remplace la sélection de fonctionnalités enregistrée.",
   "a4ada5b9652d6b6c": [
     "Enregistré. Redémarrez T3 Code sur ",

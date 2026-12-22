@@ -19,7 +19,6 @@ export const selection = {
         format: 1,
         ...identity,
         ...featureHostCompatibility,
-        companionPluginId: "tracedecay/workspace",
         operations: [declaration],
         contributions: [{ localId: "symbols", kind: "toolbar", order: 60 }],
         artifacts: {

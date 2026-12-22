@@ -17072,6 +17072,40 @@
   "73c2ae7a56f0cb77": "Feature companions",
   "f035cb826ddb9cae": "Host releases",
   "ea1f9aef834ede55": "Enable, disable, or roll back verified companions on this environment.",
+  "24fedc173d78b4da": [
+    "Companion ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is set up and verified."
+  ],
+  "a75dbb05f4f52168": [
+    "Needs the companion ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Enable it if it is listed above, or run ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 plugins feature companion"
+    },
+    " on this host."
+  ],
+  "d2b11c6218172633": [
+    "Its companion is damaged or missing files. To repair it, run",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3 plugins feature companion"
+    },
+    " on this host."
+  ],
+  "fcf1ff9d3971a6ba": "Uses the companion chosen when T3 Code was started on this host.",
+  "f7fc8db5c329ebab": "Only some of its companion’s environment variables are set on this host. Set all of them or none, then restart T3 Code.",
   "de0d06f057459f58": "Manage companions",
   "ea92a5fc43bd4333": "Feature companions",
   "701aa1b1d2d4a0d4": [
@@ -17085,8 +17119,6 @@
   "df0b13d74a5eae90": "Enable",
   "298ff7a5cf4e2568": "Unavailable",
   "1c1ddbbd4567f2ab": "Disabled",
-  "1c897015b5c9dfa9": "Its companion is not set up. Set it up with the t3 command on this host.",
-  "e48a4a8091ea4f4c": "Its companion is damaged or missing files. Set it up again with the t3 command on this host.",
   "ee01c9f48207db74": "The host overrides its saved feature selection.",
   "a4ada5b9652d6b6c": [
     "Saved. Restart T3 Code on ",

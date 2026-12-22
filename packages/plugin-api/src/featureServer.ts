@@ -129,7 +129,10 @@ export class FeatureInvocation extends Context.Service<
   }
 >()("@t3tools/plugin-api/featureServer/FeatureInvocation") {}
 
-/** The installed companion an operator approved for this feature, as its host stores it. */
+/**
+ * The companion an operator approved for this feature, as its host stores it. The host checks the
+ * manifest against the pin. The plugin must verify every file it runs against that manifest.
+ */
 export interface FeatureCompanionFiles {
   readonly manifestPath: string;
   /** Holds `inventory.json` and `files/`. */
@@ -138,7 +141,7 @@ export interface FeatureCompanionFiles {
   readonly manifestSha256: string;
 }
 
-/** Available during activation. Undefined unless a companion is set up and verified. */
+/** Available during activation. Undefined unless the host has an approved companion. */
 export class FeatureCompanion extends Context.Reference<FeatureCompanionFiles | undefined>(
   "@t3tools/plugin-api/featureServer/FeatureCompanion",
   { defaultValue: () => undefined },

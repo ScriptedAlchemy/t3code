@@ -17264,6 +17264,39 @@
   "73c2ae7a56f0cb77": "Complementos de funciones",
   "f035cb826ddb9cae": "Versiones del servidor",
   "ea1f9aef834ede55": "Activa o desactiva complementos verificados en este entorno, o restaura la selección anterior.",
+  "24fedc173d78b4da": [
+    "El complemento ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está configurado y verificado."
+  ],
+  "a75dbb05f4f52168": [
+    "Necesita el complemento ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Actívalo si aparece arriba o ejecuta ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 plugins feature companion"
+    },
+    " en este servidor."
+  ],
+  "d2b11c6218172633": [
+    "Su complemento está dañado o le faltan archivos. Para repararlo, ejecuta ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3 plugins feature companion"
+    },
+    " en este servidor."
+  ],
+  "fcf1ff9d3971a6ba": "Usa el complemento elegido al iniciar T3 Code en este servidor.",
+  "f7fc8db5c329ebab": "En este servidor solo están definidas algunas de las variables de entorno de su complemento. Define todas o ninguna y reinicia T3 Code.",
   "de0d06f057459f58": "Gestionar complementos",
   "ea92a5fc43bd4333": "Complementos de funciones",
   "701aa1b1d2d4a0d4": [
@@ -17277,8 +17310,6 @@
   "df0b13d74a5eae90": "Activar",
   "298ff7a5cf4e2568": "No disponible",
   "1c1ddbbd4567f2ab": "Desactivado",
-  "1c897015b5c9dfa9": "Su complemento no está configurado. Configúralo con el comando t3 en este servidor.",
-  "e48a4a8091ea4f4c": "Su complemento está dañado o le faltan archivos. Vuelve a configurarlo con el comando t3 en este servidor.",
   "ee01c9f48207db74": "El servidor sustituye la selección de funciones guardada.",
   "a4ada5b9652d6b6c": [
     "Guardado. Reinicia T3 Code en ",

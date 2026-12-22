@@ -1673,7 +1673,9 @@ export const FeatureCompanionManagementResult = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         pluginId: FeaturePluginId,
-        state: Schema.Literals(["ready", "missing", "invalid"]),
+        companionPluginId: FeaturePluginId,
+        /** The override states report the variables of the process that runs the server. */
+        state: Schema.Literals(["ready", "missing", "invalid", "override", "partial-override"]),
       }),
     ),
   ),

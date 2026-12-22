@@ -17352,6 +17352,39 @@
   "73c2ae7a56f0cb77": "Funktionserweiterungen",
   "f035cb826ddb9cae": "Versionen auf dem Host",
   "ea1f9aef834ede55": "Aktivieren oder deaktivieren Sie verifizierte Erweiterungen auf dieser Umgebung oder stellen Sie die vorherige Auswahl wieder her.",
+  "24fedc173d78b4da": [
+    "Die Erweiterung ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ist eingerichtet und verifiziert."
+  ],
+  "a75dbb05f4f52168": [
+    "Benötigt die Erweiterung ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Aktivieren Sie sie, falls sie oben aufgeführt ist, oder führen Sie auf diesem Host ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 plugins feature companion"
+    },
+    " aus."
+  ],
+  "d2b11c6218172633": [
+    "Die zugehörige Erweiterung ist beschädigt oder unvollständig. Führen Sie zur Reparatur auf diesem Host ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3 plugins feature companion"
+    },
+    " aus."
+  ],
+  "fcf1ff9d3971a6ba": "Verwendet die Erweiterung, die beim Start von T3 Code auf diesem Host festgelegt wurde.",
+  "f7fc8db5c329ebab": "Auf diesem Host sind nur einige Umgebungsvariablen der Erweiterung gesetzt. Setzen Sie alle oder keine und starten Sie T3 Code dann neu.",
   "de0d06f057459f58": "Erweiterungen verwalten",
   "ea92a5fc43bd4333": "Funktionserweiterungen",
   "701aa1b1d2d4a0d4": [
@@ -17365,8 +17398,6 @@
   "df0b13d74a5eae90": "Aktivieren",
   "298ff7a5cf4e2568": "Nicht verfügbar",
   "1c1ddbbd4567f2ab": "Deaktiviert",
-  "1c897015b5c9dfa9": "Die zugehörige Erweiterung ist nicht eingerichtet. Richten Sie sie mit dem Befehl t3 auf diesem Host ein.",
-  "e48a4a8091ea4f4c": "Die zugehörige Erweiterung ist beschädigt oder unvollständig. Richten Sie sie mit dem Befehl t3 auf diesem Host erneut ein.",
   "ee01c9f48207db74": "Der Host überschreibt die gespeicherte Funktionsauswahl.",
   "a4ada5b9652d6b6c": [
     "Gespeichert. Starten Sie T3 Code auf ",

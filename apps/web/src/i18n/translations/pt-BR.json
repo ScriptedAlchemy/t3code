@@ -17308,6 +17308,39 @@
   "73c2ae7a56f0cb77": "Complementos de recursos",
   "f035cb826ddb9cae": "Versões no host",
   "ea1f9aef834ede55": "Ative ou desative complementos verificados neste ambiente ou restaure a seleção anterior.",
+  "24fedc173d78b4da": [
+    "O complemento ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " está configurado e verificado."
+  ],
+  "a75dbb05f4f52168": [
+    "Precisa do complemento ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Ative-o se ele estiver listado acima ou execute ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 plugins feature companion"
+    },
+    " neste host."
+  ],
+  "d2b11c6218172633": [
+    "O complemento necessário está danificado ou com arquivos ausentes. Para repará-lo, execute ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3 plugins feature companion"
+    },
+    " neste host."
+  ],
+  "fcf1ff9d3971a6ba": "Usa o complemento escolhido quando o T3 Code foi iniciado neste host.",
+  "f7fc8db5c329ebab": "Apenas algumas variáveis de ambiente do complemento estão definidas neste host. Defina todas ou nenhuma e reinicie o T3 Code.",
   "de0d06f057459f58": "Gerenciar complementos",
   "ea92a5fc43bd4333": "Complementos de recursos",
   "701aa1b1d2d4a0d4": [
@@ -17321,8 +17354,6 @@
   "df0b13d74a5eae90": "Ativar",
   "298ff7a5cf4e2568": "Indisponível",
   "1c1ddbbd4567f2ab": "Desativado",
-  "1c897015b5c9dfa9": "O complemento necessário não está configurado. Configure-o com o comando t3 neste host.",
-  "e48a4a8091ea4f4c": "O complemento necessário está danificado ou com arquivos ausentes. Configure-o novamente com o comando t3 neste host.",
   "ee01c9f48207db74": "O host substitui a seleção de recursos salva.",
   "a4ada5b9652d6b6c": [
     "Salvo. Reinicie o T3 Code em ",

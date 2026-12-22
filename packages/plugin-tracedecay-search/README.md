@@ -30,9 +30,11 @@ vp run dev --no-seed --home-dir "$work/home"
 
 Pass the paired **search feature** to `plugins feature add` and the **native companion** to `plugins feature companion`, each with its own trusted digest. T3 verifies the companion, copies it into the T3 home and keeps your digest, so search still works after you quit and reopen the app. The TraceDecay workspace itself stays off. The search feature reads only the worker resources from the companion.
 
-`plugins feature status` shows whether the companion is verified, not set up or damaged. Run `plugins feature companion` again to repair or replace it. Updating the search feature with `add` keeps the companion. `plugins feature install` replaces the whole selection, so set the companion up again afterwards.
+If the TraceDecay workspace is already enabled as a feature on this host, search uses its verified files and needs no separate setup. A digest saved with `plugins feature companion` takes priority.
 
-To use a different companion for one launch, set both `T3_TRACEDECAY_PACKAGE_DIR` and `T3_TRACEDECAY_PACKAGE_SHA256` in the server's environment. They override the saved companion. Installing the full TraceDecay workspace as the search feature can fail with `Invalid feature selection`. Leave `T3CODE_FEATURE_PLUGINS` unset.
+`plugins feature status` shows whether the companion is verified, not set up or damaged. Run `plugins feature companion` again to repair or replace it, and `plugins feature forget-companion example/tracedecay-search` to stop using it. Adding, installing, disabling or rolling back features leaves the saved companion alone.
+
+To use a different companion for one launch, set both `T3_TRACEDECAY_PACKAGE_DIR` and `T3_TRACEDECAY_PACKAGE_SHA256` in the server's environment. They override the saved companion. If only one is set, search is unavailable. The CLI can report only the variables of the shell it runs in. Settings reports those of the running server. Installing the full TraceDecay workspace as the search feature can fail with `Invalid feature selection`. Leave `T3CODE_FEATURE_PLUGINS` unset.
 
 To turn off the installed feature, use `node apps/server/src/bin.ts plugins feature disable example/tracedecay-search --base-dir "$work/home"`, restart the server and reload the client. See [install a paired release](../../docs/operations/federated-provider-pilot.md#install-a-paired-release) for upgrades and rollback.
 
