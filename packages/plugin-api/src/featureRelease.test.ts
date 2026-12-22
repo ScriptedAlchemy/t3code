@@ -648,6 +648,22 @@ describe("paired feature release admission", () => {
     }
   });
 
+  it("refuses native-target services without pointing to an unavailable runtime", () => {
+    const token = { id: "example/native", version: "1", scope: "thread", target: "native" };
+    for (const declaration of [
+      { providedServices: [{ localId: "native", token }] },
+      { requiredServices: [{ localId: "native", token, providers: ["example/provider"] }] },
+      { optionalServices: [{ localId: "native", token, providers: ["example/provider"] }] },
+    ]) {
+      expect(() =>
+        decodeFeaturePluginSelection({
+          format: 1,
+          plugins: [{ enabled: true, release: { ...release, format: 29, ...declaration } }],
+        }),
+      ).toThrow("Native-target feature services are not supported yet.");
+    }
+  });
+
   it("admits a locked UI-only release without accepting partial paired metadata", () => {
     const ui = toFeatureUiRelease(release);
     const browser = { ...ui, effectVersion: release.effectVersion };
