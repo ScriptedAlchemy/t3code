@@ -346,7 +346,7 @@ On web and desktop, a `navigation.page` opened for a project can take the user t
 
 `actions` is present only while the connection has `orchestration:read` and its server is running the page's exact release. Pages without a project and browser-only releases do not receive it, so handle its absence. No project worker or execution evidence is required.
 
-Before and after loading the owner, the host confirms with the server that it belongs to the page's project. A page that also has a thread scope needs that thread in the same project. The host then opens the exact request in the owner's thread or its pop-out. The promise resolves to `completed` once the request has focus, or to `refused` with a reason if it is no longer pending or the page, release or connection has changed. Opening never answers the request. The user responds with the host's controls, which still require `orchestration:operate`.
+Before and after loading the owner, the host confirms with the server that it belongs to the page's project. A page that also has a thread scope needs that thread in the same project. The host then opens the exact request in the owner's thread or its pop-out. The promise resolves to `completed` once the request has focus, to `refused` with a reason when the host will not open it, or to `failed` if opening it throws. For example, the host refuses when the request is no longer pending, or when the page, release or connection has changed. Opening never answers the request. The user responds with the host's controls, which still require `orchestration:operate`.
 
 ### Read canonical execution evidence
 
