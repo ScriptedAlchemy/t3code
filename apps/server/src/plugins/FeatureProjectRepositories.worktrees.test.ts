@@ -1,8 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
-import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -11,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -523,4 +525,79 @@ it.live(
       expect(yield* repositories.projectRepositories(other)).toEqual([]);
       expect((yield* names(other)).names).toEqual([]);
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("withholds a worktree only other projects' threads use, without a trace", () =>
+  Effect.gen(function* () {
+    const { at, fs, root, repositories, names } = yield* fixture;
+    const threads = yield* ProjectionStore.ProjectionStoreV2;
+    const project = yield* makeProject(root);
+    yield* makeProject(at("elsewhere"), [], otherProjectId);
+    const created = DateTime.makeUnsafe(project.createdAt);
+    let count = 0;
+    const work = Effect.fnUntraced(function* (
+      projectId: ProjectId,
+      worktreePath: string,
+      state: { readonly archivedAt?: DateTime.Utc; readonly deleted?: true } = {},
+    ) {
+      const id = ThreadId.make(`thread:worktree-${++count}`);
+      const thread = makeThread(id, created, {
+        projectId,
+        worktreePath,
+        archivedAt: state.archivedAt ?? null,
+      });
+      yield* threads.apply(threadCreatedEvent(`event:${id}`, thread));
+      if (state.deleted) {
+        yield* threads.apply({
+          id: EventId.make(`event:${id}:deleted`),
+          type: "thread.deleted",
+          threadId: id,
+          occurredAt: created,
+          payload: { ...thread, deletedAt: created },
+        });
+      }
+    });
+    const folders = [
+      "theirs",
+      "theirs-archived",
+      "theirs-below",
+      "theirs-linked",
+      "shared",
+      "shared-archived",
+      "their-deleted",
+      "unregistered",
+      "unused",
+      "outer",
+    ];
+    for (const name of folders) yield* git(root, "worktree", "add", "-b", name, at(name));
+    const before = yield* repositories.projectWorktrees(project);
+    expect(before.worktrees).toHaveLength(folders.length);
+
+    // A doubled separator spells the same folder here, and a network path only on Windows.
+    yield* work(otherProjectId, "/" + at("theirs"));
+    yield* work(otherProjectId, at("theirs-archived"), { archivedAt: created });
+    yield* fs.makeDirectory(at("theirs-below", "packages", "app"), { recursive: true });
+    yield* work(otherProjectId, at("theirs-below", "packages", "app"));
+    yield* fs.symlink(at("theirs-linked"), at("alias"));
+    yield* work(otherProjectId, at("alias"));
+    yield* work(otherProjectId, at("shared"));
+    yield* work(primaryProjectId, at("shared"));
+    yield* work(otherProjectId, at("shared-archived"));
+    yield* work(primaryProjectId, at("shared-archived"), { archivedAt: created });
+    yield* work(otherProjectId, at("their-deleted"), { deleted: true });
+    yield* work(ProjectId.make("project:gone"), at("unregistered"));
+    // A checkout of something else inside a worktree is not a use of the worktree around it.
+    yield* init(at("outer", "vendored"));
+    yield* work(otherProjectId, at("outer", "vendored"));
+    // Unreadable as well as withheld, which must not show as an incomplete list.
+    yield* fs.writeFileString(at("theirs", ".git"), "not a link");
+
+    expect(yield* names(project)).toMatchObject({
+      names: ["outer", "shared", "shared-archived", "their-deleted", "unregistered", "unused"],
+      truncated: false,
+      partial: false,
+    });
+    const archived = before.worktrees.find(({ name }) => name === "theirs-archived");
+    expect((yield* repositories.projectWorktrees(project, archived?.id)).worktrees).toEqual([]);
+  }).pipe(Effect.provide(testLayer)),
 );

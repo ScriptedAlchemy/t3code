@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import type { PluginOperationScope } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -224,18 +225,26 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Finds which projects T3 records a folder under: the innermost registered project root or task
-   * folder containing it. Folders are compared by identity because a path has many spellings.
+   * Decides which worktrees T3 records as another project's. One record is the innermost
+   * registered project root or task folder containing it. The other is the threads that work in
+   * it: archived ones keep their folder and count, deleted ones no longer use it and do not.
+   * Folders are compared by identity because a path has many spellings.
    */
-  const readClaims = Effect.fn("FeatureProjectRepositories.readClaims")(function* () {
-    const claims = new Map<string, Set<string>>();
-    const claimed = [
-      ...(yield* projects.list().pipe(Effect.mapError(asUnavailable))).map((entry) => ({
-        projectId: entry.projectId,
-        root: entry.workspaceRoot,
-      })),
-      ...(yield* taskFolders.list.pipe(Effect.mapError(asUnavailable))),
-    ];
+  const readOtherProjects = Effect.fn("FeatureProjectRepositories.readOtherProjects")(function* (
+    project: ProjectStore.ProjectRow,
+    worktrees: ReadonlyArray<string>,
+  ) {
+    const registered = yield* projects.list().pipe(Effect.mapError(asUnavailable));
+    const tasks = yield* taskFolders.list.pipe(Effect.mapError(asUnavailable));
+    const threads = yield* projections
+      .getThreadWorktreePaths({ includeArchived: true })
+      .pipe(Effect.mapError(asUnavailable));
+
+    // On Windows, touching a network path signs in to its host, and agents can write thread paths.
+    const reachable = (folder: string) =>
+      path.isAbsolute(folder) &&
+      (platform !== "win32" || !isNetworkPath(folder) || isNetworkPath(project.workspaceRoot));
+    const canonical = (folder: string) => fs.realPath(folder).pipe(Effect.option);
     const identities = new Map<string, string | undefined>();
     const identify = Effect.fnUntraced(function* (folder: string) {
       if (!identities.has(folder)) {
@@ -244,22 +253,67 @@ const make = Effect.gen(function* () {
       }
       return identities.get(folder);
     });
-    for (const { projectId, root } of claimed) {
-      const identity = yield* identify(root);
-      if (identity === undefined) continue;
-      claims.set(identity, (claims.get(identity) ?? new Set()).add(projectId));
-    }
-    return Effect.fnUntraced(function* (candidate: string) {
-      let folder = yield* fs
-        .realPath(candidate)
-        .pipe(Effect.orElseSucceed(() => path.resolve(candidate)));
-      while (true) {
-        const identity = yield* identify(folder);
-        const claimants = identity === undefined ? undefined : claims.get(identity);
-        const parent = path.dirname(folder);
-        if (claimants !== undefined || parent === folder) return claimants;
-        folder = parent;
+    /** The value `match` finds for the innermost folder around `start` that it recognizes. */
+    const innermost = Effect.fnUntraced(function* <A>(
+      start: string,
+      match: (identity: string | undefined, folder: string) => Effect.Effect<A | undefined>,
+    ) {
+      for (let folder = start; ; folder = path.dirname(folder)) {
+        const found = yield* match(yield* identify(folder), folder);
+        if (found !== undefined || path.dirname(folder) === folder) return found;
       }
+    });
+    const record = (owners: Map<string, Set<string>>, identity: string, projectId: string) =>
+      owners.set(identity, (owners.get(identity) ?? new Set()).add(projectId));
+
+    const owners = new Map<string, Set<string>>();
+    for (const { projectId, root } of [
+      ...registered.map((entry) => ({ projectId: entry.projectId, root: entry.workspaceRoot })),
+      ...tasks,
+    ]) {
+      const identity = reachable(root) ? yield* identify(root) : undefined;
+      if (identity !== undefined) record(owners, identity, projectId);
+    }
+
+    const candidates = new Set<string | undefined>(
+      yield* Effect.forEach(worktrees, identify, { concurrency: 8 }),
+    );
+    const users = new Map<string, Set<string>>();
+    const known = new Set<string>(registered.map(({ projectId }) => projectId));
+    yield* Effect.forEach(
+      uniqueBy(
+        threads.filter(
+          ({ projectId, worktreePath }) => known.has(projectId) && reachable(worktreePath),
+        ),
+        ({ projectId, worktreePath }) => projectId + "\0" + worktreePath,
+      ),
+      Effect.fnUntraced(function* ({ projectId, worktreePath }) {
+        const start = yield* canonical(worktreePath);
+        if (Option.isNone(start)) return;
+        // A thread may work in a folder below its checkout, but not across into another one.
+        const checkout = yield* innermost(start.value, (identity, folder) =>
+          identity !== undefined && candidates.has(identity)
+            ? Effect.succeed(identity)
+            : fs.exists(path.join(folder, ".git")).pipe(
+                Effect.orElseSucceed(() => true),
+                Effect.map((isCheckout) => (isCheckout ? "" : undefined)),
+              ),
+        );
+        if (checkout) record(users, checkout, projectId);
+      }),
+      { concurrency: 8, discard: true },
+    );
+
+    return Effect.fnUntraced(function* (worktree: string) {
+      const start = Option.getOrElse(yield* canonical(worktree), () => path.resolve(worktree));
+      const owner = yield* innermost(start, (identity) =>
+        Effect.succeed(identity === undefined ? undefined : owners.get(identity)),
+      );
+      const identity = yield* identify(start);
+      const threadProjects = identity === undefined ? undefined : users.get(identity);
+      return [owner, threadProjects].some(
+        (recorded) => recorded !== undefined && !recorded.has(project.projectId),
+      );
     });
   });
 
@@ -468,7 +522,13 @@ const make = Effect.gen(function* () {
         { concurrency: 4 },
       );
       const candidates = listed.flat();
-      const claimantsOf = candidates.length === 0 ? undefined : yield* readClaims();
+      const isOtherProjects =
+        candidates.length === 0
+          ? () => Effect.succeed(false)
+          : yield* readOtherProjects(
+              project,
+              candidates.map(({ candidate }) => candidate.path),
+            );
       const repositoryRoots = new Set(sources.map(({ source }) => source.root.identity));
       const resolved = yield* Effect.forEach(
         candidates,
@@ -478,8 +538,7 @@ const make = Effect.gen(function* () {
             return undefined;
           }
           // Decided before anything that could mark the listing partial and so hint at it.
-          const claimants = yield* claimantsOf?.(candidate.path) ?? Effect.undefined;
-          if (claimants !== undefined && !claimants.has(project.projectId)) return undefined;
+          if (yield* isOtherProjects(candidate.path)) return undefined;
           // A pruned, unmounted or deleted checkout is absent, not unreadable.
           const target = yield* present(resolveLinkedWorktree(source, candidate.path), isMissing);
           if (target === undefined || repositoryRoots.has(target.root.identity)) return undefined;
