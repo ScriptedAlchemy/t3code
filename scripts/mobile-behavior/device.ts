@@ -9,6 +9,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as Clock from "effect/Clock";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
@@ -186,6 +187,8 @@ export interface AxNode {
   readonly hittable?: boolean;
   readonly bundleId?: string;
   readonly visibleToUser?: boolean;
+  /** Android status or navigation bar chrome drawn by System UI. */
+  readonly systemBar?: string;
   readonly type?: string;
   readonly label?: string;
   readonly value?: string;
@@ -554,33 +557,102 @@ export function locateAndroidRow(nodes: ReadonlyArray<AxNode>, label: string): A
   return { _tag: "Ready", node: row };
 }
 
+/** Labelled, on-screen nodes outside the system bars, for a failure to say what it saw. */
+function describeAndroidScreen(nodes: ReadonlyArray<AxNode>): string {
+  if (nodes.length === 0) return "On screen: nothing; the accessibility tree was empty";
+  const labels = nodes.flatMap((node) =>
+    node.label && node.visibleToUser !== false && node.systemBar === undefined
+      ? [`"${node.label}"`]
+      : [],
+  );
+  return labels.length > 0
+    ? `On screen: ${labels.join(", ")}`
+    : `On screen: ${nodes.length} node(s), none labelled outside the system bars`;
+}
+
+/**
+ * Android's "<app> isn't responding" dialog takes the focused window, so accessibility reads only
+ * the dialog and the status bar while the app keeps drawing beneath it.
+ */
+function androidAnrDialog(nodes: ReadonlyArray<AxNode>) {
+  const title = nodes.find(
+    (node) =>
+      node.bundleId === "android" &&
+      node.identifier === "android:id/alertTitle" &&
+      node.label?.endsWith(" isn't responding") === true,
+  );
+  if (!title) return undefined;
+  const wait = nodes.find(
+    (node) =>
+      node.bundleId === "android" &&
+      node.identifier === "android:id/aerr_wait" &&
+      node.enabled === true &&
+      node.ref !== undefined,
+  );
+  return { title: title.label!, wait };
+}
+
+/** Emulators on busy hosts stall System UI; Wait keeps it running and returns focus to the app. */
+const SYSTEM_UI_ANR = "System UI isn't responding";
+const ANR_WAIT_PRESSES = 2;
+const ANR_CLEAR_READS = 5;
+
 /** Scrolls the row's list a bounded number of times until `locateAndroidRow` finds it ready. */
 export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
-  device: Pick<Device, "nodes" | "swipe">,
+  device: Pick<Device, "nodes" | "swipe" | "press">,
   label: string,
   maxSwipes = 6,
 ) {
+  const fail = (reason: string, nodes: ReadonlyArray<AxNode>, swipes: number) =>
+    new DeviceError({
+      message:
+        `Android row "${label}" was not revealed after ${swipes} swipe(s): ${reason.replace(/\.$/, "")}. ` +
+        describeAndroidScreen(nodes),
+    });
   let previous: string | undefined;
-  for (let swipes = 0; ; swipes++) {
+  let anrWaits = 0;
+  for (let swipes = 0; ;) {
     const nodes = yield* device.nodes;
+    const anr = androidAnrDialog(nodes);
+    if (anr) {
+      // Only System UI is waited out. The app's own ANR, or one that keeps returning, is reported.
+      if (anr.title !== SYSTEM_UI_ANR || !anr.wait || anrWaits >= ANR_WAIT_PRESSES)
+        return yield* fail(
+          `the dialog "${anr.title}" covers the screen` +
+            (anrWaits > 0 ? ` after ${anrWaits} Wait press(es)` : ""),
+          nodes,
+          swipes,
+        );
+      anrWaits++;
+      yield* Console.error(`Android showed "${anr.title}" over the app; pressing Wait.`);
+      yield* device.press(`@${anr.wait.ref}`);
+      let after = nodes;
+      for (let read = 0; read < ANR_CLEAR_READS && androidAnrDialog(after); read++)
+        after = yield* device.nodes;
+      if (androidAnrDialog(after))
+        return yield* fail(`the dialog "${anr.title}" stayed after Wait`, after, swipes);
+      // A swipe the dialog swallowed did not move the list; compare afresh.
+      previous = undefined;
+      continue;
+    }
     const location = locateAndroidRow(nodes, label);
     if (location._tag === "Ready") return location.node;
+    if (location._tag === "Unavailable") return yield* fail(location.reason, nodes, swipes);
     const visible = nodes.flatMap((node) =>
-      node.label &&
-      node.rect &&
-      location._tag === "Scroll" &&
-      contains(location.container, node.rect.x, node.rect.y)
+      node.label && node.rect && contains(location.container, node.rect.x, node.rect.y)
         ? [`${node.label}@${node.rect.y}`]
         : [],
     );
     const signature = visible.join("|");
     const stuck = signature === previous;
-    if (location._tag === "Unavailable" || stuck || swipes >= maxSwipes)
+    if (stuck || swipes >= maxSwipes)
       return yield* new DeviceError({
         message:
           `Android row "${label}" was not revealed after ${swipes} swipe(s)` +
-          `${location._tag === "Unavailable" ? `: ${location.reason}` : stuck ? "; the list stopped moving" : ""}. ` +
-          `Visible: ${visible.map((entry) => entry.slice(0, entry.lastIndexOf("@"))).join(", ")}`,
+          `${stuck ? "; the list stopped moving" : ""}. ` +
+          (visible.length > 0
+            ? `Visible: ${visible.map((entry) => entry.slice(0, entry.lastIndexOf("@"))).join(", ")}`
+            : describeAndroidScreen(nodes)),
       });
     previous = signature;
     // Drag on the left quarter, clear of floating action buttons; an upward drag scrolls down.
@@ -592,6 +664,7 @@ export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
       location.direction === "down" ? lower : upper,
       location.direction === "down" ? upper : lower,
     );
+    swipes++;
   }
 });
 

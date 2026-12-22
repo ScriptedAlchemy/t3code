@@ -785,6 +785,7 @@ const androidSettingsFixture = (
         state.offset = Math.min(max, Math.max(0, state.offset + (y1 - y2)));
         return "";
       }),
+    press: (selector: string) => Effect.die(`unexpected press ${selector}`),
   };
 };
 
@@ -878,5 +879,175 @@ it.effect("fails with the visible rows when the list ends without the Android ro
     expect(error.message).toContain("the list stopped moving");
     expect(error.message).toContain("Archive");
     expect(device.state.swipes.length).toBeLessThanOrEqual(6);
+  }),
+);
+
+// Shaped after the hosted failure at 0ad334680a: Android's ANR dialog takes the focused window,
+// so the snapshot holds only the status bar and the dialog, not the app drawn beneath it.
+const androidAnrNodes = (title: string): AxNode[] => [
+  {
+    index: 0,
+    type: "android.widget.TextView",
+    label: "9:51",
+    identifier: "com.android.systemui:id/clock",
+    bundleId: "com.android.systemui",
+    systemBar: "status",
+    visibleToUser: true,
+    rect: { x: 64, y: 44, width: 138, height: 57 },
+  },
+  {
+    index: 11,
+    type: "android.widget.TextView",
+    label: title,
+    identifier: "android:id/alertTitle",
+    bundleId: "android",
+    visibleToUser: true,
+    rect: { x: 177, y: 1366, width: 1086, height: 93 },
+  },
+  {
+    index: 15,
+    ref: "e16",
+    type: "android.widget.Button",
+    label: "Close app",
+    identifier: "android:id/aerr_close",
+    bundleId: "android",
+    enabled: true,
+    hittable: true,
+    visibleToUser: true,
+    rect: { x: 93, y: 1512, width: 1254, height: 168 },
+  },
+  {
+    index: 16,
+    ref: "e17",
+    type: "android.widget.Button",
+    label: "Wait",
+    identifier: "android:id/aerr_wait",
+    bundleId: "android",
+    enabled: true,
+    hittable: true,
+    visibleToUser: true,
+    rect: { x: 93, y: 1680, width: 1254, height: 168 },
+  },
+];
+
+/** Settings beneath an ANR dialog; `shown(presses, readsSincePress)` decides each snapshot. */
+const androidAnrFixture = (
+  title: string,
+  shown: (presses: number, readsSincePress: number) => boolean,
+) => {
+  const settings = androidSettingsFixture(["Federated notes", "Labs"]);
+  const state = { presses: [] as string[], readsSincePress: 0 };
+  return {
+    state,
+    swipe: settings.swipe,
+    press: (selector: string) =>
+      Effect.sync(() => {
+        state.presses.push(selector);
+        state.readsSincePress = 0;
+        return "";
+      }),
+    nodes: Effect.suspend(() =>
+      shown(state.presses.length, state.readsSincePress++)
+        ? Effect.succeed(androidAnrNodes(title))
+        : settings.nodes,
+    ),
+  };
+};
+
+it.effect("presses Wait on System UI's ANR dialog over Settings, then reveals the row", () =>
+  Effect.gen(function* () {
+    const device = androidAnrFixture("System UI isn't responding", (presses) => presses === 0);
+    const row = yield* revealAndroidRow(device, "Federated notes");
+    expect(row.label).toBe("Federated notes");
+    expect(device.state.presses).toEqual(["@e17"]);
+  }),
+);
+
+it.effect("keeps scrolling after System UI's ANR dialog swallows a swipe", () =>
+  Effect.gen(function* () {
+    const settings = androidSettingsFixture(settingsRows);
+    const state = { reads: 0, presses: [] as string[], swipes: 0 };
+    const device = {
+      // The dialog appears over the first swipe, which leaves the list where it was.
+      swipe: (x: number, y1: number, y2: number) =>
+        state.swipes++ === 0 ? Effect.succeed("") : settings.swipe(x, y1, y2),
+      press: (selector: string) => Effect.sync(() => (state.presses.push(selector), "")),
+      nodes: Effect.suspend(() =>
+        state.reads++ === 1
+          ? Effect.succeed(androidAnrNodes("System UI isn't responding"))
+          : settings.nodes,
+      ),
+    };
+    const row = yield* revealAndroidRow(device, "Federated notes");
+    expect(row.label).toBe("Federated notes");
+    expect(state.presses).toEqual(["@e17"]);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "the app's own ANR without pressing anything",
+    title: "T3 Code Dev isn't responding",
+    shown: () => true,
+    presses: [],
+    reason: 'the dialog "T3 Code Dev isn\'t responding" covers the screen',
+  },
+  {
+    name: "System UI's ANR that returns after two Waits",
+    title: "System UI isn't responding",
+    // Each Wait clears the dialog for one read before System UI stalls again.
+    shown: (presses: number, reads: number) => presses === 0 || reads > 0,
+    presses: ["@e17", "@e17"],
+    reason: 'the dialog "System UI isn\'t responding" covers the screen after 2 Wait press(es)',
+  },
+  {
+    name: "System UI's ANR that stays after Wait",
+    title: "System UI isn't responding",
+    shown: () => true,
+    presses: ["@e17"],
+    reason: 'the dialog "System UI isn\'t responding" stayed after Wait',
+  },
+])("fails naming $name", ({ title, shown, presses, reason }) =>
+  Effect.gen(function* () {
+    const device = androidAnrFixture(title, shown);
+    const error = yield* revealAndroidRow(device, "Federated notes").pipe(Effect.flip);
+    expect(error.message).toContain(reason);
+    expect(error.message).toContain(`On screen: "${title}", "Close app", "Wait"`);
+    expect(device.state.presses).toEqual(presses);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "content but no list",
+    nodes: [{ index: 3, label: "Loading", rect: { x: 0, y: 900, width: 1440, height: 80 } }],
+    screen: 'On screen: "Loading"',
+  },
+  {
+    name: "an empty tree",
+    nodes: [],
+    screen: "On screen: nothing; the accessibility tree was empty",
+  },
+])("fails at once on $name and says what was on screen", ({ nodes, screen }) =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const device = {
+      nodes: Effect.sync((): AxNode[] => (reads++, nodes)),
+      swipe: () => Effect.die("no swipe expected"),
+      press: () => Effect.die("no press expected"),
+    };
+    const error = yield* revealAndroidRow(device, "Federated notes").pipe(Effect.flip);
+    expect(error.message).toContain("No scrollable list is visible.");
+    expect(error.message).toContain(screen);
+    expect(reads).toBe(1);
+  }),
+);
+
+it.effect("says what was on screen when the Android list holds no labelled rows", () =>
+  Effect.gen(function* () {
+    const device = androidSettingsFixture([], 0, { x: 883, y: 2800, width: 501, height: 196 });
+    const error = yield* revealAndroidRow(device, "Federated notes").pipe(Effect.flip);
+    expect(error.message).toContain("the list stopped moving");
+    expect(error.message).toContain('On screen: "New thread"');
   }),
 );
