@@ -3,6 +3,7 @@ import {
   AuthOrchestrationReadScope,
   PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
+  fitsPluginOperation,
   PluginCommandError,
   PluginOperationError,
   PluginOperationInput,
@@ -109,6 +110,7 @@ import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as PeekabooAccess from "./PeekabooAccess.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
 import { authorizeWorkerRead } from "./FeatureWorkerAncestry.ts";
@@ -177,6 +179,7 @@ const loadRemote: FeatureRemoteLoader = async (release) => {
 };
 
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const decodeUnboundedJson = Schema.decodeUnknownEffect(Schema.Json);
 const decodeRequest = Schema.decodeUnknownEffect(PluginOperationInput);
 const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
 const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -917,6 +920,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
   const sql = yield* SqlClient.SqlClient;
   const checkouts = yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity);
   const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
+  const peekabooAccess = yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess);
   const environmentId = yield* identity.getEnvironmentId;
   const delegationLinks = (caller: AdmissionThread) =>
     threads.readDelegationLinks({
@@ -972,6 +976,9 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         native.sessionId !== principal.sessionId ||
         previews?.peekabooRequests(requestScope.threadId)?.get(native.request.runId) !==
           native.request ||
+        // Stop stays available after revocation. Everything else needs the saved grant.
+        (request.operationId !== "peekaboo_stop" &&
+          Option.getOrUndefined(peekabooAccess)?.current() === undefined) ||
         !(yield* native.isCurrent))
     )
       return yield* failure("forbidden");
@@ -1014,6 +1021,21 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                     ),
                   ),
                 );
+    const encodeResult = (value: unknown) =>
+      operation.encode(value).pipe(
+        Effect.flatMap(decodeUnboundedJson),
+        Effect.mapError(() => failure("internal")),
+        Effect.filterOrFail(
+          fitsPluginOperation,
+          () =>
+            new PluginOperationError({
+              requestId,
+              code: "internal",
+              retryable: false,
+              resultTooLarge: true,
+            }),
+        ),
+      );
     // A plugin may use a worker even if its operation can also answer without one.
     // Carry that dependency through result and error encoding, including delegated reads.
     let needsFiles = false;
@@ -1148,10 +1170,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         Effect.updateContext<never, never>(hostTracingContext),
         Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyDelivery) }),
       );
-      const encoded = yield* operation.encode(value).pipe(
-        Effect.flatMap(decodeJson),
-        Effect.mapError(() => failure("internal")),
-      );
+      const encoded = yield* encodeResult(value);
       yield* verifyDelivery;
       return { requestId: request.requestId, value: encoded };
     });
@@ -1525,10 +1544,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
           Effect.updateContext<never, never>(hostTracingContext),
           Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyCheckout) }),
         );
-        const encoded = yield* operation.encode(value).pipe(
-          Effect.flatMap(decodeJson),
-          Effect.mapError(() => failure("internal")),
-        );
+        const encoded = yield* encodeResult(value);
         yield* verifyCheckout;
         return { requestId: request.requestId, value: encoded };
       });
@@ -1641,10 +1657,15 @@ export const layerInstalled = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
-    const { stateDir, featureActivation } = yield* ServerConfig.ServerConfig;
-    const installed = yield* readFeatureInstallation(stateDir, featureActivation).pipe(
-      Effect.catch(() =>
-        Effect.logWarning("Cannot read installed features. Run t3 plugins feature status.").pipe(
+    const { stateDir, featureActivation, packagedPluginDefaults } =
+      yield* ServerConfig.ServerConfig;
+    const installed = yield* readFeatureInstallation(
+      stateDir,
+      featureActivation,
+      packagedPluginDefaults,
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Cannot read the feature plugin selection.", error.problem).pipe(
           Effect.as(undefined),
         ),
       ),

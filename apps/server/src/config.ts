@@ -11,6 +11,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import type {
+  DesktopPackagedPluginDefaults,
   FeatureInstallPointer,
   OtlpEndpointSource,
   ProviderInstallPointer,
@@ -106,8 +107,9 @@ export class ServerConfig extends Context.Service<
     readonly noBrowser: boolean;
     readonly startupPresentation: StartupPresentation;
     readonly desktopBootstrapToken: string | undefined;
-    readonly featureActivation?: FeatureInstallPointer | "none" | undefined;
-    readonly providerActivation?: ProviderInstallPointer | "none" | undefined;
+    readonly packagedPluginDefaults?: DesktopPackagedPluginDefaults;
+    readonly featureActivation?: FeatureInstallPointer | "none" | "unreadable" | undefined;
+    readonly providerActivation?: ProviderInstallPointer | "none" | "unreadable" | undefined;
     readonly desktopBootstrapSecret?: string | undefined;
     readonly desktopReadinessSecret?: string | undefined;
     readonly shellEnvironmentPrepared?: boolean | undefined;

@@ -129,7 +129,7 @@ const resultSchema = Schema.Struct({
     state: Schema.Literals(["not-required", "matched", "ambiguous", "not-found"]),
     candidates: rows(symbolSchema),
   }),
-  sourceDigests: rows(Schema.Struct({ path, digest, verified: Schema.Boolean }), 50),
+  sourceDigests: rows(Schema.Struct({ path, digest, verified: Schema.Boolean })),
   stats: Schema.NullOr(
     Schema.Struct({ nodes: count, edges: count, files: count, lastUpdated: count }),
   ),
@@ -247,10 +247,12 @@ export interface CodeReadReady {
 export type CodeReadResult =
   | CodeReadReady
   | {
+      readonly message?: string;
       readonly status:
         | "stale"
         | "unindexed"
         | "denied"
+        | "timed-out"
         | "unavailable"
         | "incompatible"
         | "cancelled"
@@ -321,7 +323,10 @@ export async function readCode(
               ? "cancelled"
               : reply.code === "incompatible"
                 ? "incompatible"
-                : "unavailable",
+                : reply.code === "deadline"
+                  ? "timed-out"
+                  : "unavailable",
+        ...(reply.message !== undefined && { message: reply.message }),
       };
     const result = decodeCodeResult(reply.value);
     if (!result || result.operation !== query.operation) return { status: "invalid" };

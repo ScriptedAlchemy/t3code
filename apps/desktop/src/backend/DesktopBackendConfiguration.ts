@@ -555,11 +555,18 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
 
     const providerActivation = environment.isDevelopment
       ? undefined
-      : yield* environment.providerActivation.pipe(Effect.orElseSucceed(() => undefined));
+      : yield* environment.providerActivation.pipe(
+          Effect.orElseSucceed(() => "unreadable" as const),
+        );
     const featureActivation = environment.isDevelopment
       ? undefined
-      : yield* environment.featureActivation.pipe(Effect.orElseSucceed(() => "none" as const));
+      : yield* environment.featureActivation.pipe(
+          Effect.orElseSucceed(() => "unreadable" as const),
+        );
     const bootstrap = {
+      ...(environment.packagedPluginDefaults && {
+        packagedPluginDefaults: environment.packagedPluginDefaults,
+      }),
       ...(providerActivation === undefined ? {} : { providerActivation }),
       ...(featureActivation === undefined ? {} : { featureActivation }),
       mode: "desktop" as const,
