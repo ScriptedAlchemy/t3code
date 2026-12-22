@@ -930,9 +930,9 @@ const androidAnrNodes = (title: string): AxNode[] => [
   },
 ];
 
-/** Settings beneath an ANR dialog; `shown(presses, readsSincePress)` decides each snapshot. */
+/** Settings beneath ANR dialogs; `shown(presses, readsSincePress)` decides each snapshot. */
 const androidAnrFixture = (
-  title: string,
+  title: string | ((presses: number) => string),
   shown: (presses: number, readsSincePress: number) => boolean,
 ) => {
   const settings = androidSettingsFixture(["Federated notes", "Labs"]);
@@ -948,17 +948,47 @@ const androidAnrFixture = (
       }),
     nodes: Effect.suspend(() =>
       shown(state.presses.length, state.readsSincePress++)
-        ? Effect.succeed(androidAnrNodes(title))
+        ? Effect.succeed(
+            androidAnrNodes(typeof title === "string" ? title : title(state.presses.length)),
+          )
         : settings.nodes,
     ),
   };
 };
 
-it.effect("presses Wait on System UI's ANR dialog over Settings, then reveals the row", () =>
+it.effect.each(["System UI", "Pixel Launcher"])(
+  "presses Wait on %s's ANR dialog over Settings, then reveals the row",
+  (app) =>
+    Effect.gen(function* () {
+      const device = androidAnrFixture(`${app} isn't responding`, (presses) => presses === 0);
+      const row = yield* revealAndroidRow(device, "Federated notes");
+      expect(row.label).toBe("Federated notes");
+      expect(device.state.presses).toEqual(["@e17"]);
+    }),
+);
+
+it.effect("waits out both system apps when one ANR dialog follows the other", () =>
   Effect.gen(function* () {
-    const device = androidAnrFixture("System UI isn't responding", (presses) => presses === 0);
+    const device = androidAnrFixture(
+      (presses) => `${presses === 0 ? "Pixel Launcher" : "System UI"} isn't responding`,
+      (presses) => presses < 2,
+    );
     const row = yield* revealAndroidRow(device, "Federated notes");
     expect(row.label).toBe("Federated notes");
+    expect(device.state.presses).toEqual(["@e17", "@e17"]);
+  }),
+);
+
+it.effect("names the app's own ANR when it follows a system app's", () =>
+  Effect.gen(function* () {
+    const device = androidAnrFixture(
+      (presses) => `${presses === 0 ? "Pixel Launcher" : "T3 Code Dev"} isn't responding`,
+      () => true,
+    );
+    const error = yield* revealAndroidRow(device, "Federated notes").pipe(Effect.flip);
+    expect(error.message).toContain(
+      'the dialog "T3 Code Dev isn\'t responding" covers the screen after 1 Wait press(es)',
+    );
     expect(device.state.presses).toEqual(["@e17"]);
   }),
 );
@@ -991,6 +1021,21 @@ it.effect.each([
     shown: () => true,
     presses: [],
     reason: 'the dialog "T3 Code Dev isn\'t responding" covers the screen',
+  },
+  {
+    name: "an unlisted app's ANR without pressing anything",
+    title: "Messages isn't responding",
+    shown: () => true,
+    presses: [],
+    reason: 'the dialog "Messages isn\'t responding" covers the screen',
+  },
+  {
+    name: "Pixel Launcher's ANR that returns after two Waits",
+    title: "Pixel Launcher isn't responding",
+    shown: (presses: number, reads: number) => presses === 0 || reads > 0,
+    presses: ["@e17", "@e17"],
+    reason:
+      'the dialog "Pixel Launcher isn\'t responding" covers the screen after 2 Wait press(es)',
   },
   {
     name: "System UI's ANR that returns after two Waits",

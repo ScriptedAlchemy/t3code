@@ -592,8 +592,11 @@ function androidAnrDialog(nodes: ReadonlyArray<AxNode>) {
   return { title: title.label!, wait };
 }
 
-/** Emulators on busy hosts stall System UI; Wait keeps it running and returns focus to the app. */
-const SYSTEM_UI_ANR = "System UI isn't responding";
+/**
+ * Emulators on busy hosts stall their own system apps; Wait keeps one running and returns focus to
+ * the app. Only the apps seen stalling on the hosted image are listed.
+ */
+const SYSTEM_APP_ANRS = ["System UI isn't responding", "Pixel Launcher isn't responding"];
 const ANR_WAIT_PRESSES = 2;
 const ANR_CLEAR_READS = 5;
 
@@ -615,8 +618,8 @@ export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
     const nodes = yield* device.nodes;
     const anr = androidAnrDialog(nodes);
     if (anr) {
-      // Only System UI is waited out. The app's own ANR, or one that keeps returning, is reported.
-      if (anr.title !== SYSTEM_UI_ANR || !anr.wait || anrWaits >= ANR_WAIT_PRESSES)
+      // Only system apps are waited out. Any other app's ANR, or one that returns, is reported.
+      if (!SYSTEM_APP_ANRS.includes(anr.title) || !anr.wait || anrWaits >= ANR_WAIT_PRESSES)
         return yield* fail(
           `the dialog "${anr.title}" covers the screen` +
             (anrWaits > 0 ? ` after ${anrWaits} Wait press(es)` : ""),
@@ -626,10 +629,13 @@ export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
       anrWaits++;
       yield* Console.error(`Android showed "${anr.title}" over the app; pressing Wait.`);
       yield* device.press(`@${anr.wait.ref}`);
+      // Another app's dialog may follow this one; the next pass judges it by its own title.
+      const stayed = (current: ReadonlyArray<AxNode>) =>
+        androidAnrDialog(current)?.title === anr.title;
       let after = nodes;
-      for (let read = 0; read < ANR_CLEAR_READS && androidAnrDialog(after); read++)
+      for (let read = 0; read < ANR_CLEAR_READS && stayed(after); read++)
         after = yield* device.nodes;
-      if (androidAnrDialog(after))
+      if (stayed(after))
         return yield* fail(`the dialog "${anr.title}" stayed after Wait`, after, swipes);
       // A swipe the dialog swallowed did not move the list; compare afresh.
       previous = undefined;
