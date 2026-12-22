@@ -7,12 +7,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
 
 import { runOwnedCommand } from "./ownedCommand.ts";
 
-const windows = Effect.runSync(HostProcess.isWindows);
+const windows = HostProcess.Platform.defaultValue() === "win32";
 const options = { env: { PATH: "/usr/bin:/bin" }, timeoutMs: 30_000, maxBuffer: 1024 };
 
 /** The command holds a socket open, so its close event is the moment the command is gone. */
