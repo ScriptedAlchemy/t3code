@@ -9776,6 +9776,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...held, queueHeld: false },
       });
     }
+    // Stop cancels queued wakes and holds queued notifications. One that arrives while the stopped
+    // run is still ending gets the same, or it would start the thread again.
+    const arrivedDuringStop =
+      shouldQueue &&
+      activeRun !== undefined &&
+      command.createdBy === "agent" &&
+      command.notification !== undefined &&
+      command.delegatedCompletion === undefined &&
+      (yield* isStoppingThread(command, command.threadId, activeRun.id));
+    if (arrivedDuringStop && isBufferedProviderNotification(incomingMessage)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} was stopped before this background wake arrived.`,
+      });
+    }
     if (shouldQueue) {
       if (pendingMergeBackTransfers.length > 0) {
         return yield* new OrchestratorDispatchError({
@@ -9931,6 +9947,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
+        arrivedDuringStop ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !wakeSkipsHold &&
@@ -16015,6 +16032,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runId: RunId,
   ) => projectionStore.hasRunInterruptRequest(threadId, runId).pipe(mapDispatchError(command));
 
+  /** The user's Stop reached this run. A plain interrupt, which lets the queue go on, does not count. */
+  const isStoppingThread = (
+    command: OrchestrationV2ServerCommand,
+    threadId: ThreadId,
+    runId: RunId,
+  ) =>
+    projectionStore
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["run_interrupt_request"],
+        turnItemRunIds: [runId],
+      })
+      .pipe(
+        mapDispatchError(command),
+        Effect.map(({ turnItems }) =>
+          turnItems.some(
+            (item) =>
+              item.type === "run_interrupt_request" &&
+              item.status !== "cancelled" &&
+              item.stopsThread === true,
+          ),
+        ),
+      );
+
   const markStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<
       OrchestrationV2ServerCommand,
@@ -16065,6 +16105,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         type: "run_interrupt_request",
         message: command.reason ?? RUN_STOPPED_BY_USER_REASON,
+        ...(command.type === "thread.stop" || command.holdQueue === true
+          ? { stopsThread: true as const }
+          : {}),
       },
     });
   });
@@ -16752,6 +16795,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       updatedAt: now,
       type: "run_interrupt_request",
       message: command.reason ?? RUN_STOPPED_BY_USER_REASON,
+      ...(command.holdQueue === true ? { stopsThread: true as const } : {}),
     };
 
     const otherProviderInterrupts: Array<PendingOrchestrationEffectV2> = [];

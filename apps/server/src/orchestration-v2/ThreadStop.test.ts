@@ -63,6 +63,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { pendingStoppedDelegatedTasks } from "./RestartBackgroundNote.ts";
@@ -3790,4 +3791,132 @@ it.effect.each(["steer", "auto", "restart"] as const)(
         assert.equal(yield* Ref.get(steers), 0);
       }).pipe(Effect.provide(layerLive));
     }),
+);
+
+it.effect.each(["root", "delegated child"] as const)(
+  "a background wake that arrives while Stop is ending the run is dropped (%s)",
+  (who) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("thread-stop-wake");
+      const provider = yield* makeControlledProvider(instanceId);
+      const layerLive = ThreadManagementService.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerDatabase,
+            ProjectionStore.layer.pipe(
+              Layer.provide(NodeCrypto.layerDigest),
+              Layer.provide(layerDatabase),
+            ),
+            EventStore.layer.pipe(Layer.provide(layerDatabase)),
+            EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+            ProviderReplayHarness.layerWithRegistry({ name: "thread-stop-wake" }, provider.layer, {
+              databaseLayer: layerDatabase,
+              runEffectWorker: false,
+            }),
+          ),
+        ),
+        Layer.provideMerge(ServerSettings.layerTest()),
+        Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        const awaitEvent = (matches: (event: OrchestrationV2DomainEvent) => boolean) =>
+          orchestrator.streamDomainEvents.pipe(
+            Stream.filter(matches),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        const awaitRunning = (threadId: ThreadId) =>
+          awaitEvent(
+            (e) =>
+              e.type === "provider-turn.updated" &&
+              e.payload.status === "running" &&
+              e.threadId === threadId,
+          );
+        const parent = ThreadId.make("thread:stop-wake");
+        const parentRunning = yield* awaitRunning(parent);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:stop-wake"),
+          threadId: parent,
+          projectId: ProjectId.make("project:thread-stop"),
+          title: "Stop wake",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* send(parent, "parent", "start_immediately");
+        yield* worker.drain();
+        yield* Fiber.join(parentRunning);
+        let target = parent;
+        if (who === "delegated child") {
+          target = yield* delegate(parent, "child work");
+          const childRunning = yield* awaitRunning(target);
+          yield* worker.drain();
+          yield* Fiber.join(childRunning);
+        }
+        const source = (yield* orchestrator.getThreadProjection(target)).runs[0]!;
+        yield* stopParent(parent);
+        const retired = yield* Deferred.make<void>();
+        const retire = () => Effect.asVoid(Deferred.succeed(retired, undefined));
+        // The same request shape ClaudeAdapter offers for a background wake.
+        yield* requests.offer({
+          threadId: target,
+          providerThreadId: source.providerThreadId!,
+          driver: ProviderDriverKind.make("codex"),
+          detail: "Background task finished.",
+          clearIfCurrent: retire,
+          onRunEndedWithoutStarting: retire,
+          dropWake: retire,
+        });
+        yield* Deferred.await(retired);
+        yield* worker.drain();
+        assert.lengthOf((yield* orchestrator.getThreadProjection(target)).runs, 1);
+      }).pipe(Effect.provide(layerLive));
+    }),
+);
+
+it.effect.each([
+  { holdQueue: true, queued: "queued:held" },
+  { holdQueue: false, queued: "queued" },
+])("a notification that arrives during an interrupt with holdQueue $holdQueue", (testCase) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:stop-notification");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "active", "start_immediately");
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    yield* startTurn(run);
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("interrupt:stop-notification"),
+      threadId,
+      runId: run.id,
+      holdQueue: testCase.holdQueue,
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("notify:stop-notification"),
+      threadId,
+      messageId: MessageId.make("notify:stop-notification"),
+      text: "Launched thread completed.",
+      attachments: [],
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: { kind: "system" },
+        outcome: "completed",
+        summary: "Launched thread completed",
+      },
+      dispatchMode: { type: "queue_after_active" },
+    });
+    assert.equal((yield* threadState(threadId)).runs.at(-1), testCase.queued);
+  }).pipe(Effect.provide(layerTest)),
 );
