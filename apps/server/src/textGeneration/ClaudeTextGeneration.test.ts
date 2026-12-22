@@ -4,6 +4,7 @@ import {
   ClaudeSettings,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   ProviderInstanceId,
+  type TurnTokenUsage,
 } from "@t3tools/contracts";
 import { claudeTelemetryOptOut } from "@t3tools/provider-core/server/providerTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -23,7 +24,11 @@ import {
   SYNTHETIC_CLAUDE_STANDARD_MODEL,
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
 import { exactClaudeModelCatalog } from "../provider/ClaudeModelCatalog.ts";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import type {
+  ProviderTextGeneration,
+  ProviderTextGenerationRuntime,
+} from "@t3tools/provider-core/server/textGeneration";
+import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "./TranscriptionPostProcessing.ts";
@@ -668,6 +673,79 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         }),
     ),
   );
+  it.effect.each([
+    {
+      name: "a returned call",
+      exitCode: 0,
+      result: { subtype: "success", structured_output: { answer: "ok" } },
+      usageStatus: "complete",
+    },
+    {
+      name: "a failed call that Claude labels success",
+      exitCode: 1,
+      result: { subtype: "success", is_error: true, result: "Response lost" },
+      usageStatus: "partial",
+    },
+  ] as const)(
+    "bills one feature attempt over launch args that ask for retries, and records $name",
+    ({ exitCode, result, usageStatus }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const settingsLog = yield* fs.makeTempFileScoped({ prefix: "t3code-claude-settings-" });
+        const reported: TurnTokenUsage[] = [];
+        const exit = yield* withFakeClaudeEnv(
+          {
+            output: `${JSON.stringify({
+              type: "result",
+              usage: { input_tokens: 42, cache_read_input_tokens: 7, output_tokens: 3 },
+              ...result,
+            })}\n`,
+            exitCode,
+            settingsLog,
+            claudeConfig: {
+              launchArgs: `--settings '{"env":{"CLAUDE_CODE_MAX_RETRIES":"5"}}'`,
+            },
+          },
+          (textGeneration) =>
+            Effect.gen(function* () {
+              const generate = (textGeneration as ProviderTextGenerationRuntime).generateFeature;
+              if (generate === undefined) return yield* Effect.die("feature generation missing");
+              return yield* generate({
+                cwd: process.cwd(),
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("claudeAgent"),
+                  model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+                },
+                prompt: "Answer.",
+                outputSchema: Schema.Struct({ answer: Schema.String }),
+                beforeDispatch: Effect.void,
+              });
+            }),
+        ).pipe(
+          Effect.provideService(ReportUsage, (value) => Effect.sync(() => reported.push(value))),
+          Effect.exit,
+        );
+
+        expect(exit._tag).toBe(exitCode === 0 ? "Success" : "Failure");
+        expect(reported).toEqual([
+          {
+            usageStatus,
+            usageScope: "main_agent",
+            hasSubagents: false,
+            inputTokens: 49,
+            cachedInputTokens: 7,
+            outputTokens: 3,
+          },
+        ]);
+        expect(JSON.parse(yield* fs.readFileString(settingsLog)).env).toMatchObject({
+          CLAUDE_CODE_MAX_RETRIES: "0",
+          CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
+          CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0",
+          CLAUDE_CODE_NO_MODEL_FALLBACK: "1",
+        });
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("reports the stdout error over a stderr notice when the Claude CLI fails", () => {
     const apiError = "API Error: 400 Model blocked by guardrail: 4 endpoints excluded";
     const wrapperNotice = "Using the OpenRouter credential from the global credential file.";
