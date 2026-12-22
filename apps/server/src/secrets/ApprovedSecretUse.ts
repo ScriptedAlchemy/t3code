@@ -134,7 +134,10 @@ const make = Effect.gen(function* () {
       active?.id !== run.id ||
       ThreadManagement.isTerminalRunStatus(run.status) ||
       records.turnItems.some(
-        (candidate) => candidate.type === "run_interrupt_request" && candidate.runId === run.id,
+        (candidate) =>
+          candidate.type === "run_interrupt_request" &&
+          candidate.runId === run.id &&
+          candidate.status !== "cancelled",
       ) ||
       run.rootNodeId !== item.nodeId ||
       run.providerThreadId === null

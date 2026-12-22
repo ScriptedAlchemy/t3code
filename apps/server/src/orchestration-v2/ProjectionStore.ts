@@ -8681,12 +8681,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
               WHERE interruption.thread_id = parent.thread_id AND interruption.run_id = source.run_id
-                AND interruption.type = 'run_interrupt_request'
+                AND interruption.type = 'run_interrupt_request' AND interruption.status <> 'cancelled'
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
               WHERE interruption.thread_id = child.thread_id AND interruption.run_id = ${run.id}
-                AND interruption.type = 'run_interrupt_request'
+                AND interruption.type = 'run_interrupt_request' AND interruption.status <> 'cancelled'
             )
         `;
         const row = rows[0];

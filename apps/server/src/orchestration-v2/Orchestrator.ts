@@ -18227,6 +18227,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (item) =>
             item.runId === childRun.id &&
             item.type === "run_interrupt_request" &&
+            item.status !== "cancelled" &&
             item.providerTurnId !== null,
         );
       if ((cancelled || stopped) && terminalStatus === "completed")
