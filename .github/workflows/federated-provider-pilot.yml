@@ -108,6 +108,7 @@ on:
       - apps/web/src/bootstrap*
       - apps/web/src/main*
       - apps/web/src/federation/**
+      - apps/web/src/components/ChatView.tsx
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ComposerExtension*
@@ -129,6 +130,7 @@ on:
       - apps/web/test/federation*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/test/HostWorkspacePanel*
       - apps/web/test/browser-toolbar*
       - apps/web/src/components/preview/BrowserExtensionSurface.tsx
       - apps/web/src/components/preview/PreviewChromeRow.tsx

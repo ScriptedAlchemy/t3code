@@ -61,6 +61,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
 import { useFollowWorkspacePanel } from "./plugins/useFollowWorkspacePanel";
+import { WorkspaceSourceDialog } from "./plugins/WorkspaceSourceDialog";
 import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
@@ -4193,6 +4194,14 @@ export default function ChatView(props: ChatViewProps) {
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
+      {isServerThread && activeThreadRef && activeProject && activeWorkspaceRoot ? (
+        <WorkspaceSourceDialog
+          threadRef={activeThreadRef}
+          projectId={activeProject.id}
+          cwd={activeWorkspaceRoot}
+          parentId={parentPanel?.hostRef.threadId}
+        />
+      ) : null}
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
       <div
         className={cn(
