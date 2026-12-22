@@ -74,13 +74,10 @@ export const TlaSnapshot = Schema.Struct({
 export type TlaSnapshot = typeof TlaSnapshot.Type;
 
 const OMITTED_SOURCE = "tla-ts/omitted";
-/** An unfinished model gets its own source, so delivering it never hides the later verdict. */
-const modelSource = (result: ModelResult) =>
-  `tla-ts/${isVerdict(result) ? "model" : result.status === "pending" ? "pending" : "stopped"}/${result.name}`;
-
-/** The source of the "still being checked" notice about the model a verdict's source names. */
-export const pendingSource = (sourceId: string) =>
-  sourceId.replace("tla-ts/model/", "tla-ts/pending/");
+const modelSource = (name: string) => `tla-ts/model/${name}`;
+/** Covers what is said about the content, so a new status for the same content is news. */
+const modelRevision = (result: ModelResult) =>
+  `${result.revision} ${"reason" in result ? result.reason : result.status}`;
 
 const explored = (result: { states: number; depth: number }) =>
   `${result.states} states, depth ${result.depth}`;
@@ -120,9 +117,8 @@ export function reportItems(report: TlaReport) {
     .toSorted((a, b) => order[a.status] - order[b.status])
     .map((result, index) => ({
       localId: `tla-${order[result.status]}-${index}`,
-      status: result.status,
-      sourceId: modelSource(result),
-      sourceRevision: result.revision,
+      sourceId: modelSource(result.name),
+      sourceRevision: modelRevision(result),
       text: describe(result),
     }));
   return report.omitted === 0
@@ -131,7 +127,6 @@ export function reportItems(report: TlaReport) {
         ...models,
         {
           localId: "tla-5-omitted",
-          status: "omitted" as const,
           sourceId: OMITTED_SOURCE,
           sourceRevision: String(report.omitted),
           text: `TLA-ts skipped ${report.omitted} additional model${report.omitted === 1 ? "" : "s"} in ${MODEL_DIRECTORY}/ (limit ${MAX_MODELS}).`,
@@ -148,7 +143,8 @@ export function itemsCurrent(
       ? item.sourceRevision === String(snapshot.omitted)
       : snapshot.models.some(
           (model) =>
-            item.sourceId.endsWith(`/${model.name}`) && item.sourceRevision === model.revision,
+            item.sourceId === modelSource(model.name) &&
+            item.sourceRevision.startsWith(`${model.revision} `),
         ),
   );
 }

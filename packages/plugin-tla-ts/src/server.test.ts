@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import { describe as describeResult, reportItems, type ModelResult } from "./model.ts";
@@ -76,7 +77,12 @@ it.effect("fails instead of interrupting its caller when the project worker clos
 it.effect("keeps the worker's request running when its caller is cancelled", () =>
   Effect.gen(function* () {
     const worker = yield* slowWorker;
-    const caller = yield* Effect.forkScoped(worker.ask);
+    const caller = yield* Effect.sleep("1 second").pipe(
+      Effect.andThen(worker.ask),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    // Returns once the woken caller has suspended, so it is waiting for the reply when cancelled.
+    yield* TestClock.adjust("1 second");
     yield* Deferred.await(worker.asked);
     yield* Fiber.interrupt(caller);
     expect(Exit.hasInterrupts(yield* Fiber.await(caller))).toBe(true);

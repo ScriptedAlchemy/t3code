@@ -33,7 +33,6 @@ import {
   TlaReport,
   TlaSnapshot,
   itemsCurrent,
-  pendingSource,
   reportItems,
   type WorkerInput,
 } from "./model.ts";
@@ -142,34 +141,30 @@ const contextQuery = Effect.gen(function* () {
   FeatureContextInvocation
 >;
 
-/** The items the agent has not been told, given the latest delivery that named a source. */
-export const unreported = Effect.fn("TlaTs.unreported")(function* <E>(
+/**
+ * The items the agent has not been told, given the latest delivery that named a source. A model has
+ * one source, so that delivery is the agent's last word about it, whatever it said.
+ */
+export const unreported = <E>(
   items: ReturnType<typeof reportItems>,
   latest: (sourceId: string) => Effect.Effect<Deliveries, E>,
-) {
-  const fresh = [];
-  for (const item of items) {
-    const { items: deliveries, coverage } = yield* latest(item.sourceId);
-    const last = deliveries[0];
-    // A model restored to an already reported version still needs its verdict after a later notice.
-    const notice = (yield* latest(pendingSource(item.sourceId))).items[0];
-    const known =
-      coverage === "complete" &&
-      last?.kind === "delivery" &&
-      (notice === undefined || notice.sequence <= last.sequence) &&
-      !last.contentErased &&
-      last.receipt.status === "accepted" &&
-      last.receipt.sources.some(
-        (source) =>
-          source.sourceId === item.sourceId && source.sourceRevision === item.sourceRevision,
-      );
-    if (!known) fresh.push(item);
-  }
-  const pendingViolation = fresh.some((item) => item.status === "violation");
-  return fresh.flatMap(({ status, ...item }) =>
-    pendingViolation && status === "checked" ? [] : [item],
+) =>
+  Effect.filter(items, (item) =>
+    latest(item.sourceId).pipe(
+      Effect.map(({ items: [last], coverage }) => {
+        const known =
+          coverage === "complete" &&
+          last?.kind === "delivery" &&
+          !last.contentErased &&
+          last.receipt.status === "accepted" &&
+          last.receipt.sources.some(
+            (source) =>
+              source.sourceId === item.sourceId && source.sourceRevision === item.sourceRevision,
+          );
+        return !known;
+      }),
+    ),
   );
-});
 
 const collect: FeatureContextImplementation["collect"] = Effect.fn("TlaTs.collect")(function* () {
   const query = yield* contextQuery;

@@ -164,7 +164,7 @@ export const makeChecker = Effect.gen(function* () {
         if (count === 0) break;
         length += count;
       }
-      return buffer.subarray(0, length);
+      return buffer.slice(0, length);
     },
     Effect.scoped,
     Effect.orElseSucceed(() => undefined),
