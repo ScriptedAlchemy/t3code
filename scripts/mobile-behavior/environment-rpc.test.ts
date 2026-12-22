@@ -15,7 +15,12 @@ import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 
-import { ENVIRONMENT_RPC_PROTOCOL_OPTIONS, makeEnvironmentRpcSocket } from "./environment-rpc.ts";
+import {
+  ENVIRONMENT_RPC_OPEN_TIMEOUT,
+  ENVIRONMENT_RPC_PROTOCOL_OPTIONS,
+  connectEnvironmentRpc,
+  makeEnvironmentRpcSocket,
+} from "./environment-rpc.ts";
 
 const origin = "http://127.0.0.1:5733";
 const bearer = "owned-fixture-session";
@@ -25,6 +30,7 @@ const group = RpcGroup.make(
 
 const fixture = Effect.fn("environmentRpc.fixture")(function* (
   protocolOptions: Parameters<typeof RpcClient.layerProtocolSocket>[0] = { pingInterval: "1 hour" },
+  openFirst = true,
 ) {
   const clock = yield* Clock.Clock;
   const connected = yield* Queue.unbounded<void>();
@@ -147,13 +153,26 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* (
     return dial;
   });
   const first = yield* nextDial;
-  expect(first.open()).toBe(true);
-  yield* Queue.take(connected);
+  if (openFirst) {
+    expect(first.open()).toBe(true);
+    yield* Queue.take(connected);
+  }
   const resume = () => {
     state.silent = false;
     for (const deliver of stalled.splice(0)) deliver();
   };
-  return { state, received, requests, connected, disconnected, client, first, nextDial, resume };
+  return {
+    state,
+    received,
+    requests,
+    connected,
+    disconnected,
+    client,
+    first,
+    dials,
+    nextDial,
+    resume,
+  };
 });
 
 it.effect("reconnects after the five-minute ticket window and dispatches each mutation once", () =>
@@ -262,6 +281,99 @@ it.effect("still fails an in-flight mutation when the server stays silent", () =
         const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
         expect(String(error)).toContain("SocketReadError");
       }
+    }),
+  ),
+);
+
+it.effect("waits past Effect's ten-second open default and sends the launch once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const peer = yield* fixture(ENVIRONMENT_RPC_PROTOCOL_OPTIONS, false);
+      // The hosted iOS harness issued its first launch while this upgrade was still pending.
+      const pending = yield* peer.client
+        .mutate({ value: "launch" })
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("30 seconds");
+      expect(peer.first.open()).toBe(true);
+      expect(yield* Fiber.join(pending)).toStrictEqual(Exit.succeed("launch"));
+      expect(peer.received).toEqual(["launch"]);
+      expect(yield* Queue.size(peer.dials)).toBe(0);
+    }),
+  ),
+);
+
+it.effect("bounds the first open with a named error and issues no call before it opens", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const dials = yield* Queue.unbounded<{ open: () => void; sent: string[] }>();
+      const constructor: Socket.WebSocketConstructor["Service"] = () => {
+        const listeners = new Map<string, Set<(event: Socket.WebSocketEvent) => void>>();
+        const dial = { sent: [] as string[], open: () => {} };
+        let readyState = 0;
+        const ws: Socket.WebSocketLike = {
+          get readyState() {
+            return readyState;
+          },
+          addEventListener(type, listener) {
+            listeners.set(type, (listeners.get(type) ?? new Set()).add(listener));
+          },
+          removeEventListener(type, listener) {
+            listeners.get(type)?.delete(listener);
+          },
+          close() {
+            readyState = 3;
+          },
+          send(data) {
+            const frame = JSON.parse(String(data)) as { _tag: string; id?: string };
+            dial.sent.push(frame._tag);
+            const reply = (message: unknown) =>
+              listeners
+                .get("message")
+                ?.forEach((listener) => listener({ data: JSON.stringify(message) }));
+            if (frame._tag === "Ping") reply({ _tag: "Pong" });
+            if (frame._tag === "Request")
+              reply({ _tag: "Exit", requestId: frame.id, exit: { _tag: "Success", value: "ok" } });
+          },
+        };
+        dial.open = () => {
+          readyState = 1;
+          listeners.get("open")?.forEach((listener) => listener({}));
+        };
+        Queue.offerUnsafe(dials, dial);
+        return ws;
+      };
+      const connect = connectEnvironmentRpc(origin, bearer).pipe(
+        Effect.provideService(Socket.WebSocketConstructor, constructor),
+        Effect.exit,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      const never = yield* connect;
+      const unanswered = yield* Queue.take(dials);
+      yield* TestClock.adjust("59 seconds");
+      expect(never.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      const exit = yield* Fiber.join(never);
+      expect(Exit.isFailure(exit)).toBe(true);
+      const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+      expect(error).toMatchObject({ _tag: "EnvironmentRpcOpenError" });
+      const message = (error as Error).message;
+      expect(message).toContain(`ws://127.0.0.1:5733/ws?orchestrationProtocol=`);
+      expect(message).toContain('timeout waiting for "open"');
+      expect(message).toContain(ENVIRONMENT_RPC_OPEN_TIMEOUT);
+      expect(message).not.toContain(bearer);
+      expect(unanswered.sent).toEqual([]);
+
+      const slow = yield* connect;
+      const accepted = yield* Queue.take(dials);
+      yield* TestClock.adjust("45 seconds");
+      expect(slow.pollUnsafe()).toBeUndefined();
+      accepted.open();
+      const protocol = yield* Fiber.join(slow).pipe(Effect.flatten);
+      const client = yield* RpcClient.make(group).pipe(Effect.provideContext(protocol));
+      expect(yield* client.mutate({ value: "launch" })).toBe("ok");
+      expect(accepted.sent.filter((tag) => tag === "Request")).toEqual(["Request"]);
+      expect(yield* Queue.size(dials)).toBe(0);
     }),
   ),
 );

@@ -25,17 +25,15 @@ import {
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { RpcClient, RpcSerialization } from "effect/rpc";
-import { Socket } from "effect/socket";
+import { RpcClient } from "effect/rpc";
 
-import { ENVIRONMENT_RPC_PROTOCOL_OPTIONS, makeEnvironmentRpcSocket } from "./environment-rpc.ts";
+import { connectEnvironmentRpc } from "./environment-rpc.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
@@ -344,12 +342,14 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     return projectId;
   });
   const projectId = yield* createProject("acme-app", workspace);
-  // Built into the caller's scope: `Effect.provide` would close the socket once `make` returns.
-  const protocol = yield* Layer.build(
-    RpcClient.layerProtocolSocket(ENVIRONMENT_RPC_PROTOCOL_OPTIONS).pipe(
-      Layer.provide(Layer.effect(Socket.Socket, makeEnvironmentRpcSocket(origin, token))),
-      Layer.provide(RpcSerialization.layerJson),
-      Layer.provide(NodeWS.layerWebSocketConstructor),
+  const protocol = yield* connectEnvironmentRpc(origin, token).pipe(
+    Effect.provide(NodeWS.layerWebSocketConstructor),
+    Effect.mapError(
+      (cause) =>
+        new EnvironmentError({
+          message: `${cause.message} See ${NodePath.join(input.baseDir, "server.log")}.`,
+          cause,
+        }),
     ),
   );
   const client = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
