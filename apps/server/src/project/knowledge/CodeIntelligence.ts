@@ -55,7 +55,11 @@ import {
   removeIndexRoot,
   tryLockBuild,
 } from "./codeIndexLocks.ts";
-import type { ThreadCodeReader } from "./threadCodeReader.ts";
+import type {
+  ThreadCodePermissionDenied,
+  ThreadCodePluginFailed,
+  ThreadCodeReader,
+} from "./threadCodeReader.ts";
 import type { CodeIntelligenceCommand } from "./codeIntelligenceWorkerThread.ts";
 
 // Each build is a process parsing a whole checkout, and indexing starts without anyone asking.
@@ -137,6 +141,8 @@ export class CodeIntelligence extends Context.Service<
       | CheckoutLookupError
       | CodeIntelligencePathOutsideCheckout
       | CodeIntelligenceInspectionFailed
+      | ThreadCodePluginFailed
+      | ThreadCodePermissionDenied
       | WorkspaceEntries.WorkspaceEntriesError
     >;
     /** Builds a successor generation, coalesced per checkout, and waits for the outcome. */
@@ -775,30 +781,24 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
       const normalizedQuery = yield* normalizeQueryPaths(input.query, checkoutPath, workspacePaths);
       const threadId = input.threadId;
       if (threadId !== undefined && readThread) {
-        const failed = (reason: CodeIntelligenceInspectionFailed["reason"]) =>
-          new CodeIntelligenceInspectionFailed({
-            projectId: input.projectId,
-            threadId,
-            path: checkoutPath,
-            reason,
-          });
         const value = yield* readThread({
           projectId: input.projectId,
           threadId,
+          checkoutPath,
           query: normalizedQuery,
-        }).pipe(
-          Effect.tapError(({ code }) =>
-            Effect.logWarning("Thread code plugin query failed", { threadId, code }),
-          ),
-          Effect.mapError(() => failed("worker-failed")),
-        );
+        });
         const decoded = decodeThreadResult(value);
         if (
           Option.isNone(decoded) ||
           decoded.value.operation !== normalizedQuery.operation ||
           decoded.value.checkoutPath !== checkoutPath
         )
-          return yield* failed("invalid-result");
+          return yield* new CodeIntelligenceInspectionFailed({
+            projectId: input.projectId,
+            threadId,
+            path: checkoutPath,
+            reason: "invalid-result",
+          });
         return decoded.value;
       }
       const indexRoot = indexRootOf(checkoutPath);

@@ -3,6 +3,7 @@ import {
   AuthOrchestrationReadScope,
   PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
+  fitsPluginOperation,
   PluginCommandError,
   PluginOperationError,
   PluginOperationInput,
@@ -191,6 +192,7 @@ const loadRemote: FeatureRemoteLoader = async (release) => {
 };
 
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const decodeUnboundedJson = Schema.decodeUnknownEffect(Schema.Json);
 const decodeRequest = Schema.decodeUnknownEffect(PluginOperationInput);
 const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
 const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -1049,6 +1051,21 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
                     ),
                   ),
                 );
+    const encodeResult = (value: unknown) =>
+      operation.encode(value).pipe(
+        Effect.flatMap(decodeUnboundedJson),
+        Effect.mapError(() => failure("internal")),
+        Effect.filterOrFail(
+          fitsPluginOperation,
+          () =>
+            new PluginOperationError({
+              requestId,
+              code: "internal",
+              retryable: false,
+              resultTooLarge: true,
+            }),
+        ),
+      );
     // A plugin may use a worker even if its operation can also answer without one.
     // Carry that dependency through result and error encoding, including delegated reads.
     let needsFiles = false;
@@ -1183,10 +1200,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         Effect.updateContext<never, never>(hostTracingContext),
         Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyDelivery) }),
       );
-      const encoded = yield* operation.encode(value).pipe(
-        Effect.flatMap(decodeJson),
-        Effect.mapError(() => failure("internal")),
-      );
+      const encoded = yield* encodeResult(value);
       yield* verifyDelivery;
       return { requestId: request.requestId, value: encoded };
     });
@@ -1560,10 +1574,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           Effect.updateContext<never, never>(hostTracingContext),
           Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyCheckout) }),
         );
-        const encoded = yield* operation.encode(value).pipe(
-          Effect.flatMap(decodeJson),
-          Effect.mapError(() => failure("internal")),
-        );
+        const encoded = yield* encodeResult(value);
         yield* verifyCheckout;
         return { requestId: request.requestId, value: encoded };
       });
