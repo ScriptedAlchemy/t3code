@@ -42,6 +42,7 @@ import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
 import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { getUiComposition, useUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { watchTyping } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { randomUUID } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
@@ -255,7 +256,16 @@ function WorkspacePanelInstance(props: {
   const claimRequestNavigation = () => {
     navigation.current?.abort();
     supersedePendingSource(view);
-    return startRuntimeRequestNavigation(navigationKey);
+    const { controller, finish } = startRuntimeRequestNavigation(navigationKey);
+    const typing = watchTyping(view.document);
+    return {
+      controller,
+      isTyping: typing.isTyping,
+      finish: () => {
+        typing.stop();
+        finish();
+      },
+    };
   };
   const reportUnavailable = () => toastManager.add({ type: "error", title: gt`Unavailable` });
   const sourceHost = {
@@ -321,6 +331,7 @@ function WorkspacePanelInstance(props: {
     target: ScopedThreadRef,
     request: LiveRuntimeRequest,
     signal: AbortSignal,
+    isTyping: () => boolean,
     stillPending: () => boolean,
   ): Promise<WorkspaceActionResult> => {
     const panels = useRightPanelStore.getState();
@@ -333,6 +344,7 @@ function WorkspacePanelInstance(props: {
     if (session === null) return Promise.resolve({ status: "refused", reason: "inactive" });
     const location = router.history.location;
     let panelRevision = panels.getUserActionRevision(props.threadRef);
+    const usesPanel = ownThread || destination.inPanel;
     const ownsPanel = () =>
       router.history.location === location &&
       panels.getUserActionRevision(props.threadRef) === panelRevision;
@@ -343,8 +355,13 @@ function WorkspacePanelInstance(props: {
       focus: focusPort,
       signal,
       // The panel may unmount on purpose (its own thread closes it), so currency follows
-      // the host registration and connection, not this component.
-      isCurrent: () => hostIsCurrent() && readRuntimeRequestSession(environmentId) === session,
+      // the host registration and connection, not this component. Another tab chosen since
+      // then replaces the request.
+      isCurrent: () =>
+        hostIsCurrent() &&
+        readRuntimeRequestSession(environmentId) === session &&
+        (!usesPanel || ownsPanel()),
+      isTyping: destination.window === view ? isTyping : undefined,
       open: () => {
         if (ownThread) panels.close(props.threadRef);
         else if (popout) revealThreadPopout(target);
@@ -353,7 +370,7 @@ function WorkspacePanelInstance(props: {
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(target),
           });
-        else panels.openThread(props.threadRef, target.threadId, origin?.id);
+        else panels.openThread(props.threadRef, target.threadId, origin?.id, isTyping());
         panelRevision = panels.getUserActionRevision(props.threadRef);
         if (!destination.inPanel) return;
         // The time allowed for focus starts once the side chat is on screen.
@@ -373,11 +390,9 @@ function WorkspacePanelInstance(props: {
       isAvailable: () =>
         readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
         readFeatureGeneration() === generation &&
-        (!(ownThread || destination.inPanel) || ownsPanel()) &&
         stillPending(),
       onUnavailable: () => {
-        if (origin && (ownThread || destination.inPanel) && ownsPanel())
-          panels.activateSurface(props.threadRef, origin.id);
+        if (origin && usesPanel) panels.activateSurface(props.threadRef, origin.id);
         toastManager.add({ type: "error", title: gt`Unavailable` });
       },
     });
@@ -403,13 +418,14 @@ function WorkspacePanelInstance(props: {
       resolveRequest({ kind: "runtime-request", ...target, requestId });
     const request = inActivity ? resolveActivityRequest() : null;
     if (request !== null) {
-      const { controller, finish } = claimRequestNavigation();
+      const { controller, isTyping, finish } = claimRequestNavigation();
       return {
         status: "pending",
         result: revealRequest(
           target,
           request,
           controller.signal,
+          isTyping,
           () => resolveActivityRequest() !== null,
         ).finally(finish),
       };
@@ -428,7 +444,7 @@ function WorkspacePanelInstance(props: {
     const panels = useRightPanelStore.getState();
     const location = router.history.location;
     const revision = panels.getUserActionRevision(props.threadRef);
-    const { controller, finish } = claimRequestNavigation();
+    const { controller, isTyping, finish } = claimRequestNavigation();
     requestLookup.current = controller;
     const projectIsCurrent = () =>
       readRuntimeRequestSession(environmentId) === session &&
@@ -463,6 +479,7 @@ function WorkspacePanelInstance(props: {
           target,
           request,
           controller.signal,
+          isTyping,
           () => projectIsCurrent() && ownerStillPending(),
         );
       },

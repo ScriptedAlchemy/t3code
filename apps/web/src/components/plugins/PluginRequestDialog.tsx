@@ -11,7 +11,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { subscribeProjects, useQuietThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, useEnvironmentScope } from "~/state/session";
-import { useOtherProjectName, withProjectName } from "../chat/otherProjectName";
+import { TitleWithProject, useOtherProjectName } from "../chat/otherProjectName";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export const loadRequestThread = () => import("./PluginRequestThread");
@@ -75,9 +75,7 @@ export function PluginRequestDialog({ request }: { readonly request: PluginReque
       >
         <div className="px-4 py-3 pr-12">
           <DialogTitle>
-            <span className="block truncate">
-              {withProjectName(project, shell?.title ?? gt`Loading…`)}
-            </span>
+            <TitleWithProject stacked title={shell?.title ?? gt`Loading…`} project={project} />
           </DialogTitle>
         </div>
         <Suspense fallback={null}>

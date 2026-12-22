@@ -128,6 +128,7 @@ export function usePluginPageRequestActions(
     return () => {
       mounted.current = null;
       navigation.current?.abort();
+      shownRequest.current?.close();
     };
   }, [instanceId, href, visit, connection, generation, canRead]);
 

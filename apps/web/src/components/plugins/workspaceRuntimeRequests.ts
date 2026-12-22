@@ -72,13 +72,14 @@ export function requestDestination(input: {
   };
 }
 
-type FocusResult = "focused" | "unavailable" | "cancelled";
+type FocusResult = "focused" | "typing" | "unavailable" | "cancelled";
 
 export type RuntimeRequestFocusController = (
   target: WorkspaceFocusTarget,
   document: Document,
   lifecycle: {
     readonly isAvailable: () => boolean;
+    readonly isTyping?: (() => boolean) | undefined;
     readonly onSettled: (result: FocusResult) => void;
     readonly signal?: AbortSignal;
   },
@@ -92,6 +93,8 @@ export function focusRuntimeRequest(input: {
   readonly focus: RuntimeRequestFocusController;
   readonly isCurrent?: () => boolean;
   readonly isAvailable: () => boolean;
+  /** The user is typing where the request was made; it opens without taking focus. */
+  readonly isTyping?: (() => boolean) | undefined;
   readonly onUnavailable: () => void;
   readonly signal?: AbortSignal;
 }): Promise<WorkspaceActionResult> {
@@ -118,7 +121,7 @@ export function focusRuntimeRequest(input: {
         settle({ status: "refused", reason: "unavailable" });
       } else {
         settle(
-          destination.otherWindow
+          destination.otherWindow || result === "typing"
             ? { status: "completed", returnFocus: false }
             : { status: "completed" },
         );
@@ -142,7 +145,12 @@ export function focusRuntimeRequest(input: {
           reveal: true,
         },
         destination.window.document,
-        { isAvailable, onSettled, ...(signal && { signal }) },
+        {
+          isAvailable,
+          onSettled,
+          isTyping: input.isTyping,
+          ...(signal && { signal }),
+        },
       );
     };
     try {

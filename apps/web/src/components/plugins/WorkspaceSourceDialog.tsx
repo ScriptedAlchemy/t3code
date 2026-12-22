@@ -22,7 +22,7 @@ import { environmentSession, useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import { HiddenThreadContext } from "../chat/backgroundThread";
 import { FILE_LINK_REVEAL_ATTRIBUTE } from "../files/fileSurfaceChrome";
-import { useOtherProjectName, withProjectName } from "../chat/otherProjectName";
+import { TitleWithProject, useOtherProjectName } from "../chat/otherProjectName";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 const ReadOnlySourcePreview = lazy(() => import("../files/ReadOnlySourcePreview"));
@@ -288,6 +288,14 @@ function SourceDialog({ source }: { source: Destination }) {
   }, [source, available]);
   if (!available) return null;
   const { line, review } = source;
+  const title = [
+    gt`Read-only`,
+    review && `${review.host}/${review.repository}#${review.number}`,
+    review && `${review.side}@${review.commit.slice(0, 12)}`,
+    line ? `${source.path}:${line}` : source.path,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const revealLine: FileOptions<unknown, undefined>["onPostRender"] = (node, instance, phase) => {
     if (phase === "unmount") return;
     if (line === undefined) {
@@ -336,13 +344,7 @@ function SourceDialog({ source }: { source: Destination }) {
       >
         <div className="px-4 py-3 pr-12">
           <DialogTitle>
-            <span className="block truncate">
-              {gt`Read-only`} ·{" "}
-              {review &&
-                `${review.host}/${review.repository}#${review.number} · ${review.side}@${review.commit.slice(0, 12)} · `}
-              {withProjectName(project, source.path)}
-              {line ? `:${line}` : ""}
-            </span>
+            <TitleWithProject stacked title={title} project={project} />
           </DialogTitle>
         </div>
         <Suspense fallback={null}>

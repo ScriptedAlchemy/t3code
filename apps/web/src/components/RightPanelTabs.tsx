@@ -128,7 +128,7 @@ import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
-import { useOtherProjectName, withProjectName } from "./chat/otherProjectName";
+import { TitleWithProject, useOtherProjectName, withProjectName } from "./chat/otherProjectName";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
@@ -1292,12 +1292,13 @@ function RightPanelTab(
               onFocus={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
-              <span
-                className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
-                dir={sideChatTitle === null ? undefined : textDirection(title)}
-              >
-                {title}
-              </span>
+              {sideChatTitle === null ? (
+                <span className={cn("truncate", isPreviewFileSurface(surface) && "italic")}>
+                  {title}
+                </span>
+              ) : (
+                <TitleWithProject title={sideChatTitle} project={projectName} />
+              )}
             </button>
           }
           label={

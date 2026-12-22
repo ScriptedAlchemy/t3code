@@ -1,6 +1,6 @@
 import { requestWorkspaceFocus, type WorkspaceFocusTarget } from "~/lib/workspaceFocus";
 
-type FocusResult = "focused" | "unavailable" | "cancelled";
+type FocusResult = "focused" | "typing" | "unavailable" | "cancelled";
 
 /** Matches the focus port that `focusRuntimeRequest` accepts. */
 export type RuntimeRequestFocusPort = (
@@ -8,6 +8,8 @@ export type RuntimeRequestFocusPort = (
   document: Document,
   lifecycle: {
     readonly isAvailable: () => boolean;
+    /** The user is typing elsewhere, so the destination stays open without taking focus. */
+    readonly isTyping?: (() => boolean) | undefined;
     readonly onSettled: (result: FocusResult) => void;
     readonly signal?: AbortSignal;
   },
@@ -63,6 +65,7 @@ export function createRuntimeRequestFocusPort(
     const onAbort = () => settle("cancelled");
     if (lifecycle.signal?.aborted) return settle("cancelled");
     if (!lifecycle.isAvailable()) return settle("unavailable");
+    if (lifecycle.isTyping?.()) return settle("typing");
     lifecycle.signal?.addEventListener("abort", onAbort, { once: true });
     const deadline = now() + timeoutMs;
     const check = () => {
@@ -71,6 +74,7 @@ export function createRuntimeRequestFocusPort(
       if (lifecycle.signal?.aborted) return settle("cancelled");
       if (!lifecycle.isAvailable()) return settle("unavailable");
       if (focusIsWithin(document, target.selector)) return settle("focused");
+      if (lifecycle.isTyping?.()) return settle("typing");
       if (now() >= deadline) return settle("unavailable");
       cancelCheck = schedule(document, check);
     };
