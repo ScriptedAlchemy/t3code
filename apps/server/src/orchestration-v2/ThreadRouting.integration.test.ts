@@ -37,6 +37,7 @@ import {
   layerRuntime,
   plan,
   providerInstanceId,
+  route,
   send,
 } from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
@@ -532,4 +533,126 @@ it.effect.each(["same", "missing", "different"] as const)(
       }
       assert.lengthOf(inputs, 1);
     }).pipe(Effect.provide(layerRuntime("saved-author-" + saved)), Effect.scoped),
+);
+
+it.effect("refuses a queued edit its policy would have refused and keeps the queued text", () =>
+  Effect.gen(function* () {
+    const api = yield* Orchestrator.OrchestratorV2;
+    const domains = yield* DomainStore.DomainStore;
+    const routed: string[] = [];
+    yield* activate(({ command, snapshot }) => {
+      routed.push(command.text);
+      return command.text.includes("forbidden")
+        ? { type: "refused", reason: "unsupported" }
+        : { type: "augment", plan: plan(decodeState(snapshot.state).count + 1, []) };
+    });
+    yield* createProject();
+    const parent = create("queued-edit");
+    const { threadId } = parent;
+    yield* api.dispatch(parent);
+    const message = send(threadId, "queued-edit:queue", "A harmless queued turn");
+    yield* api.dispatch(message);
+    const queued = (yield* api.getThreadProjection(threadId)).runs.at(-1)!;
+    assert.strictEqual(queued.userMessageId, message.messageId);
+    assert.strictEqual(queued.status, "queued");
+    const edit = (id: string, text: string) =>
+      api.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make(`queued-edit:${id}`),
+        threadId,
+        runId: queued.id,
+        text,
+      });
+    const state = Effect.gen(function* () {
+      const { messages, runs } = yield* api.getThreadProjection(threadId);
+      return {
+        text: messages.find(({ id }) => id === message.messageId)?.text,
+        status: runs.find(({ id }) => id === queued.id)?.status,
+        domain: (yield* domains.inspect(identity(threadId)))?.state,
+      };
+    });
+
+    const refusal = yield* edit("refused", "A forbidden replacement").pipe(Effect.flip);
+    assert.ok(isRefusal(refusal));
+    assert.strictEqual(refusal.reason, "refused");
+    assert.deepEqual(yield* state, {
+      text: "A harmless queued turn",
+      status: "queued",
+      domain: { count: 2 },
+    });
+
+    yield* edit("accepted", "A better harmless turn");
+    assert.deepEqual(yield* state, {
+      text: "A better harmless turn",
+      status: "queued",
+      domain: { count: 3 },
+    });
+    assert.deepEqual(routed.slice(1), [
+      "A harmless queued turn",
+      "A forbidden replacement",
+      "A better harmless turn",
+    ]);
+  }).pipe(Effect.provide(layerRuntime("queued-edit")), Effect.scoped),
+);
+
+it.effect("stops a policy from cancelling its queued prompt once that prompt is edited", () =>
+  Effect.gen(function* () {
+    const api = yield* Orchestrator.OrchestratorV2;
+    const domains = yield* DomainStore.DomainStore;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    // The policy remembers its work, so hiding the released run from it is not enough.
+    let remembered: Extract<FeatureHostIntent, { type: "related-work.cancel" }> | undefined;
+    yield* activate((input) =>
+      input.command.text === "cancel" && remembered !== undefined
+        ? {
+            type: "augment",
+            plan: plan(decodeState(input.snapshot.state).count + 1, [remembered]),
+          }
+        : route(input),
+    );
+    yield* createProject();
+    const parent = create("edited-work");
+    const { threadId } = parent;
+    yield* api.dispatch(parent);
+    const [task] = (yield* api.getThreadProjection(threadId)).subagents;
+    const childThreadId = task!.childThreadId!;
+    yield* api.dispatch(send(threadId, "edited-work:enqueue", "enqueue"));
+    const owned = (yield* api.getThreadProjection(childThreadId)).runs.find(
+      (run) => run.policyWork?.key === "follow-up",
+    )!;
+    assert.strictEqual(owned.status, "queued");
+    remembered = {
+      type: "related-work.cancel",
+      target: {
+        key: "review",
+        taskId: task!.id,
+        parentRunId: task!.runId!,
+        childThreadId,
+      },
+      key: "follow-up",
+      runId: owned.id,
+    };
+
+    const text = "The user replaced the policy's prompt";
+    yield* api.dispatch({
+      type: "queued-run.edit",
+      commandId: CommandId.make("edited-work:edit"),
+      threadId: childThreadId,
+      runId: owned.id,
+      text,
+    });
+    const edited = yield* api.getThreadProjection(childThreadId);
+    assert.strictEqual(edited.messages.find(({ id }) => id === owned.userMessageId)?.text, text);
+
+    const cancel = send(threadId, "edited-work:cancel", "cancel");
+    const refusal = yield* api.dispatch(cancel).pipe(Effect.flip);
+    assert.ok(isRefusal(refusal));
+    assert.strictEqual(refusal.reason, "invalid-decision");
+    assert.deepEqual(yield* api.getThreadProjection(childThreadId), edited);
+    const kept = edited.runs.find(({ id }) => id === owned.id);
+    assert.strictEqual(kept?.status, "queued");
+    assert.isUndefined(kept?.policyWork);
+    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(cancel.commandId)));
+    assert.deepEqual((yield* domains.inspect(identity(threadId)))?.state, { count: 2 });
+  }).pipe(Effect.provide(layerRuntime("edited-work")), Effect.scoped),
 );

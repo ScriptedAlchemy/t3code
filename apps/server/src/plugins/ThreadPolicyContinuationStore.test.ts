@@ -259,8 +259,11 @@ it.effect("fences expired claims and refunds an attempt when activation disappea
     });
     expect(yield* store.listReady()).toEqual([]);
     yield* store.install({ ...release, releaseId: "restored-release" });
-    const restored = yield* claimFirst("worker:restored");
+    // Parking refunded the attempt, so only the token tells this claim from the parked one.
+    const restored = yield* claimFirst(recovered.workerId);
     expect(restored.attempt).toBe(2);
+    expect(yield* store.isClaimCurrent(recovered)).toBe(false);
+    expect(yield* store.isClaimCurrent(restored)).toBe(true);
     const receipt = {
       outcome: "refused" as const,
       commandId: restored.commandId,
@@ -273,6 +276,27 @@ it.effect("fences expired claims and refunds an attempt when activation disappea
       receipt,
     });
     expect(yield* store.listReady()).toEqual([]);
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("fails an observation for good after its third lease is lost", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* commitEvents([runEvent()]);
+    const store = yield* Store.ThreadPolicyContinuationStore;
+    const { observationId } = (yield* store.findByRun(threadId, run().id))!.observation;
+    for (const attempt of [1, 2, 3]) {
+      expect((yield* claimFirst()).attempt).toBe(attempt);
+      yield* TestClock.adjust(Store.LEASE_MS);
+    }
+    // A worker holding an earlier listing can claim before the next listing retires the row.
+    expect(yield* store.claim({ observationId, workerId: "worker:late" })).toBeNull();
+    expect(yield* store.listReady()).toEqual([]);
+    const failed = { status: "failed", attemptCount: 3, lastReason: "attempts-exhausted" };
+    expect(yield* store.get(observationId)).toMatchObject(failed);
+    yield* commitEvents([runEvent(1, "completed", ":after-exhaustion")]);
+    expect(yield* store.listReady()).toEqual([]);
+    expect(yield* store.get(observationId)).toMatchObject(failed);
   }).pipe(Effect.provide(testLayer())),
 );
 
