@@ -1199,10 +1199,10 @@ const layerBase: Layer.Layer<
               const pending = yield* sql<{ readonly pending: number }>`
                 SELECT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${requestId}
+                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${requestId} AND status <> 'cancelled'
                 ) AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${resultId}
+                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${resultId} AND status <> 'cancelled'
                 ) AS pending
               `;
               if (pending[0]?.pending === 1) {
@@ -1525,18 +1525,37 @@ const layerBase: Layer.Layer<
             }),
           );
         if (!records) continue;
+        const capturedSources = new Map(records.runs.map((run) => [run.id, run]));
         if (next.threadId !== rootThreadId) {
-          // Ordinary children own their Stop event. Until their outbox walk runs,
-          // refuse late delegation without changing the child's activity or history.
+          // Ordinary children own their Stop event. The pending scope closes
+          // delegation while the outbox walk is in flight.
           if (runIds === undefined) {
             for (const run of records.runs) pendingChildSources.add(run.id);
             const executed = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
               runStatuses: [],
               includeLatestExecutedRun: true,
             });
-            for (const run of executed.runs) pendingChildSources.add(run.id);
+            for (const run of executed.runs) {
+              pendingChildSources.add(run.id);
+              capturedSources.set(run.id, run);
+            }
             const sourceId = (yield* projectionStore.getThreadShell(next.threadId))?.latestRunId;
-            if (sourceId != null) pendingChildSources.add(sourceId);
+            if (sourceId != null) {
+              pendingChildSources.add(sourceId);
+              const source = yield* projectionStore.getRun(next.threadId, sourceId);
+              if (source !== undefined) capturedSources.set(source.id, source);
+            }
+            if (
+              records.subagents.some(
+                (task) => task.origin === "app_owned" && task.remoteChild !== undefined,
+              )
+            ) {
+              // A remote follow-up may use the last executed run even after it
+              // completes and later queued work makes the cleanup walk skip the child.
+              for (const run of [...records.runs, ...executed.runs]) {
+                if (run.status !== "queued") stopSources.set(run.id, run);
+              }
+            }
           } else {
             const owned = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
               runIds,
@@ -1551,7 +1570,10 @@ const layerBase: Layer.Layer<
               (ordinal, run) => Math.max(ordinal, run.ordinal),
               0,
             ),
-            runs: records.runs.map((run) => ({ runId: run.id, attemptId: run.activeAttemptId })),
+            runs: Array.from(capturedSources.values(), (run) => ({
+              runId: run.id,
+              attemptId: run.activeAttemptId,
+            })),
           });
         const policyChildren = new Set(
           records.subagents.flatMap((task) =>
@@ -1669,6 +1691,7 @@ const layerBase: Layer.Layer<
           runId: run.id,
           ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
           providerInstanceId: run.providerInstanceId,
+          ...(run.policyWork === undefined ? { cleanup: true as const } : {}),
           occurredAt: input.acceptedAt,
           payload: {
             id: idAllocator.derive.runSignalTurnItem({

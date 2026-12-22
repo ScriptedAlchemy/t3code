@@ -76,6 +76,12 @@ on:
       - apps/server/scripts/paired-preview-proof.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
+      - apps/server/src/orchestration-v2/EffectOutbox*
+      - apps/server/src/orchestration-v2/PolicyWorkStop.ts
+      - apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService*
+      - apps/server/src/orchestration-v2/ProviderStartEvidence.ts
+      - apps/server/src/orchestration-v2/ThreadManagementService.ts
+      - apps/server/src/orchestration-v2/ThreadStop.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
       - apps/server/src/persistence/OrchestrationCommandReceipts.ts
       - apps/server/src/ws.test.ts
@@ -365,6 +371,16 @@ jobs:
           vp run --filter @t3tools/plugin-thread-context build:node-services
           node apps/server/scripts/check-feature-services-runtime.ts --order forward
           node apps/server/scripts/check-feature-services-runtime.ts --order reverse
+
+      - name: Test delegated Stop and provider recovery
+        working-directory: apps/server
+        run: >-
+          vp test run --maxWorkers=1
+          src/orchestration-v2/EffectOutbox.test.ts
+          src/orchestration-v2/EffectWorker.test.ts
+          src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts
+          src/orchestration-v2/ThreadPolicyReplacement.integration.test.ts
+          src/orchestration-v2/ThreadStop.test.ts
 
       - name: Test thread policy binding and dispatch
         working-directory: apps/server

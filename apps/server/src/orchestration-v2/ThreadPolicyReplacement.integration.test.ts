@@ -758,49 +758,57 @@ it.effect("returns busy for a settled policy execution while its child task rema
   }).pipe(Effect.provide(layerRuntime("settled-queued-policy-work")), Effect.scoped),
 );
 
-it.effect("Stop interrupts only the captured child after its routing plugin disappears", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-replacement-stop-" });
-    const provider = yield* makeControlledProvider(providerInstanceId);
-    yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const registration = yield* activate(routeReplacement, undefined, 21);
-      yield* createProject(root);
-      const { parent, source } = makeSource("replacement-stop");
-      yield* orchestrator.dispatch(parent);
-      yield* orchestrator.dispatch(source);
-      const owner = yield* getOwnedExecution(parent.threadId);
-      yield* worker.drain();
-      yield* awaitProviderTurn(owner.childId, owner.childRunId);
-      const user = send(owner.childId, "replacement-stop:later", "Retain this request");
-      yield* orchestrator.dispatch(user);
-      yield* Scope.close(registration, Exit.void);
-      const stop = {
-        type: "thread.stop" as const,
-        commandId: CommandId.make("replacement-stop:stop"),
-        threadId: parent.threadId,
-      };
-      yield* orchestrator.dispatch(stop);
-      assert.isTrue((yield* orchestrator.dispatch(stop)).replayed);
-      yield* worker.drain();
-      const child = yield* orchestrator.getThreadProjection(owner.childId);
-      const later = child.runs.find((r) => r.userMessageId === user.messageId);
-      assert.exists(later);
-      assert.notInclude(["cancelled", "interrupted", "failed"], later!.status);
-      const exact = yield* Ref.get(provider.exactCalls);
-      assert.deepEqual(
-        exact.map(({ threadId, runId }) => ({ threadId, runId })),
-        [{ threadId: owner.childId, runId: owner.childRunId }],
-      );
-      assert.isEmpty(yield* Ref.get(provider.genericCalls));
-      const finalParent = yield* orchestrator.getThreadProjection(parent.threadId);
-      assert.lengthOf(finalParent.runs, 1);
-      assert.include(["cancelled", "interrupted"], finalParent.runs[0]!.status);
-      assert.isEmpty(finalParent.providerTurns);
-    }).pipe(Effect.provide(layerRuntime("replacement-stop", undefined, provider.layer)));
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+it.effect.each([true, false])(
+  "Stop leaves later child work alone after its routing plugin disappears (exact: %s)",
+  (supportsExact) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-replacement-stop-" });
+      const provider = yield* makeControlledProvider(providerInstanceId, { supportsExact });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const registration = yield* activate(routeReplacement, undefined, 21);
+        yield* createProject(root);
+        const { parent, source } = makeSource("replacement-stop");
+        yield* orchestrator.dispatch(parent);
+        yield* orchestrator.dispatch(source);
+        const owner = yield* getOwnedExecution(parent.threadId);
+        yield* worker.drain();
+        yield* awaitProviderTurn(owner.childId, owner.childRunId);
+        const user = send(owner.childId, "replacement-stop:later", "Retain this request");
+        yield* orchestrator.dispatch(user);
+        yield* Scope.close(registration, Exit.void);
+        const stop = {
+          type: "thread.stop" as const,
+          commandId: CommandId.make("replacement-stop:stop"),
+          threadId: parent.threadId,
+        };
+        yield* orchestrator.dispatch(stop);
+        assert.isTrue((yield* orchestrator.dispatch(stop)).replayed);
+        yield* worker.drain();
+        const child = yield* orchestrator.getThreadProjection(owner.childId);
+        const later = child.runs.find((r) => r.userMessageId === user.messageId);
+        assert.exists(later);
+        assert.notInclude(["cancelled", "interrupted", "failed"], later!.status);
+        const exact = yield* Ref.get(provider.exactCalls);
+        assert.deepEqual(
+          exact.map(({ threadId, runId }) => ({ threadId, runId })),
+          supportsExact ? [{ threadId: owner.childId, runId: owner.childRunId }] : [],
+        );
+        assert.lengthOf(
+          child.turnItems.filter(
+            (item) => item.type === "system_notice" && item.title === "Precise stop unavailable",
+          ),
+          supportsExact ? 0 : 1,
+        );
+        assert.isEmpty(yield* Ref.get(provider.genericCalls));
+        const finalParent = yield* orchestrator.getThreadProjection(parent.threadId);
+        assert.lengthOf(finalParent.runs, 1);
+        assert.include(["cancelled", "interrupted"], finalParent.runs[0]!.status);
+        assert.isEmpty(finalParent.providerTurns);
+      }).pipe(Effect.provide(layerRuntime("replacement-stop", undefined, provider.layer)));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect.each(["child-first", "stop-first"] as const)(

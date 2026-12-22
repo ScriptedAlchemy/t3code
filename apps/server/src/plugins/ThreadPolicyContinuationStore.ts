@@ -314,7 +314,7 @@ const make = Effect.gen(function* () {
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS item
           WHERE item.thread_id = thread.thread_id AND item.run_id = candidate.run_id
-            AND item.type = 'run_interrupt_request'
+            AND item.type = 'run_interrupt_request' AND item.status <> 'cancelled'
         )
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS item

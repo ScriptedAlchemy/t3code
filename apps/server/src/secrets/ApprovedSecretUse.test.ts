@@ -93,6 +93,7 @@ interface State {
   reads: number;
   value: string;
   readonly delivered: string[];
+  stopMarker?: "completed" | "cancelled";
 }
 
 interface Harness {
@@ -233,6 +234,16 @@ const withBroker = <A, E, R>(
                   },
                 ],
                 turnItems: [
+                  ...(state.stopMarker === undefined
+                    ? []
+                    : [
+                        {
+                          id: "stop",
+                          type: "run_interrupt_request",
+                          runId: "run",
+                          status: state.stopMarker,
+                        },
+                      ]),
                   {
                     id: turnItemId,
                     type: "secret_request",
@@ -314,6 +325,17 @@ it.effect("approval reads no value; exactly one live consumption reaches the pri
       assert.deepEqual(state.delivered, ["rotated-after-approval"]);
       assert.equal((yield* deliver(id).pipe(Effect.flip)).reason, "ref_unavailable");
       assert.equal(state.reads, 1);
+    }),
+  ),
+);
+
+it.effect("a Stop refuses approval until Retry cancels its marker", () =>
+  withBroker(({ approve, deliver, state }) =>
+    Effect.gen(function* () {
+      state.stopMarker = "completed";
+      assert.instanceOf(yield* approve.pipe(Effect.flip), SecretRequestError);
+      state.stopMarker = "cancelled";
+      assert.equal(yield* deliver(yield* approve), "delivered");
     }),
   ),
 );
