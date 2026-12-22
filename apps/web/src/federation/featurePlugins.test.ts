@@ -124,7 +124,7 @@ describe("feature UI startup", () => {
     }
   });
 
-  it("registers browser surfaces only when the feature's remote loads", async () => {
+  it("keeps selected browser rules independent of remote load and activation", async () => {
     const browser = {
       ...feature,
       format: 29,
@@ -160,6 +160,17 @@ describe("feature UI startup", () => {
     try {
       const snapshot = getUiComposition().getSnapshot();
       expect(snapshot.diagnostics).toEqual([]);
+      expect(getUiComposition().deniesPreviewNavigation("https://BLOCKED.example:443/page")).toBe(
+        true,
+      );
+      for (const url of [
+        "http://blocked.example/page",
+        "https://blocked.example:444/page",
+        "https://blocked.example.other/page",
+        "https://sub.blocked.example/page",
+      ]) {
+        expect(getUiComposition().deniesPreviewNavigation(url)).toBe(false);
+      }
       expect(
         [snapshot.browserToolbar, snapshot.browserMenu, snapshot.browserPanels].map((entries) =>
           entries.map(({ id }) => id),
@@ -172,13 +183,32 @@ describe("feature UI startup", () => {
     } finally {
       loaded.dispose();
     }
-    const failed = await initializeFederatedFeaturePlugins(undefined, select(browser), async () => {
+    const unavailable = () => {
       throw new Error("remote unavailable");
-    });
+    };
+    for (const loader of [
+      unavailable,
+      async () => ({ uiPlugin: { ...module.uiPlugin, activate: unavailable } }),
+    ]) {
+      const failed = await initializeFederatedFeaturePlugins(undefined, select(browser), loader);
+      try {
+        expect(getUiComposition().getSnapshot().browserToolbar).toEqual([]);
+        expect(getUiComposition().deniesPreviewNavigation("https://blocked.example/")).toBe(true);
+      } finally {
+        failed.dispose();
+      }
+    }
+    const loadDisabled = vi.fn(async () => module);
+    const disabled = await initializeFederatedFeaturePlugins(
+      undefined,
+      { format: 1, plugins: [{ enabled: false, release: browser }] },
+      loadDisabled,
+    );
     try {
-      expect(getUiComposition().getSnapshot().browserToolbar).toEqual([]);
+      expect(loadDisabled).not.toHaveBeenCalled();
+      expect(getUiComposition().deniesPreviewNavigation("https://blocked.example/")).toBe(false);
     } finally {
-      failed.dispose();
+      disabled.dispose();
     }
   });
 

@@ -16,6 +16,7 @@ import type { SidebarCollectionPolicy } from "./uiCollections.ts";
 import type { UiCommandContribution, UiCommandDeclaration } from "./uiCommands.ts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import {
+  compileBrowserOriginPolicy,
   decodeBrowserUiPluginSelection,
   uiContributionId,
   validateUiPluginIdentity,
@@ -149,6 +150,7 @@ export interface ComposerUiRegistry {
   readonly markUnavailable: (pluginId: string, error: unknown) => void;
   readonly reportRenderFailure: (contributionId: string, error: unknown) => void;
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
+  readonly deniesPreviewNavigation: (url: string) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly prepare: (
     intent: ComposerIntent,
@@ -240,6 +242,7 @@ const emptyContributions = Object.freeze([]);
 
 export function createComposerUiRegistry(input: BrowserUiPluginSelection): ComposerUiRegistry {
   const selection = decodeBrowserUiPluginSelection(input);
+  const browserOriginPolicy = compileBrowserOriginPolicy(selection.plugins);
   const planned = orderContributions(selection);
   const preparers = planned.filter(
     ({ declaration }) => declaration.kind === "composer.intent.prepare",
@@ -551,6 +554,7 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
 
   return Object.freeze({
     getSnapshot: () => snapshot,
+    deniesPreviewNavigation: (url: string) => disposed || browserOriginPolicy.denies(url),
     subscribe: (listener: () => void) => {
       if (disposed) return () => {};
       listeners.add(listener);
