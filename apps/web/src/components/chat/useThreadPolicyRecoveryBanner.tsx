@@ -106,7 +106,7 @@ export function useThreadPolicyRecoveryBanner(input: {
           ...(input.approvalsWaiting
             ? {
                 children: (
-                  <p className="text-muted-foreground">
+                  <p className="ps-7 pe-2 pb-1 text-muted-foreground">
                     <T>
                       After the reset, messages waiting for approval can no longer be approved, but
                       you can put them back in the composer.
