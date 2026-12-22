@@ -125,6 +125,8 @@ const CacheRoot = Context.Reference<string | undefined>(
   "t3/plugins/FeatureProjectWorkers/CacheRoot",
   { defaultValue: () => undefined },
 );
+/** How long an ending attempt waits for its own COMMIT before a stuck database stops holding it up. */
+const COMMIT_WAIT = "5 seconds";
 const isProjectWorkersError = Schema.is(ProjectWorkersError);
 const isProjectWorkerError = Schema.is(FeatureProjectWorkerError);
 const normalizeError = (cause: unknown) =>
@@ -150,6 +152,9 @@ const make = Effect.gen(function* () {
       : undefined);
   if (cacheRoot === undefined) return yield* new ProjectWorkersError({ reason: "unavailable" });
   const registrations = new Map<string, () => ReadonlyArray<ProjectWorkerStatus>>();
+  // The latest unsettled COMMIT per worker and project. It outlives a registration, so a
+  // replacement never runs beside a predecessor's write.
+  const commits = new Map<string, Deferred.Deferred<void>>();
 
   const register = Effect.fn("FeatureProjectWorkers.register")(function* (
     input: ProjectWorkersRegistration,
@@ -278,9 +283,28 @@ const make = Effect.gen(function* () {
       );
       entries.set(yield* encodeIdentity([project.projectId, declaration.localId]), entry);
 
+      const commitKey = yield* encodeIdentity([
+        input.pluginId,
+        project.projectId,
+        declaration.localId,
+      ]);
+      const claimCommit = () => {
+        const settled = Deferred.makeUnsafe<void>();
+        commits.set(commitKey, settled);
+        return () => {
+          if (commits.get(commitKey) === settled) commits.delete(commitKey);
+          Deferred.doneUnsafe(settled, Exit.void);
+        };
+      };
+      const commitSettled = Effect.suspend(() => {
+        const settled = commits.get(commitKey);
+        return settled === undefined ? Effect.void : Deferred.await(settled);
+      });
+
       const execute = Effect.gen(function* () {
         const attempts = declaration.restart?.attempts ?? 2;
         for (let attempt = 0; attempt <= attempts; attempt++) {
+          yield* commitSettled;
           if (!isLive() || !entry.active || !input.isCurrent()) break;
           entry.generation = yield* random.uuidV4();
           const generation = entry.generation;
@@ -415,6 +439,7 @@ const make = Effect.gen(function* () {
                       () => new FeatureProjectStorageError({ reason: "unavailable" }),
                     ),
                   ),
+                  claimCommit: () => (isCurrent() ? claimCommit() : undefined),
                 })),
               ),
               Effect.provideService(FeatureServiceInvocation, {
@@ -429,7 +454,21 @@ const make = Effect.gen(function* () {
                 Effect.sync(() => {
                   running = false;
                   delete entry.query;
-                }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
+                }).pipe(
+                  Effect.andThen(Deferred.succeed(closed, undefined)),
+                  // No new COMMIT can be claimed now. One already claimed counts as before the end.
+                  Effect.andThen(
+                    Effect.timeoutOrElse(commitSettled, {
+                      duration: COMMIT_WAIT,
+                      orElse: () =>
+                        Effect.logWarning("Project worker ended before its commit settled", {
+                          pluginId: input.pluginId,
+                          workerId: declaration.localId,
+                          projectId: project.projectId,
+                        }),
+                    }),
+                  ),
+                ),
               ),
               Effect.scoped,
             ),

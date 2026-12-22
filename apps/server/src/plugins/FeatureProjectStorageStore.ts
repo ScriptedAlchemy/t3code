@@ -19,6 +19,7 @@ import { FeatureStateMigrationDeclaration } from "@t3tools/plugin-api/feature-st
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -49,6 +50,11 @@ export class ProjectStorageWorker extends Context.Service<
     readonly projectId: ProjectId;
     readonly scope: Scope.Scope;
     readonly isCurrent: Effect.Effect<boolean, FeatureProjectStorageError>;
+    /**
+     * Claims COMMIT for a live attempt, or returns undefined once it has ended. An ending attempt
+     * waits for a claimed commit, so call the result as soon as the transaction is over.
+     */
+    readonly claimCommit: () => (() => void) | undefined;
   }
 >()("t3/plugins/FeatureProjectStorageStore/ProjectStorageWorker") {}
 
@@ -148,6 +154,19 @@ export const unavailableProjectStorage: ProjectStorageBinding = {
     throw new Error("Project collections are undeclared.");
   },
 };
+
+/**
+ * COMMIT cannot be interrupted, so a stuck database would hold up whoever interrupts the caller.
+ * The caller leaves at once; its transaction rolls back or lands on its own.
+ */
+const leaveOnInterrupt = <A, E, R>(transaction: Effect.Effect<A, E, R>) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.flatMap(Effect.forkDetach(transaction), (fiber) =>
+      restore(Fiber.join(fiber)).pipe(
+        Effect.onInterrupt(() => Effect.sync(() => fiber.interruptUnsafe())),
+      ),
+    ),
+  );
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -385,6 +404,7 @@ const make = Effect.gen(function* () {
           readonly commandId: string;
           readonly sessionId?: string;
           readonly isCurrent: Effect.Effect<boolean, FeatureProjectStorageError>;
+          readonly claimCommit?: () => boolean;
         },
         expectedRecord?: FeatureProjectStorageRecord,
       ) {
@@ -478,6 +498,9 @@ const make = Effect.gen(function* () {
         yield* sql`INSERT INTO plugin_project_commits
           (plugin_id, collection_id, project_id, owner_key, actor_session_id, mutation_id, command_id, request_hash, revision)
           VALUES (${pluginId}, ${collectionId}, ${projectId}, ${owner.key}, ${owner.sessionId ?? null}, ${request.mutationId}, ${owner.commandId}, ${requestHash}, ${revision})`;
+        // The owner may have ended during the INSERT. Once claimed, its end waits for COMMIT.
+        if (owner.claimCommit?.() === false)
+          return yield* new FeatureProjectStorageError({ reason: "stale" });
         return Object.freeze({ revision, replayed: false });
       });
       const commit = Effect.fn("FeatureProjectStorage.commit")(function* (
@@ -503,15 +526,21 @@ const make = Effect.gen(function* () {
           )
             return yield* new FeatureProjectStorageError({ reason: "read-only" });
           const worker = access.value;
+          let settle: (() => void) | undefined;
           return yield* sql
             .withTransaction(
               commitPrepared(collectionId, request, {
                 key: canonicalJson(["worker", worker.workerId]),
                 commandId: canonicalJson(["worker", worker.workerId, request.mutationId]),
                 isCurrent: worker.isCurrent,
+                claimCommit: () => (settle = worker.claimCommit()) !== undefined,
               }),
             )
-            .pipe(Effect.mapError(normalizeError));
+            .pipe(
+              Effect.ensuring(Effect.sync(() => settle?.())),
+              leaveOnInterrupt,
+              Effect.mapError(normalizeError),
+            );
         }
         const access = yield* Effect.serviceOption(ProjectStorageTask);
         if (
