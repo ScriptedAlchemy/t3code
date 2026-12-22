@@ -4053,6 +4053,15 @@ const layerWsRpc = (
                   serverEnvironment,
                 ),
               ),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage]: (input) =>
+            threadManagement
+              .getThreadPolicyApprovalMessage(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
           [ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval]: (input) =>
             startup
               .enqueueCommand(

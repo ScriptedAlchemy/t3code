@@ -5,7 +5,9 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   BUILTIN_CHAT_POLICY_BINDING,
+  ChatAttachmentId,
   CommandId,
+  ComposerContextId,
   EventId,
   MessageId,
   TurnItemId,
@@ -318,8 +320,8 @@ it.effect.each(["completed", "failed"] as const)(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect.each(["approve", "decline", "stop"] as const)(
-  "applies a replacement approval exactly once on %s",
+it.effect.each(["approve", "decline", "stop", "reset"] as const)(
+  "applies a replacement approval exactly once and keeps its message readable on %s",
   (decision) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -336,7 +338,7 @@ it.effect.each(["approve", "decline", "stop"] as const)(
       yield* createProject();
       yield* orchestrator.dispatch(parent);
       const principal = "coordinator-test-session";
-      yield* orchestrator
+      const accepted = yield* orchestrator
         .dispatch(source)
         .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, principal));
       const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
@@ -350,6 +352,48 @@ it.effect.each(["approve", "decline", "stop"] as const)(
       assert.isEmpty(before.runs);
       assert.isEmpty(before.messages);
       assert.isEmpty(before.subagents);
+      const held = { scope, proposalId: proposal.id };
+      const heldMessage = { createdBy: "user" as const, text: source.text, attachments: [] };
+      const readers = [AuthOrchestrationReadScope];
+      assert.deepEqual(
+        yield* orchestrator.getThreadPolicyApprovalMessage(held, readers),
+        heldMessage,
+      );
+      for (const unauthorized of [[], [AuthOrchestrationOperateScope]])
+        assert.include(
+          yield* orchestrator.getThreadPolicyApprovalMessage(held, unauthorized).pipe(Effect.flip),
+          { _tag: "ThreadPolicyOperationError", code: "forbidden" },
+        );
+      const { parent: other } = makeSource("approval-other-" + decision);
+      yield* orchestrator.dispatch(other);
+      assert.include(
+        yield* orchestrator
+          .getThreadPolicyApprovalMessage(
+            { ...held, scope: identity(other.threadId).scope },
+            readers,
+          )
+          .pipe(Effect.flip),
+        { _tag: "ThreadPolicyOperationError", code: "invalid-scope" },
+      );
+      // Everything streamed to other readers names the approval without the text it holds.
+      const streamed = JSON.stringify([
+        accepted.storedEvents,
+        before,
+        yield* orchestrator.getThreadSnapshotWindow(parent.threadId, { rowLimit: 1 }),
+        proposals,
+      ]);
+      assert.include(streamed, proposal.summary);
+      assert.notInclude(streamed, source.text);
+      if (decision === "reset")
+        yield* orchestrator.rebindThreadPolicy(
+          {
+            scope,
+            commandId: CommandId.make("reset-pending-proposal"),
+            expectedBindingRevision: 1,
+            selection: BUILTIN_CHAT_POLICY_BINDING,
+          },
+          scopes,
+        );
       if (decision === "stop") {
         const stop = {
           type: "thread.stop" as const,
@@ -363,7 +407,7 @@ it.effect.each(["approve", "decline", "stop"] as const)(
         scope,
         proposalId: proposal.id,
         digest: proposal.digest,
-        decision: decision === "stop" ? ("approve" as const) : decision,
+        decision: decision === "decline" ? decision : ("approve" as const),
         commandId: CommandId.make("replacement-response-" + decision),
       };
       const outcome = yield* orchestrator.respondThreadPolicyApproval(response, scopes, principal);
@@ -381,12 +425,97 @@ it.effect.each(["approve", "decline", "stop"] as const)(
         );
         assert.lengthOf(projection.messages, 1);
       } else {
-        assert.strictEqual(outcome.approval.status, decision === "stop" ? "cancelled" : "declined");
+        assert.strictEqual(
+          outcome.approval.status,
+          { stop: "cancelled", decline: "declined", reset: "stale" }[decision],
+        );
+        assert.deepEqual(
+          yield* orchestrator.getThreadPolicyApprovalMessage(held, readers),
+          heldMessage,
+        );
         assert.isEmpty(projection.messages);
         assert.isEmpty(projection.runs);
         assert.isEmpty(projection.subagents);
       }
     }).pipe(Effect.provide(layerRuntime("replacement-approval-" + decision)), Effect.scoped),
+);
+
+it.effect.each(["user", "agent"] as const)(
+  "returns a declined message's sender (%s), context and attachments",
+  (createdBy) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { parent, source: request } = makeSource("approval-attachments", "Read these notes");
+      const attachments = [
+        {
+          type: "file" as const,
+          id: ChatAttachmentId.make("held-notes"),
+          name: "private-notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 5,
+        },
+      ];
+      const context = {
+        version: 1 as const,
+        records: [
+          {
+            version: 1 as const,
+            kind: "file" as const,
+            contextId: ComposerContextId.make("held-file"),
+            label: "private-notes.txt",
+            attachmentId: "held-notes",
+            name: "private-notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 5,
+          },
+        ],
+      };
+      const source = { ...request, createdBy, attachments, context };
+      yield* activate(
+        (input) => ({
+          type: "needs-approval" as const,
+          summary: "Send the message",
+          plan: plan(decodeState(input.snapshot.state).count + 1, []),
+        }),
+        undefined,
+        21,
+      );
+      yield* createProject();
+      yield* orchestrator.dispatch(parent);
+      const principal = "coordinator-test-session";
+      const accepted = yield* orchestrator
+        .dispatch(source)
+        .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, principal));
+      const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+      const { scope } = identity(parent.threadId);
+      const [proposal] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      if (!proposal) return yield* Effect.die("Expected a pending approval");
+      const streamed = JSON.stringify([
+        accepted.storedEvents,
+        yield* orchestrator.getThreadProjection(parent.threadId),
+        proposal,
+      ]);
+      assert.include(streamed, proposal.summary);
+      for (const secret of [source.text, "held-notes", "private-notes.txt"])
+        assert.notInclude(streamed, secret);
+      yield* orchestrator.respondThreadPolicyApproval(
+        {
+          scope,
+          proposalId: proposal.id,
+          digest: proposal.digest,
+          decision: "decline",
+          commandId: CommandId.make("decline-attachments"),
+        },
+        scopes,
+        principal,
+      );
+      assert.deepEqual(
+        yield* orchestrator.getThreadPolicyApprovalMessage({ scope, proposalId: proposal.id }, [
+          AuthOrchestrationReadScope,
+        ]),
+        { createdBy, text: source.text, context, attachments },
+      );
+    }).pipe(Effect.provide(layerRuntime("approval-attachments-" + createdBy)), Effect.scoped),
 );
 
 it.effect(
@@ -915,6 +1044,13 @@ it.effect(
       yield* TestClock.adjust("24 hours");
       const [expired] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
       assert.strictEqual(expired?.status, "expired");
+      assert.strictEqual(
+        (yield* orchestrator.getThreadPolicyApprovalMessage(
+          { scope, proposalId: proposal!.id },
+          scopes,
+        ))?.text,
+        source.text,
+      );
       const response = {
         scope,
         proposalId: proposal!.id,

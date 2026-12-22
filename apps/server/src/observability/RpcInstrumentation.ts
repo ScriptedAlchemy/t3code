@@ -57,6 +57,7 @@ const RPC_AGGREGATES = {
   [ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: "orchestrationV2",
+  [ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.launchThread]: "orchestration",

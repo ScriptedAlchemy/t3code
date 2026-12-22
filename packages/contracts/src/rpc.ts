@@ -2626,6 +2626,15 @@ const WsOrchestrationV2ListThreadPolicyApprovalsRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetThreadPolicyApprovalMessageRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage,
+  {
+    payload: OrchestrationV2RpcSchemas.getThreadPolicyApprovalMessage.input,
+    success: OrchestrationV2RpcSchemas.getThreadPolicyApprovalMessage.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2RespondThreadPolicyApprovalRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval,
   {
@@ -3400,6 +3409,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2RebindThreadPolicyRpc,
   WsOrchestrationV2RecoverThreadPolicyRpc,
   WsOrchestrationV2ListThreadPolicyApprovalsRpc,
+  WsOrchestrationV2GetThreadPolicyApprovalMessageRpc,
   WsOrchestrationV2RespondThreadPolicyApprovalRpc,
   WsOrchestrationV2RecoverThreadPolicyApprovalRpc,
   WsOrchestrationV2LaunchThreadRpc,

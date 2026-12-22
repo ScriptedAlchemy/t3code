@@ -1,3 +1,4 @@
+import type { RestorableHeldMessage } from "@t3tools/client-runtime/thread-policy-approval";
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -34,7 +35,7 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { rewindToMessage } from "./chatViewSend";
+import { restoreHeldMessage, rewindToMessage } from "./chatViewSend";
 import { makeThreadErrorSetter } from "../ChatView.logic";
 interface TimelineRewindInput {
   readonly environmentId: EnvironmentId;
@@ -94,6 +95,15 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const forkThreadFromRun = useAtomCommand(threadEnvironment.forkFromRun, {
     reportFailure: false,
   });
+
+  const showRestoredPrompt = (prompt: string) => {
+    if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
+    promptRef.current = prompt;
+    composerRef.current?.resetCursorState({ prompt, cursor: prompt.length });
+    requestAnimationFrame(() => {
+      if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
+    });
+  };
 
   const onRevertToTurnCount = async (
     turnCount: number,
@@ -170,15 +180,25 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       setThreadError(activeThread.id, rewind.error);
       return;
     }
-    if (currentRouteThreadKeyRef.current === routeThreadKey) {
-      const nextPrompt = rewind.prompt;
-      promptRef.current = nextPrompt;
-      composerRef.current?.resetCursorState({ prompt: nextPrompt, cursor: nextPrompt.length });
-      requestAnimationFrame(() => {
-        if (currentRouteThreadKeyRef.current === routeThreadKey) composerRef.current?.focusAtEnd();
-      });
-    }
+    showRestoredPrompt(rewind.prompt);
   };
+  const readDraftTarget = useStableCallback(() => composerDraftTarget);
+  const onRestoreHeldMessage = async (message: RestorableHeldMessage) => {
+    // A queued message being edited has a draft of its own, which this must not join.
+    if (typeof composerDraftTarget === "string")
+      return m(msg("Finish editing the queued message, then try again."));
+    const restored = await restoreHeldMessage({
+      message,
+      environmentId,
+      draftTarget: routeThreadRef,
+      composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
+      createAssetUrl: createAttachmentAssetUrl,
+    });
+    if (restored.error !== null) return restored.error;
+    if (typeof readDraftTarget() !== "string") showRestoredPrompt(restored.prompt);
+    return restored.notice;
+  };
+  const onRestoreHeldMessageStable = useStableCallback(onRestoreHeldMessage);
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
   const onConfirmRevert = (turnCount: number, messageId: MessageId, restoreFiles: boolean) => {
     void onRevertToTurnCount(turnCount, messageId, restoreFiles);
@@ -239,6 +259,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   return {
     onConfirmRevertStable,
     onForkFromRunStable,
+    onRestoreHeldMessageStable,
     onRevertTimelineTurnStable,
   };
 }

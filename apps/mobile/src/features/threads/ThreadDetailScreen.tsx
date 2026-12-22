@@ -241,6 +241,7 @@ import {
   ThreadComposer,
   type ThreadComposerProps,
 } from "./ThreadComposer";
+import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-approval";
 import { ThreadPolicyRecoveryNotice } from "./ThreadPolicyRecoveryNotice";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
@@ -2383,12 +2384,17 @@ function ThreadPolicyRecoveryForThread(props: {
     environmentThreadDetails.quietThreadAtom(props.threadRef),
     (thread) => thread?.projection.thread.policy,
   );
+  const approvalsWaiting = useAtomValue(
+    environmentThreadDetails.quietThreadAtom(props.threadRef),
+    (thread) => hasPendingPolicyApproval(thread?.projection.turnItems),
+  );
   return (
     <ThreadPolicyRecoveryNotice
       environmentId={props.environmentId}
       projectId={props.projectId}
       threadId={props.threadRef.threadId}
       policy={policy}
+      approvalsWaiting={approvalsWaiting}
     />
   );
 }

@@ -61,6 +61,7 @@ import {
   ThreadPolicyConfiguration,
   ThreadPolicyApproval,
   ThreadPolicyApprovalListInput,
+  ThreadPolicyApprovalMessageInput,
   ThreadPolicyApprovalRecoveryResult,
   ThreadPolicyApprovalRespondRequest,
   ThreadPolicyApprovalRespondResult,
@@ -1771,6 +1772,18 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   ),
 });
 export type OrchestrationV2ConversationMessage = typeof OrchestrationV2ConversationMessage.Type;
+
+/**
+ * The message a policy approval holds. Only its own read returns it: notices, snapshots, history
+ * and events carry the plugin's summary, so the text stays out of streams other readers receive.
+ */
+export const ThreadPolicyApprovalMessage = Schema.Struct({
+  createdBy: Schema.Literals(["user", "agent"]),
+  text: Schema.String,
+  context: Schema.optionalKey(OrchestrationMessageContext),
+  attachments: Schema.Array(ChatAttachment),
+});
+export type ThreadPolicyApprovalMessage = typeof ThreadPolicyApprovalMessage.Type;
 
 export const OrchestrationV2PlanStep = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -4522,6 +4535,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   rebindThreadPolicy: "orchestration.rebindThreadPolicy",
   recoverThreadPolicy: "orchestration.recoverThreadPolicy",
   listThreadPolicyApprovals: "orchestration.listThreadPolicyApprovals",
+  getThreadPolicyApprovalMessage: "orchestration.getThreadPolicyApprovalMessage",
   respondThreadPolicyApproval: "orchestration.respondThreadPolicyApproval",
   recoverThreadPolicyApproval: "orchestration.recoverThreadPolicyApproval",
   getWorkflowScript: "orchestration.getWorkflowScript",
@@ -5345,6 +5359,10 @@ export const OrchestrationV2RpcSchemas = {
   listThreadPolicyApprovals: {
     input: ThreadPolicyApprovalListInput,
     output: Schema.Array(ThreadPolicyApproval),
+  },
+  getThreadPolicyApprovalMessage: {
+    input: ThreadPolicyApprovalMessageInput,
+    output: Schema.NullOr(ThreadPolicyApprovalMessage),
   },
   respondThreadPolicyApproval: {
     input: ThreadPolicyApprovalRespondRequest,
