@@ -90,7 +90,8 @@ export const readWitness = Effect.fn("PolicyApproval.readWitness")(function* (th
   const thread = yield* projections.getThread(threadId);
   const records = yield* projections.getThreadRecords(threadId, ["runs", "runtimeRequests"], {
     runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
-    latestRunLimit: 1,
+    // A queued run removed before it started did no work, so it cannot make a proposal stale.
+    includeLatestRun: true,
     runLimit: 257,
     runtimeRequestStatuses: ["pending"],
   });
