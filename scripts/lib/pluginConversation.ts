@@ -88,6 +88,7 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
     phase: "start" | "steer",
     context: string,
     text?: string,
+    author: "user" | "host" = "user",
   ) => {
     const known = new Set(expected.map((input) => input.messageId));
     const received = await waitForThread(target, (projection) => {
@@ -101,10 +102,18 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
     if (text !== undefined)
       NodeAssert.equal(received.text, text, "The stored message is unchanged.");
     const { runId, messageId, messageText } = received;
+    const beforeMessage = `${context}\n\nCurrent message:\n`;
     NodeAssert.ok(
-      messageText.startsWith(`${context}\n\nCurrent message:\n`),
+      messageText.startsWith(beforeMessage),
       "The provider got exactly the expected context before the message.",
     );
+    // T3 introduces the messages it writes itself, so only the user's arrive exactly as written.
+    if (author === "user")
+      NodeAssert.equal(
+        messageText,
+        `${beforeMessage}${text}`,
+        "The provider got only what was sent.",
+      );
     const entry = { threadId: target, runId, messageId, phase, text, context, messageText };
     expected.push(entry);
     return entry;
@@ -113,6 +122,22 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
     waitForThread(threadId, (projection) =>
       projection.runs.find((run) => run.id === runId && run.status === "completed"),
     );
+  /** Answers the pending card, which must be the newest thing in the transcript. */
+  const answer = async (decision: "Approve" | "Decline") => {
+    const newest = await waitForThread(threadId, ({ visibleTurnItems }) =>
+      visibleTurnItems.some(
+        ({ item }) => item.type === "system_notice" && item.policyApproval?.status === "pending",
+      )
+        ? visibleTurnItems.at(-1)?.item
+        : undefined,
+    );
+    NodeAssert.equal(
+      newest.type === "system_notice" ? newest.policyApproval?.status : newest.type,
+      "pending",
+      "The approval card follows the transcript.",
+    );
+    await view.answer(conversationSummary, decision);
+  };
   const approvals = async () =>
     (await client.approvals(projectId, threadId)).map(({ summary, status }) => [summary, status]);
 
@@ -195,11 +220,11 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
   enter("approving one follow-up");
   await view.send(conversationPrompts.followUp, "Submit message");
   await receive(threadId, "start", policyBlock, conversationPrompts.followUp);
-  await view.answer(conversationSummary, "Approve");
-  const followUp = await receive(threadId, "start", policyBlock, conversationFollowUp);
+  await answer("Approve");
+  const followUp = await receive(threadId, "start", policyBlock, conversationFollowUp, "host");
   await completed(followUp.runId);
   enter("declining the next follow-up");
-  await view.answer(conversationSummary, "Decline");
+  await answer("Decline");
   await waitForThread(threadId, (projection) =>
     projection.visibleTurnItems.some(
       ({ item }) => item.type === "system_notice" && item.policyApproval?.status === "declined",
@@ -221,8 +246,8 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
     (projection) => projection.subagents[0]?.childThreadId ?? undefined,
   );
   // The note was removed only from its own thread.
-  await receive(childId, "start", bothBlocks, conversationTask);
-  const wake = await receive(threadId, "start", policyBlock);
+  await receive(childId, "start", bothBlocks, conversationTask, "host");
+  const wake = await receive(threadId, "start", policyBlock, undefined, "host");
   await completed(wake.runId);
   await tools.settle();
 
