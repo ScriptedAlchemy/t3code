@@ -12,7 +12,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -22,15 +21,14 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
+import {
+  asUnavailable,
+  type Checkout,
+  FeatureProjectRepositoryError,
+  makeCheckoutOwnership,
+} from "./checkoutOwnership.ts";
 
-export class FeatureProjectRepositoryError extends Schema.TaggedError<FeatureProjectRepositoryError>()(
-  "FeatureProjectRepositoryError",
-  { reason: Schema.Literal("unavailable"), cause: Schema.optional(Schema.Defect()) },
-) {
-  override get message(): string {
-    return "The project repository is unavailable.";
-  }
-}
+export { FeatureProjectRepositoryError };
 
 interface Repository {
   readonly id: string;
@@ -108,9 +106,6 @@ const WORKTREE_READ_TIMEOUT = "20 seconds";
 const WORKTREE_GIT_CONCURRENCY = 2;
 const hash = (value: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const asUnavailable = (cause: unknown) =>
-  new FeatureProjectRepositoryError({ reason: "unavailable", cause });
-
 const isMissing = (error: FeatureProjectRepositoryError) =>
   PlatformError.isPlatformError(error.cause) && error.cause.reason._tag === "NotFound";
 
@@ -167,76 +162,8 @@ const make = Effect.gen(function* () {
     GIT_NO_LAZY_FETCH: "1",
   };
 
-  const directory = Effect.fn("FeatureProjectRepositories.directory")(function* (
-    candidate: string,
-  ) {
-    const canonical = yield* fs.realPath(candidate).pipe(Effect.mapError(asUnavailable));
-    const stat = yield* fs.lstat(canonical).pipe(Effect.mapError(asUnavailable));
-    if (stat.type !== "Directory" || Option.isNone(stat.ino)) {
-      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    }
-    // Linux filesystems reuse a freed inode at once, so a removed and re-added worktree would
-    // keep its dev:ino. Birth time tells the two generations apart.
-    const born = Option.match(stat.birthtime, { onNone: () => "", onSome: (at) => at.getTime() });
-    return { path: canonical, identity: [stat.dev, stat.ino.value, born].join(":") };
-  });
-
-  const resolveCheckout = Effect.fn("FeatureProjectRepositories.resolveCheckout")(function* (
-    candidate: string,
-  ) {
-    if (!path.isAbsolute(candidate) || path.resolve(candidate) !== candidate) {
-      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    }
-    const root = yield* directory(candidate);
-    const result = yield* git
-      .run({
-        operation: "FeatureProjectRepositories.resolveCheckout",
-        command: "git",
-        cwd: root.path,
-        spawnCwd,
-        args: [
-          "--no-optional-locks",
-          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-          "-C",
-          root.path,
-          "rev-parse",
-          "--path-format=absolute",
-          "--show-toplevel",
-          "--git-common-dir",
-          "--absolute-git-dir",
-        ],
-        env: gitEnv,
-        timeoutMs: 5_000,
-        maxOutputBytes: 16_384,
-        outputMode: "error",
-      })
-      .pipe(Effect.mapError(asUnavailable));
-    const [top, common, gitDirectory, ...rest] = result.stdout.replace(/\n$/, "").split("\n");
-    if (
-      !top ||
-      !common ||
-      !gitDirectory ||
-      rest.length > 0 ||
-      result.stdoutTruncated ||
-      result.stdoutInvalidUtf8 ||
-      !path.isAbsolute(top) ||
-      !path.isAbsolute(common) ||
-      !path.isAbsolute(gitDirectory) ||
-      (yield* fs.realPath(top).pipe(Effect.mapError(asUnavailable))) !== root.path ||
-      root.path.length > 8_192
-    ) {
-      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    }
-    const commonDirectory = yield* directory(common);
-    return {
-      root,
-      common: commonDirectory,
-      gitDirectory: gitDirectory === common ? commonDirectory : yield* directory(gitDirectory),
-    };
-  });
-
-  type Checkout = Effect.Success<ReturnType<typeof resolveCheckout>>;
-
+  const { directory, resolveCheckout, resolveLinkedWorktree, resolveOwnCheckout } =
+    yield* makeCheckoutOwnership;
   const worktreeGit = yield* Semaphore.make(WORKTREE_GIT_CONCURRENCY);
 
   const listLinkedWorktrees = Effect.fn("FeatureProjectRepositories.listLinkedWorktrees")(
@@ -283,112 +210,6 @@ const make = Effect.gen(function* () {
       };
     },
   );
-
-  /** Reads the path one of Git's small link files holds, resolved against that file's folder. */
-  const readLink = Effect.fn("FeatureProjectRepositories.readLink")(function* (
-    file: string,
-    prefix = "",
-  ) {
-    const stat = yield* fs.lstat(file).pipe(Effect.mapError(asUnavailable));
-    if (stat.type !== "File" || stat.size > 16_384n) {
-      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    }
-    const content = (yield* fs.readFileString(file).pipe(Effect.mapError(asUnavailable))).replace(
-      /\r?\n$/,
-      "",
-    );
-    if (!content.startsWith(prefix) || content.length === prefix.length) {
-      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    }
-    return path.resolve(path.dirname(file), content.slice(prefix.length));
-  });
-
-  /**
-   * Resolves a listed worktree only when both sides agree: the checkout names an admin folder of
-   * this repository, and that folder names the checkout back. Files are read directly because a
-   * Git process per worktree would cost hundreds of spawns. Undefined means another repository's.
-   */
-  const resolveLinkedWorktree = Effect.fn("FeatureProjectRepositories.resolveLinkedWorktree")(
-    function* (source: Checkout, candidate: string) {
-      if (!path.isAbsolute(candidate) || candidate.length > 8_192) {
-        return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-      }
-      const root = yield* directory(path.resolve(candidate));
-      const gitDirectory = yield* directory(
-        yield* readLink(path.join(root.path, ".git"), "gitdir: "),
-      );
-      const container = path.dirname(gitDirectory.path);
-      const owner = yield* directory(path.dirname(container));
-      const common = yield* directory(yield* readLink(path.join(gitDirectory.path, "commondir")));
-      if (
-        path.basename(container) !== "worktrees" ||
-        owner.identity !== source.common.identity ||
-        common.identity !== source.common.identity
-      ) {
-        return undefined;
-      }
-      const backlink = yield* readLink(path.join(gitDirectory.path, "gitdir"));
-      if (
-        path.basename(backlink) !== ".git" ||
-        (yield* directory(path.dirname(backlink))).identity !== root.identity
-      ) {
-        return undefined;
-      }
-      return { root, common: source.common, gitDirectory };
-    },
-  );
-
-  /**
-   * A folder's `.git` can name any repository on disk, so it proves nothing by itself. The
-   * repository has to sit inside the folder, or name the folder back.
-   */
-  const ownsRepository = Effect.fn("FeatureProjectRepositories.ownsRepository")(function* (
-    source: Checkout,
-  ) {
-    const dotGit = path.join(source.root.path, ".git");
-    const stat = yield* fs.lstat(dotGit).pipe(Effect.mapError(asUnavailable));
-    if (stat.type === "Directory") {
-      return (yield* directory(dotGit)).identity === source.common.identity;
-    }
-    if (source.gitDirectory.identity !== source.common.identity) {
-      return (yield* resolveLinkedWorktree(source, source.root.path)) !== undefined;
-    }
-    // A submodule's repository names its folder in core.worktree. Without one Git reports its cwd.
-    const named = yield* git
-      .run({
-        operation: "FeatureProjectRepositories.ownsRepository",
-        command: "git",
-        cwd: source.common.path,
-        spawnCwd,
-        args: [
-          "--no-optional-locks",
-          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-          "-C",
-          source.common.path,
-          "--git-dir",
-          source.common.path,
-          "rev-parse",
-          "--show-toplevel",
-        ],
-        env: gitEnv,
-        timeoutMs: 5_000,
-        maxOutputBytes: 16_384,
-        outputMode: "error",
-      })
-      .pipe(Effect.mapError(asUnavailable));
-    return (yield* directory(named.stdout.replace(/\n$/, ""))).identity === source.root.identity;
-  });
-
-  /** The repository checked out at a project's own folder, once the folder is shown to own it. */
-  const resolveOwnCheckout = Effect.fn("FeatureProjectRepositories.resolveOwnCheckout")(function* (
-    original: string,
-  ) {
-    const source = yield* resolveCheckout(original);
-    if (!(yield* ownsRepository(source))) {
-      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    }
-    return source;
-  });
 
   /** After a failed read: a plain folder never had a repository to miss. */
   const shouldHaveRepository = Effect.fn("FeatureProjectRepositories.shouldHaveRepository")(

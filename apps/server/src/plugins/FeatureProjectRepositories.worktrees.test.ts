@@ -487,3 +487,40 @@ it.live("tells an unreadable repository from a folder without one", () =>
     expect(yield* read(project)).toEqual([true, true]);
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.live(
+  "accepts checkouts of Android's repo tool, and only at the place each one is stored for",
+  () =>
+    Effect.gen(function* () {
+      const { at, fs, root, repositories, names } = yield* fixture;
+      const place = Effect.fnUntraced(function* (folder: string, ...store: ReadonlyArray<string>) {
+        const stored = at("workspace", ".repo", "projects", ...store);
+        yield* init(at("workspace", folder));
+        yield* fs.makeDirectory(at("workspace", ".repo", "projects", ...store.slice(0, -1)), {
+          recursive: true,
+        });
+        yield* fs.rename(at("workspace", folder, ".git"), stored);
+        yield* fs.symlink(stored, at("workspace", folder, ".git"));
+        return at("workspace", folder);
+      });
+      const parent = yield* place("src/app", "src", "app.git");
+      const child = yield* place("src/app/lib", "src", "app.git", "subprojects", "lib.git");
+      yield* git(parent, "worktree", "add", "-b", "topic", at("topic"));
+      // Another folder pointing at the same store is not the one the store was made for.
+      const pointing = at("pointing");
+      yield* fs.makeDirectory(pointing);
+      yield* fs.symlink(
+        at("workspace", ".repo", "projects", "src", "app.git"),
+        at("pointing", ".git"),
+      );
+
+      const project = yield* makeProject(root, [parent, child]);
+      expect(
+        (yield* repositories.projectRepositories(project)).map(({ root }) => root).toSorted(),
+      ).toEqual([root, parent, child].toSorted());
+      expect(yield* names(project)).toMatchObject({ names: ["topic"], partial: false });
+      const other = yield* makeProject(pointing, [], otherProjectId);
+      expect(yield* repositories.projectRepositories(other)).toEqual([]);
+      expect((yield* names(other)).names).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+);
