@@ -29,6 +29,7 @@ import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -73,6 +74,7 @@ import * as DomainStore from "../src/plugins/DomainStore.ts";
 import * as FeatureHostLayers from "../src/plugins/FeatureHostLayers.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
+import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 import * as ThreadPolicyApprovalStore from "../src/plugins/ThreadPolicyApprovalStore.ts";
 import * as ThreadPolicyContinuationStore from "../src/plugins/ThreadPolicyContinuationStore.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
@@ -219,6 +221,7 @@ const layerHost = (
       Layer.provideMerge(DomainCommit.layer),
       Layer.provideMerge(orchestration),
       Layer.provideMerge(FeatureHostLayers.layerEvents),
+      Layer.provide(PeekabooAccess.layerTest(undefined)),
       Layer.provideMerge(stores),
       Layer.provideMerge(platform),
     ),
@@ -380,7 +383,9 @@ const ThreadState = Schema.Struct({
       runId: RunId,
       status: Schema.String,
       attempts: Schema.Int,
-      leased: Schema.Boolean,
+      lease: Schema.NullOr(
+        Schema.Struct({ owner: Schema.String, token: Schema.String, expiresAt: Schema.String }),
+      ),
       outcome: Schema.NullOr(Schema.String),
       followupRunId: Schema.NullOr(RunId),
     }),
@@ -433,11 +438,15 @@ const inspect = Effect.fn("PolicyComposition.inspect")(function* (threadId: Thre
     NodeAssert.equal((yield* domains.readCommitted(identity)).length, count, "one event each");
     return count === 0 ? null : count;
   });
-  const observations = yield* sql<{ readonly lease: number }>`
+  const observations = yield* sql<{
+    readonly owner: string | null;
+    readonly token: string | null;
+    readonly expiresAt: string | null;
+  }>`
     SELECT observation_id AS observationId, command_id AS commandId, run_id AS runId, status,
       attempt_count AS attempts, json_extract(receipt_json, '$.outcome') AS outcome,
       followup_run_id AS followupRunId,
-      COALESCE(lease_owner, lease_token, lease_expires_at) IS NOT NULL AS lease
+      lease_owner AS owner, lease_token AS token, lease_expires_at AS expiresAt
     FROM plugin_thread_policy_observations WHERE thread_id = ${threadId} ORDER BY run_ordinal
   `;
   return yield* decodeThreadState({
@@ -445,7 +454,10 @@ const inspect = Effect.fn("PolicyComposition.inspect")(function* (threadId: Thre
     children: yield* Effect.forEach(children, (id) =>
       inspectWork(id).pipe(Effect.map((child) => ({ ...child.work, threadId: id }))),
     ),
-    observations: observations.map(({ lease, ...row }) => ({ ...row, leased: lease === 1 })),
+    observations: observations.map(({ owner, token, expiresAt, ...row }) => ({
+      ...row,
+      lease: (owner ?? token ?? expiresAt) === null ? null : { owner, token, expiresAt },
+    })),
     approvals: yield* approvals.list({ scope: scopeOf(threadId) }),
     decisions: {
       routing: yield* decisions("routing"),
@@ -558,18 +570,23 @@ function assertResolved(
   NodeAssert.deepEqual(resolved, { ...pendingApproval(before), status });
 }
 
-/** The observation reached a decision in one attempt and holds no lease. */
-function assertProposedFollowUp(state: ThreadState, before: ThreadState) {
+/** The observation reached a decision and holds no lease. */
+function assertProposedFollowUp(state: ThreadState, before: ThreadState, attempts = 1) {
   const [captured] = before.observations;
   NodeAssert.ok(captured);
   NodeAssert.deepEqual(state.observations, [
-    { ...captured, status: "processed", attempts: 1, outcome: "approval" },
+    { ...captured, status: "processed", attempts, outcome: "approval" },
   ]);
   NodeAssert.equal(pendingApproval(state).sourceCommandId, captured.commandId);
   NodeAssert.deepEqual({ ...state, observations: before.observations, approvals: [] }, before);
 }
 
-function assertFollowedOnce(state: ThreadState, before: ThreadState, threadId: ThreadId) {
+function assertFollowedOnce(
+  state: ThreadState,
+  before: ThreadState,
+  threadId: ThreadId,
+  attempts = 1,
+) {
   const captured = before.observations[0];
   const [source, followup, ...rest] = state.runs;
   NodeAssert.ok(captured && followup);
@@ -579,7 +596,7 @@ function assertFollowedOnce(state: ThreadState, before: ThreadState, threadId: T
     {
       ...captured,
       status: "processed",
-      attempts: 1,
+      attempts,
       outcome: "continue",
       followupRunId: followup,
     },
@@ -599,13 +616,13 @@ function assertFollowedOnce(state: ThreadState, before: ThreadState, threadId: T
 
 const assertPending = (state: ThreadState) => {
   NodeAssert.deepEqual(
-    state.observations.map(({ status, attempts, leased, outcome }) => ({
+    state.observations.map(({ status, attempts, lease, outcome }) => ({
       status,
       attempts,
-      leased,
+      lease,
       outcome,
     })),
-    [{ status: "pending", attempts: 0, leased: false, outcome: null }],
+    [{ status: "pending", attempts: 0, lease: null, outcome: null }],
   );
   NodeAssert.equal(state.runs.length, 1);
   NodeAssert.deepEqual(state.approvals, []);
@@ -757,8 +774,8 @@ const composeWithoutRouting = Effect.fn("PolicyComposition.composeWithoutRouting
     // The next worker scan would cancel it too, so read what the terminal event itself recorded.
     const { observations: late } = yield* inspect(threads.late);
     NodeAssert.deepEqual(
-      late.map(({ status, attempts, leased }) => ({ status, attempts, leased })),
-      [{ status: "cancelled", attempts: 0, leased: false }],
+      late.map(({ status, attempts, lease }) => ({ status, attempts, lease })),
+      [{ status: "cancelled", attempts: 0, lease: null }],
     );
     NodeAssert.equal(yield* ThreadPolicyContinuationWorker.processOnce(), 0);
     NodeAssert.deepEqual(remotes.calls(), { routing: 0, continuation: 0 });
@@ -829,7 +846,7 @@ const comparable = (state: ThreadState) => ({
   })),
 });
 
-const phases = ["observed", "proposed", "approved", "recovered"] as const;
+const phases = ["observed", "leased", "proposed", "approved", "recovered"] as const;
 type Phase = (typeof phases)[number];
 const crash = {
   routing: ThreadId.make("recovery:routing"),
@@ -841,6 +858,7 @@ const Recovery = Schema.Struct({
   direct: ThreadState,
   followed: ThreadState,
 });
+const killedWorker = "killed-worker";
 const inspectRecovery = Effect.all({
   routing: inspect(crash.routing),
   direct: inspect(crash.direct),
@@ -859,15 +877,18 @@ const outcomeJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Un
 const resultPrefix = "T3_POLICY_COMPOSITION ";
 const report = (json: string) => Console.log(`${resultPrefix}${json}`);
 
-/** Lets commands reach SQLite, then keeps their caller or worker from ever hearing back. */
-const holdAfterCommit = Effect.fn("PolicyComposition.holdAfterCommit")(function* (count: number) {
+/** Stops commands just before or after SQLite commits them; their caller never hears back. */
+const holdCommits = Effect.fn("PolicyComposition.holdCommits")(function* (
+  side: "before" | "after",
+  count: number,
+) {
   const sink = yield* EventSink.EventSinkV2;
   const commit = sink.commitCommand;
   const reached = yield* Deferred.make<void>();
   let held = 0;
   Object.assign(sink, {
     commitCommand: (input: Parameters<typeof commit>[0]) =>
-      commit(input).pipe(
+      (side === "before" ? Effect.void : Effect.asVoid(commit(input))).pipe(
         Effect.andThen(() => {
           held += 1;
           return held === count ? Deferred.succeed(reached, undefined) : Effect.void;
@@ -887,11 +908,76 @@ const holdAfterCommit = Effect.fn("PolicyComposition.holdAfterCommit")(function*
   };
 });
 
+/** Stands still until the check moves it, so a lease ends exactly when asked. Timers stay real. */
+const makeHostClock = Effect.fn("PolicyComposition.makeHostClock")(function* (start: number) {
+  const live = yield* Clock.Clock;
+  let now = start;
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: () => now,
+    currentTimeMillis: Effect.sync(() => now),
+    currentTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: live.monotonicTimeNanos,
+    sleep: (duration) => live.sleep(duration),
+  };
+  return {
+    clock,
+    moveTo: (millis: number) => {
+      now = millis;
+    },
+  };
+});
+
+/** The claim a killed worker held, rebuilt from the lease its database still names. */
+const readClaim = Effect.fn("PolicyComposition.readClaim")(function* (state: ThreadState) {
+  const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+  const [held] = state.observations;
+  NodeAssert.ok(held?.lease);
+  const record = yield* store.get(held.observationId);
+  NodeAssert.ok(record);
+  const { observation, binding, scope, commandId, runOrdinal } = record;
+  const { owner: workerId, token, expiresAt } = held.lease;
+  return {
+    observation,
+    binding,
+    scope,
+    commandId,
+    runOrdinal,
+    workerId,
+    token,
+    expiresAt,
+    attempt: held.attempts,
+  };
+});
+
+/** Whatever a worker tries with an expired claim is refused and changes nothing. */
+const assertLateResultRefused = Effect.fn("PolicyComposition.assertLateResultRefused")(function* (
+  claims: ReadonlyArray<Effect.Success<ReturnType<typeof readClaim>>>,
+) {
+  const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const before = yield* inspectRecovery;
+  for (const claim of claims) {
+    const { commandId } = claim;
+    const receipt = { outcome: "complete", commandId, resultSequence: 0 } as const;
+    NodeAssert.equal(yield* store.complete(claim, receipt), false, "a late result is refused");
+    NodeAssert.equal(yield* store.park(claim, "blocked"), false);
+    NodeAssert.equal(yield* store.retryOrFail(claim, "failed"), false);
+    NodeAssert.equal(yield* store.fail(claim, "failed"), false);
+    const refusal = yield* orchestrator.processThreadContinuation(claim).pipe(Effect.flip);
+    NodeAssert.equal(refusal.reason, "stale-decision");
+  }
+  NodeAssert.deepEqual(yield* inspectRecovery, before);
+});
+
 const runPhase = Effect.fn("PolicyComposition.runPhase")(function* (input: {
   readonly phase: Phase;
   readonly database: string;
   readonly finalized: string;
+  readonly now: number;
 }) {
+  const host = yield* makeHostClock(input.now);
   const remotes = makeRemotes();
   const selection = yield* serveReleases(orders.forward);
   yield* Effect.gen(function* () {
@@ -908,13 +994,35 @@ const runPhase = Effect.fn("PolicyComposition.runPhase")(function* (input: {
       yield* startThread(crash.followed, selectionOf("continuation"));
       yield* settle(crash.direct);
       yield* settle(crash.followed);
-    } else if (input.phase === "proposed") {
-      const held = yield* holdAfterCommit(3);
-      yield* held.fork(orchestrator.dispatch(send(crash.routing)));
-      yield* held.fork(ThreadPolicyContinuationWorker.processOnce("killed-worker"));
+    } else if (input.phase === "leased") {
+      const held = yield* holdCommits("before", 2);
+      yield* held.fork(ThreadPolicyContinuationWorker.processOnce(killedWorker));
       yield* held.reached;
+    } else if (input.phase === "proposed") {
+      const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+      const claims = [yield* readClaim(opened.direct), yield* readClaim(opened.followed)];
+      const expiry = Date.parse(claims[0]!.expiresAt);
+      host.moveTo(expiry - 1);
+      for (const claim of claims) NodeAssert.equal(yield* store.isClaimCurrent(claim), true);
+      NodeAssert.equal(yield* ThreadPolicyContinuationWorker.processOnce("early-worker"), 0);
+      NodeAssert.deepEqual(yield* inspectRecovery, opened, "a dead worker's lease still holds");
+      NodeAssert.deepEqual(remotes.calls(), { routing: 0, continuation: 0 });
+
+      host.moveTo(expiry);
+      yield* assertLateResultRefused(claims);
+      const held = yield* holdCommits("after", 3);
+      yield* held.fork(orchestrator.dispatch(send(crash.routing)));
+      yield* held.fork(
+        Effect.forEach(
+          ["second-worker", "third-worker"],
+          (id) => ThreadPolicyContinuationWorker.processOnce(id),
+          { concurrency: "unbounded" },
+        ),
+      );
+      yield* held.reached;
+      yield* assertLateResultRefused(claims);
     } else if (input.phase === "approved") {
-      const held = yield* holdAfterCommit(2);
+      const held = yield* holdCommits("after", 2);
       for (const state of [opened.routing, opened.followed])
         yield* held.fork(
           orchestrator.respondThreadPolicyApproval(
@@ -947,7 +1055,11 @@ const runPhase = Effect.fn("PolicyComposition.runPhase")(function* (input: {
       }),
     );
     if (input.phase !== "recovered") return yield* Effect.never;
-  }).pipe(Effect.provide(layerHost(input.database, selection, remotes.load)), Effect.scoped);
+  }).pipe(
+    Effect.provide(layerHost(input.database, selection, remotes.load)),
+    Effect.provideService(Clock.Clock, host.clock),
+    Effect.scoped,
+  );
 });
 
 /** Starts this script again as a fresh Node process and returns its one result line. */
@@ -986,6 +1098,7 @@ const spawnSelf = Effect.fn("PolicyComposition.spawnSelf")(function* (
 const runKilledPhase = Effect.fn("PolicyComposition.runKilledPhase")(function* (
   directory: string,
   phase: Phase,
+  now: number,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -995,6 +1108,7 @@ const runKilledPhase = Effect.fn("PolicyComposition.runKilledPhase")(function* (
     `--phase=${phase}`,
     `--database=${path.join(directory, "recovery.sqlite")}`,
     `--finalized=${finalized}`,
+    `--now=${now}`,
   ]);
   const checkpoint = yield* Schema.decodeEffect(checkpointJson)(json);
   NodeAssert.equal(checkpoint.pid, child.pid);
@@ -1013,12 +1127,15 @@ const runKilledPhase = Effect.fn("PolicyComposition.runKilledPhase")(function* (
 const checkProcessLoss = Effect.fn("PolicyComposition.checkProcessLoss")(function* (
   directory: string,
 ) {
-  const observed = yield* runKilledPhase(directory, "observed");
-  const proposed = yield* runKilledPhase(directory, "proposed");
-  const approved = yield* runKilledPhase(directory, "approved");
-  const recovered = yield* runKilledPhase(directory, "recovered");
-  const checkpoints = [observed, proposed, approved, recovered];
-  NodeAssert.equal(new Set(checkpoints.map(({ pid }) => pid)).size, 4);
+  const start = yield* Clock.currentTimeMillis;
+  const expiry = start + ThreadPolicyContinuationStore.LEASE_MS;
+  const observed = yield* runKilledPhase(directory, "observed", start);
+  const leased = yield* runKilledPhase(directory, "leased", start);
+  const proposed = yield* runKilledPhase(directory, "proposed", start);
+  const approved = yield* runKilledPhase(directory, "approved", expiry);
+  const recovered = yield* runKilledPhase(directory, "recovered", expiry);
+  const checkpoints = [observed, leased, proposed, approved, recovered];
+  NodeAssert.equal(new Set(checkpoints.map(({ pid }) => pid)).size, 5);
   for (const [index, checkpoint] of checkpoints.entries())
     NodeAssert.deepEqual(
       checkpoint.opened,
@@ -1029,6 +1146,7 @@ const checkProcessLoss = Effect.fn("PolicyComposition.checkProcessLoss")(functio
     checkpoints.map(({ calls }) => calls),
     [
       { routing: 0, continuation: 0 },
+      { routing: 0, continuation: 2 },
       { routing: 1, continuation: 2 },
       { routing: 0, continuation: 0 },
       { routing: 0, continuation: 0 },
@@ -1039,15 +1157,31 @@ const checkProcessLoss = Effect.fn("PolicyComposition.checkProcessLoss")(functio
   assertPending(first.direct);
   assertPending(first.followed);
   assertInertRouting(second.routing, "pending");
-  assertProposedFollowUp(second.followed, first.followed);
-  assertFollowedOnce(second.direct, first.direct, crash.direct);
+  // The killed worker had both decisions and committed neither, so only its leases remain.
+  for (const name of ["direct", "followed"] as const) {
+    const [captured] = first[name].observations;
+    const token = leased.committed[name].observations[0]?.lease?.token;
+    NodeAssert.ok(captured && token);
+    const lease = {
+      owner: killedWorker,
+      token,
+      expiresAt: DateTime.formatIso(DateTime.makeUnsafe(expiry)),
+    };
+    NodeAssert.deepEqual(leased.committed[name], {
+      ...first[name],
+      observations: [{ ...captured, status: "running", attempts: 1, lease }],
+    });
+  }
+  NodeAssert.deepEqual(leased.committed.routing, first.routing);
+  assertProposedFollowUp(second.followed, first.followed, 2);
+  assertFollowedOnce(second.direct, first.direct, crash.direct, 2);
   assertRoutedOnce(third.routing, second.routing, crash.routing);
-  assertFollowedOnce(third.followed, first.followed, crash.followed);
+  assertFollowedOnce(third.followed, first.followed, crash.followed, 2);
   assertResolved(third.followed, second.followed, "approved");
   NodeAssert.deepEqual(third.direct, second.direct);
   NodeAssert.deepEqual(recovered.committed, third);
   yield* Console.log(
-    "Policy recovery passed. Three hosts were killed after SQLite committed an observation, two proposals and two approvals. Fresh processes found the same identities and receipts, held no lease, called no plugin again and created one child and one follow-up per approval.",
+    "Policy recovery passed. Four hosts were killed: after an observation was committed, while a worker held two leases with uncommitted decisions, and after two proposals and two approvals were committed. The leases held until their expiry, then each was reclaimed once and the dead worker's claims were refused. Committed decisions kept their identities and receipts, called no plugin again and created one child and one follow-up per approval.",
   );
 });
 
@@ -1118,6 +1252,7 @@ const recoverCommand = Command.make(
     phase: Flag.Literals("phase", phases),
     database: Flag.String("database"),
     finalized: Flag.String("finalized"),
+    now: Flag.Int("now"),
   },
   runPhase,
 );

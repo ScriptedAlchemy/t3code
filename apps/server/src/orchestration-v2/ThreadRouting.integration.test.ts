@@ -1,5 +1,8 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type ModelSelection,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -9,20 +12,27 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
+import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   activate,
+  awaitProviderTurn,
+  awaitRunStatus,
   create,
   createProject,
+  decodeState,
   identity,
   layerRuntime,
   plan,
@@ -31,11 +41,14 @@ import {
 } from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import { prepareRelatedWork } from "../plugins/ThreadPolicyPlanner.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as PolicyApproval from "./PolicyApproval.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 
@@ -355,4 +368,168 @@ it.effect("reserves a derived child ID even after the occupying thread is delete
       yield* checkRollback(parent, before);
     }
   }).pipe(Effect.provide(layerRuntime("routing-collision")), Effect.scoped),
+);
+
+it.effect("wakes a parent once with its child's early result, which cannot delegate again", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-routing-source-" });
+    const provider = yield* makeControlledProvider(providerInstanceId, {
+      onSteer: () => Effect.void,
+    });
+    yield* Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
+      const inputs: Array<FeatureThreadRoutingInput> = [];
+      yield* activate((input) => {
+        inputs.push(input);
+        const count = decodeState(input.snapshot.state).count + 1;
+        const key = `review-${count}`;
+        return {
+          type: "augment",
+          plan: plan(count, input.source?.createdBy === "user" ? [{ ...review, key }] : []),
+        };
+      });
+      yield* createProject(root);
+      const { threadId } = create("routing-source");
+      yield* api.dispatch(create("routing-source"));
+      const [parentRun] = (yield* api.getThreadProjection(threadId)).runs;
+      const [task] = (yield* api.getThreadProjection(threadId)).subagents;
+      const childId = task!.childThreadId!;
+      const [childRun] = (yield* api.getThreadProjection(childId)).runs;
+      yield* worker.drain();
+      yield* awaitProviderTurn(threadId, parentRun!.id);
+      yield* awaitProviderTurn(childId, childRun!.id);
+
+      yield* provider.finish(childRun!.id, "completed");
+      yield* sink.stream({ threadId, afterSequence: 0, eventType: "subagent.updated" }).pipe(
+        Stream.filter(
+          ({ event }) => event.type === "subagent.updated" && event.payload.status === "completed",
+        ),
+        Stream.runHead,
+      );
+      const early = (yield* api.getThreadProjection(threadId)).runs[0]!;
+      assert.strictEqual(early.status, "running");
+      assert.deepEqual(early.delegatedCompletion?.delivery?.taskIds, [task!.id]);
+      const wake = yield* sink
+        .stream({ threadId, afterSequence: 0, eventType: "message.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "message.updated" && event.payload.delegatedCompletion !== undefined,
+          ),
+          Stream.runHead,
+        );
+      assert.isTrue(Option.isSome(wake));
+      yield* worker.drain();
+      yield* provider.finish(parentRun!.id, "completed");
+      yield* awaitRunStatus(threadId, parentRun!.id, "completed", 0);
+      yield* worker.drain();
+
+      const agent = { createdBy: "agent", creationSource: "server" } as const;
+      const system = { createdBy: "system", creationSource: "server" } as const;
+      yield* api.dispatch({ ...send(threadId, "routing-system", "Review the patch"), ...system });
+      const next = (yield* api.getThreadProjection(threadId)).runs.at(-1)!;
+      yield* worker.drain();
+      yield* awaitProviderTurn(threadId, next.id);
+      yield* provider.finish(next.id, "completed");
+      yield* awaitRunStatus(threadId, next.id, "completed", 0);
+      yield* worker.drain();
+      yield* api.dispatch(send(threadId, "routing-person", "Review the patch"));
+      const person = { createdBy: "user", creationSource: "web" } as const;
+      assert.deepEqual(
+        inputs.map(({ source }) => source),
+        [person, agent, system, person],
+      );
+      const settled = yield* api.getThreadProjection(threadId);
+      assert.lengthOf(
+        settled.messages.filter((message) => message.delegatedCompletion !== undefined),
+        1,
+      );
+      assert.deepEqual(
+        settled.subagents.map((entry) => entry.policyOwnership?.key),
+        ["review-1", "review-4"],
+      );
+
+      const { binding, source: _source, ...unsigned } = inputs[0]!;
+      const pin = yield* registry.resolve(binding);
+      const refusal = yield* pin.routing!.decide(unsigned).pipe(Effect.flip);
+      assert.strictEqual(refusal.reason, "invalid-input");
+      assert.lengthOf(inputs, 4);
+    }).pipe(Effect.provide(layerRuntime("routing-source", undefined, provider.layer)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["same", "missing", "different"] as const)(
+  "settles a saved decision without calling its plugin again when the saved author is the %s one",
+  (saved) =>
+    Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const inputs: Array<FeatureThreadRoutingInput> = [];
+      yield* activate(
+        (input) => {
+          inputs.push(input);
+          return { type: "needs-approval", summary: "Review the patch", plan: plan(1, [review]) };
+        },
+        undefined,
+        14,
+      );
+      yield* createProject();
+      const { initialMessage: _draft, ...parent } = create("saved-author");
+      const { threadId } = parent;
+      yield* api.dispatch(parent);
+      const source = send(threadId, "saved-author:source", "Review the patch");
+      const principal = "routing-reviewer";
+      yield* api
+        .dispatch(source)
+        .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, principal));
+      assert.lengthOf(inputs, 1);
+      assert.notProperty(inputs[0], "source", "formats before 15 decode an exact input");
+
+      const author = { createdBy: "user", creationSource: "web" };
+      const field = "$.payload.routing.request.source";
+      const [stored] = yield* sql<{ readonly author: string }>`
+        SELECT json_extract(record_json, ${field}) AS author FROM plugin_thread_policy_approvals`;
+      assert.deepEqual(JSON.parse(stored!.author), author);
+      if (saved === "missing")
+        yield* sql`UPDATE plugin_thread_policy_approvals
+          SET record_json = json_remove(record_json, ${field})`;
+      if (saved === "different")
+        yield* sql`UPDATE plugin_thread_policy_approvals
+          SET record_json = json_set(record_json, ${field + ".createdBy"}, 'agent')`;
+
+      const commit = vi.spyOn(sink, "commitCommand");
+      const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+      const { scope } = identity(threadId);
+      const [proposal] = yield* api.listThreadPolicyApprovals({ scope }, scopes);
+      const response = {
+        scope,
+        proposalId: proposal!.id,
+        digest: proposal!.digest,
+        decision: "approve" as const,
+        commandId: CommandId.make("saved-author:approve"),
+      };
+      const answer = yield* api.respondThreadPolicyApproval(response, scopes, principal);
+      const projection = yield* api.getThreadProjection(threadId);
+      const plans = commit.mock.calls.flatMap(([input]) => input.domainPlan ?? []);
+      if (saved === "different") {
+        assert.strictEqual(answer.approval.status, "stale");
+        assert.isEmpty(plans);
+        assert.isEmpty(projection.runs);
+        assert.isEmpty(projection.subagents);
+      } else {
+        assert.strictEqual(answer.approval.status, "approved");
+        assert.lengthOf(projection.subagents, 1);
+        assert.lengthOf(plans, 1);
+        assert.deepEqual(
+          JSON.parse(plans[0]!.write.fingerprint).source,
+          saved === "same" ? author : undefined,
+        );
+      }
+      assert.lengthOf(inputs, 1);
+    }).pipe(Effect.provide(layerRuntime("saved-author-" + saved)), Effect.scoped),
 );

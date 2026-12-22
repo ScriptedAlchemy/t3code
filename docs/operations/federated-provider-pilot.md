@@ -482,9 +482,9 @@ This check loads two built plugins into one host: one routes messages and one co
 node apps/server/scripts/check-policy-composition.ts
 ```
 
-It covers approvals, a missing plugin and its return, in both plugin orders. It also kills three hosts with `SIGKILL` and reopens their database. Each kill follows a SQLite commit and comes before the worker or caller gets a result.
+It covers approvals, a missing plugin and its return, in both plugin orders. It also kills four hosts with `SIGKILL` and reopens their database. Three kills follow a SQLite commit and come before the worker or caller gets a result. The fourth lands while a worker holds leases on decisions it has not committed. The next host must wait for those leases to expire, reclaim each once and refuse the dead worker's claims.
 
-A killed process is not a power loss. Provider workers stay off and the check ends runs itself, so it proves nothing about live delivery or a lease that expires while a worker holds it.
+A killed process is not a power loss. Provider workers stay off and the check ends runs itself, so it proves nothing about live delivery. The check sets the host clock to reach a lease's expiry, so it does not measure real waiting.
 
 ### Project worker evidence
 
