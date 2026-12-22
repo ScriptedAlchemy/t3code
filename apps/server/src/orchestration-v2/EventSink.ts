@@ -2665,6 +2665,17 @@ const layerBase: Layer.Layer<
             input.threadId,
             input.cancelUnsettledEffects,
           );
+          yield* effectOutbox.enqueue(effects);
+          const receipt: CommandReceiptStore.CommandReceiptV2 = {
+            commandId: input.commandId,
+            threadId: input.threadId,
+            commandType: input.commandType,
+            acceptedAt: input.acceptedAt,
+            resultSequence: sequence,
+            status: "accepted",
+            error: null,
+          };
+          yield* commandReceipts.upsert(receipt);
           // Stop's steers stay pending until their run ends, which reports them.
           const stoppedSteers =
             input.commandType === "thread.delete" || coreCancelled.length === 0
@@ -2681,17 +2692,6 @@ const layerBase: Layer.Layer<
             yield* applyStoredEvents(stored);
             storedEvents.push(...stored);
           }
-          yield* effectOutbox.enqueue(effects);
-          const receipt: CommandReceiptStore.CommandReceiptV2 = {
-            commandId: input.commandId,
-            threadId: input.threadId,
-            commandType: input.commandType,
-            acceptedAt: input.acceptedAt,
-            resultSequence: sequence,
-            status: "accepted",
-            error: null,
-          };
-          yield* commandReceipts.upsert(receipt);
           if (
             resolution !== undefined &&
             resolvingApproval !== undefined &&
