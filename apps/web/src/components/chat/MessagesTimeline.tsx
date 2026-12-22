@@ -34,6 +34,7 @@ import {
   type OrchestrationV2TurnItem,
   type RunAttemptId,
   type ServerProviderSkill,
+  type ThreadPolicyApprovalMessage,
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -344,6 +345,7 @@ interface MessagesTimelineProps {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
   }) => Promise<void>;
+  onRestoreHeldMessage?: (message: ThreadPolicyApprovalMessage) => Promise<string | null>;
   supportsConversationRollback: boolean;
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
@@ -467,6 +469,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   parentThreadLink = null,
   workflowOpening = null,
   onForkFromRun,
+  onRestoreHeldMessage,
   supportsConversationRollback,
   threadStartCheckpointAvailable = false,
   availableRevertTurnCounts,
@@ -1544,6 +1547,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     turnItemSource,
     workflowOpening,
     onForkFromRun,
+    onRestoreHeldMessage,
     onToggleTurnFold,
     onToggleAttemptFold,
     onToggleWorkGroup,

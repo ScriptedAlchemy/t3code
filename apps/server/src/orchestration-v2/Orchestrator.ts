@@ -34,6 +34,8 @@ import {
   ThreadPolicyReadInput,
   ThreadPolicyRebindRequest,
   ThreadPolicyApprovalListInput,
+  type ThreadPolicyApprovalMessage,
+  type ThreadPolicyApprovalMessageInput,
   ThreadPolicyApprovalRespondRequest,
   type ThreadPolicyApproval,
   type ThreadPolicyApprovalRespondResult,
@@ -679,6 +681,14 @@ export interface OrchestratorV2Shape {
     scopes: ReadonlyArray<string>,
   ) => Effect.Effect<
     ReadonlyArray<ThreadPolicyApproval>,
+    ThreadPolicyOperationError,
+    ServerEnvironment.ServerEnvironmentIdentity
+  >;
+  readonly getThreadPolicyApprovalMessage: (
+    input: ThreadPolicyApprovalMessageInput,
+    scopes: ReadonlyArray<string>,
+  ) => Effect.Effect<
+    ThreadPolicyApprovalMessage | null,
     ThreadPolicyOperationError,
     ServerEnvironment.ServerEnvironmentIdentity
   >;
@@ -22150,6 +22160,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(Effect.mapError((cause) => approvalOperationError(cause, request.scope.threadId)));
   });
 
+  const getThreadPolicyApprovalMessage: OrchestratorV2Shape["getThreadPolicyApprovalMessage"] =
+    Effect.fn("OrchestratorV2.getThreadPolicyApprovalMessage")(function* (input, scopes) {
+      yield* authorizeThreadPolicy(input.scope, scopes, AuthOrchestrationReadScope);
+      if (approvalStore === undefined)
+        return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+      yield* commandReceipts.assertPolicyScope(input.scope);
+      const record = yield* approvalStore
+        .get(input.proposalId, input.scope)
+        .pipe(Effect.mapError((cause) => approvalOperationError(cause, input.scope.threadId)));
+      if (record === null) return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
+      return yield* Effect.try({
+        try: () => PolicyApproval.heldMessage(PolicyApproval.readPayload(record)),
+        catch: () => new ThreadPolicyOperationError({ code: "unavailable" }),
+      });
+    });
+
   const recoverThreadPolicyApproval: OrchestratorV2Shape["recoverThreadPolicyApproval"] = Effect.fn(
     "OrchestratorV2.recoverThreadPolicyApproval",
   )(function* (input, scopes, principal) {
@@ -22576,6 +22602,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   return OrchestratorV2.of({
     listThreadPolicyApprovals,
+    getThreadPolicyApprovalMessage,
     respondThreadPolicyApproval,
     recoverThreadPolicyApproval,
     processThreadContinuation,

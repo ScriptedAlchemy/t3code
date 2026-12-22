@@ -197,8 +197,14 @@ export async function importComposerContextClipboard(
   }
 }
 
-async function importAttachment(
-  record: Extract<ComposerContextRecord, { attachmentId: string }>,
+type ImportableAttachment = Pick<
+  Extract<ComposerContextRecord, { attachmentId: string }>,
+  "kind" | "attachmentId" | "name" | "mimeType" | "source"
+>;
+
+/** Copies an attachment an environment holds into a file a draft can own. */
+export async function importAttachment(
+  record: ImportableAttachment,
   environmentId: EnvironmentId,
   signal: AbortSignal,
 ): Promise<DraftComposerAttachment> {
@@ -265,7 +271,7 @@ async function importAttachment(
 }
 
 async function persistImportedAttachment(
-  record: Extract<ComposerContextRecord, { attachmentId: string }>,
+  record: ImportableAttachment,
   uri: string,
   signal: AbortSignal,
 ): Promise<DraftComposerAttachment> {

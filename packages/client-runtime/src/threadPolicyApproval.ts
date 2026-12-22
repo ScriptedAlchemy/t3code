@@ -1,4 +1,12 @@
-import type { ThreadPolicyApproval } from "@t3tools/contracts";
+import type {
+  OrchestrationV2TurnItem,
+  ThreadPolicyApproval,
+  ThreadPolicyApprovalMessage,
+} from "@t3tools/contracts";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -12,6 +20,30 @@ const STATUS_LABELS = {
   cancelled: msg("Cancelled"),
   stale: msg("No longer available"),
 } satisfies Record<ThreadPolicyApproval["status"], string>;
+
+/** Whether a reset to another policy would leave an approval that can no longer be approved. */
+export function hasPendingPolicyApproval(
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
+): boolean {
+  return (
+    turnItems?.some(
+      (item) => item.type === "system_notice" && item.policyApproval?.status === "pending",
+    ) === true
+  );
+}
+
+/** A held message as a card shows it: context chips by their labels, attachments by name. */
+export function heldApprovalMessageDisplay(message: ThreadPolicyApprovalMessage) {
+  return {
+    text:
+      message.text === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
+        ? ""
+        : replaceComposerContextReferences(message.text, (reference) => reference.label),
+    attachmentNames: message.attachments.map((attachment) => attachment.name),
+    /** An agent's message was never in this user's composer. */
+    restorable: message.createdBy === "user",
+  };
+}
 
 export function threadPolicyApprovalDisplay(
   input: {
@@ -60,6 +92,9 @@ export function threadPolicyApprovalDisplay(
     pending,
     busy,
     uncertain,
+    /** An approved message is already in the timeline. */
+    showsHeldMessage: approval.status !== "approved",
+    endedUnsent: !pending && approval.status !== "approved" && input.local && input.permitted,
     canRespond: canAct && !uncertain,
     canRecover: canAct && uncertain,
     canRetry: canAct && state?.phase === "missing",

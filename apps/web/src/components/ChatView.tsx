@@ -29,6 +29,7 @@ import { environmentFileAttachmentBytes } from "./chat/composerAttachmentFiles";
 import { useComposerSelection } from "./chat/useComposerSelection";
 import { useComposerFocus } from "./chat/useComposerFocus";
 import { useProjectCloneBanner } from "./chat/useProjectCloneBanner";
+import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-approval";
 import { useThreadPolicyRecoveryBanner } from "./chat/useThreadPolicyRecoveryBanner";
 import { useAttachmentPreviewHandoff } from "./chat/useAttachmentPreviewHandoff";
 import {
@@ -1710,6 +1711,7 @@ export default function ChatView(props: ChatViewProps) {
     projectId: activeThread?.projectId ?? null,
     threadId: isServerThread ? (activeThread?.id ?? null) : null,
     policy: serverProjection?.thread.policy,
+    approvalsWaiting: hasPendingPolicyApproval(serverProjection?.turnItems),
   });
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
   const candidateInstanceIds = [
@@ -3581,8 +3583,12 @@ export default function ChatView(props: ChatViewProps) {
   );
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
-  const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
-    useTimelineRewind({
+  const {
+    onConfirmRevertStable,
+    onForkFromRunStable,
+    onRestoreHeldMessageStable,
+    onRevertTimelineTurnStable,
+  } = useTimelineRewind({
       environmentId,
       routeThreadRef,
       routeThreadKey,
@@ -4397,6 +4403,7 @@ export default function ChatView(props: ChatViewProps) {
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
+                  onRestoreHeldMessage={onRestoreHeldMessageStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   isRevertingCheckpoint={isRevertingCheckpoint}

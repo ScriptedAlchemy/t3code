@@ -2,6 +2,7 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import type {
+  ThreadPolicyApprovalMessage,
   ProviderApprovalDecision,
   ResponseContextRecord,
   RuntimeRequestId,
@@ -95,6 +96,10 @@ export interface TimelineRowSharedState {
   /** Absent hides "Fork from this response", as in the guest view. */
   onForkFromRun:
     | ((input: { readonly sourceThreadId: ThreadId; readonly runId: RunId }) => Promise<void>)
+    | undefined;
+  /** Puts an unsent held message in the composer and returns the error to show, if any. */
+  onRestoreHeldMessage:
+    | ((message: ThreadPolicyApprovalMessage) => Promise<string | null>)
     | undefined;
   onToggleTurnFold: (runId: RunId) => void;
   onToggleAttemptFold: (attemptId: RunAttemptId) => void;

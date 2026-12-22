@@ -321,6 +321,12 @@ export const ThreadPolicyApprovalListInput = Schema.Struct({
 });
 export type ThreadPolicyApprovalListInput = typeof ThreadPolicyApprovalListInput.Type;
 
+export const ThreadPolicyApprovalMessageInput = Schema.Struct({
+  scope: ThreadPolicyScope,
+  proposalId: Identifier,
+});
+export type ThreadPolicyApprovalMessageInput = typeof ThreadPolicyApprovalMessageInput.Type;
+
 export const ThreadPolicyApprovalRespondRequest = Schema.Struct({
   scope: ThreadPolicyScope,
   proposalId: Identifier,
