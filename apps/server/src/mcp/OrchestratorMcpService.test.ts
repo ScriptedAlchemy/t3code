@@ -6024,6 +6024,29 @@ describe("OrchestratorMcpService thread stop", () => {
           });
           yield* worker.drain();
           assert.equal(sent.status, "queued");
+          // A person's queued message outlives the task even after the parent rewrites it.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("person-queued"),
+            threadId: childThreadId,
+            messageId: MessageId.make("message:person-queued"),
+            text: "Then tell me",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const persons = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("parent-edits-person-queued"),
+            threadId: childThreadId,
+            runId: persons.id,
+            text: "Then tell the user",
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: parentThreadId,
+          });
           const cancelled = yield* service.cancelTask(owner, {
             taskId: task.id,
             clientRequestId: "cancel-task",
@@ -6036,7 +6059,9 @@ describe("OrchestratorMcpService thread stop", () => {
             "interrupted",
           );
           assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
-          assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
+          assert.equal(childAfter.runs.find((run) => run.id === persons.id)?.status, "queued");
+          const runs = childAfter.runs.filter((run) => run.id !== persons.id);
+          assert.isFalse(Orchestrator.threadHasUnfinishedWork({ ...childAfter, runs }));
         }).pipe(Effect.provide(layerTest));
       }),
   );

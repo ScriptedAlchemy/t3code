@@ -116,6 +116,10 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
+    case "queued-run.edit": {
+      const { senderThreadId: _senderThreadId, linkedSender: _linkedSender, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
     case "message.dispatch":
     case "runtime-request.respond":
     case "thread.fork":
