@@ -614,6 +614,8 @@ type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run
   /** Closes a settled run to late tool calls when it has no provider turn left to interrupt. */
   readonly markSettled?: true;
 };
+const STOP_CHILD_LOCK_WAIT = "2 seconds";
+
 /** A child that a parent's Stop reached, with its thread lock held. */
 interface StoppedChild {
   readonly threadId: ThreadId;
@@ -21110,6 +21112,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   /**
    * Locks every ordinary child below a thread whose lock the caller holds, ancestors first. Each
    * child's tasks are read under its own lock, so nothing new is delegated below it meanwhile.
+   * A child that stays busy is left, with everything below it, to the Stop's cleanup.
    */
   const withDelegatedChildLocks = <A, E, R>(
     rootThreadId: ThreadId,
@@ -21135,13 +21138,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }).pipe(Effect.as([])),
         ),
         Effect.flatMap((found) => {
-          const all = [...children, ...found];
-          const next = all[locked];
-          return next === undefined
-            ? use(all)
-            : threadDispatch.withLock(next.threadId, lockBelow(next.threadId, all, locked + 1));
+          return lockNext([...children, ...found], locked);
         }),
       );
+    const lockNext = (
+      children: ReadonlyArray<StoppedChild>,
+      locked: number,
+    ): Effect.Effect<A, E, R> => {
+      const next = children[locked];
+      if (next === undefined) return use(children);
+      return KeyedLock.withLockWithin(
+        threadDispatch,
+        next.threadId,
+        STOP_CHILD_LOCK_WAIT,
+        lockBelow(next.threadId, children, locked + 1),
+        Effect.logWarning("Stop left a busy delegated child to cleanup", {
+          threadId: next.threadId,
+        }).pipe(
+          Effect.andThen(Effect.suspend(() => lockNext(children.toSpliced(locked, 1), locked))),
+        ),
+      );
+    };
     return lockBelow(rootThreadId, [], 0);
   };
 

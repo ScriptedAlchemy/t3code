@@ -65,6 +65,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { pendingStoppedDelegatedTasks } from "./RestartBackgroundNote.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
@@ -3386,6 +3387,31 @@ it.effect("a stopped child is not woken by a grandchild that finishes before cle
     assert.equal(woken.delegatedCompletion?.disposition, "stopped");
     yield* cleanUpAfterStop(effectId);
     assert.deepEqual((yield* threadState(childThreadId)).runs, ["completed"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a busy grandchild does not hold up Stop, and cleanup still stops it", () =>
+  Effect.gen(function* () {
+    const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const parentThreadId = ThreadId.make("thread:busy-grandchild");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "child");
+    const grandchildThreadId = yield* delegate(childThreadId, "grandchild");
+    const holder = yield* threadDispatch
+      .withLock(grandchildThreadId, Effect.never)
+      .pipe(Effect.forkChild({ startImmediately: true }));
+
+    const effectId = yield* Effect.raceFirst(
+      stopParent(parentThreadId),
+      Effect.forever(TestClock.adjust("1 second")),
+    );
+    assert.deepEqual((yield* threadState(childThreadId)).runs, ["interrupted"]);
+    assert.notDeepEqual((yield* threadState(grandchildThreadId)).runs, ["interrupted"]);
+
+    yield* Fiber.interrupt(holder);
+    yield* cleanUpAfterStop(effectId);
+    assert.deepEqual((yield* threadState(grandchildThreadId)).runs, ["interrupted"]);
   }).pipe(Effect.provide(layerTest)),
 );
 
