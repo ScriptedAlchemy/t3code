@@ -78,6 +78,10 @@ const OMITTED_SOURCE = "tla-ts/omitted";
 const modelSource = (result: ModelResult) =>
   `tla-ts/${isVerdict(result) ? "model" : result.status === "pending" ? "pending" : "stopped"}/${result.name}`;
 
+/** The source of the "still being checked" notice about the model a verdict's source names. */
+export const pendingSource = (sourceId: string) =>
+  sourceId.replace("tla-ts/model/", "tla-ts/pending/");
+
 const explored = (result: { states: number; depth: number }) =>
   `${result.states} states, depth ${result.depth}`;
 

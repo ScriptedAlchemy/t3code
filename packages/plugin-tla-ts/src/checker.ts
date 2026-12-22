@@ -22,7 +22,9 @@ import {
   type TlaSnapshot,
 } from "./model.ts";
 
-const CACHED_RESULTS = 64;
+/** Only the checkouts that asked most recently have their models checked and their results kept. */
+const MAX_CHECKOUTS = 64;
+const CACHED_RESULTS = MAX_CHECKOUTS * MAX_MODELS;
 /** How long a reply waits for running checks, so a quick one still reaches the turn that asked. */
 const GRACE = "300 millis";
 /** Lets later models run after one that cannot finish within the host's two-minute silence limit. */
@@ -43,7 +45,7 @@ export const makeChecker = Effect.gen(function* () {
   const cache = new Map<string, ModelResult>();
   /** Models an earlier worker gave up on. They run last, so they cannot starve the others. */
   const slow = new Set<string>();
-  /** The models each checkout still needs a result for, as its latest request read them. */
+  /** The models each checkout needs a result for, as its latest request read them. */
   const wanted = new Map<string, ReadonlyArray<Source>>();
   const finished = yield* Queue.unbounded<void>();
   let progress = Deferred.makeUnsafe<void>();
@@ -63,9 +65,10 @@ export const makeChecker = Effect.gen(function* () {
     clearTimeout(running?.limit);
     running = undefined;
     cache.set(result.revision, result);
+    const kept = new Set([...wanted.values()].flat().map(({ revision }) => revision));
     for (const stale of cache.keys()) {
       if (cache.size <= CACHED_RESULTS) break;
-      cache.delete(stale);
+      if (!kept.has(stale)) cache.delete(stale);
     }
     Queue.offerUnsafe(finished, undefined);
     advance();
@@ -101,7 +104,7 @@ export const makeChecker = Effect.gen(function* () {
       void stopThread();
     }
     const source = sources.find(({ revision }) => !slow.has(revision)) ?? sources[0];
-    if (!source) return wanted.clear();
+    if (!source) return;
     // oxlint-disable-next-line effecttsgo/global-timers -- Thread events drive this outside any fiber.
     running = { source, limit: setTimeout(() => giveUp("timeout"), CHECK_LIMIT_MS) };
     thread ??= startThread();
@@ -197,7 +200,11 @@ export const makeChecker = Effect.gen(function* () {
       const { sources, omitted, revision } = yield* scan(root);
       const unfinished = () => sources.filter((source) => !cache.has(source.revision));
       wanted.delete(root);
-      wanted.set(root, unfinished());
+      wanted.set(root, sources);
+      for (const stale of wanted.keys()) {
+        if (wanted.size <= MAX_CHECKOUTS) break;
+        wanted.delete(stale);
+      }
       advance();
       yield* Effect.suspend(() => Deferred.await(progress)).pipe(
         Effect.repeat({ while: () => unfinished().length > 0 }),

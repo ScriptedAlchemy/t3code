@@ -20,16 +20,19 @@ import {
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 
 import {
   MODEL_DIRECTORY,
   TlaReport,
   TlaSnapshot,
   itemsCurrent,
+  pendingSource,
   reportItems,
   type WorkerInput,
 } from "./model.ts";
@@ -54,9 +57,13 @@ const READ_WAIT_MS = 5_000;
 
 /** Replaces a worker that stopped answering. A cold start on a busy machine can take 12 seconds. */
 const REPLY_LIMIT = "60 seconds";
+/** A changed project closes its worker shortly before the host starts the next one. */
+const REPLACEMENT_WAIT = "500 millis";
 
 interface ProjectLifetime {
   readonly scope: Scope.Scope;
+  /** The host also sends one request at a time, but time spent in its queue would count as silence. */
+  readonly sending: Semaphore.Semaphore;
   starting?: Fiber.Fiber<unknown, unknown> | undefined;
 }
 const lifetimes = new Map<string, Deferred.Deferred<ProjectLifetime>>();
@@ -72,8 +79,9 @@ const lifetimeOf = (projectId: string) => {
 const run = Effect.gen(function* () {
   const { projectId } = (yield* FeatureProjectWorker).project;
   const scope = yield* Effect.scope;
-  yield* Effect.acquireRelease(Deferred.succeed(lifetimeOf(projectId), { scope }), () =>
-    Effect.sync(() => lifetimes.delete(projectId)),
+  yield* Effect.acquireRelease(
+    Deferred.succeed(lifetimeOf(projectId), { scope, sending: Semaphore.makeUnsafe(1) }),
+    () => Effect.sync(() => lifetimes.delete(projectId)),
   );
   return yield* Effect.never;
 });
@@ -83,27 +91,37 @@ const run = Effect.gen(function* () {
  * the next one start cold. Requests therefore run in the project worker's own lifetime, and callers
  * only stop waiting. The host still discards a reply whose caller has gone.
  */
-const persistent = <E>(projectId: string, query: Query<E>): Query<E | "unavailable"> =>
+export const persistent = <E>(projectId: string, query: Query<E>): Query<E | "unavailable"> =>
   Effect.fn("TlaTs.query")(function* (input) {
-    const lifetime = yield* Deferred.await(lifetimeOf(projectId));
+    const unavailable = Effect.fail("unavailable" as const);
+    // The host holds a request while its first workers start, and refuses it if none is coming.
+    const refused = Effect.exit(query({ action: "start" })).pipe(
+      Effect.andThen(Effect.sleep(REPLACEMENT_WAIT)),
+      Effect.andThen(unavailable),
+    );
+    const lifetime = yield* Effect.raceFirst(Deferred.await(lifetimeOf(projectId)), refused);
     const send = (request: typeof WorkerInput.Type) =>
       query(request).pipe(
         Effect.timeoutOrElse({
           duration: REPLY_LIMIT,
-          orElse: () => Effect.fail("unavailable" as const),
+          orElse: () => unavailable,
         }),
+        lifetime.sending.withPermits(1),
         Effect.forkIn(lifetime.scope, { startImmediately: true }),
       );
-    if (!lifetime.starting) {
-      const starting = yield* send({ action: "start" });
+    let { starting } = lifetime;
+    if (!starting) {
+      starting = yield* send({ action: "start" });
       lifetime.starting = starting;
       starting.addObserver(() => {
         lifetime.starting = undefined;
       });
     }
     // The host rejects this reply once the caller that sent it is gone, but the worker is up.
-    yield* Fiber.await(lifetime.starting);
-    return yield* Fiber.join(yield* send(input));
+    yield* Fiber.await(starting);
+    const exit = yield* Fiber.await(yield* send(input));
+    // Closing the project worker interrupts its requests. Joining one would interrupt the turn.
+    return yield* Exit.hasInterrupts(exit) ? unavailable : exit;
   });
 
 const runCheck = <E>(query: Query<E>) =>
@@ -138,17 +156,22 @@ const collect: FeatureContextImplementation["collect"] = Effect.fn("TlaTs.collec
   if (items.length === 0) return [];
   const invocation = yield* FeatureContextInvocation;
   const { id, continuityEpoch } = yield* invocation.readNativeSession;
-  const fresh = [];
-  for (const item of items) {
-    const { items: latest, coverage } = yield* invocation.queryDeliveries({
-      source: { sourceId: item.sourceId },
+  const latest = (sourceId: string) =>
+    invocation.queryDeliveries({
+      source: { sourceId },
       nativeSession: { id, continuityEpoch },
       limit: 1,
     });
-    const last = latest[0];
+  const fresh = [];
+  for (const item of items) {
+    const { items: deliveries, coverage } = yield* latest(item.sourceId);
+    const last = deliveries[0];
+    // A model restored to an already reported version still needs its verdict after a later notice.
+    const notice = (yield* latest(pendingSource(item.sourceId))).items[0];
     const known =
       coverage === "complete" &&
       last?.kind === "delivery" &&
+      (notice === undefined || notice.sequence <= last.sequence) &&
       !last.contentErased &&
       last.receipt.status === "accepted" &&
       last.receipt.sources.some(
