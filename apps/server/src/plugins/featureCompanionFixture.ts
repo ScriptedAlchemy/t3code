@@ -1,6 +1,9 @@
 import { canonicalizeJson } from "@t3tools/contracts";
 import { NodeApiVersion } from "@t3tools/plugin-api/feature-installation";
-import { FEATURE_PLUGIN_API_VERSION } from "@t3tools/plugin-api/feature-release";
+import {
+  FEATURE_PLUGIN_API_VERSION,
+  type FeaturePluginRelease,
+} from "@t3tools/plugin-api/feature-release";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -30,6 +33,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly invalidExpansion?: boolean;
     readonly nodeOnly?: boolean;
     readonly resourceTarget?: string;
+    readonly finalizations?: Pick<FeaturePluginRelease, "domains" | "finalizations">;
   } = {},
 ) {
   const releaseId = options.releaseId ?? "companion-v1";
@@ -108,43 +112,45 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
         },
       }),
     },
-    ...(!options.hosted && {
-      projectWorkers: [
-        {
-          localId: "project",
-          version: 1,
-          resources: [
-            {
-              localId: "engine",
-              kind: options.nativeWorker ? "native-worker" : "node-worker",
-              path: "engine.mjs",
-              sha256: engine.sha256,
-              size: engine.size,
-              platforms: ["darwin"],
-              architectures: ["arm64"],
-              maxInputBytes: 1024,
-              maxFrameBytes: 1024,
-            },
-            ...(data
-              ? [
-                  {
-                    localId: "data",
-                    kind: "data",
-                    path: "data.gz",
-                    sha256: data.sha256,
-                    size: data.size,
-                    gzip: { size: "compiled addon".length, sha256: "f".repeat(64) },
-                    platforms: ["darwin"],
-                    architectures: ["arm64"],
-                    maxInputBytes: 1024,
-                    maxFrameBytes: 1024,
-                  },
-                ]
-              : []),
-          ],
-        },
-      ],
-    }),
+    ...options.finalizations,
+    ...(!options.hosted &&
+      !options.finalizations && {
+        projectWorkers: [
+          {
+            localId: "project",
+            version: 1,
+            resources: [
+              {
+                localId: "engine",
+                kind: options.nativeWorker ? "native-worker" : "node-worker",
+                path: "engine.mjs",
+                sha256: engine.sha256,
+                size: engine.size,
+                platforms: ["darwin"],
+                architectures: ["arm64"],
+                maxInputBytes: 1024,
+                maxFrameBytes: 1024,
+              },
+              ...(data
+                ? [
+                    {
+                      localId: "data",
+                      kind: "data",
+                      path: "data.gz",
+                      sha256: data.sha256,
+                      size: data.size,
+                      gzip: { size: "compiled addon".length, sha256: "f".repeat(64) },
+                      platforms: ["darwin"],
+                      architectures: ["arm64"],
+                      maxInputBytes: 1024,
+                      maxFrameBytes: 1024,
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ],
+      }),
   };
   const artifact = path.join(root, "plugin-artifacts", "installed", inventorySha256);
   for (const [file, bytes] of contents) {

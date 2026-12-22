@@ -181,7 +181,7 @@ export const executePolicyRequest = Effect.fn("FeatureClient.threadPolicyRequest
   );
 });
 
-const matchesRequest = (
+export const matchesThreadPolicyReceipt = (
   result: ThreadPolicyRecoveryResult | ThreadPolicyRebindResult,
   request: ThreadPolicyRebindRequest,
 ) =>
@@ -226,7 +226,7 @@ export const rebindFeatureThreadPolicy = Effect.fn("FeatureClient.rebindThreadPo
       (session, payload) =>
         requestInSession(session, ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy, payload),
       true,
-      matchesRequest,
+      matchesThreadPolicyReceipt,
     ),
 );
 
@@ -243,7 +243,7 @@ export const recoverFeatureThreadPolicy = Effect.fn("FeatureClient.recoverThread
       (session, payload) =>
         requestInSession(session, ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy, payload),
       false,
-      matchesRequest,
+      matchesThreadPolicyReceipt,
     ),
 );
 

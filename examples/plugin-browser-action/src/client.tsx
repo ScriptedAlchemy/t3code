@@ -33,10 +33,29 @@ function BrowserAction() {
   );
 }
 
+function BrowserMenuReload() {
+  const { snapshot, actions } = useBrowserController();
+  return (
+    <BrowserParts.ActionButton disabled={!snapshot.canReload} onClick={() => void actions.reload()}>
+      Reload test page
+    </BrowserParts.ActionButton>
+  );
+}
+
+function BrowserPageTitle() {
+  const { snapshot } = useBrowserController();
+  return <p>{snapshot.title}</p>;
+}
+
 export const uiPlugin = {
   ...browserActionIdentity,
   target: "web",
-  contributions: [{ localId: "navigate", kind: "browser.toolbar", Component: BrowserAction }],
+  contributions: [
+    { localId: "navigate", kind: "browser.toolbar", Component: BrowserAction },
+    { localId: "menu-reload", kind: "browser.menu", Component: BrowserMenuReload },
+    { localId: "page-title", kind: "browser.panel", Component: BrowserPageTitle },
+    { localId: "deny-test-origin", kind: "browser.navigation.deny" },
+  ],
 } satisfies UiPlugin;
 
 export const readRetainedController = () => retainedController;

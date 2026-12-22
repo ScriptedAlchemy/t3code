@@ -709,6 +709,12 @@ interface RunInterrupt {
 }
 
 export interface RunExecutionServiceV2StartRootRunInput {
+  readonly deferUnsentStart?: (
+    cause: unknown,
+  ) => Effect.Effect<
+    "superseded" | "unhandled",
+    IdAllocator.IdAllocatorV2AllocationError | EventSink.EventSinkV2Error | RunExecutionStartError
+  >;
   readonly commandId: CommandId;
   readonly appThread: OrchestrationV2AppThread;
   readonly providerSessionId: ProviderSessionId;
@@ -2765,52 +2771,53 @@ export const layer: Layer.Layer<
             ),
           ),
           Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
-              runId: input.run.id,
-              cause,
-            }).pipe(
-              Effect.andThen(launches.finish(input.attempt.id, false)),
-              Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(Ref.get(latestProviderThread)),
-              Effect.flatMap((providerThread) =>
-                Ref.get(latestTurnItemOrdinal).pipe(
-                  Effect.flatMap((latestItemOrdinal) =>
-                    Ref.get(openRunOwnedSubagents).pipe(
-                      Effect.flatMap((openSubagents) =>
-                        writeFinalRunEvents({
-                          projectId: input.appThread.projectId,
-                          run: input.run,
-                          rootNode: input.rootNode,
-                          checkpointScope: input.checkpointScope,
-                          providerThread,
-                          attempt: input.attempt,
-                          writeIfRunCurrent: {
-                            activeAttemptId: input.attempt.id,
-                            expectedStatus: "running",
-                          },
-                          openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
-                          failureItemPersisted: false,
-                          refreshAfterTurn,
-                        }),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Effect.mapError(
-                (writeCause) =>
-                  new RunExecutionStartError({
-                    commandId: input.commandId,
-                    runId: input.run.id,
-                    cause: { start: cause, write: writeCause },
+            Effect.gen(function* () {
+              yield* launches.finish(input.attempt.id, false);
+              yield* Fiber.interrupt(providerEventFiber);
+              const failure = Cause.squash(cause);
+              if (
+                input.deferUnsentStart &&
+                (yield* input.deferUnsentStart(failure)) === "superseded"
+              )
+                return;
+              yield* Effect.logError("orchestration V2 provider turn start failed", {
+                runId: input.run.id,
+                cause,
+              });
+              const providerThread = yield* Ref.get(latestProviderThread);
+              const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
+              const openSubagents = yield* Ref.get(openRunOwnedSubagents);
+              yield* writeFinalRunEvents({
+                projectId: input.appThread.projectId,
+                run: input.run,
+                rootNode: input.rootNode,
+                checkpointScope: input.checkpointScope,
+                providerThread,
+                attempt: input.attempt,
+                writeIfRunCurrent: {
+                  activeAttemptId: input.attempt.id,
+                  expectedStatus: "running",
+                },
+                openRunOwnedSubagents: openSubagents,
+                terminal: makeFailedTerminalEvent(
+                  makeProviderFailure({
+                    cause: failure,
+                    class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
                   }),
+                  latestItemOrdinal + 1,
+                ),
+                failureItemPersisted: false,
+                refreshAfterTurn,
+              });
+            }).pipe(
+              Effect.mapError((writeCause) =>
+                writeCause._tag === "RunExecutionStartError"
+                  ? writeCause
+                  : new RunExecutionStartError({
+                      commandId: input.commandId,
+                      runId: input.run.id,
+                      cause: { start: cause, write: writeCause },
+                    }),
               ),
             ),
           ),

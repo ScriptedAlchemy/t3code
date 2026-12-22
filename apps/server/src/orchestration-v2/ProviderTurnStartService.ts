@@ -9,7 +9,7 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { deliveredKnowledgeForHistory } from "../project/knowledge/composer.ts";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
-import { sameThreadPolicy, threadPolicyOf } from "@t3tools/contracts";
+import { isBuiltinChatPolicy, sameThreadPolicy, threadPolicyOf } from "@t3tools/contracts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import { prepareKnowledgeDelivery } from "../project/knowledge/delivery.ts";
@@ -112,6 +112,7 @@ import {
   formatHistoricalSummary,
   isSlashCommandMessage,
   refreshHistoricalMessageSources,
+  sameContextMessage,
   scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
@@ -323,6 +324,8 @@ function unsettledStoppedProviderTurn(
 }
 
 export const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
+const isRunExecutionStartError = Schema.is(RunExecutionService.RunExecutionStartError);
+const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 const isProviderAdapterTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
 const isProviderAdapterOpenSessionError = Schema.is(
@@ -467,6 +470,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly runId: RunId;
     readonly willRetry?: boolean;
     readonly launchSlot?: DelegateLaunches.LaunchSlot | undefined;
+    readonly alreadyAdmitted?: boolean;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -1056,6 +1060,7 @@ export const layer: Layer.Layer<
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
+      policy: ThreadPolicyRegistry.ThreadPolicyPin | undefined,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -1071,6 +1076,19 @@ export const layer: Layer.Layer<
         return;
       }
       captureStartingRun(run);
+      const checkPolicy = Effect.gen(function* () {
+        if (policy === undefined) return;
+        const current = yield* projectionStore.getThread(threadId);
+        if (
+          current.deletedAt !== null ||
+          !sameThreadPolicy(threadPolicyOf(current), policy.binding) ||
+          !policy.isCurrent()
+        )
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+            reason: "stale",
+          });
+      });
+      yield* checkPolicy;
       yield* checkPolicyWork({ threadId, run });
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
@@ -3470,6 +3488,7 @@ export const layer: Layer.Layer<
           }
         }
       }
+      yield* checkPolicy;
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         ...transitionGuard(),
         threadId: projection.thread.id,
@@ -3669,8 +3688,14 @@ export const layer: Layer.Layer<
           function* (targetThread: OrchestrationV2ProviderThread) {
             const current = yield* projectionStore.getThreadRecords(
               projection.thread.id,
-              ["runs", "providerThreads"],
-              { runIds: [run.id], providerThreadIds: [targetThread.id] },
+              ["runs", "providerThreads", "messages"],
+              {
+                runIds: [run.id],
+                providerThreadIds: [targetThread.id],
+                messageIds: unsentResumeMessage
+                  ? [message.id, unsentResumeMessage.id]
+                  : [message.id],
+              },
             );
             const currentRun = current.runs.find((entry) => entry.id === run.id);
             const currentTarget = current.providerThreads.find(
@@ -3681,6 +3706,16 @@ export const layer: Layer.Layer<
               current.thread.projectId === projection.thread.projectId &&
               currentRun?.activeAttemptId === attempt.id &&
               currentRun.status === "running" &&
+              currentRun.userMessageId === message.id &&
+              sameContextMessage(
+                current.messages.find((entry) => entry.id === message.id),
+                message,
+              ) &&
+              (!unsentResumeMessage ||
+                sameContextMessage(
+                  current.messages.find((entry) => entry.id === unsentResumeMessage.id),
+                  unsentResumeMessage,
+                )) &&
               currentTarget !== undefined &&
               currentTarget.providerSessionId === targetThread.providerSessionId &&
               (currentTarget.nativeThreadRef?.nativeId ?? null) ===
@@ -3688,6 +3723,21 @@ export const layer: Layer.Layer<
             );
           },
           Effect.catchCause(() => Effect.succeed(false)),
+        );
+        let policyRejection: ProviderAdapter.ProviderAdapterTurnStartError | undefined;
+        const authorizePrompt = checkPolicy.pipe(
+          Effect.mapError((cause) => {
+            const error = new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: session.driver,
+              threadId,
+              providerThreadId: providerThread.id,
+              runId,
+              cause,
+              refusedBeforePrompt: true,
+            });
+            if (cause._tag === "ThreadPolicyResolutionError") policyRejection = error;
+            return error;
+          }),
         );
         const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
           function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
@@ -3733,6 +3783,7 @@ export const layer: Layer.Layer<
                 }),
               );
               if (replay === "delivered") return;
+              yield* authorizePrompt;
             }
             let historicalKnowledge:
               | Effect.Success<ReturnType<typeof deliveredKnowledgeForHistory>>
@@ -3819,6 +3870,7 @@ export const layer: Layer.Layer<
               (coordinator !== undefined && hasFeatureContext)
                 ? {}
                 : {
+                    authorizeInject: authorizePrompt,
                     inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
                       session.injectHistory!({
                         providerThread: targetThread,
@@ -3926,39 +3978,42 @@ export const layer: Layer.Layer<
                     (missed) =>
                       !turnInput.message.attachments.some((current) => current.id === missed.id),
                   );
-            const sendWithContext = (pluginContext: string) => {
-              const context = [builtinContext, pluginContext]
-                .filter((part) => part !== "")
-                .join("\n\n");
-              // Like pending history, pending images need a prompt; native resume carries none.
-              const prompted = context !== "" || missedAttachments.length > 0;
-              const requestText =
-                turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-              const text = slashCommand ? userText : withInlineContext(context, requestText);
-              return turnInput.resume && !prompted
-                ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
+            const sendWithContext = Effect.fn("ProviderTurnStartService.sendWithContext")(
+              function* (pluginContext: string) {
+                yield* authorizePrompt;
+                const context = [builtinContext, pluginContext]
+                  .filter((part) => part !== "")
+                  .join("\n\n");
+                // Like pending history, pending images need a prompt; native resume carries none.
+                const prompted = context !== "" || missedAttachments.length > 0;
+                const requestText =
+                  turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
+                const text = slashCommand ? userText : withInlineContext(context, requestText);
+                return yield* turnInput.resume && !prompted
+                  ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
                     Effect.fail(
                       new ProviderAdapter.ProviderResumeUnsupportedError({
                         driver: session.driver,
                         providerThreadId: providerThread.id,
                       }),
                     ))
-                : start({
-                    ...(prompted ? contextInput : startInput),
-                    message: {
-                      ...turnInput.message,
-                      text,
-                      ...(missedAttachments.length === 0
+                  : start({
+                      ...(prompted ? contextInput : startInput),
+                      message: {
+                        ...turnInput.message,
+                        text,
+                        ...(missedAttachments.length === 0
+                          ? {}
+                          : {
+                              attachments: [...missedAttachments, ...turnInput.message.attachments],
+                            }),
+                      },
+                      ...(text === userText
                         ? {}
-                        : {
-                            attachments: [...missedAttachments, ...turnInput.message.attachments],
-                          }),
-                    },
-                    ...(text === userText
-                      ? {}
-                      : { inlineContextLength: text.length - userText.length }),
-                  });
-            };
+                        : { inlineContextLength: text.length - userText.length }),
+                    });
+              },
+            );
             const refused = (error: unknown) =>
               refusedBeforePrompt(error) || nativeSessionLoadFailed(error);
             // Plugin context failures happen before any prompt leaves the host.
@@ -4027,6 +4082,12 @@ export const layer: Layer.Layer<
               ),
               Effect.tapError((error) =>
                 knowledgeDelivery.settle(unsentBeforePrompt(error) ? "failed" : "uncertain"),
+              ),
+              // The policy and a required context contributor may retire together before send.
+              Effect.tapError((error) =>
+                Predicate.isTagged(error, "ContextPreparationError")
+                  ? authorizePrompt
+                  : Effect.void,
               ),
             );
             yield* knowledgeDelivery.settle("sent");
@@ -4209,14 +4270,73 @@ export const layer: Layer.Layer<
           ),
         );
         const deliverySession =
-          carriesPendingContext || composer.byteLength > 0 || composer.omissions.length > 0
+          policy !== undefined ||
+          carriesPendingContext ||
+          composer.byteLength > 0 ||
+          composer.omissions.length > 0
             ? makeDeliverySession(session, startWithHandoffs)
             : session;
+        const commandId = CommandId.make(`command:effect:provider-turn.start:${run.id}`);
         return runExecution.startRootRun({
-          commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
+          commandId,
           appThread: projection.thread,
           providerSessionId,
           session: deliverySession,
+          ...(policy === undefined
+            ? {}
+            : {
+                deferUnsentStart: Effect.fn("ProviderTurnStartService.deferUnsentStart")(function* (
+                  cause: unknown,
+                ) {
+                  if (
+                    policyRejection === undefined ||
+                    cause !== policyRejection ||
+                    run.startedAt !== null ||
+                    attempt.providerTurnId !== null
+                  )
+                    return "unhandled" as const;
+                  const occurredAt = yield* DateTime.now;
+                  const restored = yield* eventSink.writeIfRunCurrent({
+                    threadId,
+                    runId,
+                    activeAttemptId: attempt.id,
+                    expectedStatus: "running",
+                    unlessInterruptRequested: {
+                      requestId: idAllocator.derive.runSignalTurnItem({
+                        runId,
+                        signal: "interrupt-request",
+                      }),
+                      resultId: idAllocator.derive.runSignalTurnItem({
+                        runId,
+                        signal: "interrupt-result",
+                      }),
+                    },
+                    events: yield* Effect.forEach(
+                      [
+                        { type: "run.updated" as const, payload: run },
+                        { type: "run-attempt.updated" as const, payload: attempt },
+                        { type: "node.updated" as const, payload: rootNode },
+                      ],
+                      (event) =>
+                        Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+                          ...event,
+                          id,
+                          threadId,
+                          runId,
+                          nodeId: rootNode.id,
+                          providerInstanceId: run.providerInstanceId,
+                          occurredAt,
+                        })),
+                    ),
+                  });
+                  if (!restored.committed) return "superseded" as const;
+                  return yield* new RunExecutionService.RunExecutionStartError({
+                    commandId,
+                    runId,
+                    cause: policyRejection.cause,
+                  });
+                }),
+              }),
           run: runningRun,
           rootNode: runningRootNode,
           checkpointScope,
@@ -4309,6 +4429,15 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          const selected =
+            input.alreadyAdmitted ||
+            (threadPolicies === undefined && isBuiltinChatPolicy(threadPolicyOf(thread)))
+              ? undefined
+              : yield* ThreadPolicyRegistry.resolveThreadPolicy(
+                  yield* projectionStore.getThreadPolicyBinding(thread),
+                  threadPolicies,
+                );
+          const policy = selected && !isBuiltinChatPolicy(selected.binding) ? selected : undefined;
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
@@ -4345,7 +4474,7 @@ export const layer: Layer.Layer<
               .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
           // Settling a turn a restart cut off, or moving to a compacted session, changes what a
           // start reads, so it starts again; each can happen once.
-          const startAttempt = start(input, captureStartingRun, admission?.valid);
+          const startAttempt = start(input, captureStartingRun, admission?.valid, policy);
           const startSettled = startAttempt.pipe(
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
@@ -4386,12 +4515,19 @@ export const layer: Layer.Layer<
             yield* providerTurn.pipe(
               Effect.catchCauseIf(
                 (cause) => !Cause.hasInterruptsOnly(cause),
-                (cause) =>
-                  Effect.logWarning(
+                (cause) => {
+                  const failure = Cause.squash(cause);
+                  if (
+                    isRunExecutionStartError(failure) &&
+                    isThreadPolicyResolutionError(failure.cause)
+                  )
+                    return Effect.fail(failure.cause);
+                  return Effect.logWarning(
                     "Run execution failed after starting",
                     { runId: input.runId },
                     cause,
-                  ),
+                  );
+                },
               ),
             );
           }

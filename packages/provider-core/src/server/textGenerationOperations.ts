@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import {
@@ -11,7 +12,6 @@ import {
   type TurnTokenUsage,
 } from "@t3tools/contracts";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
 import {
   supportedTextGenerationOperations,
@@ -167,6 +167,48 @@ export const timeoutResponse =
         );
   };
 
+const decodeJson = Schema.decodeExit(Schema.fromJsonString(Schema.Unknown));
+const isJson = (text: string) => Exit.isSuccess(decodeJson(text));
+
+const balancedValueEnd = (text: string, start: number) => {
+  const closers: Array<string> = [];
+  let inString = false;
+  let escaping = false;
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index];
+    if (inString) {
+      if (escaping) escaping = false;
+      else if (char === "\\") escaping = true;
+      else if (char === '"') inString = false;
+    } else if (char === '"') inString = true;
+    else if (char === "{") closers.push("}");
+    else if (char === "[") closers.push("]");
+    else if (char === "}" || char === "]") {
+      if (closers.pop() !== char) return -1;
+      if (closers.length === 0) return index;
+    }
+  }
+  return -1;
+};
+
+// Top-level JSON objects and arrays in reply order. A value that parses hides the values inside
+// it, so an array reply never decodes as its first element.
+const topLevelJsonValues = (text: string) => {
+  const values: Array<string> = [];
+  for (let start = text.search(/[[{]/); start >= 0;) {
+    const end = balancedValueEnd(text, start);
+    const value = end < 0 ? undefined : text.slice(start, end + 1);
+    let from = start + 1;
+    if (value !== undefined && isJson(value)) {
+      values.push(value);
+      from = end + 1;
+    }
+    const offset = text.slice(from).search(/[[{]/);
+    start = offset < 0 ? -1 : from + offset;
+  }
+  return values;
+};
+
 export const decodeJsonReply = <S extends Schema.Top>(
   request: Pick<Request<S, Operation>, "operation" | "outputSchema">,
   provider: string,
@@ -178,7 +220,13 @@ export const decodeJsonReply = <S extends Schema.Top>(
       ? { onExcessProperty: "error" }
       : undefined,
   );
-  return decodeOutput(extractJsonObject(text)).pipe(
+  const trimmed = text.trim();
+  const values = isJson(trimmed) ? [] : topLevelJsonValues(trimmed);
+  return (
+    values.length === 0
+      ? decodeOutput(trimmed)
+      : Effect.firstSuccessOf(values.map((value) => decodeOutput(value)))
+  ).pipe(
     Effect.mapError(
       (cause) =>
         new TextGenerationError({

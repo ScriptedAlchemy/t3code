@@ -3,6 +3,8 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+export const MAX_FEATURE_SCRIPT_BYTES = 65_536;
+
 export const FeatureResourceDeclaration = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
   kind: Schema.Literal("node-script"),

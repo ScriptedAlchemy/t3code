@@ -7,12 +7,13 @@ import {
   FILL_PREVIEW_VIEWPORT,
   ThreadId,
 } from "@t3tools/contracts";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
@@ -197,6 +198,7 @@ vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   )) as never,
 }));
 
+import { installUiComposition } from "~/federation/uiComposition";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
@@ -251,6 +253,72 @@ function setup() {
 }
 
 describe("PreviewView", () => {
+  it("refuses the submitted address and the resolved discovery URL before navigating", async () => {
+    setup();
+    mocks.idleDesktopTab = true;
+    mocks.idleDesktopOverlay = true;
+    mocks.servers = [
+      {
+        host: "localhost",
+        port: 4443,
+        url: "https://172.25.85.75:4443/site",
+        requestedUrl: "https://localhost:4443/site",
+        processName: "Fixture server",
+        source: "scanner",
+        pid: 1,
+        terminal: null,
+      },
+    ];
+    const release = {
+      format: 1,
+      pluginId: "test/preview-policy",
+      releaseId: "v1",
+      hostApiVersion: "1",
+      reactVersion: "19.3.0",
+      contributions: [
+        {
+          localId: "deny",
+          kind: "browser.navigation.deny",
+          order: 0,
+          origins: ["https://blocked.example", "https://172.25.85.75:4443"],
+        },
+      ],
+      artifacts: { web: { entry: "/mf-manifest.json", expose: "./ui" } },
+    } as const;
+    const install = (enabled: boolean) =>
+      installUiComposition(
+        createComposerUiRegistry({ format: 1, plugins: [{ enabled, release }] }),
+      );
+    using _selected = { [Symbol.dispose]: install(true) };
+    await using screen = await render(
+      <ToastProvider position="bottom-right" timeout={0}>
+        {view()}
+      </ToastProvider>,
+    );
+    const address = screen.getByRole("textbox", { name: "Search or enter URL" });
+    await address.fill("https://BLOCKED.example:443/page");
+    await userEvent.keyboard("{Enter}");
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    const blocked = page.getByText("A browser extension blocked this address", { exact: true });
+    await expect.element(blocked).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: /Fixture server/ }));
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.rememberPreviewUrl).not.toHaveBeenCalled();
+    expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
+
+    using _disabled = { [Symbol.dispose]: await act(() => install(false)) };
+    await userEvent.click(page.getByRole("button", { name: /Fixture server/ }));
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(
+      TEST_RUNTIME_TAB_ID,
+      "https://172.25.85.75:4443/site",
+    );
+    expect(mocks.recordVisitForThread).toHaveBeenCalledExactlyOnceWith(
+      TEST_THREAD_REF,
+      "https://localhost:4443/site",
+    );
+  });
+
   const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
     const artifact =
       kind === "screenshot"

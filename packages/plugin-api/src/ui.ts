@@ -33,6 +33,7 @@ import type {
   ComposerUiRegistrySnapshot,
   RegisteredUiComponent,
 } from "./uiRegistry.ts";
+import type { FeatureServiceImplementation } from "./featureServices.ts";
 import type { WorkspaceResource } from "./activity.ts";
 import type { FeatureOperation } from "./feature.ts";
 import type { FeatureResult } from "./featureClient.ts";
@@ -324,6 +325,8 @@ export interface UiPlugin {
   readonly hostApiVersion: string;
   readonly target: "web";
   readonly contributions: ReadonlyArray<UiContribution>;
+  /** Web services this release declares in `providedServices`. */
+  readonly providedServices?: ReadonlyArray<FeatureServiceImplementation>;
   readonly activate?: (onCleanup: (cleanup: () => void) => void) => void;
 }
 

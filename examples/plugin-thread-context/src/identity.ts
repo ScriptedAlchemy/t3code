@@ -8,3 +8,8 @@ export const threadContextStateV1Identity = {
   ...threadContextIdentity,
   releaseId: "thread-context-state-v1",
 } as const;
+
+export const threadContextPagesIdentity = {
+  ...threadContextIdentity,
+  releaseId: "thread-context-v2",
+} as const;

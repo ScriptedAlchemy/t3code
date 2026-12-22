@@ -42,6 +42,7 @@ export default defineConfig(() => {
         "test/HostWorkspacePanel.browser.test.tsx",
         "test/plugin-navigation.browser.test.tsx",
         "test/plugin-search.browser.test.tsx",
+        "test/plugin-settings-navigation.browser.test.tsx",
         "test/workspace-source.browser.test.tsx",
         "test/follow-ui.browser.test.tsx",
         "test/secret-provider-dialog.browser.test.tsx",

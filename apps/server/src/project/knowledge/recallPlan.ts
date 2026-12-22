@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+import { eligibleForRecall } from "@t3tools/plugin-memory-plan/recall";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -8,7 +9,6 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import {
-  eligibleForRecall,
   measureRecallCandidates,
   RECALL_MESSAGE_CHARS,
   type RecallFactText,

@@ -6,6 +6,7 @@ import * as ModelEvaluations from "./modelEvaluations/ModelEvaluations.ts";
 import * as ExternalHistory from "./project/externalHistory/ExternalHistory.ts";
 import { conversationSummariesRpcHandlers } from "./conversationSummariesRpc.ts";
 import * as CodeIntelligence from "./project/knowledge/CodeIntelligence.ts";
+import { selectedThreadCodeReader } from "./project/knowledge/threadCodeReader.ts";
 import * as FileHistory from "./project/knowledge/FileHistory.ts";
 import {
   AgentToolsListError,
@@ -1376,32 +1377,36 @@ function toProjectCodeError(
       return { _tag: "authority-failed", authority: "workspace-entries" } as const;
   }
 }
-const layerProjectCodeRpc = WsProjectCodeRpcGroup.middleware(
-  RpcInstrumentation.RpcInstrumentation,
-).toLayer(
-  Effect.gen(function* () {
-    const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
-    const fileHistory = yield* FileHistory.FileHistory;
-    return {
-      [WS_METHODS.projectCodeFileHistory]: (input) =>
-        fileHistory
-          .read(input)
-          .pipe(
-            Effect.mapError((error): ProjectFileHistoryError =>
-              error._tag === "FileHistoryProjectNotFound"
-                ? { _tag: "project-not-found", projectId: ProjectIdSchema.make(error.projectId) }
-                : { _tag: "history-unavailable" },
+const layerProjectCodeRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
+  WsProjectCodeRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation).toLayer(
+    Effect.gen(function* () {
+      const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
+      const reader = yield* selectedThreadCodeReader;
+      const readThread = reader?.(
+        yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId,
+        currentSession,
+      );
+      const fileHistory = yield* FileHistory.FileHistory;
+      return {
+        [WS_METHODS.projectCodeFileHistory]: (input) =>
+          fileHistory
+            .read(input)
+            .pipe(
+              Effect.mapError((error): ProjectFileHistoryError =>
+                error._tag === "FileHistoryProjectNotFound"
+                  ? { _tag: "project-not-found", projectId: ProjectIdSchema.make(error.projectId) }
+                  : { _tag: "history-unavailable" },
+              ),
             ),
+        [WS_METHODS.projectCodeQuery]: (input) =>
+          codeIntelligence.query(input, readThread).pipe(Effect.mapError(toProjectCodeError)),
+        [WS_METHODS.projectCodeSubscribeIndex]: (input) =>
+          Stream.unwrap(codeIntelligence.subscribeIndex(input)).pipe(
+            Stream.mapError(toProjectCodeError),
           ),
-      [WS_METHODS.projectCodeQuery]: (input) =>
-        codeIntelligence.query(input).pipe(Effect.mapError(toProjectCodeError)),
-      [WS_METHODS.projectCodeSubscribeIndex]: (input) =>
-        Stream.unwrap(codeIntelligence.subscribeIndex(input)).pipe(
-          Stream.mapError(toProjectCodeError),
-        ),
-    };
-  }),
-);
+      };
+    }),
+  );
 
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerCoreWsRpcGroup>;
 const serverWsRpcs = Array.from(ServerCoreWsRpcGroup.requests.values());
@@ -3610,7 +3615,7 @@ const layerWsRpc = (
     layerConversationSummariesRpc,
     layerModelEvaluationsRpc,
     layerExternalHistoryRpc,
-    layerProjectCodeRpc,
+    layerProjectCodeRpc(currentSession),
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,
