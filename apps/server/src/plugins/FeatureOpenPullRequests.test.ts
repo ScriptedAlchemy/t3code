@@ -97,7 +97,7 @@ const repositoryFolders = () =>
     wasListed: () => true,
   });
 const foldersOf = (paths: ReadonlyArray<string>, checkout = "checkout") => ({
-  folders: new Map(paths.map((path) => [path, checkout])),
+  folders: new Map(paths.map((path) => [path, { key: checkout, gitDirectory: path + "/.git" }])),
   complete: paths.length === every.length,
 });
 const allReadable = { readableFolders: () => Effect.succeed(foldersOf(every)) };

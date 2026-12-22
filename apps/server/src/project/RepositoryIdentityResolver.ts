@@ -59,7 +59,14 @@ export class RepositoryIdentityResolver extends Context.Service<
   {
     readonly resolve: (
       cwd: string,
-      options?: { readonly refresh?: boolean },
+      options?: {
+        readonly refresh?: boolean;
+        /**
+         * Reads this Git directory, past every cache, whatever the folder's `.git` leads to by
+         * now. For a caller that proved the folder is this directory's checkout.
+         */
+        readonly gitDirectory?: string;
+      },
     ) => Effect.Effect<RepositoryIdentity | null, RepositoryIdentityUnavailableError>;
   }
 >()("t3/project/RepositoryIdentityResolver") {}
@@ -289,6 +296,8 @@ function buildRepositoryIdentity(input: {
 class RepositoryIdentityCacheKey extends Data.Class<{
   readonly rootPath: string;
   readonly isBare: boolean;
+  /** Overrides where `.git` leads. */
+  readonly gitDirectory?: string;
 }> {}
 
 const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
@@ -410,7 +419,17 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   const env = gitEnv(yield* HostProcess.Platform);
   const gitInput = (args: ReadonlyArray<string>) => ({
     command: "git",
-    args: ["-C", cacheKey.rootPath, ...(cacheKey.isBare ? ["--git-dir=."] : []), ...args],
+    args: [
+      "-C",
+      cacheKey.rootPath,
+      ...(cacheKey.gitDirectory !== undefined
+        ? // Without the dot, Git would follow a pointer file that has taken the directory's place.
+          [`--git-dir=${cacheKey.gitDirectory}/.`]
+        : cacheKey.isBare
+          ? ["--git-dir=."]
+          : []),
+      ...args,
+    ],
     env,
   });
   const runGit = (args: ReadonlyArray<string>) =>
@@ -537,22 +556,31 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     return stamps.includes(undefined) ? undefined : [config, ...stamps].join("|");
   });
 
+  const readIdentity = (cacheKey: RepositoryIdentityCacheKey, stamp: string | undefined) =>
+    resolveRepositoryIdentityFromCacheKey(cacheKey, stamp).pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+      Effect.filterOrElse(
+        (identity): identity is Unresolved => identity instanceof Unresolved,
+        (identity) => refine(identity).pipe(Effect.orElseSucceed(() => identity)),
+      ),
+    );
   const repositoryIdentityCache = yield* Cache.makeWith(
     (cacheKey: RepositoryIdentityCacheKey) =>
       // Stamped before Git reads the files, so a write in between changes the next comparison.
-      configStamp(cacheKey).pipe(
-        Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp)),
-        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-        Effect.filterOrElse(
-          (identity): identity is Unresolved => identity instanceof Unresolved,
-          (identity) => refine(identity).pipe(Effect.orElseSucceed(() => identity)),
-        ),
-      ),
+      configStamp(cacheKey).pipe(Effect.flatMap((stamp) => readIdentity(cacheKey, stamp))),
     { capacity: cacheCapacity, timeToLive },
   );
 
   const resolve: RepositoryIdentityResolver["Service"]["resolve"] = Effect.fnUntraced(
     function* (cwd, options) {
+      if (options?.gitDirectory !== undefined) {
+        const { gitDirectory } = options;
+        const identity = yield* readIdentity(
+          new RepositoryIdentityCacheKey({ rootPath: cwd, isBare: false, gitDirectory }),
+          undefined,
+        );
+        return identity instanceof Unresolved ? null : identity;
+      }
       if (options?.refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
       const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
       if (cacheKey === null) return null;

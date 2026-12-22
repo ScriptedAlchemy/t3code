@@ -94,11 +94,14 @@ export class FeatureProjectRepositories extends Context.Service<
     readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
     /**
      * The project's folders without those that are gone, have a repository Git cannot read, or
-     * have one that does not name them back. Each comes with a key of the checkout that was proven,
-     * empty for a folder without its own. `complete` when none was left out.
+     * have one that does not name them back. Each comes with the checkout that was proven, whose
+     * key is empty for a folder without its own. `complete` when none was left out.
      */
     readonly readableFolders: (project: ProjectStore.ProjectRow) => Effect.Effect<{
-      readonly folders: ReadonlyMap<string, string>;
+      readonly folders: ReadonlyMap<
+        string,
+        { readonly key: string; readonly gitDirectory: string | undefined }
+      >;
       readonly complete: boolean;
     }>;
     /** Linked worktrees of the project's repositories, or the one an id still selects. */
@@ -277,7 +280,11 @@ const make = Effect.gen(function* () {
     worktrees: ReadonlyArray<string>,
   ) {
     const registered = yield* projects.list().pipe(Effect.mapError(asUnavailable));
-    const tasks = yield* taskFolders.list.pipe(Effect.mapError(asUnavailable));
+    // The records of a deleted project outlive it, and nobody could release what they claim.
+    const known = new Set<string>(registered.map(({ projectId }) => projectId));
+    const tasks = (yield* taskFolders.list.pipe(Effect.mapError(asUnavailable))).filter(
+      ({ projectId }) => known.has(projectId),
+    );
     const threads = yield* projections
       .getThreadWorktreePaths({ includeArchived: true })
       .pipe(Effect.mapError(asUnavailable));
@@ -313,7 +320,10 @@ const make = Effect.gen(function* () {
       root: entry.workspaceRoot,
     }));
     const tracked = registered.flatMap(({ projectId, trackedFolders }) =>
-      trackedFolders.map((folder) => ({ projectId, root: folder.path })),
+      trackedFolders
+        // The stored list also holds repositories T3 found in the project, which nobody follows.
+        .filter(({ discovered }) => discovered !== true)
+        .map((folder) => ({ projectId, root: folder.path })),
     );
     const owners = new Map<string, Set<string>>();
     // Tracking a folder someone else opened does not make it shared.
@@ -327,6 +337,11 @@ const make = Effect.gen(function* () {
         if (identity !== undefined) record(claims, identity, projectId);
       }
     }
+    const ownTasks = new Set<string | undefined>();
+    for (const { projectId, root } of tasks) {
+      if (projectId === project.projectId && reachable(root)) ownTasks.add(yield* identify(root));
+    }
+    ownTasks.delete(undefined);
 
     const candidates = new Set<string | undefined>(
       yield* Effect.forEach(worktrees, identify, { concurrency: 8 }),
@@ -353,7 +368,6 @@ const make = Effect.gen(function* () {
       { concurrency: 8, discard: true },
     );
     const users = new Map<string, Set<string>>();
-    const known = new Set<string>(registered.map(({ projectId }) => projectId));
     yield* Effect.forEach(
       uniqueBy(
         threads.filter(
@@ -370,8 +384,11 @@ const make = Effect.gen(function* () {
       { concurrency: 8, discard: true },
     );
 
-    return Effect.fnUntraced(function* (worktree: string) {
-      const start = Option.getOrElse(yield* canonical(worktree), () => path.resolve(worktree));
+    const located = (worktree: string) =>
+      canonical(worktree).pipe(Effect.map(Option.getOrElse(() => path.resolve(worktree))));
+    /** Whether another project has the folder. */
+    const contains = Effect.fnUntraced(function* (worktree: string) {
+      const start = yield* located(worktree);
       const owner = yield* innermost(start, (identity) =>
         Effect.succeed(
           identity === undefined ? undefined : (owners.get(identity) ?? followers.get(identity)),
@@ -382,6 +399,18 @@ const make = Effect.gen(function* () {
         (recorded) => recorded !== undefined && !recorded.has(project.projectId),
       );
     });
+    /** Whether this project's own task folders or threads work in the listed worktree. */
+    const usesWorktree = Effect.fnUntraced(function* (worktree: string) {
+      const start = yield* located(worktree);
+      if (users.get((yield* identify(start)) ?? "")?.has(project.projectId)) return true;
+      const task = yield* innermost(start, (identity) =>
+        Effect.succeed(ownTasks.has(identity) ? true : undefined),
+      );
+      return task === true;
+    });
+    /** The folder the answers above are about, to compare with the one a caller reads. */
+    const identityOf = (folder: string) => located(folder).pipe(Effect.flatMap(identify));
+    return { contains, usesWorktree, identityOf };
   });
 
   const repositorySources = Effect.fn("FeatureProjectRepositories.repositorySources")(function* (
@@ -543,16 +572,22 @@ const make = Effect.gen(function* () {
       sources.map(({ original }) => original),
       (folder) =>
         worktreeGit.withPermit(resolveOwnCheckout(folder)).pipe(
-          Effect.map((source) => checkoutId("", source, source)),
+          Effect.map((source) => ({
+            key: checkoutId("", source, source),
+            gitDirectory: source.gitDirectory.path,
+          })),
           Effect.catch(() =>
-            shouldHaveRepository(folder).pipe(Effect.map((missed) => (missed ? undefined : ""))),
+            shouldHaveRepository(folder).pipe(
+              Effect.map((missed) => (missed ? undefined : { key: "", gitDirectory: undefined })),
+            ),
           ),
-          Effect.map((key) => [folder, key] as const),
+          Effect.map((checkout) => [folder, checkout] as const),
         ),
       { concurrency: 4 },
     );
-    const folders = new Map<string, string>();
-    for (const [folder, key] of checked) if (key !== undefined) folders.set(folder, key);
+    const folders = new Map(
+      checked.flatMap(([folder, checkout]) => (checkout ? [[folder, checkout]] : [])),
+    );
     return { folders, complete: folders.size === sources.length };
   });
 
@@ -581,52 +616,119 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+      const added = new Set(
+        project.trackedFolders
+          .filter(({ discovered }) => discovered !== true)
+          .map((folder) => path.resolve(folder.path)),
+      );
       const registered = yield* Effect.forEach(
-        yield* repositorySources(project),
-        Effect.fnUntraced(function* ({ original }) {
-          const key = projectRepositoryKey(project, original);
-          if (worktreeId !== undefined && !worktreeId.startsWith(key)) return undefined;
+        (yield* repositorySources(project)).filter(
+          ({ original }) =>
+            worktreeId === undefined ||
+            worktreeId.startsWith(projectRepositoryKey(project, original)),
+        ),
+        Effect.fnUntraced(function* ({ original, primary }) {
           const source = yield* worktreeGit
             .withPermit(resolveOwnCheckout(original))
-            .pipe(Effect.option);
-          if (Option.isSome(source)) return { key, source: source.value };
-          if (yield* shouldHaveRepository(original)) partial = true;
-          return undefined;
+            .pipe(Effect.option, Effect.map(Option.getOrUndefined));
+          return {
+            key: projectRepositoryKey(project, original),
+            original,
+            // Someone opened or added it here, whoever else has it too.
+            chosen: primary || added.has(original),
+            source,
+            missed: source === undefined && (yield* shouldHaveRepository(original)),
+          };
         }),
         { concurrency: 4 },
       );
-      const sources = registered.filter((entry) => entry !== undefined);
-      const listed = yield* Effect.forEach(
+      const sources = registered.flatMap(({ source, ...entry }) =>
+        source === undefined ? [] : [{ ...entry, source }],
+      );
+      const repositories = yield* Effect.forEach(
         // Two registered checkouts of one repository share its worktrees.
         uniqueBy(sources, ({ source }) => source.common.identity),
-        Effect.fnUntraced(function* ({ key, source }) {
-          const linked = yield* present(listLinkedWorktrees(source));
-          if (linked?.readable === false) partial = true;
-          return (linked?.candidates ?? []).map((candidate) => ({ key, source, candidate }));
+        Effect.fnUntraced(function* ({ source }) {
+          const linked = yield* listLinkedWorktrees(source).pipe(
+            Effect.orElseSucceed(() => ({ candidates: [], readable: false })),
+          );
+          return {
+            ...linked,
+            checkouts: sources.filter(
+              (entry) => entry.source.common.identity === source.common.identity,
+            ),
+          };
         }),
         { concurrency: 4 },
       );
-      const candidates = listed.flat();
-      const isOtherProjects =
-        candidates.length === 0
-          ? () => Effect.succeed(false)
-          : yield* readOtherProjects(
-              project,
-              candidates.map(({ candidate }) => candidate.path),
+      /**
+       * What this project may see. Another project's repository can sit in this one's folder: then
+       * only the worktrees this project's own tasks and threads use are shown.
+       */
+      const decide = Effect.gen(function* () {
+        const found = registered.filter(({ chosen }) => !chosen);
+        const candidates = repositories.flatMap((entry) => entry.candidates);
+        if (found.length + candidates.length === 0)
+          return { hidden: new Set<string>(), visible: [] };
+        const others = yield* readOtherProjects(
+          project,
+          candidates.map((candidate) => candidate.path),
+        );
+        const hidden = new Set<string>();
+        for (const { original, source } of found) {
+          // The worktrees were listed from this checkout, so the decision has to be about it too.
+          if (source && source.root.identity !== (yield* others.identityOf(original))) {
+            return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+          }
+          if (yield* others.contains(original)) hidden.add(original);
+        }
+        const visible = yield* Effect.forEach(
+          repositories,
+          Effect.fnUntraced(function* ({ candidates, checkouts }) {
+            const own = checkouts.find(({ original }) => !hidden.has(original));
+            const { key, source } = own ?? checkouts[0]!;
+            const shown = yield* Effect.filter(
+              candidates,
+              Effect.fnUntraced(function* (candidate) {
+                if (yield* others.contains(candidate.path)) return false;
+                return own !== undefined || (yield* others.usesWorktree(candidate.path));
+              }),
             );
+            return yield* Effect.forEach(shown, (candidate) =>
+              others
+                .identityOf(candidate.path)
+                .pipe(Effect.map((folder) => ({ key, source, candidate, folder }))),
+            );
+          }),
+        );
+        return { hidden, visible: visible.flat() };
+      });
+      const { hidden, visible } = yield* decide;
+      // Only now: a mark for a hidden repository would tell that it is there.
+      if (
+        registered.some(({ missed, original }) => missed && !hidden.has(original)) ||
+        repositories.some(
+          ({ readable, checkouts }) =>
+            !readable && checkouts.some(({ original }) => !hidden.has(original)),
+        )
+      ) {
+        partial = true;
+      }
       const repositoryRoots = new Set(sources.map(({ source }) => source.root.identity));
       const resolved = yield* Effect.forEach(
-        candidates,
-        Effect.fnUntraced(function* ({ key, source, candidate }) {
+        visible,
+        Effect.fnUntraced(function* ({ key, source, candidate, folder }) {
           const worktreeKey = hash([key, source.common.path, candidate.path]);
           if (worktreeId !== undefined && !worktreeId.startsWith(key + "." + worktreeKey)) {
             return undefined;
           }
-          // Decided before anything that could mark the listing partial and so hint at it.
-          if (yield* isOtherProjects(candidate.path)) return undefined;
           // A pruned, unmounted or deleted checkout is absent, not unreadable.
           const target = yield* present(resolveLinkedWorktree(source, candidate.path), isMissing);
           if (target === undefined || repositoryRoots.has(target.root.identity)) return undefined;
+          // Another folder has taken its place since this one was found to be the project's.
+          if (target.root.identity !== folder) {
+            return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+          }
           const id = key + "." + checkoutId(worktreeKey, source, target);
           if (worktreeId !== undefined) {
             if (worktreeId !== id) return undefined;
@@ -651,6 +753,16 @@ const make = Effect.gen(function* () {
         resolved.filter((entry) => entry !== undefined),
         (entry) => entry.root,
       );
+      const now = yield* decide;
+      const decision = ({ hidden, visible }: typeof now) =>
+        [
+          ...hidden,
+          "",
+          ...visible.map(({ key, candidate, folder }) => [key, candidate.path, folder].join()),
+        ].join("\0");
+      if (decision(now) !== decision({ hidden, visible })) {
+        return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+      }
       return {
         worktrees: worktrees.slice(0, PROJECT_WORKTREE_LIMIT),
         truncated: worktrees.length > PROJECT_WORKTREE_LIMIT,

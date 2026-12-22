@@ -84,11 +84,12 @@ export function readOpenPullRequests(
 
   return Effect.gen(function* () {
     const before = yield* verifyProject;
-    // The list goes by a remembered repository per folder. These are the ones the folders lead to
-    // now, and only a folder proven to be the same checkout before and after vouches for its own.
+    // The list goes by a remembered repository per folder. This reads the one each folder leads to
+    // from the very checkout that was proven, and only a folder that is still that checkout after
+    // the list vouches for it.
     const proven = yield* repositories?.readableFolders(before) ?? Effect.undefined;
     const sources = yield* service
-      .repositoryFolders(admitted.projectId)
+      .repositoryFolders(admitted.projectId, proven?.folders)
       .pipe(Effect.mapError(unavailable));
     const page = yield* service.list({ projectId: admitted.projectId, state: "open" }).pipe(
       // A plugin may not spend the quota reserved for what the user does.
@@ -110,8 +111,8 @@ export function readOpenPullRequests(
     }
     const still = yield* repositories?.readableFolders(before) ?? Effect.undefined;
     const vouches = (folder: string) => {
-      const key = proven?.folders.get(folder);
-      return proven === undefined || (key !== undefined && key === still?.folders.get(folder));
+      const key = proven?.folders.get(folder)?.key;
+      return proven === undefined || (key !== undefined && key === still?.folders.get(folder)?.key);
     };
     // Several folders can be checkouts of one repository.
     const approved = new Set(

@@ -125,6 +125,8 @@ const makeProject = Effect.fn("ProjectWorktreesTest.makeProject")(function* (
   workspaceRoot: string,
   tracked: ReadonlyArray<string> = [],
   projectId = primaryProjectId,
+  /** Repositories T3 found in the project's folder itself. */
+  found: ReadonlyArray<string> = [],
 ) {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const sequence = (yield* projects.list()).length + 1;
@@ -145,12 +147,34 @@ const makeProject = Effect.fn("ProjectWorktreesTest.makeProject")(function* (
       workspaceRoot,
       defaultModelSelection: null,
       scripts: [],
-      trackedFolders: tracked.map((path) => ({ path, name: "Tracked repository" })),
+      trackedFolders: [
+        ...tracked.map((path) => ({ path, name: "Tracked repository" })),
+        ...found.map((path) => ({ path, name: "Found repository", discovered: true })),
+      ],
       createdAt: at,
       updatedAt: at,
     },
   });
   return Option.getOrThrow(yield* projects.get(projectId));
+});
+
+const removeProject = Effect.fn("ProjectWorktreesTest.removeProject")(function* (
+  projectId: ProjectId,
+) {
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  yield* projects.apply({
+    aggregateKind: "project",
+    aggregateId: projectId,
+    occurredAt: at,
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    sequence: 1_000 + (yield* projects.list()).length,
+    eventId: EventId.make(`event:${projectId}:deleted`),
+    type: "project.deleted",
+    payload: { projectId, deletedAt: at },
+  });
 });
 
 const fixture = Effect.gen(function* () {
@@ -537,8 +561,9 @@ it.live("withholds worktrees T3 records under another project, without a trace",
     yield* git(root, "worktree", "add", "-b", "inside", at("container", "inside"));
     yield* git(root, "worktree", "add", "-b", "nested", at("primary", ".worktrees", "nested"));
     yield* git(root, "worktree", "add", "-b", "beside", at("beside"));
+    // Nobody has the other task's project, as after it was deleted, so its record claims nothing.
     const before = yield* repositories.projectWorktrees(project);
-    expect(before.worktrees).toHaveLength(5);
+    expect(before.worktrees).toHaveLength(6);
 
     yield* makeProject(at("opened"), [], otherProjectId);
     // Registered through a link: the folder is the same one, whatever it is called.
@@ -555,12 +580,235 @@ it.live("withholds worktrees T3 records under another project, without a trace",
     });
     for (const { id, name } of before.worktrees) {
       const selected = (yield* repositories.projectWorktrees(project, id)).worktrees.length;
-      expect([name, selected]).toEqual([name, name === "opened" || name === "inside" ? 0 : 1]);
+      const withheld = ["opened", "inside", "other-task"].includes(name);
+      expect([name, selected]).toEqual([name, withheld ? 0 : 1]);
     }
     // A project registered around this one does not take over what sits in this one's folder.
     yield* makeProject(at(), [], ProjectId.make("project:around"));
     expect((yield* names(project)).names).toEqual(["nested", "own-task"]);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("shows another project's repository only where this project works in it", () =>
+  Effect.gen(function* () {
+    const { at, fs, root, repositories, names } = yield* fixture;
+    const tasks = yield* TaskFolderStore.TaskFolderStore;
+    // The other project's repository sits in this project's folder. Its worktrees are elsewhere.
+    const theirs = at("primary", "theirs");
+    yield* init(theirs);
+    yield* git(root, "worktree", "add", "-b", "own", at("own"));
+    for (const name of ["unused", "threaded"]) {
+      yield* git(theirs, "worktree", "add", "-b", name, at(name));
+    }
+    yield* git(theirs, "worktree", "add", "-b", "tasked", at("task", "tasked"));
+    // Being in this project's folder is not the same as this project working there.
+    yield* git(theirs, "worktree", "add", "-b", "inside", at("primary", "inside"));
+    yield* tasks.put({
+      root: at("task"),
+      projectId: primaryProjectId,
+      projectRoot: root,
+      anchor: at("task"),
+      projectPath: at("task", "tasked"),
+      projectIsWorktree: true,
+      repositories: [],
+    });
+    const project = yield* makeProject(root, [], primaryProjectId, [theirs]);
+    yield* threadReads(primaryProjectId, root, at("threaded"));
+    const before = yield* repositories.projectWorktrees(project);
+    expect(before.worktrees.map(({ name }) => name).toSorted()).toEqual([
+      "inside",
+      "own",
+      "tasked",
+      "threaded",
+      "unused",
+    ]);
+
+    const visible = { names: ["own", "tasked", "threaded"], partial: false };
+    // Followed by hand elsewhere, while this project merely has it in its folder.
+    const follower = ProjectId.make("project:follower");
+    yield* makeProject(at("elsewhere"), [theirs], follower);
+    expect(yield* names(project)).toMatchObject(visible);
+    yield* removeProject(follower);
+    expect((yield* names(project)).names).toHaveLength(5);
+    yield* makeProject(theirs, [], otherProjectId);
+    expect(yield* names(project)).toMatchObject(visible);
+    for (const { id, name } of before.worktrees) {
+      const selected = (yield* repositories.projectWorktrees(project, id)).worktrees.length;
+      expect([name, selected]).toEqual([name, visible.names.includes(name) ? 1 : 0]);
+    }
+
+    // Neither a broken nor a missing repository of theirs marks the list, which would tell of it.
+    const config = at("primary", "theirs", ".git", "config");
+    const intact = yield* fs.readFileString(config);
+    yield* fs.writeFileString(config, intact + "\n[broken\n");
+    expect(yield* names(project)).toMatchObject({ names: ["own"], partial: false });
+    yield* fs.rename(theirs, at("away"));
+    expect(yield* names(project)).toMatchObject({ names: ["own"], partial: false });
+    yield* fs.rename(at("away"), theirs);
+    yield* fs.writeFileString(config, intact);
+
+    // Adding it by hand makes it this project's too.
+    const added = yield* makeProject(root, [theirs]);
+    expect((yield* names(added)).names).toEqual(["inside", "own", "tasked", "threaded", "unused"]);
+    yield* fs.writeFileString(config, intact + "\n[broken\n");
+    expect(yield* names(added)).toMatchObject({ names: ["own"], partial: true });
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("returns no worktree another project claims while it is read", () =>
+  Effect.gen(function* () {
+    let duringRead: { readonly file: string; readonly claim: Effect.Effect<void> } | undefined;
+    const racing = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) =>
+        FileSystem.FileSystem.of({
+          ...fs,
+          readFileString: (file, options) =>
+            Effect.suspend(() => {
+              const claim = file === duringRead?.file ? duringRead.claim : Effect.void;
+              return Effect.andThen(claim, fs.readFileString(file, options));
+            }),
+        }),
+      ),
+    ).pipe(Layer.provide(NodeServices.layer));
+    const raced = FeatureProjectRepositories.layer.pipe(
+      Layer.provide(racing),
+      Layer.provideMerge(dependencies),
+    );
+    yield* Effect.gen(function* () {
+      const { at, root, repositories, names } = yield* fixture;
+      const theirs = at("primary", "theirs");
+      yield* init(theirs);
+      yield* git(root, "worktree", "add", "-b", "folder", at("folder"));
+      yield* git(theirs, "worktree", "add", "-b", "repository", at("repository"));
+      const project = yield* makeProject(root, [], primaryProjectId, [theirs]);
+      const services = yield* Effect.context<ProjectStore.ProjectStoreV2>();
+      const before = yield* repositories.projectWorktrees(project);
+      expect(before.worktrees).toHaveLength(2);
+      for (const [name, claimed] of [
+        ["folder", at("folder")],
+        ["repository", theirs],
+      ] as const) {
+        const id = before.worktrees.find((worktree) => worktree.name === name)?.id;
+        for (const selected of [undefined, id]) {
+          let claims = 0;
+          const projectId = ProjectId.make(`project:${name}:${selected === undefined}`);
+          duringRead = {
+            file: at(name, ".git"),
+            claim: Effect.suspend(() =>
+              claims++ === 0 ? makeProject(claimed, [], projectId) : Effect.void,
+            ).pipe(Effect.asVoid, Effect.orDie, Effect.provideContext(services)),
+          };
+          const read = yield* Effect.exit(repositories.projectWorktrees(project, selected));
+          expect([name, claims, read._tag]).toEqual([name, 1, "Failure"]);
+          duringRead = undefined;
+          expect((yield* names(project)).names).not.toContain(name);
+          yield* removeProject(projectId);
+          expect((yield* names(project)).names).toContain(name);
+        }
+      }
+    }).pipe(Effect.provide(raced));
+  }),
+);
+
+it.live("decides about the repository it listed, not one that took its place", () =>
+  Effect.gen(function* () {
+    let duringList: Effect.Effect<void> = Effect.void;
+    const swapping = replaceListing((input, vcs) =>
+      vcs.run(input).pipe(Effect.tap(() => Effect.suspend(() => duringList))),
+    );
+    yield* Effect.gen(function* () {
+      const { at, fs, root, repositories, names } = yield* fixture;
+      const [spot, theirs, mine] = [at("primary", "spot"), at("theirs"), at("mine")];
+      yield* init(spot);
+      yield* git(spot, "worktree", "add", "-b", "secret", at("secret"));
+      yield* init(mine);
+      const project = yield* makeProject(root, [], primaryProjectId, [spot]);
+      yield* makeProject(theirs, [], otherProjectId);
+      const id = (yield* repositories.projectWorktrees(project)).worktrees[0]?.id;
+      // Their repository goes home and one of this project's takes its place.
+      const swap = Effect.gen(function* () {
+        yield* fs.rename(spot, theirs);
+        yield* fs.rename(mine, spot);
+      }).pipe(Effect.orDie);
+      const undo = Effect.gen(function* () {
+        yield* fs.rename(spot, mine);
+        yield* fs.rename(theirs, spot);
+      }).pipe(Effect.orDie);
+      for (const selected of [undefined, id]) {
+        let lists = 0;
+        // The project's own repository is listed too, so only the last of the two swaps.
+        const last = selected === undefined ? 2 : 1;
+        duringList = Effect.suspend(() => (++lists === last ? swap : Effect.void));
+        const read = yield* Effect.exit(repositories.projectWorktrees(project, selected));
+        expect([lists, read._tag]).toEqual([last, "Failure"]);
+        duringList = Effect.void;
+        expect((yield* names(project)).names).toEqual([]);
+        yield* undo;
+      }
+    }).pipe(Effect.provide(swapping));
+  }),
+);
+
+it.live("reads the worktree it decided about, not one that briefly took its place", () =>
+  Effect.gen(function* () {
+    let watched = "";
+    let looks = 0;
+    let atLook: (look: number) => Effect.Effect<void> = () => Effect.void;
+    const racing = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) =>
+        FileSystem.FileSystem.of({
+          ...fs,
+          realPath: (file) =>
+            Effect.suspend(() =>
+              Effect.andThen(file === watched ? atLook(++looks) : Effect.void, fs.realPath(file)),
+            ),
+        }),
+      ),
+    ).pipe(Layer.provide(NodeServices.layer));
+    const raced = FeatureProjectRepositories.layer.pipe(
+      Layer.provide(racing),
+      Layer.provideMerge(dependencies),
+    );
+    yield* Effect.gen(function* () {
+      const { at, fs, root, repositories } = yield* fixture;
+      const [mine, theirs, aside] = [at("mine"), at("theirs"), at("aside")];
+      yield* git(root, "worktree", "add", "-b", "mine", mine);
+      yield* git(root, "worktree", "add", "-b", "theirs", theirs);
+      const project = yield* makeProject(root);
+      yield* makeProject(theirs, [], otherProjectId);
+      const admin = at("primary", ".git", "worktrees", "theirs", "gitdir");
+      // Moved with its record, as `git worktree move` does, so both sides agree on the new place.
+      const swap = Effect.gen(function* () {
+        yield* fs.rename(mine, aside);
+        yield* fs.rename(theirs, mine);
+        yield* fs.writeFileString(admin, mine + "/.git\n");
+      }).pipe(Effect.orDie);
+      const undo = Effect.gen(function* () {
+        yield* fs.rename(mine, theirs);
+        yield* fs.rename(aside, mine);
+        yield* fs.writeFileString(admin, theirs + "/.git\n");
+      }).pipe(Effect.orDie);
+      watched = mine;
+      expect((yield* repositories.projectWorktrees(project)).worktrees).toHaveLength(1);
+      // Both decisions look equally often. Between them, the folder and its backlink are read.
+      const deciding = (looks - 2) / 2;
+      looks = 0;
+      let undone = false;
+      atLook = (look) =>
+        look === deciding + 1
+          ? swap
+          : look === deciding + 3
+            ? undo.pipe(Effect.tap(() => Effect.sync(() => (undone = true))))
+            : Effect.void;
+      const read = yield* Effect.exit(repositories.projectWorktrees(project));
+      if (!undone) yield* undo;
+      expect(read._tag).toBe("Failure");
+      atLook = () => Effect.void;
+      expect((yield* repositories.projectWorktrees(project)).worktrees).toHaveLength(1);
+    }).pipe(Effect.provide(raced));
+  }),
 );
 
 it.live("tells an unreadable repository from a folder without one", () =>
@@ -961,7 +1209,7 @@ it.live("calls a worktree deleted during its check unavailable, not unproven", (
   }),
 );
 
-it.live.each(["tracked", "own", "listed"] as const)(
+it.live.each(["tracked", "own", "listed", "between"] as const)(
   "lists only what a repointed and repaired folder leads to now: %s",
   (which) =>
     Effect.gen(function* () {
@@ -1045,6 +1293,27 @@ it.live.each(["tracked", "own", "listed"] as const)(
         yield* fs.remove(folder + "/.git");
         yield* fs.rename(folder + ".saved", folder + "/.git");
       }, Effect.orDie);
+      if (which === "between") {
+        // Another repository's for just the time between the proof and the lookup.
+        const between = readOpenPullRequests(
+          project,
+          { get: () => Effect.succeedSome(project) },
+          {
+            ...service,
+            repositoryFolders: (projectId, checkouts) =>
+              repoint(tracked).pipe(
+                Effect.andThen(service.repositoryFolders(projectId, checkouts)),
+                Effect.tap(() => repair(tracked)),
+              ),
+          },
+          repositories,
+          Effect.succeed(true),
+        );
+        const { pullRequests, failures } = yield* between;
+        expect(pullRequests.map(({ repository }) => repository)).toEqual(["acme/web"]);
+        expect(failures).toEqual(["failed"]);
+        return;
+      }
       if (which === "listed") {
         // Repointed after its repository was approved, while the code host answers.
         duringList = Effect.suspend(() => {

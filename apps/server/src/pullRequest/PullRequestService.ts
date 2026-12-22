@@ -313,8 +313,15 @@ export class PullRequestService extends Context.Service<
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
-    /** The repositories a project's folders lead to now, read past every cache. Asks no code host. */
-    readonly repositoryFolders: (projectId: ProjectId) => Effect.Effect<
+    /**
+     * The repositories a project's folders lead to now, read past every cache. Asks no code host.
+     * `checkouts` are the folders to go by and the Git directory each was proven to be a checkout
+     * of. The answer is read there, so it cannot be about another repository than the proof was.
+     */
+    readonly repositoryFolders: (
+      projectId: ProjectId,
+      checkouts?: ReadonlyMap<string, { readonly gitDirectory: string | undefined }>,
+    ) => Effect.Effect<
       {
         readonly repositories: ReadonlyArray<RepositoryFolders>;
         /** Whether `page` was listed from exactly these. It may go by remembered repositories. */
@@ -1227,8 +1234,8 @@ const make = Effect.gen(function* () {
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
-    /** Reads each folder's repository again instead of taking a remembered one. */
-    refresh = false,
+    /** Reads each folder's repository instead of taking a remembered one. */
+    look?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"],
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
@@ -1250,7 +1257,7 @@ const make = Effect.gen(function* () {
     );
     const unresolved: Array<PullRequestListProjectError> = [];
     const identityOf = (project: { readonly id: ProjectId; readonly title: string }, cwd: string) =>
-      repositoryIdentities.resolve(cwd, { refresh }).pipe(
+      (look ?? repositoryIdentities.resolve)(cwd).pipe(
         Effect.catch((error) =>
           Effect.sync(() => {
             unresolved.push({
@@ -1265,7 +1272,7 @@ const make = Effect.gen(function* () {
     const withIdentities = yield* Effect.forEach(
       rawShells,
       (project) =>
-        project.repositoryIdentity != null && !refresh
+        project.repositoryIdentity != null && look === undefined
           ? Effect.succeed(project)
           : identityOf(project, project.workspaceRoot).pipe(
               Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
@@ -1572,8 +1579,27 @@ const make = Effect.gen(function* () {
 
   /** What each list was made from, which a cached one alone no longer tells. */
   const listedFrom = new WeakMap<PullRequestListResult, ReadonlyArray<RepositoryFolders>>();
-  const repositoryFolders: PullRequestService["Service"]["repositoryFolders"] = (projectId) =>
-    readWorkspaceProjects({ projectId }, true).pipe(
+  const repositoryFolders: PullRequestService["Service"]["repositoryFolders"] = (
+    projectId,
+    checkouts,
+  ) =>
+    readWorkspaceProjects(
+      { projectId },
+      Effect.fnUntraced(function* (folder: string) {
+        if (checkouts?.has(folder) === false) return null;
+        const gitDirectory = checkouts?.get(folder)?.gitDirectory;
+        if (gitDirectory === undefined) {
+          return yield* repositoryIdentities.resolve(folder, { refresh: true });
+        }
+        const identity = yield* repositoryIdentities.resolve(folder, { gitDirectory });
+        // The list goes by the remembered answer, so an outdated one is not left to expire.
+        const remembered = yield* repositoryIdentities.resolve(folder);
+        if (remembered?.canonicalKey !== identity?.canonicalKey) {
+          yield* repositoryIdentities.resolve(folder, { refresh: true });
+        }
+        return identity;
+      }),
+    ).pipe(
       Effect.map(({ repositoryFolders, unresolved }) => ({
         repositories: repositoryFolders,
         wasListed: (page) =>
