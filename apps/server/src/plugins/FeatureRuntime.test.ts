@@ -39,6 +39,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as RpcTest from "effect/rpc/RpcTest";
@@ -114,6 +115,14 @@ const release: FeaturePluginRelease = {
     },
     web: { entry: "/federation/context/v1/web/mf-manifest.json", expose: "./feature" },
   },
+};
+
+const captureLogs = () => {
+  const logged: unknown[] = [];
+  const logger = Logger.make(({ message }) => {
+    logged.push(message);
+  });
+  return { logged, layer: Logger.layer([logger]) };
 };
 
 const layerRecords = (missingProject: boolean, deletedThread: boolean) =>
@@ -1248,12 +1257,34 @@ describe("feature activation and operations", () => {
           finalized++;
         }),
       ).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Effect.never));
-      const fiber = yield* Effect.forkChild(build(fixture({ activate: activation })));
+      const { logged, layer } = captureLogs();
+      const fiber = yield* Effect.forkChild(
+        build(fixture({ activate: activation })).pipe(Effect.provide(layer)),
+      );
       yield* Deferred.await(started);
       yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
       const runtime = yield* Fiber.join(fiber);
       expect(finalized).toBe(1);
       expect(runtime.catalog[0]?.available).toBe(false);
+      expect(logged).toContainEqual([
+        "Feature plugin is unavailable",
+        { pluginId: release.pluginId, reason: "startup-timeout" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("names a failed activation without logging the plugin's own error", () =>
+    Effect.gen(function* () {
+      const { logged, layer } = captureLogs();
+      const runtime = yield* build(
+        fixture({ activate: Effect.die({ privateDetail: "secret" }) }),
+      ).pipe(Effect.provide(layer));
+      expect(runtime.catalog[0]?.available).toBe(false);
+      expect(logged).toContainEqual([
+        "Feature plugin is unavailable",
+        { pluginId: release.pluginId, reason: "activation-failed" },
+      ]);
+      expect(JSON.stringify(logged)).not.toContain("secret");
     }).pipe(Effect.scoped),
   );
 

@@ -285,6 +285,13 @@ it("invalidates stale and unindexed reads and discards a response cancelled in f
     ).status,
   ).toBe("denied");
   expect(
+    await readCode(
+      { ...selected, client: async () => ({ ok: false, code: "deadline", message: "Too slow." }) },
+      { operation: "freshness" },
+      { signal },
+    ),
+  ).toEqual({ status: "timed-out", message: "Too slow." });
+  expect(
     (
       await readCode(
         { ...selected, client: client(() => graph) },

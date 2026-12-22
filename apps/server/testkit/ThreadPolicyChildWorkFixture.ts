@@ -178,6 +178,11 @@ export function layerRuntime(
   const runtime = ProviderReplayHarness.layerWithRegistry({ name }, adapters, {
     databaseLayer: database,
     runEffectWorker: false,
+    settings: {
+      providerInstances: {
+        [providerInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    },
     ...(options?.providerInstances === undefined
       ? {}
       : { providerInstances: options.providerInstances }),

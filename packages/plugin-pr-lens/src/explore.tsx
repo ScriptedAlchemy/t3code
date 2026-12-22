@@ -35,7 +35,9 @@ type Props = PullRequestCodeViewProps & {
 };
 type Target = { readonly path: string; readonly node?: CodeNode };
 type Relation = "symbols" | "incoming" | "outgoing" | "impact" | "tests";
-type ResultState = CodeReadResult | { readonly status: "idle" | "loading" };
+type ResultState =
+  | CodeReadResult
+  | { readonly status: "idle" | "loading"; readonly message?: undefined };
 
 const notices = {
   idle: "Choose a changed file to explore its symbols and dependencies.",
@@ -46,6 +48,7 @@ const notices = {
   denied: "Code exploration is not permitted in this review context.",
   unavailable:
     "Code exploration is unavailable here. Changed files, source previews, and Narrative remain available.",
+  "timed-out": "The code query took too long. Refresh to try again, or narrow the search.",
   incompatible: "This index does not support the requested query.",
   invalid:
     "The code provider returned an unsupported result. Refresh or check the selected index provider.",
@@ -204,6 +207,10 @@ function Explorer(
   const result = selection?.baseline.result;
   const displayedState =
     props.unavailable ?? (props.reader && query && !isCurrent ? "loading" : response.state.status);
+  const failureMessage =
+    response.state.status !== "ready" && response.state.status === displayedState
+      ? response.state.message
+      : undefined;
   const revision = result ? codeRevision(result, props.commitOid ?? props.headOid) : undefined;
   const needle = search.trim().toLowerCase();
   const files = needle
@@ -327,7 +334,7 @@ function Explorer(
           }
           role="status"
         >
-          {notices[displayedState]}
+          {failureMessage ?? notices[displayedState]}
           {props.unavailable && (
             <button className={styles.button} type="button" onClick={props.onNarrative}>
               Open Narrative
@@ -520,6 +527,7 @@ function ResultMap({
           </span>
         </div>
         <div className={styles.files}>
+          {result.operation === "search" && <Limitations result={result} />}
           {result.operation === "dependencies" && (
             <p className={styles.note}>
               The provider returns related files without connecting edges. These dependencies can
@@ -559,6 +567,14 @@ function ResultMap({
     );
   }
   return <NeighborhoodMap result={result} target={target} depth={depth} select={select} />;
+}
+
+function Limitations({ result }: { readonly result: CodeResult }) {
+  return result.coverage.limitations.map((limitation) => (
+    <p className={styles.note} key={limitation}>
+      {limitation}
+    </p>
+  ));
 }
 
 function NodeList({
@@ -1117,11 +1133,7 @@ function Inspector(
                     {result.coverage.filesListed} files indexed. Empty results are not proof of
                     unused code.
                   </p>
-                  {result.coverage.limitations.map((limitation) => (
-                    <p className={styles.note} key={limitation}>
-                      {limitation}
-                    </p>
-                  ))}
+                  {result.operation !== "search" && <Limitations result={result} />}
                 </section>
               )}
             </>
