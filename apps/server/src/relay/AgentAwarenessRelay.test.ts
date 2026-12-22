@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -14,6 +16,8 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type ThreadPolicyApproval,
+  threadPolicySummaryOf,
   TurnItemId,
 } from "@t3tools/contracts";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
@@ -520,6 +524,98 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.length, 1);
       assert.isTrue(publications[0]?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
       assert.equal(publications[0]?.state?.phase, "waiting_for_input");
+    }),
+  );
+
+  it.effect("publishes when a plugin approval starts waiting and when it is declined", () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe(NOW);
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      const noticeId = "turn-item:policy-approval";
+      // A plugin approval emits only this notice, never a runtime request event.
+      const sendNotice = (status?: ThreadPolicyApproval["status"]) =>
+        Queue.offer(events, {
+          id: EventId.make(`event:policy-approval:${status ?? "none"}`),
+          type: "turn-item.updated",
+          threadId: THREAD_ID,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(noticeId),
+            type: "system_notice",
+            threadId: THREAD_ID,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "Approval requested",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            message: "Run the proposed review.",
+            ...(status === undefined
+              ? {}
+              : {
+                  policyApproval: {
+                    id: "proposal",
+                    scope: {
+                      environmentId: EnvironmentId.make("environment"),
+                      projectId: PROJECT_ID,
+                      threadId: THREAD_ID,
+                    },
+                    sourceCommandId: CommandId.make("command"),
+                    binding: threadPolicySummaryOf(BUILTIN_CHAT_POLICY_BINDING),
+                    digest: "digest",
+                    summary: "Run the proposed review.",
+                    requestedAt: NOW,
+                    expiresAt: "2026-09-05T12:00:00.000Z",
+                    status,
+                  },
+                }),
+          },
+        }).pipe(Effect.andThen(Queue.take(pulls)), Effect.andThen(relay.drain));
+
+      yield* Ref.set(
+        currentShell,
+        shell({
+          status: "idle",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make(noticeId),
+            kind: "permission",
+            createdAt: now,
+            blocking: false,
+            userOnly: true,
+          },
+        }),
+      );
+      yield* sendNotice();
+      assert.lengthOf(publications, 0);
+      yield* sendNotice("pending");
+      assert.deepEqual(
+        publications.map(({ state }) => state?.phase ?? null),
+        ["waiting_for_approval"],
+      );
+
+      yield* Ref.set(currentShell, shell({ status: "idle", pendingRuntimeRequest: null }));
+      yield* sendNotice("declined");
+      // The relay confirms a clear after a short hold.
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map(({ state }) => state?.phase ?? null),
+        ["waiting_for_approval", null],
+      );
     }),
   );
 
