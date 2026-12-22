@@ -28,6 +28,37 @@ const snapshot: PreviewSessionSnapshot = {
 };
 
 describe("closedViewStore", () => {
+  it.each([
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { kind: "plugin-preview", id: "plugin-preview:x", target: {} },
+    },
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: {
+        kind: "plugin-preview",
+        id: "plugin-preview:x",
+        target: { sessionId: "x", incarnation: "" },
+        title: "Screen",
+      },
+    },
+  ])("discards incomplete saved views %j while retaining valid history", async (entry) => {
+    const id = useClosedViewStore.getState().remember(diff(refA));
+    const { storage, name } = useClosedViewStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: { entries: [entry as ClosedViewEntry, ...useClosedViewStore.getState().entries] },
+      version: 1,
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(useClosedViewStore.persist.hasHydrated()).toBe(true);
+    expect(useClosedViewStore.getState().entries).toEqual([{ ...diff(refA), id }]);
+    expect(() => useClosedViewStore.getState().remember(diff(refA))).not.toThrow();
+  });
+
   it("keeps private tabs available in memory without saving their metadata", async () => {
     const store = useClosedViewStore.getState();
     const publicId = store.remember(diff(refA));

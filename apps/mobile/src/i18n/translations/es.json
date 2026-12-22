@@ -15177,5 +15177,34 @@
   "b43ed152123f19ae": "Switch to plan mode",
   "ecba6274d5774fc3": "Switch to default mode",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "Un inicio de sesión, una cuota: estas instancias comparten este límite."
+  "2a756276fa9be701": "Un inicio de sesión, una cuota: estas instancias comparten este límite.",
+  "12a13afce1d1dffe": "Detener",
+  "137f33e57951d96e": "No hay sesiones de vista previa en este hilo.",
+  "15a6159cfaa28817": "No se puede mostrar la vista previa",
+  "1e0fe338f70056cc": "Sesión finalizada",
+  "38aed8e11b52c517": "Acceso a la vista previa denegado",
+  "8e24e6c7d9263a57": "Vista previa desconectada",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Ver vista previa",
+        "other": ["Ver ", ["count"], " vistas previas"]
+      }
+    ]
+  ],
+  "a2f37a9a5a32ee82": "Observación actual",
+  "a6ac50c39421b909": "Cerrar sesiones de vista previa",
+  "bcb4cd48faa6cf1a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Una vista previa compartida",
+        "other": [["count"], " vistas previas compartidas"]
+      }
+    ]
+  ],
+  "d4c04d023c4ba0cf": "Sesiones de vista previa"
 }

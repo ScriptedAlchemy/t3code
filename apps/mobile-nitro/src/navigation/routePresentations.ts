@@ -45,6 +45,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   McpApp: modal,
   // apps/mobile's immersive full-width routes: the browser and device viewers draw their own bar.
   ThreadBrowserPreview: modal,
+  ThreadPluginPreview: modal,
   ThreadDevicePreview: modal,
   ThreadLocalPreview: modal,
   // apps/mobile previews images in QuickLook, a full-screen modal.

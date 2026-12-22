@@ -1,4 +1,7 @@
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_PROTOCOL_HEADER,
+  PLUGIN_PREVIEW_OBSERVATION_HEADER,
+} from "@t3tools/contracts";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
 export const browserApiCorsAllowedHeaders = [
@@ -12,7 +15,7 @@ export const browserApiCorsAllowedHeaders = [
   "if-modified-since",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
-export const browserApiCorsExposedHeaders = ["etag"] as const;
+export const browserApiCorsExposedHeaders = ["etag", PLUGIN_PREVIEW_OBSERVATION_HEADER] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
 
