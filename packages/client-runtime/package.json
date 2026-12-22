@@ -851,6 +851,10 @@
       "types": "./src/modelEvaluations/index.ts",
       "default": "./src/modelEvaluations/index.ts"
     },
+    "./pluginGeneration": {
+      "types": "./src/pluginGeneration/index.ts",
+      "default": "./src/pluginGeneration/index.ts"
+    },
     "./externalHistory": {
       "types": "./src/externalHistory/index.ts",
       "default": "./src/externalHistory/index.ts"

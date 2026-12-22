@@ -32,6 +32,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { PluginTaskExecution } from "../orchestration-v2/PluginTaskExecution.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -69,8 +70,14 @@ const layer = EffectWorker.layer.pipe(
           Layer.merge(
             Layer.succeed(FeatureProviders.FeatureProviders, {
               models: () => Effect.succeed([]),
-              generate: () =>
-                Effect.fail(new FeatureGenerationError({ code: "unavailable", retryable: false })),
+              generate: ({ beforeDispatch = Effect.void }) =>
+                beforeDispatch.pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new FeatureGenerationError({ code: "unavailable", retryable: false }),
+                    ),
+                  ),
+                ),
               listDispatches: () => Effect.succeed([]),
             }),
             Layer.succeed(TextGenerators.TextGenerators, {
@@ -87,6 +94,7 @@ const layer = EffectWorker.layer.pipe(
   Layer.provideMerge(FeatureHostLayers.layerEvents),
   Layer.provide(PeekabooAccess.layerTest(undefined)),
   Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "feature-host-" })),
+  Layer.provide(ServerSettings.layerTest()),
   Layer.provide(VcsProcess.layer),
   Layer.provide(NodeServices.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -125,7 +133,7 @@ const request = {
   text: "test",
 } as const;
 const prepare = Effect.fn("test.prepareFinalization")(function* (
-  revokeDuringTask = false,
+  generating?: "revoked" | "handles-refusal" | "maps-refusal",
   duringRevalidation = Effect.void,
 ) {
   const domains = yield* DomainRegistry.DomainRegistry;
@@ -192,7 +200,7 @@ const prepare = Effect.fn("test.prepareFinalization")(function* (
             defineFeatureTask({
               ...task,
               payload: FeatureFinalizationInput,
-              error: Schema.Never,
+              error: Schema.String,
               run: (input) =>
                 Effect.gen(function* () {
                   calls.push(input.phase);
@@ -204,8 +212,8 @@ const prepare = Effect.fn("test.prepareFinalization")(function* (
                   assert.isDefined(generation.provider);
                   const models = yield* generation.provider.models.pipe(Effect.orDie);
                   assert.deepEqual(models, []);
-                  if (revokeDuringTask) {
-                    yield* revoke;
+                  if (generating !== undefined) {
+                    if (generating === "revoked") yield* revoke;
                     const error = yield* generation.provider
                       .generate({
                         modelSelection: {
@@ -218,6 +226,7 @@ const prepare = Effect.fn("test.prepareFinalization")(function* (
                       })
                       .pipe(Effect.flip, Effect.orDie);
                     calls.push(error.code);
+                    if (generating === "maps-refusal") return yield* Effect.fail("plugin-error");
                   }
                   return {
                     state: 1,
@@ -285,7 +294,7 @@ it.effect(
     Effect.gen(function* () {
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const { contexts, calls } = yield* prepare(
-        false,
+        undefined,
         worker.runOnce({ lane: "housekeeping" }).pipe(Effect.orDie, Effect.asVoid),
       );
       const coordinator = yield* ContextCoordinator.ContextCoordinator;
@@ -349,7 +358,7 @@ it.effect("cancels a finalization disabled after SQLite claim before invoking it
 
 it.effect("denies generation and domain settlement when revoked inside a claimed task", () =>
   Effect.gen(function* () {
-    const { calls } = yield* prepare(true);
+    const { calls } = yield* prepare("revoked");
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     assert.isTrue(yield* worker.runOnce({ lane: "housekeeping" }));
     assert.deepEqual(calls, ["terminal", "stale"]);
@@ -358,5 +367,18 @@ it.effect("denies generation and domain settlement when revoked inside a claimed
     assert.isEmpty(yield* sql`SELECT * FROM plugin_domain_commands`);
     assert.isEmpty(yield* sql`SELECT * FROM plugin_domain_events`);
     assert.isEmpty(yield* sql`SELECT * FROM t3_feature_provider_dispatches`);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect.each([
+  { generating: "maps-refusal", status: "failed" },
+  { generating: "handles-refusal", status: "succeeded" },
+] as const)("a task that $generating of its model call runs once and is $status", (scenario) =>
+  Effect.gen(function* () {
+    const { calls } = yield* prepare(scenario.generating);
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    yield* worker.drain();
+    assert.deepEqual(calls, ["terminal", "background-off"]);
+    assert.equal((yield* receipts)[0]?.status, scenario.status);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
