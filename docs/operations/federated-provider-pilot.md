@@ -195,7 +195,9 @@ Install a format 2 release that declares provider preparations and configure its
 
 Open **Settings → Providers** and choose a profile under **Provider preparation** on one account. For CPA, use an unmanaged Codex or Claude Code account without manual routing overrides. Check the endpoint number, model count and provider status. The catalog uses the endpoint's exact IDs. A successful catalog read does not verify generation.
 
-Accounts that used the retired CLI proxy stay unavailable until you choose a profile or **Direct**. T3 does not send old credentials to the plugin. **Direct** restores the account's saved launch settings, including any manual overrides. Picker preferences follow the account across profiles for matching model IDs. Missing profiles never fall back to Direct. Restart after changing profile names. Disable and re-enable an account to refresh its startup catalog.
+Accounts that used the retired CLI proxy stay unavailable until you choose a profile or **Direct**. T3 does not send old credentials to the plugin. **Direct** restores the account's saved launch settings, including any manual overrides. Picker preferences follow the account across profiles for matching model IDs. Missing profiles never fall back to Direct. Restart after changing profile names.
+
+Refresh models to update the selected endpoint's IDs and labels without interrupting sessions. If discovery fails or returns a different endpoint, credentials or launch settings, T3 keeps the last working catalog. To deliberately pick up a route change, disable and re-enable the account after its sessions finish.
 
 ## Availability, saved accounts, and release changes
 
@@ -339,7 +341,11 @@ Restart the server and reload the page, or quit and reopen desktop. Open **Follo
 
 A `workspace.panel` contribution on web or desktop can reveal a pending approval or question with `actions.openResource({ kind: "runtime-request", environmentId, threadId, requestId })`. Pass the request's canonical owning thread. A provider-native child's request can belong to the root thread even when the execution node points to the child. [Workspace resource contract](../../packages/plugin-api/src/activity.ts)
 
-`actions.canOpenResource` reports current availability. Opening rechecks the panel's live session, `orchestration:read` and the pending request in the owner's live thread. The owner must be the panel's root thread or a descendant in its current project and activity scope. Only user-facing approvals and questions have this handoff. The host reveals its existing controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
+A panel can open a pending request in its own thread or a descendant in Activity. If the active release declares a project worker with `evidence: { version: "2" }`, the panel can also look up an unloaded thread in the same project, including a sibling outside Activity. For archived projects, that worker must set `includeArchived: true`.
+
+For an unloaded owner, `actions.canOpenResource` indicates that the host can attempt a lookup. Opening checks the live session and `orchestration:read`. The host verifies both threads belong to the project before and after loading the owner, then checks that the exact approval or question is still pending.
+
+The host reveals the existing composer controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
 
 ## Scoped feature queries
 
@@ -416,7 +422,7 @@ node scripts/build-cli-archive.ts --platform mac --arch arm64 --version "$VERSIO
   --feature-companion ./companion --feature-companion-sha256 "$TRUSTED_MANIFEST_SHA256"
 ```
 
-The builder selects the variant for the archive's platform and architecture. Linux archives use glibc, and Node-API comes from the Node that builds the executable. It verifies the variant's inventory and files and copies only that variant to `feature-companions/<digest>/` beside the executable. The build fails if no variant matches, the digest differs, or a file has changed. Without these flags, the archive is unchanged.
+The builder selects the variant for the archive's platform and architecture. Linux archives use glibc, and Node-API comes from the Node that builds the executable. The standalone executable and Electron run plugin scripts and workers with their bundled Node, so native addons must support its Node-API version. It verifies the variant's inventory and files and copies only that variant to `feature-companions/<digest>/` beside the executable. The build fails if no variant matches, the digest differs, or a file has changed. Without these flags, the archive is unchanged.
 
 Packaged companions stay inactive until an operator enables one with the publisher's digest. `t3 plugins feature bundled` lists those that verify on this host. The digests it prints come from the archive, so compare each with the publisher before you trust it.
 
