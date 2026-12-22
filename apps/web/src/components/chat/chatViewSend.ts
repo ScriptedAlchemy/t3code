@@ -20,6 +20,7 @@ import {
 import { Atom } from "effect/reactivity";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -242,11 +243,6 @@ function addSentMessageToDraft(input: {
   readonly message: Pick<ChatMessage, "text" | "context" | "attachments">;
   readonly files: ReadonlyArray<File>;
   readonly held?: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment | undefined>;
-  /**
-   * Also puts back what rewinding leaves out: page annotations, project knowledge and a request to
-   * implement a plan.
-   */
-  readonly everything?: boolean;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly threadId: ThreadId;
 }) {
@@ -257,9 +253,11 @@ function addSentMessageToDraft(input: {
   const chipsByAttachmentId = new Map<string, string>();
   /** The draft's copy of each attachment, in the message's order. */
   const attachmentIds: string[] = [];
-  const annotations = input.everything
-    ? annotationsForDraft(message, heldAttachments ?? [], store.getComposerDraft(draftTarget))
-    : [];
+  const annotations = annotationsForDraft(
+    message,
+    heldAttachments ?? [],
+    store.getComposerDraft(draftTarget),
+  );
   files.forEach((file, index) => {
     const kept = heldAttachments?.[index];
     const keptFor = message.attachments?.[index];
@@ -357,7 +355,7 @@ function addSentMessageToDraft(input: {
   }
   // A draft holds one selection of project knowledge, and a different one there is the user's.
   const currentKnowledge = store.getComposerDraft(draftTarget)?.knowledgeContexts?.[0];
-  const knowledge = input.everything ? message.context?.records.find(isKnowledgeRecord) : undefined;
+  const knowledge = message.context?.records.find(isKnowledgeRecord);
   const placesKnowledge =
     knowledge !== undefined &&
     (currentKnowledge === undefined || isSameComposerContextPayload(currentKnowledge, knowledge));
@@ -371,7 +369,7 @@ function addSentMessageToDraft(input: {
   const { prompt: restoredPrompt, mentions } = recallComposerMessage(
     message,
     attachmentChips,
-    input.everything,
+    true,
   );
   const nextPrompt =
     restoredPrompt.length === 0
@@ -411,10 +409,14 @@ function addSentMessageToDraft(input: {
   }
   store.addImages(draftTarget, images, { allowDuplicates: true });
   store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
+  putBackReply(message, draftTarget);
   return { prompt: nextPrompt, text: restoredPrompt, attachmentIds };
 }
 
-const heldMessageMissing = (message: RestorableHeldMessage, draftTarget: ScopedThreadRef) => {
+/** A message as the draft remembers putting it back. */
+type RestorableMessage = Omit<RestorableHeldMessage, "createdBy">;
+
+const heldMessageMissing = (message: RestorableMessage, draftTarget: ScopedThreadRef | DraftId) => {
   const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
   const files = draft?.files ?? [];
   return {
@@ -432,16 +434,19 @@ const heldMessageMissing = (message: RestorableHeldMessage, draftTarget: ScopedT
 };
 
 /** The composer shows what a message replies to beside its text, and holds one reply at a time. */
-function putBackReply(message: RestorableHeldMessage, draftTarget: ScopedThreadRef) {
+function putBackReply(
+  message: Pick<ChatMessage, "context">,
+  draftTarget: ScopedThreadRef | DraftId,
+) {
   const store = useComposerDraftStore.getState();
   const reply = message.context?.records.find(isResponseContextRecord);
   if (reply && !store.getComposerDraft(draftTarget)?.replyTo) store.setReplyTo(draftTarget, reply);
 }
 
-/** The labels of what the draft could not take from a held message put back in it. */
-export function heldMessagePartsLeftOut(
-  message: RestorableHeldMessage,
-  draftTarget: ScopedThreadRef,
+/** The labels of what the draft could not take from a message put back in it. */
+export function messagePartsLeftOut(
+  message: Pick<ChatMessage, "context">,
+  draftTarget: ScopedThreadRef | DraftId,
 ): ReadonlyArray<string> {
   const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
   return (message.context?.records ?? []).flatMap((record) => {
@@ -458,39 +463,72 @@ export function heldMessagePartsLeftOut(
   });
 }
 
+function leftOutNotice(m: M, ...restored: Parameters<typeof messagePartsLeftOut>): string | null {
+  const items = messagePartsLeftOut(...restored).join(", ");
+  return items === "" ? null : m(msg`The composer could not take back: ${{ items }}`);
+}
+
+/** Whether the attachments of `message` that the draft does not hold still fit in it. */
+function hasRoomFor(message: RestorableMessage, draftTarget: ScopedThreadRef | DraftId): boolean {
+  const { draftAttachmentCount, earlier, held } = heldMessageMissing(message, draftTarget);
+  const rows = new Set(
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(draftTarget)
+      ?.files.map(({ id }) => id),
+  );
+  // A file whose row lost its contents goes back in that row.
+  const added = held.filter(
+    (attachment, index) =>
+      attachment === undefined && !rows.has(earlier?.attachmentIds[index] ?? ""),
+  ).length;
+  return draftAttachmentCount + added <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+}
+
 /**
- * Adds what the draft is missing of a held message after anything typed since, and returns the
- * draft's prompt. Null when its attachments do not fit. `files` are all of its attachments.
+ * Adds what the draft is missing of `message` after anything typed since, remembers it there, and
+ * returns the draft's prompt. `files` are all of the message's attachments.
  */
-export function addHeldMessageToDraft(input: {
-  readonly message: RestorableHeldMessage;
+function putBackMissing(input: {
+  readonly message: RestorableMessage;
   readonly files: ReadonlyArray<File>;
-  readonly draftTarget: ScopedThreadRef;
-}): string | null {
-  const { message, files, draftTarget } = input;
+  readonly draftTarget: ScopedThreadRef | DraftId;
+  readonly threadId: ThreadId;
+}): string {
+  const { message, files, draftTarget, threadId } = input;
   const store = useComposerDraftStore.getState();
   heldMessageMissing(message, draftTarget).earlier?.attachmentIds.forEach((id, index) => {
     const file = files[index];
     if (file) store.reattachFile(draftTarget, id, file);
   });
   const missing = heldMessageMissing(message, draftTarget);
-  if (!missing.complete) {
-    const added = missing.held.filter((attachment) => attachment === undefined).length;
-    if (missing.draftAttachmentCount + added > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return null;
+  if (missing.complete) {
+    putBackReply(message, draftTarget);
+  } else {
     const placed = addSentMessageToDraft({
       message: { ...message, text: missing.text, attachments: [...message.attachments] },
       files,
       held: missing.held,
-      everything: true,
       draftTarget,
-      threadId: draftTarget.threadId,
+      threadId,
     });
-    putBackReply(message, draftTarget);
     store.addRestoredMessage(draftTarget, missing.restoredBy(placed));
-  } else {
-    putBackReply(message, draftTarget);
   }
   return useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt ?? "";
+}
+
+/**
+ * Adds what the draft is missing of a held message, and returns the draft's prompt. Null when its
+ * attachments do not fit. `files` are all of its attachments.
+ */
+export function addHeldMessageToDraft(input: {
+  readonly message: RestorableHeldMessage;
+  readonly files: ReadonlyArray<File>;
+  readonly draftTarget: ScopedThreadRef;
+}): string | null {
+  const { message, draftTarget } = input;
+  if (!hasRoomFor(message, draftTarget)) return null;
+  return putBackMissing({ ...input, threadId: draftTarget.threadId });
 }
 
 /**
@@ -513,14 +551,11 @@ export async function restoreHeldMessage(input: {
 > {
   const m = await getMessages();
   const { environmentId, draftTarget, message } = input;
-  const restored = (prompt: string) => {
-    const items = heldMessagePartsLeftOut(message, draftTarget).join(", ");
-    return {
-      error: null,
-      prompt,
-      notice: items === "" ? null : m(msg`The composer could not take back: ${{ items }}`),
-    };
-  };
+  const restored = (prompt: string) => ({
+    error: null,
+    prompt,
+    notice: leftOutNotice(m, message, draftTarget),
+  });
   try {
     if (heldMessageMissing(message, draftTarget).complete) {
       return restored(addHeldMessageToDraft({ message, files: [], draftTarget }) ?? "");
@@ -552,9 +587,11 @@ export async function restoreHeldMessage(input: {
 }
 
 /**
- * Reverts the thread to before `message` and puts that message's text, mentions
- * and attachments back in the composer draft. Returns the restored prompt, or the
- * error to show; on error the draft is untouched.
+ * Reverts the thread to before `message` and puts all the composer can hold of that message back
+ * in the draft, with a warning that names the rest. Returns the restored prompt, or the error to
+ * show. An error leaves the draft untouched unless the rewind may still go through: then it comes
+ * with a prompt, because this is the last chance to keep the message. Rewinding to it again adds
+ * only what the draft no longer holds of it.
  */
 export async function rewindToMessage(input: {
   readonly message: ChatMessage;
@@ -581,7 +618,7 @@ export async function rewindToMessage(input: {
     };
   }) => Promise<AtomCommandResult<unknown, unknown>>;
 }): Promise<
-  | { readonly error: string; readonly prompt?: never }
+  | { readonly error: string; readonly prompt?: string }
   | { readonly error: null; readonly prompt: string }
 > {
   const m = await getMessages();
@@ -598,17 +635,19 @@ export async function rewindToMessage(input: {
       httpBaseUrl: connection.httpBaseUrl,
       createAssetUrl: input.createAssetUrl,
     });
-    const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(draftTarget);
-    if (
-      (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
+    const restorable: RestorableMessage = {
+      approvalId: `rewind:${message.id}`,
+      text: message.text,
+      ...(message.context && { context: message.context }),
+      attachments: message.attachments ?? [],
+    };
+    if (!hasRoomFor(restorable, draftTarget)) {
       throw new Error(
         m(msg("Make room for this message's attachments in the composer before rewinding.")),
       );
     }
     const commandId = CommandId.make(randomUUID());
+    let lostReply: string | null = null;
     const unrestored = await waitForRevertedMessage(
       input.routeThreadRef,
       input.turnCount,
@@ -626,10 +665,19 @@ export async function rewindToMessage(input: {
               : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
           },
         });
-        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        if (result._tag === "Success") return;
+        const failure = squashAtomCommandFailure(result);
+        if (isAtomCommandOutcomeUnknown(result)) {
+          lostReply =
+            failure instanceof Error ? failure.message : m(msg("Failed to revert thread state."));
+        }
+        throw failure;
       },
-    );
-    if (unrestored.length > 0) {
+    ).catch((error: unknown) => {
+      if (lostReply === null) throw error;
+      return null;
+    });
+    if (unrestored !== null && unrestored.length > 0) {
       toastManager.add({
         type: "warning",
         title: m(msg("Some repositories were not rewound")),
@@ -644,13 +692,21 @@ export async function rewindToMessage(input: {
         ),
       });
     }
-    const { prompt } = addSentMessageToDraft({
-      message,
+    const prompt = putBackMissing({
+      message: restorable,
       files,
       draftTarget,
       threadId: input.threadId,
     });
-    return { error: null, prompt };
+    const notice = leftOutNotice(m, message, draftTarget);
+    if (notice !== null) toastManager.add({ type: "warning", title: notice });
+    return {
+      error:
+        unrestored === null
+          ? (lostReply ?? m(msg("Timed out waiting for the thread to rewind.")))
+          : null,
+      prompt,
+    };
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),

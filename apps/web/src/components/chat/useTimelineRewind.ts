@@ -176,11 +176,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       remaining.delete(routeThreadKey);
       return { rewindingThreadKeys: remaining };
     });
-    if (rewind.error !== null) {
-      setThreadError(activeThread.id, rewind.error);
-      return;
-    }
-    showRestoredPrompt(rewind.prompt);
+    if (rewind.error !== null) setThreadError(activeThread.id, rewind.error);
+    if (rewind.prompt !== undefined) showRestoredPrompt(rewind.prompt);
   };
   const readDraftTarget = useStableCallback(() => composerDraftTarget);
   const onRestoreHeldMessage = async (message: RestorableHeldMessage) => {

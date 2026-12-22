@@ -14,7 +14,7 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { partializeComposerDraftStoreState, useComposerDraftStore } from "../../composerDraftStore";
-import { addHeldMessageToDraft, heldMessagePartsLeftOut, restoreHeldMessage } from "./chatViewSend";
+import { addHeldMessageToDraft, messagePartsLeftOut, restoreHeldMessage } from "./chatViewSend";
 
 const draftTarget = {
   environmentId: EnvironmentId.make("held-environment"),
@@ -293,7 +293,7 @@ describe("what a held message carries besides text and files", () => {
     // The shared id is what makes the image this annotation's screenshot.
     expect(draft()?.images.map(({ id }) => id)).toEqual([draft()?.previewAnnotations[0]?.id]);
     expect(restored).toContain("t3-context://v1/preview-annotation/");
-    expect(heldMessagePartsLeftOut(message, draftTarget)).toEqual([]);
+    expect(messagePartsLeftOut(message, draftTarget)).toEqual([]);
 
     expect(restore(message)).toBe(restored);
     expect(draft()?.previewAnnotations).toHaveLength(1);
@@ -312,7 +312,7 @@ describe("what a held message carries besides text and files", () => {
     expect(restore(message)).toBe(`Use ${chip(knowledgeRecord("one"))} here`);
     expect(draft()?.replyTo).toEqual(reply("one"));
     expect(draft()?.knowledgeContexts).toEqual([knowledgeRecord("one")]);
-    expect(heldMessagePartsLeftOut(message, draftTarget)).toEqual([]);
+    expect(messagePartsLeftOut(message, draftTarget)).toEqual([]);
 
     // A dismissed reply is a missing part like any other.
     store().setReplyTo(draftTarget, null);
