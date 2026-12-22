@@ -968,6 +968,7 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadPolicyBinding: (
     thread: OrchestrationV2AppThread,
   ) => Effect.Effect<ThreadPolicyBinding, ProjectionStoreV2Error>;
+  /** Refuses with `busy` while only the parent's own queue keeps the work from starting. */
   readonly assertThreadPolicyWork: (
     run: OrchestrationV2Run,
     childThread: OrchestrationV2AppThread,
@@ -1212,6 +1213,10 @@ export interface ProjectionStoreV2Shape {
   readonly canStartQueuedRun: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** Policy-owned runs that have not reached a provider, for one parent thread or for all. */
+  readonly getUnstartedPolicyRuns: (
+    parentThreadId?: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
@@ -8715,7 +8720,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const parent = yield* decodeThreadPayload(row.parent_json);
         const child = yield* decodeThreadPayload(row.child_json);
         const task = yield* decodeSubagentPayload(row.task_json);
-        const source = yield* decodeRunPayload(row.source_json);
+        let source = yield* decodeRunPayload(row.source_json);
+        // A turn that a restart cut goes on in its continuation, which then speaks for the request.
+        if (source.status === "cancelled") {
+          const continued = yield* sql<PayloadRow>`
+            WITH RECURSIVE continuation(run_id) AS (
+              SELECT ${source.id}
+              UNION
+              SELECT next.run_id FROM continuation
+              JOIN orchestration_v2_projection_runs AS next ON next.thread_id = ${parent.id}
+                AND json_extract(next.payload_json, '$.restartContinuationOfRunId') = continuation.run_id
+            )
+            SELECT run.payload_json FROM continuation
+            JOIN orchestration_v2_projection_runs AS run ON run.run_id = continuation.run_id
+            ORDER BY run.ordinal DESC LIMIT 1
+          `;
+          if (continued[0] !== undefined)
+            source = yield* decodeRunPayload(continued[0].payload_json);
+        }
         const execution =
           row.execution_json === null ? undefined : yield* decodeRunPayload(row.execution_json);
         const binding = threadPolicyOf(parent);
@@ -8742,7 +8764,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           task.origin !== "app_owned" ||
           task.remoteChild !== undefined ||
           task.childThreadId !== child.id ||
-          task.runId !== source.id ||
+          task.runId !== work.parentRunId ||
           task.result !== null ||
           task.completedAt !== null ||
           task.cancelledRunId !== undefined ||
@@ -8750,7 +8772,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           task.policyOwnership === undefined ||
           !policyOwnersEqual(task.policyOwnership, work.owner) ||
           run.delegatedTaskId !== task.id ||
-          ["queued", "interrupted", "cancelled", "failed", "rolled_back"].includes(source.status) ||
+          ["interrupted", "cancelled", "failed", "rolled_back"].includes(source.status) ||
           (source.delegatedCompletion !== undefined &&
             source.delegatedCompletion.disposition !== "open") ||
           binding.revision !== work.owner.bindingRevision ||
@@ -8769,6 +8791,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               !runPolicyWorkEqual(execution.policyWork, work)))
         )
           return yield* refusal;
+        // The parent has not started yet, so its work is early rather than out of date.
+        if (source.status === "queued")
+          return yield* new ThreadPolicyRefusal({ threadId: childThread.id, reason: "busy" });
         return parent;
       },
       (effect, _run, childThread) =>
@@ -9764,6 +9789,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
+
+    const unknownThreadId = ThreadId.make("thread:policy-work");
+    const getUnstartedPolicyRuns: ProjectionStoreV2Shape["getUnstartedPolicyRuns"] = (
+      parentThreadId,
+    ) =>
+      (parentThreadId === undefined
+        ? sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_runs
+        WHERE status IN ('queued', 'starting')
+          AND json_type(payload_json, '$.policyWork') = 'object'
+        ORDER BY thread_id, ordinal`
+        : sql<PayloadRow>`
+        SELECT run.payload_json FROM orchestration_v2_projection_subagents AS task
+        JOIN orchestration_v2_projection_runs AS run
+          ON run.thread_id = task.child_thread_id AND run.status IN ('queued', 'starting')
+        WHERE task.thread_id = ${parentThreadId}
+          AND json_type(task.payload_json, '$.policyOwnership') = 'object'
+          AND json_extract(run.payload_json, '$.policyWork.taskId') = task.subagent_id
+        ORDER BY run.thread_id, run.ordinal`
+      ).pipe(
+        Effect.flatMap(decodeRows(decodeRunPayload, parentThreadId ?? unknownThreadId)),
+        Effect.mapError(controlReadError(parentThreadId ?? unknownThreadId)),
+      );
 
     const getHeldQueuedRuns: ProjectionStoreV2Shape["getHeldQueuedRuns"] = (threadId) =>
       sql<PayloadRow>`
@@ -14384,6 +14432,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getRun: readOnReader(getRun),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
+      getUnstartedPolicyRuns: readOnReader(getUnstartedPolicyRuns),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeRequests: readOnReader(getPendingNativeRequests),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),

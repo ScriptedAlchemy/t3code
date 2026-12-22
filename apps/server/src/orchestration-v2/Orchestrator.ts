@@ -3256,14 +3256,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (storedQueuedRun === undefined) {
         return;
       }
-      const ownedAdmission = yield* projectionStore
-        .assertThreadPolicyWork(storedQueuedRun, projection.thread)
-        .pipe(Effect.result);
+      const ownedAdmission = yield* admitPolicyWork(storedQueuedRun, projection.thread);
       if (Result.isFailure(ownedAdmission)) {
-        if (ownedAdmission.failure.reason === "unavailable") return;
-        yield* writeSystemEvents(
-          queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
-        );
+        const { reason } = ownedAdmission.failure;
+        // Busy work waits for its parent, whose start or end reaches it again.
+        if (reason === "unavailable" || reason === "busy") return;
+        yield* cancelUnstartedPolicyRun(projection, storedQueuedRun);
         return true;
       }
       const ownerResolution =
@@ -4194,6 +4192,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ],
         },
       );
+      yield* settleWaitingPolicyWork({ parentThreadId: threadId });
     },
     (effect, threadId, options?) =>
       effect.pipe(
@@ -17779,6 +17778,164 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
     getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
 
+  /** Owned work also waits while a restart still owes its parent a continuation. */
+  const admitPolicyWork = Effect.fn("Orchestrator.admitPolicyWork")(function* (
+    run: OrchestrationV2Run,
+    childThread: OrchestrationV2AppThread,
+    decidedContinuationOf?: RunId,
+  ) {
+    const admission = yield* projectionStore
+      .assertThreadPolicyWork(run, childThread)
+      .pipe(Effect.result);
+    const work = run.policyWork;
+    if (
+      Result.isSuccess(admission) ||
+      admission.failure.reason !== "stale-decision" ||
+      work === undefined
+    )
+      return admission;
+    const { runs } = yield* projectionStore.getThreadRecords(work.parentThreadId, ["runs"], {
+      runIds: [work.parentRunId],
+      includeRestartContinuations: true,
+    });
+    const source = runs.find((candidate) => candidate.id === work.parentRunId);
+    if (source === undefined) return admission;
+    const latest = latestRestartContinuation(runs, source);
+    return latest.id !== decidedContinuationOf && (yield* awaitsRestartContinuation(latest))
+      ? Result.fail(new ThreadPolicyRefusal({ threadId: childThread.id, reason: "busy" }))
+      : admission;
+  });
+
+  const policyWorkNotRunNotice = (
+    run: OrchestrationV2Run,
+    parentStatus: OrchestrationV2Run["status"] | undefined,
+    now: DateTime.Utc,
+  ): Omit<OrchestrationV2DomainEvent, "id"> => ({
+    type: "turn-item.updated",
+    threadId: run.threadId,
+    occurredAt: now,
+    payload: {
+      // Like an approval card, this belongs to the thread: the run itself never started.
+      id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: "policy-work-not-run" }),
+      threadId: run.threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: "Work not started",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "system_notice",
+      message: `This work did not run because the request it belongs to ${
+        parentStatus === "failed"
+          ? "failed first"
+          : parentStatus === "interrupted"
+            ? "was stopped first"
+            : parentStatus === "cancelled" || parentStatus === "rolled_back"
+              ? "ended before it could start"
+              : "no longer allows it"
+      }.`,
+      level: "warning",
+    },
+  });
+
+  /** Ends owned work that never reached its provider, and says so in its thread. */
+  const cancelUnstartedPolicyRun = Effect.fn("Orchestrator.cancelUnstartedPolicyRun")(function* (
+    records: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
+    run: OrchestrationV2Run,
+  ) {
+    const now = yield* DateTime.now;
+    const parent =
+      run.policyWork === undefined
+        ? undefined
+        : yield* projectionStore.getRun(run.policyWork.parentThreadId, run.policyWork.parentRunId);
+    const events = [
+      ...queuedRunCancellationEvents(records, run, now),
+      policyWorkNotRunNotice(run, parent?.status, now),
+    ];
+    if (run.status === "queued") return yield* writeSystemEvents(events);
+    if (run.activeAttemptId === null) return;
+    // Nothing is written once the provider may have the prompt.
+    yield* eventSink.writeIfRunCurrent({
+      threadId: run.threadId,
+      runId: run.id,
+      activeAttemptId: run.activeAttemptId,
+      expectedStatus: run.status,
+      cancelUnstartedRun: true,
+      events: yield* Effect.forEach(events, (event) => makeSystemEvent(event)),
+    });
+  });
+
+  /**
+   * Starts or ends owned work whose parent just started, ended or was decided by a restart.
+   * Callers may hold the parent's lock, never a child's.
+   */
+  const settleWaitingPolicyWork = (options: {
+    readonly parentThreadId?: ThreadId;
+    readonly decidedContinuationOf?: RunId;
+  }): Effect.Effect<void> =>
+    projectionStore.getUnstartedPolicyRuns(options.parentThreadId).pipe(
+      Effect.flatMap((waiting) =>
+        Effect.forEach(
+          waiting,
+          ({ threadId, id }) =>
+            threadDispatch
+              .withLock(
+                threadId,
+                Effect.gen(function* () {
+                  const { thread, runs } = yield* projectionStore.getThreadRecords(
+                    threadId,
+                    ["runs"],
+                    { runIds: [id] },
+                  );
+                  const run = runs[0];
+                  if (run === undefined || (run.status !== "queued" && run.status !== "starting"))
+                    return;
+                  const admission = yield* admitPolicyWork(
+                    run,
+                    thread,
+                    options.decidedContinuationOf,
+                  );
+                  if (Result.isSuccess(admission)) {
+                    // A hold is the user's to release.
+                    if (run.status === "queued" && run.queueHeld !== true)
+                      yield* startNextQueuedRun(threadId);
+                    return;
+                  }
+                  if (admission.failure.reason !== "stale-decision") return;
+                  const records = yield* projectionStore.getThreadRecords(
+                    threadId,
+                    ["attempts", "nodes"],
+                    {
+                      attemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
+                      nodeIds: run.rootNodeId === null ? [] : [run.rootNodeId],
+                    },
+                  );
+                  yield* cancelUnstartedPolicyRun(records, run);
+                }),
+              )
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to settle work waiting for its parent", {
+                    threadId,
+                    runId: id,
+                    cause,
+                  }),
+                ),
+              ),
+          { discard: true },
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to read work waiting for its parent", { ...options, cause }),
+      ),
+    );
+
   const restartBlocksAutoSettlement = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     const continuation = yield* getRestartContinuation(run);
     if (Option.isSome(continuation)) return isPendingRestartContinuation(continuation.value);
@@ -19160,15 +19317,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 });
                 return;
               }
-              yield* dispatchQueuedRunCancel(
-                {
-                  type: "queued-run.cancel",
-                  commandId: operation.commandId,
-                  threadId: target.childThreadId,
-                  runId: operation.runId,
-                },
-                input.events,
-              );
+              const cancel = {
+                type: "queued-run.cancel",
+                commandId: operation.commandId,
+                threadId: target.childThreadId,
+                runId: operation.runId,
+              } as const;
+              yield* dispatchQueuedRunCancel(cancel, input.events);
+              if (work.origin === "create")
+                yield* emit(
+                  input.events,
+                  cancel,
+                )(policyWorkNotRunNotice(run, undefined, yield* DateTime.now));
               return;
             }
 
@@ -21290,6 +21450,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
             ),
           );
+        yield* settleWaitingPolicyWork({ parentThreadId: threadId });
       }
       yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
     },
@@ -21588,6 +21749,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       ),
     );
+    // The restart itself may have ended a parent, which no run update reports here.
+    yield* settleWaitingPolicyWork({});
   });
 
   const delegatedTaskResultPending = Effect.fn("Orchestrator.delegatedTaskResultPending")(
@@ -21652,6 +21815,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!runs.some((run) => run.restartContinuationOfRunId === sourceRunId)) {
           yield* endRestartLoad(threadId, sourceRunId);
         }
+        yield* settleWaitingPolicyWork({
+          parentThreadId: threadId,
+          decidedContinuationOf: sourceRunId,
+        });
       }
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
       if (parentThreadId === undefined) return;
@@ -21825,6 +21992,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 { ...command, type: "queued-run.cancel", runId: run.id },
                 events,
               );
+              yield* emitEvent(policyWorkNotRunNotice(run, "interrupted", now));
             } else {
               const records = yield* projectionStore.getThreadRecords(
                 target.childThreadId,
