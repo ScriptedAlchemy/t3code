@@ -181,6 +181,8 @@ export const ProviderAdapterEvent = Schema.Union([
     status: Schema.Literals(["pending", "completed", "cancelled"]),
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
+    /** The session failed before it answered. The host tells the user instead of sending it again. */
+    deliveryUnknown: Schema.optional(Schema.Literal(true)),
   }),
   // Start before the root terminal; clear only after the final covered projection.
   // Consumer lifetime cannot depend on a producer probe that runs ahead of its queue.

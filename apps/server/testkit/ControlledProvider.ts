@@ -96,6 +96,22 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
       threadDisposition: "reusable",
     });
   });
+  const reportSteer = Effect.fn("ControlledProvider.reportSteer")(function* (
+    input: ProviderAdapter.ProviderAdapterSteerInput,
+    status: "pending" | "completed",
+  ) {
+    const execution = executions.get(input.runId);
+    if (execution === undefined)
+      return yield* Effect.die(`Missing fixture provider run ${input.runId}.`);
+    yield* Queue.offer(execution.events, {
+      type: "steer.updated",
+      driver,
+      threadId: input.threadId,
+      runId: input.runId,
+      messageId: input.message.messageId,
+      status,
+    });
+  });
   const adapter = ProviderAdapter.ProviderAdapter.of({
     instanceId: providerInstanceId,
     driver,
@@ -168,8 +184,14 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
                 providerTurn: turn,
               });
             }),
-          steerTurn:
-            options.onSteer ?? (() => Effect.die("The fixture must not steer another execution.")),
+          // Like Codex, reports the steer as waiting to be read before sending it.
+          steerTurn: (input) =>
+            options.onSteer === undefined
+              ? Effect.die("The fixture must not steer another execution.")
+              : reportSteer(input, "pending").pipe(
+                  Effect.andThen(options.onSteer(input)),
+                  Effect.andThen(reportSteer(input, "completed")),
+                ),
           interruptTurn: (input) =>
             Effect.gen(function* () {
               yield* Ref.update(genericCalls, (calls) => [...calls, input]);
@@ -226,6 +248,9 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
   return {
     layer: ProviderAdapterRegistry.layerSingle(adapter),
     finish,
+    /** Reports that a steer is no longer waiting: the agent read it, or never took it. */
+    settleSteer: (input: ProviderAdapter.ProviderAdapterSteerInput) =>
+      reportSteer(input, "completed"),
     exactCalls,
     genericCalls,
   };
