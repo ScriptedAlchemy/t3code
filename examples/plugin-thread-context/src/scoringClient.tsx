@@ -89,7 +89,7 @@ function ReadResultScore() {
           result === undefined
             ? "The result score could not be read."
             : result === null
-              ? "No completed result score yet."
+              ? "No result score yet. Check Plugin model use in Settings."
               : `Score ${result.score}/100${result.evidenceTruncated ? " (partial result)" : ""}: ${result.summary}`,
       });
     } catch {

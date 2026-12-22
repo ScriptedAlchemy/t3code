@@ -15,6 +15,7 @@ import {
   resolveTextGenerationSelectionEnabled,
   type ResolvedServerSettings,
   type ServerSettings,
+  type ServerSettingsPatch,
   type T3ProjectFile,
   type ThreadEnvMode,
   type WorktreeCleanupRules,
@@ -275,6 +276,17 @@ export function resolveSendEnvMode(input: {
   readonly tracksGitRepositories?: boolean;
 }): ThreadEnvMode {
   return input.isGitRepo || input.tracksGitRepositories === true ? input.requestedEnvMode : "local";
+}
+
+/** Saves only `keys` of each project's entry, so other keys changed since it was read are kept. */
+export function projectOverridesPatch(
+  entries: NonNullable<ServerSettingsPatch["projectSettingsOverrides"]>,
+  keys: ReadonlyArray<keyof ProjectSettingsOverrides>,
+) {
+  return {
+    projectSettingsOverrides: entries,
+    projectSettingsOverrideKeys: Object.fromEntries(Object.keys(entries).map((id) => [id, keys])),
+  } satisfies ServerSettingsPatch;
 }
 
 export function clearProjectSettingsOverrides(

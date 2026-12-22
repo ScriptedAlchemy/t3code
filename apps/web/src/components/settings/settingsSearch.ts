@@ -560,6 +560,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "plugin-model-use",
+    title: msg("Pause plugin model use"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("plugins background generation model calls daily limit tokens usage spending turn off"),
+    ],
+  },
+  {
     id: "blind-model-evaluations",
     title: msg("Blind model evaluations"),
     to: "/settings/labs",

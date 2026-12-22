@@ -560,6 +560,8 @@ export function ThreadDetailsPrRow({
           size="sm"
           part={part}
           className={part === "heading" && !showChecks ? "min-h-8" : undefined}
+          data-operator-activity="pr"
+          data-operator-number={number}
           aria-label={openAriaLabel}
           onPointerEnter={preloadPullRequestDetailPanel}
           onFocus={preloadPullRequestDetailPanel}

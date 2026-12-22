@@ -16,6 +16,12 @@ Open **Settings → Providers → Text generators → Add generator** (stored pe
 
 Click **Test** beside a model picker to verify the key works, or **Show models** to refresh the catalog. Disabling or removing a generator falls back to the environment's default text generation model.
 
+## Plugin model calls
+
+A plugin's own model calls start off. Turn on each plugin and set its daily limit under **Settings → Labs → Zack → Plugin model use**. A plugin at its limit stops until midnight on the environment's server.
+
+**Pause plugin model use** stops these calls for every plugin and keeps each plugin's setting. It does not stop agent runs that plugins start in threads, and the daily limit does not count them.
+
 ## Limitations
 
 - **Review guides** always require a coding agent (Codex or Claude), not a text generator—choose one under **Settings → Source control & issues → Review guide model**.

@@ -1,9 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- isolated filesystem and SQLite fixtures exercise the cross-process lock protocol.
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import {
   hasLegacyIndexFiles,
@@ -56,6 +57,50 @@ it("removes checkout links while preserving a pinned generation and its source f
   } finally {
     pin?.release();
     NodeFS.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+it("keeps a rebuilt index when a reader releases a generation with the same number", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-index-renumbered-"));
+  const generation = NodePath.join(root, ".codegraph-t3-g1");
+  const payload = NodePath.join(generation, "codegraph.db");
+  const pointer = NodePath.join(root, ".codegraph-t3", "published");
+  const writeGeneration = (contents: string) => {
+    NodeFS.mkdirSync(generation, { recursive: true });
+    NodeFS.writeFileSync(payload, contents);
+  };
+  // Spy on the mutable module, then update the named exports that codeIndexLayout.ts imported.
+  const fs = NodeModule.createRequire(import.meta.url)("node:fs") as typeof NodeFS;
+  const read = fs.readFileSync;
+  const spy = vi.spyOn(fs, "readFileSync");
+  try {
+    writeGeneration("old index");
+    publishGeneration(root, 1);
+    const pin = pinPublishedGeneration(root);
+    publishGeneration(root, 2);
+
+    // Another server removes and rebuilds the index right after the reader sees generation 2.
+    let rebuilt = false;
+    spy.mockImplementation((path, options) => {
+      const contents = read(path, options);
+      if (path === pointer && !rebuilt) {
+        rebuilt = true;
+        removeIndexRoot(root);
+        writeGeneration("new index");
+        publishGeneration(root, 1);
+      }
+      return contents;
+    });
+    NodeModule.syncBuiltinESMExports();
+    pin.release();
+
+    expect(rebuilt).toBe(true);
+    expect(readPublishedGeneration(root)).toBe(1);
+    expect(NodeFS.existsSync(payload)).toBe(true);
+  } finally {
+    spy.mockRestore();
+    NodeModule.syncBuiltinESMExports();
+    NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });
 

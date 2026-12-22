@@ -1,3 +1,4 @@
+import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
@@ -8,6 +9,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -28,9 +30,11 @@ import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
@@ -63,6 +67,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { pendingStoppedDelegatedTasks } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -155,16 +160,15 @@ const send = (threadId: ThreadId, text: string, type: "start_immediately" | "que
     });
   });
 
-const delegate = (parentThreadId: ThreadId, task: string) =>
+const delegateFrom = (run: OrchestrationV2Run, task: string) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!;
     yield* orchestrator.dispatch({
       type: "delegated_task.request",
       commandId: CommandId.make(`delegate:${task}`),
-      parentThreadId,
-      parentRunId: parentRun.id,
-      parentNodeId: parentRun.rootNodeId!,
+      parentThreadId: run.threadId,
+      parentRunId: run.id,
+      parentNodeId: run.rootNodeId!,
       task,
       modelSelection,
       runtimeMode: "full-access",
@@ -173,6 +177,13 @@ const delegate = (parentThreadId: ThreadId, task: string) =>
       createdBy: "agent",
       creationSource: "mcp",
     });
+  });
+
+const delegate = (parentThreadId: ThreadId, task: string) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!;
+    yield* delegateFrom(parentRun, task);
     const projection = yield* orchestrator.getThreadProjection(parentThreadId);
     return projection.subagents.find((candidate) => candidate.prompt === task)!.childThreadId!;
   });
@@ -734,6 +745,649 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
         walks.map((row) => row.command_id),
         [stopCommandId],
       );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["captured", "legacy"] as const)(
+  "delayed %s Stop leaves later work in an ordinary child running",
+  (scope) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const parentThreadId = ThreadId.make("thread:delayed-delegated-stop");
+      yield* createWatchingThread(parentThreadId, 1);
+      yield* send(parentThreadId, "parent", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "original child");
+      const commandId = CommandId.make("stop:delayed-delegated-stop");
+      yield* orchestrator.dispatch({ type: "thread.stop", threadId: parentThreadId, commandId });
+      const effectId = `effect:${commandId}:delegated-tasks.stop`;
+      const captured = Option.getOrThrow(yield* outbox.get(effectId));
+      assert.isTrue(
+        captured.request.type === "delegated-tasks.stop" &&
+          captured.request.scope?.threads.some(({ threadId }) => threadId === childThreadId),
+      );
+
+      yield* send(childThreadId, "later user work", "queue_after_active");
+      const source = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      const before = yield* threadState(childThreadId);
+      // A pre-scope database could still have this effect pending after its Stop committed.
+      if (scope === "legacy")
+        yield* sql`
+          UPDATE orchestration_v2_effect_outbox
+          SET payload_json = json_remove(payload_json, '$.scope')
+          WHERE effect_id = ${effectId}
+        `;
+      yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id != ${effectId}`;
+      yield* worker.drain();
+
+      assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
+      assert.deepEqual(
+        yield* threadState(childThreadId),
+        scope === "legacy" ? before : { ...before, runs: ["interrupted", "starting"] },
+      );
+      if (scope === "captured") {
+        const refusal = yield* delegateFrom(source, "Late local task").pipe(Effect.flip);
+        assert.equal(refusal._tag, "OrchestratorDispatchError");
+        assert.isEmpty((yield* orchestrator.getThreadProjection(childThreadId)).subagents);
+      }
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a parent Stop interrupts its child's run and then starts the user's later message", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("thread-stop-child-later-message");
+    const provider = yield* makeControlledProvider(instanceId);
+    const layerLive = ThreadManagementService.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          layerDatabase,
+          ProjectionStore.layer.pipe(
+            Layer.provide(NodeCrypto.layerDigest),
+            Layer.provide(layerDatabase),
+          ),
+          EventStore.layer.pipe(Layer.provide(layerDatabase)),
+          EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "thread-stop-child-later-message" },
+            provider.layer,
+            { databaseLayer: layerDatabase, runEffectWorker: false },
+          ),
+        ),
+      ),
+      Layer.provideMerge(ServerSettings.layerTest()),
+      Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    );
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const awaitEvent = (matches: (event: OrchestrationV2DomainEvent) => boolean) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(matches),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      const awaitRunning = (threadId: ThreadId) =>
+        awaitEvent(
+          (event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running" &&
+            event.threadId === threadId,
+        );
+      const parentThreadId = ThreadId.make("thread:stop-child-later-message");
+      const parentRunning = yield* awaitRunning(parentThreadId);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:stop-child-later-message"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:thread-stop"),
+        title: "Stop child with a later message",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* send(parentThreadId, "parent", "start_immediately");
+      yield* worker.drain();
+      yield* Fiber.join(parentRunning);
+      const childThreadId = yield* delegate(parentThreadId, "child work");
+      const childRunning = yield* awaitRunning(childThreadId);
+      yield* worker.drain();
+      yield* Fiber.join(childRunning);
+      const source = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      assert.equal(source.status, "running");
+
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId: parentThreadId,
+        commandId: CommandId.make("stop:child-later-message"),
+      });
+      yield* send(childThreadId, "later user work", "queue_after_active");
+      const laterRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[1]!;
+      assert.equal(laterRun.status, "queued");
+      const sourceEnded = yield* awaitEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === source.id &&
+          event.payload.status === "interrupted",
+      );
+      const laterStarted = yield* awaitEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === laterRun.id &&
+          event.payload.status === "starting",
+      );
+      const laterRunning = yield* awaitRunning(childThreadId);
+      yield* worker.drain();
+
+      const childTurns = (yield* orchestrator.getThreadProjection(childThreadId)).providerTurns;
+      assert.deepEqual(
+        (yield* Ref.get(provider.genericCalls))
+          .map((call) => call.providerTurnId)
+          .filter((turnId) => childTurns.some((turn) => turn.id === turnId)),
+        [childTurns.find((turn) => turn.runAttemptId === source.activeAttemptId)!.id],
+        "Stop marked the child's run without interrupting its provider turn",
+      );
+      yield* Fiber.join(sourceEnded);
+      yield* Fiber.join(laterStarted);
+      yield* worker.drain();
+      yield* Fiber.join(laterRunning);
+
+      const laterEnded = yield* awaitEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === laterRun.id &&
+          event.payload.status === "completed",
+      );
+      yield* provider.finish(laterRun.id, "completed");
+      yield* Fiber.join(laterEnded);
+      const child = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.deepEqual(
+        child.runs.map((run) => run.status),
+        ["interrupted", "completed"],
+      );
+      assert.deepEqual(
+        child.turnItems.flatMap((item) =>
+          item.type === "run_interrupt_request" ? [item.runId] : [],
+        ),
+        [source.id],
+      );
+    }).pipe(Effect.provide(layerLive));
+  }),
+);
+
+it.effect("a completed descendant stays closed to remote follow-ups after cleanup", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const parentThreadId = ThreadId.make("thread:stop-completed-source");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "ordinary child");
+    const child = yield* orchestrator.getThreadProjection(childThreadId);
+    const source = child.runs[0]!;
+    const remote = {
+      type: "delegated_task.remote.request",
+      parentThreadId: childThreadId,
+      parentRunId: source.id,
+      parentNodeId: source.rootNodeId!,
+      modelSelection,
+      driver: ProviderDriverKind.make("remote"),
+      remoteChild: {
+        environmentId: EnvironmentId.make("environment:stop-completed-source"),
+        threadId: ThreadId.make("thread:remote-source"),
+        label: "Linked environment",
+      },
+    } as const;
+    yield* orchestrator.dispatch({
+      ...remote,
+      commandId: CommandId.make("delegate:stop-completed-source"),
+      task: "Original remote task",
+    });
+    const original = (yield* orchestrator.getThreadProjection(childThreadId)).subagents[0]!;
+    const now = yield* DateTime.now;
+    for (const [threadId, task] of [
+      [childThreadId, original],
+      [parentThreadId, (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!],
+    ] as const) {
+      yield* projections.apply({
+        id: EventId.make(`event:stop-completed-source:${task.id}`),
+        type: "subagent.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...task,
+          status: "completed",
+          result: "Saved result",
+          completedAt: now,
+          completionDelivery: { state: "acknowledged", observedByRunId: null },
+        },
+      });
+    }
+
+    const commandId = CommandId.make("stop:completed-source");
+    yield* orchestrator.dispatch({ type: "thread.stop", threadId: parentThreadId, commandId });
+    yield* send(childThreadId, "later user work", "queue_after_active");
+    yield* projections.apply({
+      id: EventId.make("event:stop-completed-source:run"),
+      type: "run.updated",
+      threadId: childThreadId,
+      runId: source.id,
+      occurredAt: now,
+      payload: { ...source, status: "completed", startedAt: now, completedAt: now },
+    });
+    const effectId = `effect:${commandId}:delegated-tasks.stop`;
+    yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id != ${effectId}`;
+    yield* worker.drain();
+    assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
+
+    const error = yield* Effect.flip(
+      orchestrator.dispatch({
+        ...remote,
+        commandId: CommandId.make("delegate:after-stop-completed-source"),
+        task: "Late remote follow-up",
+      }),
+    );
+    assert.equal(error._tag, "OrchestratorDispatchError");
+    const after = yield* orchestrator.getThreadProjection(childThreadId);
+    assert.deepEqual(
+      after.subagents.map((task) => task.id),
+      [original.id],
+    );
+    assert.deepEqual(
+      after.runs.map((run) => run.status),
+      ["completed", "queued"],
+    );
+    assert.isUndefined(after.runs[1]?.queueHeld);
+
+    const queuedRunId = after.runs[1]!.id;
+    yield* orchestrator.dispatch({
+      type: "queued-run.start",
+      commandId: CommandId.make("resume:stop-completed-source"),
+      threadId: childThreadId,
+      runId: queuedRunId,
+    });
+    const resumed = yield* projections.getRun(childThreadId, queuedRunId);
+    if (resumed?.rootNodeId == null) return yield* Effect.die("Missing resumed execution");
+    assert.equal(resumed.status, "starting");
+    yield* orchestrator.dispatch({
+      ...remote,
+      parentRunId: resumed.id,
+      parentNodeId: resumed.rootNodeId,
+      commandId: CommandId.make("delegate:after-user-resume"),
+      task: "Follow-up from the user's new run",
+    });
+    const resumedTasks = (yield* orchestrator.getThreadProjection(childThreadId)).subagents;
+    assert.equal(resumedTasks.find((task) => task.prompt.includes("new run"))?.runId, resumed.id);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a child's delegation planned before its parent's Stop is refused at commit", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const planned = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    const parentThreadId = ThreadId.make("thread:stop-planned-delegation");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "ordinary child");
+    const source = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+
+    const commit = sink.commitCommand;
+    using _pauseDelegation = vi
+      .spyOn(sink, "commitCommand")
+      .mockImplementation((input) =>
+        input.commandType === "delegated_task.request"
+          ? Deferred.succeed(planned, undefined).pipe(
+              Effect.andThen(Deferred.await(stopped)),
+              Effect.andThen(commit(input)),
+            )
+          : commit(input),
+      );
+    const delegating = yield* delegateFrom(source, "planned before Stop").pipe(
+      Effect.exit,
+      Effect.forkChild,
+    );
+    yield* Deferred.await(planned);
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      threadId: parentThreadId,
+      commandId: CommandId.make("stop:planned-delegation"),
+    });
+    yield* Deferred.succeed(stopped, undefined);
+
+    assert.isTrue(Exit.isFailure(yield* Fiber.join(delegating)));
+    assert.isEmpty((yield* orchestrator.getThreadProjection(childThreadId)).subagents);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["before", "after"] as const)(
+  "a completed child with background work cannot delegate when its queue is held %s cleanup",
+  (held) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const parentThreadId = ThreadId.make("thread:stop-background-source");
+      yield* createWatchingThread(parentThreadId, 1);
+      yield* send(parentThreadId, "parent", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "ordinary child");
+      const child = yield* orchestrator.getThreadProjection(childThreadId);
+      const source = child.runs[0]!;
+      const providerThread = child.providerThreads.find(
+        (thread) => thread.id === source.providerThreadId,
+      )!;
+      const commandId = CommandId.make("stop:background-source");
+      yield* orchestrator.dispatch({ type: "thread.stop", threadId: parentThreadId, commandId });
+      yield* send(childThreadId, "later user work", "queue_after_active");
+      const laterRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[1]!;
+
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:stop-background-source:run"),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: source.id,
+        occurredAt: now,
+        payload: { ...source, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* projections.apply({
+        id: EventId.make("event:stop-background-source:turn"),
+        type: "provider-turn.updated",
+        threadId: childThreadId,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make("provider-turn:stop-background-source"),
+          providerThreadId: providerThread.id,
+          nodeId: source.rootNodeId!,
+          runAttemptId: source.activeAttemptId!,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+      const holdBehindBackgroundWork = Effect.gen(function* () {
+        yield* projections.apply({
+          id: EventId.make("event:stop-background-source:background"),
+          type: "provider-thread.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            ...providerThread,
+            pendingBackgroundTasks: [{ taskId: "native", kind: "subagent" }],
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("event:stop-background-source:held"),
+          type: "run.updated",
+          threadId: childThreadId,
+          runId: laterRun.id,
+          occurredAt: now,
+          payload: { ...laterRun, queueHeld: true },
+        });
+      });
+      const effectId = `effect:${commandId}:delegated-tasks.stop`;
+      const cleanUp = Effect.gen(function* () {
+        yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id != ${effectId}`;
+        yield* worker.drain();
+        const effects = yield* EffectOutbox.EffectOutboxV2;
+        assert.equal(Option.getOrThrow(yield* effects.get(effectId)).status, "succeeded");
+      });
+      const backgroundTasks = projections
+        .getThreadShell(childThreadId)
+        .pipe(
+          Effect.map((shell) => (shell?.pendingBackgroundTasks ?? []).map((task) => task.taskId)),
+        );
+
+      if (held === "before") yield* holdBehindBackgroundWork;
+      yield* cleanUp;
+      if (held === "after") yield* holdBehindBackgroundWork;
+
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(delegateFrom(source, "late local task"))));
+      assert.deepEqual(yield* backgroundTasks, held === "before" ? [] : ["native"]);
+      yield* sql`
+        UPDATE orchestration_v2_effect_outbox
+        SET status = 'pending', completed_at = NULL
+        WHERE effect_id = ${effectId}
+      `;
+      yield* cleanUp;
+      const after = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.isEmpty(after.subagents);
+      assert.deepEqual(
+        after.turnItems.flatMap((item) =>
+          item.type === "run_interrupt_request" ? [item.runId] : [],
+        ),
+        [source.id],
+      );
+      assert.deepEqual((yield* threadState(childThreadId)).runs, ["completed", "queued:held"]);
+
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make("resume:stop-background-source"),
+        threadId: childThreadId,
+        runId: laterRun.id,
+      });
+      const resumed = yield* projections.getRun(childThreadId, laterRun.id);
+      assert.equal(resumed?.status, "starting");
+      yield* delegateFrom(resumed!, "task from the user's resumed run");
+      assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).subagents, 1);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a parent's Stop closes a child's finished run that queued work already followed", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const parentThreadId = ThreadId.make("thread:stop-finished-source");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "ordinary child");
+    yield* send(childThreadId, "queued before Stop", "queue_after_active");
+    const child = yield* orchestrator.getThreadProjection(childThreadId);
+    const source = child.runs[0]!;
+    const now = yield* DateTime.now;
+    const updateRun = (id: string, run: OrchestrationV2Run) =>
+      projections.apply({
+        id: EventId.make(`event:stop-finished-source:${id}`),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: run,
+      });
+    yield* updateRun("finished", {
+      ...source,
+      status: "completed",
+      startedAt: now,
+      completedAt: now,
+    });
+    yield* updateRun("held", { ...child.runs[1]!, queueHeld: true });
+    // Background work lets a finished run keep delegating.
+    yield* projections.apply({
+      id: EventId.make("event:stop-finished-source:background"),
+      type: "provider-thread.updated",
+      threadId: childThreadId,
+      occurredAt: now,
+      payload: {
+        ...child.providerThreads.find((thread) => thread.id === source.providerThreadId)!,
+        pendingBackgroundTasks: [{ taskId: "native", kind: "subagent" }],
+      },
+    });
+
+    const commandId = CommandId.make("stop:finished-source");
+    yield* orchestrator.dispatch({ type: "thread.stop", threadId: parentThreadId, commandId });
+    yield* send(childThreadId, "sent after Stop", "queue_after_active");
+    const effectId = `effect:${commandId}:delegated-tasks.stop`;
+    yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id != ${effectId}`;
+    yield* worker.drain();
+
+    // With the later work held, the finished run is the child's latest again.
+    const { runs } = yield* orchestrator.getThreadProjection(childThreadId);
+    for (const run of runs.slice(1))
+      yield* updateRun(`held-again:${run.ordinal}`, { ...run, status: "queued", queueHeld: true });
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(delegateFrom(source, "late local task"))));
+    assert.isEmpty((yield* orchestrator.getThreadProjection(childThreadId)).subagents);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { failed: "before Stop", retried: "before cleanup", background: false },
+  { failed: "after Stop", retried: "before cleanup", background: false },
+  { failed: "after Stop", retried: "after cleanup", background: false },
+  { failed: "after Stop", retried: "after cleanup", background: true },
+] as const)(
+  "a workspace retry survives its parent's Stop (failed $failed, retried $retried, background $background)",
+  ({ failed, retried, background }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const parentThreadId = ThreadId.make("thread:stop-workspace-retry");
+      yield* createWatchingThread(parentThreadId, 1);
+      yield* send(parentThreadId, "parent", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "ordinary child");
+      const first = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:stop-workspace-retry:first"),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: first.id,
+        occurredAt: now,
+        payload: { ...first, status: "completed", startedAt: now, completedAt: now },
+      });
+      const messageId = MessageId.make("message:stop-workspace-retry");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("prepare:stop-workspace-retry"),
+        threadId: childThreadId,
+        messageId,
+        text: "work in a worktree",
+        attachments: [],
+        dispatchMode: {
+          type: "defer_start",
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const prepared = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+        (run) => run.userMessageId === messageId,
+      )!;
+      const target = { threadId: childThreadId, runId: prepared.id };
+      const fail = orchestrator.dispatch({
+        ...target,
+        type: "prepared-run.fail",
+        commandId: CommandId.make("fail:stop-workspace-retry"),
+        failure: {
+          class: "validation_error",
+          message: "no worktree",
+          code: null,
+          retryable: false,
+        },
+      });
+      const retry = orchestrator.dispatch({
+        ...target,
+        type: "prepared-run.retry",
+        commandId: CommandId.make("retry:stop-workspace-retry"),
+      });
+      const commandId = CommandId.make("stop:workspace-retry");
+      const stop = orchestrator.dispatch({
+        type: "thread.stop",
+        threadId: parentThreadId,
+        commandId,
+      });
+      const effectId = `effect:${commandId}:delegated-tasks.stop`;
+      const cleanUp = Effect.gen(function* () {
+        yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id != ${effectId}`;
+        yield* sql`
+          UPDATE orchestration_v2_effect_outbox
+          SET status = 'pending', completed_at = NULL
+          WHERE effect_id = ${effectId}
+        `;
+        yield* worker.drain();
+        assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
+      });
+
+      if (background) {
+        const { providerThreads } = yield* orchestrator.getThreadProjection(childThreadId);
+        const providerThread = providerThreads.find(({ id }) => id === first.providerThreadId)!;
+        yield* projections.apply({
+          id: EventId.make("event:stop-workspace-retry:turn"),
+          type: "provider-turn.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make("provider-turn:stop-workspace-retry"),
+            providerThreadId: providerThread.id,
+            nodeId: first.rootNodeId!,
+            runAttemptId: first.activeAttemptId!,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("event:stop-workspace-retry:background"),
+          type: "provider-thread.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            ...providerThread,
+            pendingBackgroundTasks: [{ taskId: "native", kind: "subagent" }],
+          },
+        });
+      } else yield* send(childThreadId, "queued behind it", "queue_after_active");
+      if (failed === "before Stop") yield* fail;
+      yield* stop;
+      if (failed === "after Stop") yield* fail;
+      if (retried === "after cleanup") yield* cleanUp;
+      yield* retry;
+      yield* cleanUp;
+      assert.equal((yield* projections.getRun(childThreadId, prepared.id))?.status, "preparing");
+
+      yield* orchestrator.dispatch({
+        ...target,
+        type: "prepared-run.release",
+        commandId: CommandId.make("release:stop-workspace-retry"),
+      });
+      const released = (yield* projections.getRun(childThreadId, prepared.id))!;
+      assert.equal(released.status, "starting");
+      if (background) {
+        yield* projections.apply({
+          id: EventId.make("event:stop-workspace-retry:completed"),
+          type: "run.updated",
+          threadId: childThreadId,
+          runId: released.id,
+          occurredAt: now,
+          payload: { ...released, status: "completed", startedAt: now, completedAt: now },
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        const [task] = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+        assert.equal(task?.status, "completed");
+        return;
+      }
+      yield* delegateFrom(released, "task from the retried run");
+      assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).subagents, 1);
     }).pipe(Effect.provide(layerTest)),
 );
 

@@ -4,6 +4,7 @@ import {
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
+  type ProjectSettingsOverrides,
   type Project,
   type ProjectCreatePayload,
   type ProjectTrackedFolder,
@@ -15,6 +16,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import { isWslSharePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { projectOverridesPatch } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -46,7 +48,7 @@ import {
 } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
+import { deletedProjectOverrideKeys } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
@@ -610,43 +612,29 @@ export const make = Effect.gen(function* () {
       ProjectUpdateInput,
       "scripts" | "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull"
     >,
-  ) =>
-    input.scripts === undefined &&
-    input.defaultModelSelection === undefined &&
-    input.defaultThreadEnvMode === undefined &&
-    input.autoPull === undefined
-      ? Effect.void
-      : serverSettings.getSettings.pipe(
-          // A patch replaces the project's whole entry, so its other overrides are carried over.
-          Effect.flatMap(({ projectSettingsOverrides }) => {
-            const entry = {
-              ...projectSettingsOverrides[projectId],
-              ...(input.scripts === undefined ? {} : { defaultProjectScripts: input.scripts }),
-              ...(input.defaultModelSelection == null
-                ? {}
-                : { defaultModelSelection: input.defaultModelSelection }),
-              ...(input.defaultThreadEnvMode == null
-                ? {}
-                : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-              ...(input.autoPull === undefined ? {} : { defaultAutoPull: input.autoPull }),
-            };
-            // A cleared project default inherits the machine's setting again.
-            if (input.defaultModelSelection === null) delete entry.defaultModelSelection;
-            if (input.defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
-            return serverSettings.updateSettings({
-              projectSettingsOverrides: { [projectId]: entry },
-            });
-          }),
-          Effect.asVoid,
-          Effect.mapError(
-            (cause) =>
-              new ProjectOperationError({
-                operation: "dispatch-project-command",
-                projectId,
-                cause,
-              }),
-          ),
-        );
+  ) => {
+    const changes = {
+      defaultProjectScripts: input.scripts,
+      defaultModelSelection: input.defaultModelSelection,
+      defaultThreadEnvMode: input.defaultThreadEnvMode,
+      defaultAutoPull: input.autoPull,
+    };
+    const keys = (Object.keys(changes) as Array<keyof typeof changes>).filter(
+      (key) => changes[key] !== undefined,
+    );
+    if (keys.length === 0) return Effect.void;
+    // A cleared project default is named but omitted, so it inherits the machine's setting again.
+    const entry: ProjectSettingsOverrides = Object.fromEntries(
+      Object.entries(changes).filter(([, value]) => value != null),
+    );
+    return serverSettings.updateSettings(projectOverridesPatch({ [projectId]: entry }, keys)).pipe(
+      Effect.asVoid,
+      Effect.mapError(
+        (cause) =>
+          new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause }),
+      ),
+    );
+  };
 
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
@@ -947,22 +935,17 @@ export const make = Effect.gen(function* () {
 
   // Best-effort cleanup releases disabled instances kept alive by overrides; crashes have no replay to revisit deletion.
   const clearProjectSettingsOverrides = (projectId: ProjectId) =>
-    serverSettings.getSettings.pipe(
-      Effect.flatMap(({ projectSettingsOverrides }) =>
-        serverSettings.updateSettings({
-          projectSettingsOverrides: {
-            [projectId]: deletedProjectOverridePatch(projectSettingsOverrides[projectId]),
-          },
-        }),
-      ),
-      Effect.asVoid,
-      Effect.catchCause((cause) =>
-        Effect.logWarning(
-          `Failed to clear settings overrides for deleted project ${projectId}.`,
-          cause,
+    serverSettings
+      .updateSettings(projectOverridesPatch({ [projectId]: null }, deletedProjectOverrideKeys))
+      .pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            `Failed to clear settings overrides for deleted project ${projectId}.`,
+            cause,
+          ),
         ),
-      ),
-    );
+      );
 
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
