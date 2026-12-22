@@ -239,12 +239,10 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
       const steer = send("steer", STEER, { type: "steer_active", targetRunId: runId });
       yield* api.dispatch(steer);
       yield* Deferred.await(steered);
-      const message = (projection: OrchestrationV2ThreadProjection) =>
-        projection.messages.find(({ id }) => id === steer.messageId);
 
       if (scenario.ends === "handled") {
         yield* completeTurn;
-        yield* awaitThread((projection) => message(projection)?.runId !== runId);
+        yield* awaitThread(({ runs }) => runs[0]?.status === "completed");
       }
       if (scenario.ends === "stopped") {
         yield* api.dispatch({
