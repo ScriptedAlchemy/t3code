@@ -99,6 +99,118 @@ const fixture = Effect.fn("device.iosLaunchFixture")(function* (
   };
 });
 
+const openAlert = (data: unknown) => JSON.stringify({ success: true, data });
+const launchAlert = openAlert({
+  message: "Open in “T3 Code Dev”?",
+  items: ["Cancel", "Open"],
+  launchConfirmationPrompt: true,
+});
+
+/** The home screen before the app's first launch: no app tree, only the alert command answers. */
+const homeScreen = (input: {
+  readonly alert: string;
+  readonly accept?: Effect.Effect<string, DeviceError>;
+  readonly runsAfterMillis?: number;
+}) => {
+  const actions: string[] = [];
+  let startsAt = Infinity;
+  return {
+    actions,
+    snapshotOnce: () =>
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap((now) =>
+          now >= startsAt
+            ? Effect.succeed<AxNode[]>([
+                { label: "Federated notes", enabled: true, hittable: true },
+              ])
+            : Effect.fail(new DeviceError({ message: "snapshot failed: APP_NOT_RUNNING" })),
+        ),
+      ),
+    runOnce: (args: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        actions.push(args.join(" "));
+        if (args[1] !== "accept") return input.alert;
+        startsAt = (yield* Clock.currentTimeMillis) + (input.runsAfterMillis ?? Infinity);
+        return yield* input.accept ?? Effect.succeed("");
+      }),
+  };
+};
+
+it.effect("accepts the launch alert before the app runs, then waits for the app to open", () =>
+  Effect.gen(function* () {
+    const device = homeScreen({ alert: launchAlert, runsAfterMillis: 5_000 });
+    const accepting = yield* acceptIosOpenPrompt(device, launch, {
+      label: "Federated notes",
+      enabled: true,
+    }).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* TestClock.adjust("4 seconds");
+    expect(accepting.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("2 seconds");
+    expect(yield* Fiber.join(accepting)).toMatchObject({
+      decision: "accepted",
+      nodes: [{ label: "Federated notes" }],
+    });
+    expect(device.actions).toEqual(["alert get --json", "alert accept"]);
+  }),
+);
+
+it.effect("fails without accepting again when the app never opens after the alert", () =>
+  Effect.gen(function* () {
+    const device = homeScreen({ alert: launchAlert });
+    const accepting = yield* acceptIosOpenPrompt(device, launch).pipe(
+      Effect.flip,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* TestClock.adjust("60 seconds");
+    const error = yield* Fiber.join(accepting);
+    expect(error.message).toContain("was not ready within 60 seconds");
+    expect(error.nativeCode).toBeUndefined();
+    expect(device.actions).toEqual(["alert get --json", "alert accept"]);
+  }),
+);
+
+it.effect("preserves an unknown accept result without accepting again", () =>
+  Effect.gen(function* () {
+    const failure = new DeviceError({ message: "agent-device alert accept failed: ETIMEDOUT" });
+    const device = homeScreen({ alert: launchAlert, accept: Effect.fail(failure) });
+    expect(yield* acceptIosOpenPrompt(device, launch).pipe(Effect.flip)).toBe(failure);
+    expect(device.actions).toEqual(["alert get --json", "alert accept"]);
+  }),
+);
+
+it.effect.each([
+  { name: "text that is not JSON", alert: "Open in “T3 Code Dev”?" },
+  { name: "a null reply", alert: "null" },
+  { name: "no alert", alert: openAlert({ kind: "alertStatus", alert: null, status: "none" }) },
+  {
+    name: "buttons that are not a list",
+    alert: openAlert({ message: "Open in “T3 Code Dev”?", items: 2 }),
+  },
+  {
+    name: "no Cancel button",
+    alert: openAlert({ message: "Open in “T3 Code Dev”?", items: ["Open"] }),
+  },
+  {
+    name: "an extra button",
+    alert: openAlert({ message: "Open in “T3 Code Dev”?", items: ["Cancel", "Open", "Always"] }),
+  },
+  {
+    name: "another app's alert",
+    alert: openAlert({ message: "Open in “Other”?", items: ["Cancel", "Open"] }),
+  },
+])("does not accept $name while the app is not running", ({ alert }) =>
+  Effect.gen(function* () {
+    const device = homeScreen({ alert });
+    const accepting = yield* acceptIosOpenPrompt(device, launch).pipe(
+      Effect.flip,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* TestClock.adjust("60 seconds");
+    expect(yield* Fiber.join(accepting)).toMatchObject({ nativeCode: IOS_LAUNCH_READ_TIMEOUT });
+    expect(new Set(device.actions)).toEqual(new Set(["alert get --json"]));
+  }),
+);
+
 it.effect("waits for a delayed launch alert before the intended native Settings control", () =>
   Effect.scoped(
     Effect.gen(function* () {

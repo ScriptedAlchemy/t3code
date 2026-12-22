@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 
 import { APP_ID, SCHEME, DeviceError, type AxNode, type Device } from "./device.ts";
 
@@ -9,6 +10,17 @@ const TITLE_SELECTOR = `label=${JSON.stringify(TITLE)}`;
 /** No screen read completed, and nothing was pressed, within one launch window. */
 export const IOS_LAUNCH_READ_TIMEOUT = "IOS_LAUNCH_READ_TIMEOUT";
 const MAX_READ_MILLIS = 20_000;
+
+const decodeOpenAlert = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      data: Schema.Struct({
+        message: Schema.Literal(TITLE),
+        items: Schema.Array(Schema.Literals(["Cancel", "Open"])),
+      }),
+    }),
+  ),
+);
 
 /** A read that `runOnce` killed, or XCTest gave up on, while the launching app was busy. */
 const readTimedOut = (error: DeviceError) =>
@@ -38,6 +50,18 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
   );
   const observations: Array<ReadonlyArray<AxNode>> = [];
   let openRef: string | undefined;
+  // iOS can ask over the home screen before the app runs. There is no app tree to snapshot
+  // then, so only the alert command sees the question.
+  const acceptWithoutApp = Effect.fn("device.acceptIosOpenPromptWithoutApp")(function* () {
+    const alert = yield* device
+      .runOnce(["alert", "get", "--json"], Math.min(yield* remaining, MAX_READ_MILLIS))
+      .pipe(Effect.flatMap(decodeOpenAlert), Effect.option);
+    if (alert._tag === "None" || [...alert.value.data.items].sort().join() !== "Cancel,Open")
+      return;
+    openRef = "alert";
+    // As with the press below, this mutation is never retried. Later reads must find the app.
+    yield* device.runOnce(["alert", "accept"], yield* remaining);
+  });
   const inspect = Effect.fn("device.inspectIosLaunch")(function* () {
     // A read cannot touch the screen, so a stalled one may be repeated until Open is pressed.
     const snapshot = yield* device.snapshotOnce(Math.min(yield* remaining, MAX_READ_MILLIS)).pipe(
@@ -45,7 +69,11 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
         (error) =>
           error.message.includes("APP_NOT_RUNNING") ||
           (openRef === undefined && readTimedOut(error)),
-        () => Effect.succeed(null),
+        (error) =>
+          (openRef === undefined && error.message.includes("APP_NOT_RUNNING")
+            ? acceptWithoutApp()
+            : Effect.void
+          ).pipe(Effect.as(null)),
       ),
     );
     if (!snapshot) return false;
