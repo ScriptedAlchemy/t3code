@@ -12,6 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { purgeDeletedProjects } from "../plugins/ProjectPluginData.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { compactProviderHandoffSummary } from "./providerHandoffSummary.ts";
 
@@ -29,7 +30,8 @@ export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMai
 export interface ProjectionMaintenanceV2Shape {
   /**
    * Deletes events the projections already cover once they are older than the retained history,
-   * then purges any deleted thread that still holds conversation content.
+   * then purges any deleted thread that still holds conversation content and any deleted project
+   * that still holds plugin data.
    */
   readonly pruneEventStore: (
     betweenPages?: Effect.Effect<void>,
@@ -49,6 +51,10 @@ export interface ProjectionMaintenanceV2Shape {
    */
   readonly purgeDeletedThread: (
     threadId: ThreadId,
+  ) => Effect.Effect<number, ProjectionMaintenanceError>;
+  /** Removes what plugins stored for a deleted project. Returns the number of rows changed. */
+  readonly purgeProjectPluginData: (
+    projectId: ProjectId,
   ) => Effect.Effect<number, ProjectionMaintenanceError>;
 }
 
@@ -986,6 +992,20 @@ export const layerFromEventStore = Layer.effect(
         ),
       );
 
+    const purgePluginData = (projectId: ProjectId | undefined, betweenPages?: Effect.Effect<void>) =>
+      purgeDeletedProjects(projectId, betweenPages).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+    const purgeProjectPluginData: ProjectionMaintenanceV2Shape["purgeProjectPluginData"] = (
+      projectId,
+    ) =>
+      purgePluginData(projectId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectionMaintenanceError({ operation: "purge project plugin data", cause }),
+        ),
+      );
+
     // A pass prunes through the mark the previous pass left once that mark is a day old, so
     // at least RETAINED_EVENT_HISTORY of events always remains. Receipts stay for idempotency.
     const pruneEventStore = Effect.fn("ProjectionMaintenance.pruneEventStore")(
@@ -1069,9 +1089,12 @@ export const layerFromEventStore = Layer.effect(
 
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
-        const purgedRowCount = offline
+        const purgedThreadRows = offline
           ? yield* purgeThreadsOffline()
           : yield* purgeThreads(undefined, betweenPages);
+        // Likewise projects deleted before their plugin data was, or whose purge gave up.
+        const purgedRowCount =
+          purgedThreadRows + (yield* purgePluginData(undefined, betweenPages));
 
         const receiptRowId = bounds[0]?.receipt_row_id ?? 0;
         const legacyReceiptsThrough = read(LEGACY_RECEIPTS_THROUGH)?.last_sequence;
@@ -1102,7 +1125,11 @@ export const layerFromEventStore = Layer.effect(
       ),
     );
 
-    return ProjectionMaintenanceV2.of({ pruneEventStore, purgeDeletedThread });
+    return ProjectionMaintenanceV2.of({
+      pruneEventStore,
+      purgeDeletedThread,
+      purgeProjectPluginData,
+    });
   }),
 );
 

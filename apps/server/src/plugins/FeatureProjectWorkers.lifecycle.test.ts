@@ -818,6 +818,73 @@ it.live("deleting the project stops its worker fiber and process and removes its
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
+it.live("deleting a project removes the caches of plugins that are not loaded", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-worker-unloaded-" }),
+    );
+    const cache = path.join(tmp, "cache");
+    const earlier = ProjectId.make("project:deleted-while-stopped");
+    // Long ids span nested directories, so this project's cache sits inside the deleted one's.
+    const longer = ProjectId.make(`${"l".repeat(125)}-kept`);
+    const prefix = ProjectId.make("l".repeat(125));
+    // The first plugin id is a complete directory prefix of the second.
+    const pluginIds = ["p".repeat(125), `${"p".repeat(125)}/nested`, "test/disabled"];
+    const cacheFile = (pluginId: string, id: ProjectId) =>
+      path.join(cache, featureResourceDirectory(pluginId, id), "plugin", "worker", "map.json");
+    const remaining = Effect.fnUntraced(function* (id: ProjectId) {
+      const found = yield* Effect.forEach(pluginIds, (pluginId) =>
+        fs.exists(cacheFile(pluginId, id)),
+      );
+      return found.filter(Boolean).length;
+    });
+    for (const id of [earlier, projectId, prefix, longer]) {
+      yield* createProject(id, path.join(tmp, `root-${id.slice(-12).replaceAll(":", "-")}`));
+      for (const pluginId of pluginIds) {
+        const file = cacheFile(pluginId, id);
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "{}");
+      }
+    }
+    const remove = (id: ProjectId) =>
+      publish({
+        ...eventBase(id, `deleted:${id}`, later),
+        type: "project.deleted",
+        payload: { projectId: id, deletedAt: later },
+      });
+    const removed = yield* Queue.unbounded<string>();
+    const files = FileSystem.FileSystem.of({
+      ...fs,
+      remove: (target, options) =>
+        fs.remove(target, options).pipe(Effect.tap(() => Queue.offer(removed, target))),
+    });
+    /** Waits until each plugin has dropped the project. */
+    const gone = Effect.fnUntraced(function* (id: ProjectId) {
+      const waiting = new Set(
+        pluginIds.map((pluginId) =>
+          path.join(cache, featureResourceDirectory(pluginId, id), "plugin"),
+        ),
+      );
+      while (waiting.size > 0) waiting.delete(yield* Queue.take(removed));
+      assert.equal(yield* remaining(id), 0);
+    });
+
+    yield* remove(earlier);
+    yield* Layer.build(ProjectWorkers.layerFromCacheRoot(cache)).pipe(
+      Effect.provideService(FileSystem.FileSystem, files),
+    );
+    yield* gone(earlier);
+    assert.equal(yield* remaining(projectId), pluginIds.length);
+
+    yield* remove(prefix);
+    yield* gone(prefix);
+    assert.equal(yield* remaining(projectId), pluginIds.length);
+    assert.equal(yield* remaining(longer), pluginIds.length);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
 it.live(
   "archiving the project stops a worker that excludes archives, and unarchiving resumes",
   () =>

@@ -37,6 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
@@ -50,6 +51,7 @@ import {
 import * as WorkerResources from "./FeatureWorkerResources.ts";
 import {
   prepareWorkerCache,
+  removeDeletedProjectCaches,
   removeProjectCaches,
   removeWorkerCache,
   type WorkerCache,
@@ -150,6 +152,53 @@ const make = Effect.gen(function* () {
       : undefined);
   if (cacheRoot === undefined) return yield* new ProjectWorkersError({ reason: "unavailable" });
   const registrations = new Map<string, () => ReadonlyArray<ProjectWorkerStatus>>();
+  // Later events start after the watermark, so no change falls between the list and the stream.
+  const readProjects = sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const watermark = Math.max(
+          yield* events.latestApplicationSequence,
+          yield* events.prunedThroughSequence,
+        );
+        return { watermark, projects: yield* projects.list({ includeDeleted: true }) };
+      }),
+    )
+    .pipe(NodeSqliteClient.readOnly);
+
+  // Each registration below cleans up its own plugin. This covers plugins that are not loaded,
+  // and a removal that a stopped server left unfinished.
+  const removeCaches = (projectIds: ReadonlyArray<ProjectId>) =>
+    Effect.suspend(() =>
+      removeDeletedProjectCaches({ cacheRoot, projectIds, loaded: registrations.keys() }),
+    ).pipe(Effect.provide(files));
+  yield* forkParked(
+    Effect.gen(function* () {
+      const snapshot = yield* readProjects;
+      yield* removeCaches(
+        snapshot.projects.flatMap((project) =>
+          project.deletedAt === null ? [] : [project.projectId],
+        ),
+      );
+      yield* events
+        .streamProjectedApplicationEvents({
+          afterSequence: snapshot.watermark,
+          filter: (event) => event.type === "project.deleted",
+          project: (event) => ({
+            sequence: event.sequence,
+            projectId: "aggregateKind" in event ? ProjectId.make(event.aggregateId) : undefined,
+          }),
+        })
+        .pipe(
+          Stream.runForEach(({ projectId }) =>
+            projectId === undefined ? Effect.void : removeCaches([projectId]),
+          ),
+        );
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Deleted project cache cleanup stopped", { cause }),
+      ),
+    ),
+  );
 
   const register = Effect.fn("FeatureProjectWorkers.register")(function* (
     input: ProjectWorkersRegistration,
@@ -508,17 +557,7 @@ const make = Effect.gen(function* () {
 
     const supervise = Effect.gen(function* () {
       if (input.awaitReady) yield* input.awaitReady;
-      const snapshot = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const watermark = Math.max(
-              yield* events.latestApplicationSequence,
-              yield* events.prunedThroughSequence,
-            );
-            return { watermark, projects: yield* projects.list({ includeDeleted: true }) };
-          }),
-        )
-        .pipe(NodeSqliteClient.readOnly);
+      const snapshot = yield* readProjects;
       for (const project of snapshot.projects) yield* reconcile(project.projectId);
       yield* Deferred.succeed(initialProjects, undefined);
       yield* events

@@ -814,6 +814,18 @@ export const layerExecutor: Layer.Layer<
                 }),
             ),
           );
+        case "plugin-data.purge":
+          return projectionMaintenance.purgeProjectPluginData(effect.request.projectId).pipe(
+            Effect.asVoid,
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause,
+                }),
+            ),
+          );
         case "thread-title.generate":
           return threadTitleRegeneration
             .execute({

@@ -259,6 +259,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("thread-content.purge"),
   }),
   Schema.Struct({
+    type: Schema.Literal("plugin-data.purge"),
+    projectId: ProjectId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread-title.generate"),
     kind: Schema.Union([
       Schema.Struct({ type: Schema.Literal("initial"), messageId: MessageId }),
@@ -309,6 +313,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "preview.cleanup",
   "attachment.cleanup",
   "thread-content.purge",
+  "plugin-data.purge",
   "thread-title.generate",
   "delegated-tasks.stop",
   "project-knowledge.extract",
@@ -369,6 +374,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "preview.cleanup": "housekeeping",
   "attachment.cleanup": "housekeeping",
   "thread-content.purge": "housekeeping",
+  "plugin-data.purge": "housekeeping",
 };
 
 const EFFECT_TYPES_BY_LANE: Record<

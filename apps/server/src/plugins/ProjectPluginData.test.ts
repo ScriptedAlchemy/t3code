@@ -1,0 +1,450 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { CommandId, EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { FeatureProjectCollectionImplementation } from "@t3tools/plugin-api/feature-project-storage";
+import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as DomainStore from "./DomainStore.ts";
+import * as ProjectStorage from "./FeatureProjectStorageStore.ts";
+import { purgeDeletedProjects } from "./ProjectPluginData.ts";
+
+const environmentId = EnvironmentId.make("environment:plugin-data");
+const at = "2026-12-01T00:00:00.000Z";
+const plugins = ["test/maps", "test/disabled"] as const;
+
+const layerFor = (filename?: string) => {
+  const database =
+    filename === undefined
+      ? SqlitePersistence.layerMemory
+      : SqlitePersistence.layerFromPath(filename).pipe(Layer.provide(NodeServices.layer));
+  const stores = Layer.mergeAll(
+    EventStore.layer,
+    ProjectStore.layer,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+  ).pipe(Layer.provideMerge(database));
+  return Layer.mergeAll(
+    EventSink.layer.pipe(Layer.provideMerge(DomainStore.layer)),
+    EffectOutbox.layer,
+    ProjectionMaintenance.layer,
+    ProjectStorage.layer,
+  ).pipe(Layer.provideMerge(stores), Layer.provide(NodeCrypto.layerSecureRandom));
+};
+
+/** Every table that names a plugin, with how one row for a project's thread is written. */
+const ownedRows = (projectId: ProjectId, threadId: ThreadId, pluginId: string) => {
+  const id = `${pluginId}:${threadId}`;
+  const scope = JSON.stringify({ scope: { environmentId, projectId, threadId } });
+  const task = JSON.stringify({ type: "plugin.task", pluginId, task: { payload: { text: id } } });
+  return {
+    plugin_project_collections: [pluginId, "map", projectId, 1, 1, 1, "[]"],
+    plugin_project_records: [pluginId, "map", projectId, "home", 1, `{"text":"${id}"}`],
+    plugin_project_commits: [pluginId, "map", projectId, "owner", null, "m", "c", "hash", 1],
+    plugin_context_deliveries: [
+      ...[id, id, environmentId, projectId, threadId, "{}", "[]", "digest", "accepted", at, at],
+      ...[id, 0],
+    ],
+    plugin_context_history: [
+      ...[null, environmentId, projectId, threadId, pluginId, "contributor", id, id, 0, "{}"],
+    ],
+    plugin_context_sources: [id, pluginId, "contributor", "local", "source", "1", 0],
+    plugin_context_native_sessions: [
+      ...[id, environmentId, projectId, threadId, id, 0, null, null, "idle", 0],
+    ],
+    plugin_context_source_tombstones: [environmentId, projectId, threadId, pluginId, "source"],
+    plugin_domain_aggregates: [pluginId, "domain", threadId, 1, 1, scope, null],
+    plugin_domain_events: [null, pluginId, "domain", threadId, id, scope],
+    plugin_domain_relations: [pluginId, "domain", threadId, "local", "elsewhere", "active"],
+    plugin_domain_migrations: [pluginId, "domain", threadId, "m", "sum", 1, 2, 1, 2],
+    plugin_domain_commands: [pluginId, "domain", id, scope],
+    plugin_finalization_receipts: [pluginId, "final", 1, threadId, "run", "terminal", id, "{}"],
+    plugin_thread_policy_observations: [
+      ...[id, threadId, 1, id, 1, "run-terminal", id, 1, id, "{}", "processed", 1, at],
+      ...[null, null, null, null, null, null, at, at, at],
+    ],
+    plugin_thread_policy_work_keys: [threadId, "task", pluginId, "domain", "k", "1", 1, id, id, id],
+    plugin_thread_policy_approvals: [
+      ...[id, environmentId, projectId, threadId, id, "digest", "{}", "approved", at, at, at, 1],
+    ],
+    plugin_thread_policy_approval_receipts: [id, threadId, "{}", "user", "{}"],
+    t3_feature_provider_dispatches: [
+      ...[id, id, id, 1, pluginId, "domain", environmentId, projectId, threadId, "codex", "model"],
+      ...["1", at, at, "returned", null],
+    ],
+    orchestration_command_receipts: [
+      ...[id, "thread", threadId, "thread.policy.rebind", at, 1, "accepted", null],
+    ],
+    orchestration_v2_thread_policy_commands: [id, threadId, `{"config":"${id}"}`, "{}"],
+    orchestration_v2_effect_outbox: [task],
+  };
+};
+// The host's command receipt only makes room for the policy command above; it outlives the thread.
+const hostTables = ["orchestration_command_receipts"];
+
+/** Shared by the whole installation, or a host fence that carries no plugin content. */
+const keptTables = [
+  "plugin_context_erased_threads",
+  "plugin_context_history_epoch",
+  "plugin_context_native_boundaries",
+  "plugin_domain_core_revisions",
+  "plugin_domain_namespaces",
+  "plugin_domain_task_definitions",
+  "plugin_feature_state",
+  "plugin_feature_state_adoptions",
+  "plugin_feature_state_migrations",
+  "plugin_finalization_definitions",
+  "plugin_thread_policy_continuation_definitions",
+  "plugin_thread_policy_stop_fences",
+];
+
+const createProject = Effect.fn("ProjectPluginDataTest.createProject")(function* (
+  name: string,
+  workspaceRoot: string,
+) {
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const projectId = ProjectId.make(`project:${name}`);
+  const threadId = ThreadId.make(`thread:${name}`);
+  yield* projects.apply({
+    sequence: 1,
+    eventId: EventId.make(`created:${name}`),
+    aggregateKind: "project",
+    aggregateId: projectId,
+    occurredAt: at,
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "project.created",
+    payload: {
+      projectId,
+      title: name,
+      workspaceRoot,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: at,
+      updatedAt: at,
+    },
+  });
+  yield* sink.write({
+    events: [
+      threadCreatedEvent(
+        `thread-created:${name}`,
+        makeThread(threadId, DateTime.makeUnsafe(at), { projectId }),
+      ),
+    ],
+  });
+  return { projectId, threadId };
+});
+type Project = Effect.Success<ReturnType<typeof createProject>>;
+
+const deleteProject = ({ projectId }: Project) =>
+  Effect.flatMap(EventSink.EventSinkV2, (sink) =>
+    sink.commitProjectCommand({
+      commandId: CommandId.make(`delete:${projectId}`),
+      projectId,
+      commandType: "project.delete",
+      acceptedAt: DateTime.makeUnsafe(at),
+      event: {
+        eventId: EventId.make(`deleted:${projectId}`),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: at,
+        commandId: CommandId.make(`delete:${projectId}`),
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.deleted",
+        payload: { projectId, deletedAt: at },
+      },
+    }),
+  );
+
+const installPlugins = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  for (const pluginId of plugins) {
+    yield* sql`INSERT INTO plugin_domain_namespaces VALUES (${pluginId}, 'domain')`;
+    yield* sql`INSERT INTO plugin_finalization_definitions VALUES (${pluginId}, 'final', 1, 'r', '{}', 0)`;
+    yield* sql`INSERT INTO plugin_feature_state VALUES (${`state:${pluginId}`}, ${pluginId}, 1, 1, '{"all":1}')`;
+  }
+});
+
+const writeRows = Effect.fn("ProjectPluginDataTest.writeRows")(function* ({
+  projectId,
+  threadId,
+}: Project) {
+  const sql = yield* SqlClient.SqlClient;
+  for (const pluginId of plugins) {
+    const { orchestration_v2_effect_outbox: tasks, ...rows } = ownedRows(
+      projectId,
+      threadId,
+      pluginId,
+    );
+    for (const [table, values] of Object.entries(rows)) {
+      yield* sql`INSERT INTO ${sql(table)} VALUES (${sql.csv(values.map((value) => sql`${value}`))})`;
+    }
+    for (const payload of tasks) {
+      for (const status of ["succeeded", "failed"]) {
+        const id = `task:${pluginId}:${threadId}:${status}`;
+        yield* sql`INSERT INTO orchestration_v2_effect_outbox
+          (effect_id, command_id, thread_id, effect_type, payload_json, status, attempt_count,
+            available_at, created_at, updated_at, last_error)
+          VALUES (${id}, ${id}, ${threadId}, 'plugin.task', ${payload}, ${status}, 1, ${at}, ${at},
+            ${at}, ${status === "failed" ? `could not save ${id}` : null})`;
+      }
+    }
+  }
+});
+
+const readTables = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const owned = Object.keys(ownedRows(ProjectId.make("p"), ThreadId.make("t"), "x"));
+  const tables = [...owned, ...keptTables].filter((table) => !hostTables.includes(table));
+  const contents: Record<string, ReadonlyArray<string>> = {};
+  for (const table of tables) {
+    const rows = yield* sql`SELECT * FROM ${sql(table)}`;
+    contents[table] = rows.map((row) => JSON.stringify(row));
+  }
+  return contents;
+});
+/** The stored rows that mention a project or its thread. */
+const rowsOf = (contents: Record<string, ReadonlyArray<string>>, { projectId, threadId }: Project) =>
+  Object.fromEntries(
+    Object.entries(contents)
+      .map(
+        ([table, rows]) =>
+          [
+            table,
+            rows.filter((row) => row.includes(projectId) || row.includes(threadId)).length,
+          ] as const,
+      )
+      .filter(([, count]) => count > 0),
+  );
+
+it.effect("decides for every plugin table whether a deleted project's rows go", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // Includes any table with a plugin column, whatever its name.
+    const tables = yield* sql<{ name: string }>`
+      SELECT name FROM sqlite_schema WHERE type = 'table'
+        AND (name LIKE 'plugin\\_%' ESCAPE '\\'
+          OR EXISTS (SELECT 1 FROM pragma_table_info(sqlite_schema.name) WHERE name = 'plugin_id'))
+      ORDER BY name`;
+    const known = new Set<string>([
+      ...Object.keys(ownedRows(ProjectId.make("p"), ThreadId.make("t"), "x")),
+      ...keptTables,
+    ]);
+    assert.deepEqual(
+      tables.map(({ name }) => name).filter((name) => !known.has(name)),
+      [],
+    );
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("removes only the deleted project's data, for every plugin", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* installPlugins;
+    // The surviving project sits inside the deleted one's folder and extends its id.
+    const gone = yield* createProject("shared", "/work/shared");
+    const nested = yield* createProject("shared-nested", "/work/shared/packages/app");
+    yield* writeRows(nested);
+    const before = yield* readTables;
+    yield* writeRows(gone);
+    const populated = yield* readTables;
+    for (const table of Object.keys(ownedRows(gone.projectId, gone.threadId, "x"))) {
+      if (hostTables.includes(table)) continue;
+      assert.isAbove(populated[table]!.length, before[table]!.length, table);
+    }
+
+    // Asking for a project that still exists removes nothing.
+    assert.equal(yield* maintenance.purgeProjectPluginData(gone.projectId), 0);
+    assert.deepEqual(yield* readTables, populated);
+
+    yield* deleteProject(gone);
+    assert.isAbove(yield* maintenance.purgeProjectPluginData(gone.projectId), 0);
+    const { orchestration_v2_effect_outbox: outbox, ...after } = yield* readTables;
+    const { orchestration_v2_effect_outbox: outboxBefore, ...expected } = before;
+    assert.deepEqual(after, expected);
+    for (const row of outboxBefore!) assert.include(outbox, row);
+    // A failed effect holds back worktree cleanup, so its row stays without the plugin's text.
+    const failed = yield* sql<{ status: string; payload: string; last_error: string | null }>`
+      SELECT status, json_extract(payload_json, '$.task.payload') AS payload, last_error
+      FROM orchestration_v2_effect_outbox
+      WHERE thread_id = ${gone.threadId} AND effect_type = 'plugin.task'`;
+    assert.deepEqual(
+      failed,
+      plugins.map(() => ({ status: "failed", payload: null, last_error: null })) as never,
+    );
+    assert.equal(yield* maintenance.purgeProjectPluginData(gone.projectId), 0);
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect.each([false, true])(
+  "the maintenance pass removes data of projects deleted earlier (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      yield* installPlugins;
+      const gone = yield* createProject("earlier", "/work/earlier");
+      const kept = yield* createProject("kept", "/work/kept");
+      yield* writeRows(gone);
+      yield* writeRows(kept);
+      // As an older version left it: deleted, with nothing queued to remove the data.
+      yield* sql`UPDATE projection_projects SET deleted_at = ${at} WHERE project_id = ${gone.projectId}`;
+      const keptRows = rowsOf(yield* readTables, kept);
+
+      yield* maintenance.pruneEventStore(Effect.void, { offline });
+      const contents = yield* readTables;
+      assert.deepEqual(rowsOf(contents, gone), { orchestration_v2_effect_outbox: 2 });
+      assert.deepEqual(rowsOf(contents, kept), keptRows);
+    }).pipe(Effect.provide(layerFor())),
+);
+
+it.live("finishes after the server stops halfway through", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-data-" });
+    const filename = path.join(directory, "statev2.sqlite");
+    const records = (projectId: ProjectId) =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ count: number }>`
+          SELECT COUNT(*) AS count FROM plugin_project_records WHERE project_id = ${projectId}`,
+      ).pipe(Effect.map(([row]) => row!.count));
+    const claim = Effect.flatMap(EffectOutbox.EffectOutboxV2, (outbox) =>
+      outbox.claimNext({ workerId: "worker", lane: "housekeeping" }),
+    ).pipe(Effect.map(Option.getOrThrow));
+
+    const gone = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const project = yield* createProject("crash", "/work/crash");
+      yield* sql`INSERT INTO plugin_project_collections
+        VALUES ('test/maps', 'map', ${project.projectId}, 1, 1, 1, '[]')`;
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120)
+        INSERT INTO plugin_project_records
+        SELECT 'test/maps', 'map', ${project.projectId}, 'key-' || i, 1, '{}' FROM n`;
+      yield* deleteProject(project);
+      assert.equal((yield* claim).request.type, "plugin-data.purge");
+      const stopped = yield* purgeDeletedProjects(project.projectId, Effect.interrupt).pipe(
+        Effect.exit,
+      );
+      assert.isTrue(Exit.isFailure(stopped));
+      const left = yield* records(project.projectId);
+      assert.isTrue(left > 0 && left < 120, `${left} records left`);
+      return project;
+    }).pipe(Effect.provide(layerFor(filename)));
+
+    yield* Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      yield* outbox.reconcileAfterProcessLoss;
+      const { request } = yield* claim;
+      if (request.type !== "plugin-data.purge") return assert.fail(`Claimed ${request.type}`);
+      assert.equal(request.projectId, gone.projectId);
+      yield* maintenance.purgeProjectPluginData(request.projectId);
+      assert.equal(yield* records(gone.projectId), 0);
+    }).pipe(Effect.provide(layerFor(filename)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a plugin that keeps writing cannot bring a deleted project's data back", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* ProjectStorage.FeatureProjectStorageStore;
+    const sink = yield* EventSink.EventSinkV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const gone = yield* createProject("writer", "/work/writer");
+    const collection: FeatureProjectCollectionImplementation = {
+      declaration: { localId: "map", schemaVersion: 1, minimumReaderVersion: 1, migrations: [] },
+      schema: Schema.Struct({ text: Schema.String }),
+      migrations: [],
+    };
+    const binding = store.bind({
+      pluginId: plugins[0],
+      environmentId,
+      collections: [collection],
+      isCurrent: () => true,
+    });
+    // The plugin has not noticed the deletion: its own checks keep passing.
+    const write = (mutationId: string, expectedRevision: number) =>
+      binding.writer
+        .commit("map", {
+          mutationId,
+          expectedRevision,
+          changes: [{ type: "put", key: "home", value: { text: mutationId } }],
+        })
+        .pipe(
+          Effect.provideService(ProjectStorage.ProjectStorageTask, {
+            taskId: "task",
+            commandId: "command",
+            projectId: gone.projectId,
+            isCurrent: Effect.succeed(true),
+          }),
+          Effect.provideService(FeatureServiceInvocation, {
+            scope: { type: "project", environmentId, projectId: gone.projectId },
+            principal: { taskId: "task", commandId: "command" },
+            pluginId: plugins[0],
+            consumerPluginId: plugins[0],
+          }),
+        );
+    const save = (commandId: string, expectedRevision: number) =>
+      sink.commitFeatureCommand({
+        events: [],
+        effects: [],
+        isCurrent: () => true,
+        write: {
+          pluginId: plugins[0],
+          domainId: "domain",
+          scope: { environmentId, ...gone },
+          commandId,
+          commandName: "save",
+          commandVersion: "1",
+          fingerprint: "{}",
+          stateVersion: 1,
+          expectedRevision,
+          coreRevisions: [],
+          logicalTime: at,
+          eventIds: [],
+          plan: { state: {}, events: [], intents: [], jobs: [], result: null },
+        },
+      });
+    const stored = sql`SELECT record_key FROM plugin_project_records
+      UNION ALL SELECT collection_id FROM plugin_project_collections
+      UNION ALL SELECT mutation_id FROM plugin_project_commits
+      UNION ALL SELECT thread_id FROM plugin_domain_aggregates
+      UNION ALL SELECT command_id FROM plugin_domain_commands`;
+    assert.deepEqual(yield* write("first", 0), { revision: 1, replayed: false });
+    yield* save("save-first", 0);
+    assert.lengthOf(yield* stored, 5);
+
+    yield* deleteProject(gone);
+    assert.equal((yield* Effect.flip(write("before-purge", 1))).reason, "unavailable");
+    assert.equal((yield* Effect.flip(save("save-before-purge", 1))).reason, "invalid-scope");
+    yield* maintenance.purgeProjectPluginData(gone.projectId);
+    assert.equal((yield* Effect.flip(write("after-purge", 0))).reason, "unavailable");
+    assert.equal((yield* Effect.flip(save("save-after-purge", 0))).reason, "invalid-scope");
+    assert.lengthOf(yield* stored, 0);
+  }).pipe(Effect.provide(layerFor())),
+);

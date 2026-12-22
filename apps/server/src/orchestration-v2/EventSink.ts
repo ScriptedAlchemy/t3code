@@ -55,6 +55,7 @@ import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventS
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
+import { purgePluginDataEffect } from "../plugins/ProjectPluginData.ts";
 import { deliveryScrubEffect } from "../project/knowledge/deliveryScrubSchedule.ts";
 
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -3002,6 +3003,7 @@ const layerBase: Layer.Layer<
                 projectId: input.projectId,
                 removalId: String(event.sequence),
               }),
+              purgePluginDataEffect(input.projectId),
             ]);
           }
           const receipt = { ...reserved, resultSequence: event.sequence };
@@ -3012,7 +3014,7 @@ const layerBase: Layer.Layer<
           result.event === undefined
             ? Effect.void
             : (result.event.type === "project.deleted"
-                ? effectOutbox.notifyAvailable(["maintenance"])
+                ? effectOutbox.notifyAvailable(["maintenance", "housekeeping"])
                 : Effect.void
               ).pipe(Effect.andThen(eventStore.publishCommitted([result.event]))),
         "command",
