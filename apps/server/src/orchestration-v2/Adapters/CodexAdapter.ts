@@ -2419,6 +2419,13 @@ export interface CodexAdapterOptions {
   readonly watchCommandStops?: PortScanner.PortDiscovery["Service"]["watchAgentCommandStops"];
 }
 
+/**
+ * Only an error reply proves Codex did not take a request. A success reply that does not decode
+ * fails with the same tag.
+ */
+const isCodexRefusal = (cause: CodexErrors.CodexAppServerError) =>
+  cause._tag === "CodexAppServerRequestError" && cause.operation !== "decode-payload";
+
 export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   adapterOptions: CodexAdapterOptions,
 ) {
@@ -10380,12 +10387,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 .pipe(
                   // A steer Codex did not take is not waiting to be read; the caller handles the
                   // failure. One its turn ended without reading stays pending, so the host sends it.
-                  Effect.onError(() => {
+                  Effect.onError((cause) => {
+                    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
                     endedUnread =
                       pendingSteers.has(clientUserMessageId) &&
                       !unansweredSteers.has(clientUserMessageId);
                     return !endedUnread && pendingSteers.delete(clientUserMessageId)
-                      ? emitProviderEvent({ ...pendingSteer, status: "completed" })
+                      ? emitProviderEvent({
+                          ...pendingSteer,
+                          status: "completed",
+                          // The caller reports this too, unless the failed run cancels it first.
+                          ...(failure !== undefined && !isCodexRefusal(failure)
+                            ? { deliveryUnknown: true }
+                            : {}),
+                        })
                       : Effect.void;
                   }),
                   Effect.ensuring(Effect.sync(() => unansweredSteers.delete(clientUserMessageId))),
@@ -10397,10 +10412,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     };
                     if (endedUnread)
                       return new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
-                    // Only an error reply proves Codex did not take the steer. A success reply that
-                    // does not decode fails with the same tag.
-                    return cause._tag === "CodexAppServerRequestError" &&
-                      cause.operation !== "decode-payload"
+                    return isCodexRefusal(cause)
                       ? cause
                       : new ProviderAdapter.ProviderAdapterSteerRunError({
                           ...target,

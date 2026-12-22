@@ -1616,11 +1616,20 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           messageId: event.messageId,
           status: event.status,
           runId: event.runId,
+          unknown: event.deliveryUnknown === true,
         })),
         [
-          { messageId: steerMessageId, status: "pending", runId: turn.runId },
+          { messageId: steerMessageId, status: "pending", runId: turn.runId, unknown: false },
+          // The failed run can cancel the steer request, so the event alone must say it is unknown.
           ...((scenario.rejected && !scenario.endsFirst) || scenario.recorded
-            ? [{ messageId: steerMessageId, status: "completed", runId: turn.runId }]
+            ? [
+                {
+                  messageId: steerMessageId,
+                  status: "completed",
+                  runId: turn.runId,
+                  unknown: scenario.unknown === true,
+                },
+              ]
             : []),
         ],
       );
