@@ -141,8 +141,18 @@ jobs:
           node packages/provider-cursor/scripts/serve-federation.ts 3101 &
           grok_pid=$!
           trap 'kill "$grok_pid" 2>/dev/null || true; wait "$grok_pid" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry-all-errors --retry 15 --retry-delay 1 --max-time 3 \
-            http://127.0.0.1:3101/mf-manifest.json > /dev/null
+          deadline=$((SECONDS + 120))
+          until curl --fail --silent --max-time 3 http://127.0.0.1:3101/mf-manifest.json > /dev/null; do
+            if ! kill -0 "$grok_pid" 2>/dev/null; then
+              echo "The provider plugin server exited before serving its manifest on port 3101." >&2
+              exit 1
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "The provider plugin server did not serve its manifest on port 3101 within 120 seconds." >&2
+              exit 1
+            fi
+            sleep 1
+          done
 
           failed=0
           node scripts/smoke-desktop-app.ts --executable "${candidates[0]}" --federated-provider-fixture \
