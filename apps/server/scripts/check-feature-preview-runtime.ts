@@ -71,6 +71,7 @@ import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 import { checkPairedViewer } from "./paired-preview-proof.ts";
 
 const environmentId = EnvironmentId.make("preview-proof-environment");
@@ -196,6 +197,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     : { ...liveClock, currentTimeMillisUnsafe: () => previewTime };
   const previews = FeaturePreviews.layer.pipe(
     Layer.provide(Layer.succeed(Clock.Clock, previewClock)),
+    Layer.provide(PeekabooAccess.layerTest(undefined)),
     Layer.provideMerge(infrastructure),
   );
   const runtime = FeatureRuntime.layerFromSelection(
