@@ -21,6 +21,7 @@ import { useRenderedSettingsPathname } from "../components/settings/useRenderedS
 import {
   redirectSettingsEntry,
   retainSettingsScope,
+  shouldShowSettingsReconnect,
   validateSettingsRouteSearch,
 } from "../components/settings/settingsScopeNavigation";
 import {
@@ -99,6 +100,8 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&
+    // Tools offers only the machines that support the requested section.
+    pathname !== "/settings/tools" &&
     !isSettingsSearchScopeAvailable(searchTarget.scope, scope.kind)
   ) {
     const target =
@@ -127,7 +130,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         <p className="text-sm text-muted-foreground">{scope.message}</p>
       </SettingsPageContainer>
     );
-  if (scope.kind === "environment" && connectedEnvironments.length === 0) {
+  if (shouldShowSettingsReconnect(pathname, scope, connectedEnvironments.length)) {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">

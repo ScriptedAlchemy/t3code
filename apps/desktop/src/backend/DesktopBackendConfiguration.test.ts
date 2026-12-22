@@ -254,6 +254,10 @@ describe("DesktopBackendConfiguration", () => {
             config.env?.T3CODE_PSTACK_SOURCE_ROOT,
             source === "packaged" ? sourceRoot : undefined,
           );
+          assert.deepEqual(
+            config.bootstrap.packagedPluginDefaults,
+            source === "development" ? undefined : { appPath: "/repo", resourcesPath: baseDir },
+          );
         }).pipe(
           Effect.provide(
             layerBackendConfiguration().pipe(

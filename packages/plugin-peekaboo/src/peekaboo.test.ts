@@ -86,6 +86,8 @@ const fixture = (scale: number, fraction = 0, width = 64 + fraction, height = 48
     id: 45,
     selected: 45,
     denied: "",
+    preflights: 0,
+    captures: 0,
     clicks: 0,
     corrupt: false,
     response: response as Record<string, unknown>,
@@ -120,6 +122,7 @@ const fixture = (scale: number, fraction = 0, width = 64 + fraction, height = 48
             apps: [{ name: "Notes", pid: 37, process_start_identity_decimal: state.generation }],
           });
         case "window":
+          state.preflights++;
           expect(flag("--pid")).toBe("37");
           return data({
             target_application_info: { pid: 37 },
@@ -130,6 +133,7 @@ const fixture = (scale: number, fraction = 0, width = 64 + fraction, height = 48
             })),
           });
         case "see": {
+          state.captures++;
           expect(flag("--window-id")).toBe("45");
           expect(flag("--pid")).toBe("37");
           expect(args).toContain("--no-elements");
@@ -182,8 +186,10 @@ const fixture = (scale: number, fraction = 0, width = 64 + fraction, height = 48
     },
   };
   const { implementation } = makePeekaboo(host);
-  const capture = (purpose: "agent" | "viewer" = "agent") =>
-    Effect.scoped(implementation.capture({ scope, target, purpose }));
+  const capture = (
+    purpose: "agent" | "viewer" = "agent",
+    authorize: Effect.Effect<void, PluginPreviewError> = Effect.void,
+  ) => Effect.scoped(implementation.capture({ scope, target, purpose, authorize }));
   const click = (
     token: string,
     x = 23,
@@ -404,6 +410,15 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { state, capture, click } = fixture(2);
+      for (const purpose of ["agent", "viewer"] as const) {
+        const before = state.preflights;
+        const denied = Effect.suspend(() => {
+          expect(state.preflights).toBeGreaterThan(before);
+          return Effect.fail(new PluginPreviewError({ code: "forbidden" }));
+        });
+        expect(yield* Effect.flip(capture(purpose, denied))).toMatchObject({ code: "forbidden" });
+      }
+      expect(state.captures).toBe(0);
       const { receipt } = yield* capture();
       const reject = (reason: string, x = 23, y = 12) =>
         Effect.gen(function* () {
@@ -508,5 +523,22 @@ it.effect("distinguishes unsupported hosts, missing CLI and denied local permiss
     expect(yield* Effect.flip(makePeekaboo(host).apps)).toBe("screen-recording-denied");
     state.denied = "Event Synthesizing";
     expect(yield* Effect.flip(makePeekaboo(host).apps)).toBe("event-synthesizing-denied");
+    const commands: Array<ReadonlyArray<string>> = [];
+    const readiness = makePeekaboo({
+      ...host,
+      execute: (args, signal) => {
+        commands.push(args);
+        return host.execute(args, signal);
+      },
+    }).implementation.readiness;
+    expect(yield* readiness).toEqual([
+      { permission: "screen-recording", granted: true },
+      { permission: "accessibility", granted: true },
+      { permission: "event-synthesizing", granted: false },
+    ]);
+    expect(commands).toEqual([["permissions", "status"]]);
+    expect(yield* Effect.flip(makePeekaboo(missing).implementation.readiness)).toMatchObject({
+      reason: "peekaboo-not-installed",
+    });
   }),
 );

@@ -819,7 +819,11 @@ const make = Effect.gen(function* () {
     const installed =
       configuredFeatures !== undefined || installedFeatures !== undefined
         ? installedFeatures
-        : yield* readFeatureInstallation(config.stateDir, config.featureActivation);
+        : yield* readFeatureInstallation(
+            config.stateDir,
+            config.featureActivation,
+            config.packagedPluginDefaults,
+          );
     return yield* Effect.try({
       try: () => browserHostOriginPolicy(configuredFeatures, installed),
       catch: (cause) => new FeaturePluginSelectionError({ cause }),

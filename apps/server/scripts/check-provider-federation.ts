@@ -421,7 +421,8 @@ const matrix = Command.make(
       yield* Effect.gen(function* () {
         const installer = yield* ProviderPluginInstaller.ProviderPluginInstaller;
         if (phase === "create" || phase === "upgrade") {
-          const store = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-distribution-" });
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-distribution-" });
+          const store = path.join(root, "store");
           const distribution = yield* Effect.promise(() =>
             stageFixtureDistribution(store, releaseId),
           );
@@ -447,6 +448,11 @@ const command = Command.make("check-provider-federation", {}, () =>
     Effect.scoped,
     Effect.andThen(checkInstallation()),
     Effect.andThen(checkRemoteInstallation()),
+    Effect.andThen(
+      Effect.promise(() => import("./check-packaged-plugin-defaults.ts")).pipe(
+        Effect.flatMap(({ checkPackagedPluginDefaults }) => checkPackagedPluginDefaults()),
+      ),
+    ),
   ),
 ).pipe(
   Command.withSubcommands([

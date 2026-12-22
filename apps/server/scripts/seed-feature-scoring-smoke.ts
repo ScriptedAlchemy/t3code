@@ -45,6 +45,7 @@ import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
 import * as FeatureHostLayers from "../src/plugins/FeatureHostLayers.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as FinalizationContributions from "../src/plugins/FinalizationContributions.ts";
+import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 
 class ScoringSmokeSeedError extends Schema.TaggedError<
   ScoringSmokeSeedError,
@@ -84,6 +85,7 @@ const isolatedPaths = Effect.fn("ScoringSmokeSeed.isolatedPaths")(function* (fil
 function seedLayer(filename: string, baseDir: string) {
   return RuntimeLayer.layerEventSink.pipe(
     Layer.provideMerge(FeatureHostLayers.layerEvents),
+    Layer.provide(PeekabooAccess.layerTest(undefined)),
     Layer.provideMerge(
       Layer.mergeAll(ProjectStore.layer, ProjectionStore.layer, EffectOutbox.layer),
     ),
