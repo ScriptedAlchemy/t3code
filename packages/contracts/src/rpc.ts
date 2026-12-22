@@ -595,6 +595,8 @@ import {
   PluginCommandInput,
   PluginCommandResult,
   PluginSubscriptionError,
+  PluginGenerationUsage,
+  PluginGenerationUsageError,
   PluginSubscriptionFrame,
   PluginSubscriptionInput,
   PluginOperationError,
@@ -631,6 +633,7 @@ export const WS_METHODS = {
   projectsAdd: "projects.add",
   projectsRemove: "projects.remove",
   pluginsInvoke: "plugins.invoke",
+  pluginsGenerationUsage: "plugins.generationUsage",
   pluginsCommand: "plugins.command",
   pluginsSubscribe: "plugins.subscribe",
   pluginsPreviewWatch: "plugins.preview.watch",
@@ -3076,6 +3079,11 @@ export const WsRpcGroup = RpcGroup.make(
     payload: PluginOperationInput,
     success: PluginOperationResult,
     error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.pluginsGenerationUsage, {
+    payload: Schema.Struct({}),
+    success: PluginGenerationUsage,
+    error: Schema.Union([PluginGenerationUsageError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(WS_METHODS.pluginsCommand, {
     payload: PluginCommandInput,

@@ -241,6 +241,9 @@ const make = Effect.gen(function* () {
       });
       const beforeDispatch = Effect.gen(function* () {
         yield* checkSources("dispatch");
+        // Before the plugin's check: it may record the call as sent, so a later refusal would
+        // look like a charge.
+        yield* dispatches.admit(claim.pluginId);
         const check = yield* DispatchAdmission;
         if (check) {
           yield* check;

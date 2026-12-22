@@ -90,6 +90,8 @@ export const sourceThread: SourceThread = {
   updatedAt: DateTime.makeUnsafe(0),
 };
 
+const ENABLED = { pluginGeneration: { [claim.pluginId]: { enabled: true } } };
+
 type TurnItem = OrchestrationV2ProjectedTurnItem["item"];
 type HistoryItem =
   | Pick<Extract<TurnItem, { type: "user_message" }>, "type" | "text" | "textOmitted">
@@ -196,6 +198,7 @@ export const layer = ({
       return Layer.merge(GenerationPort.layer, harness).pipe(
         Layer.provide(
           Layer.mergeAll(
+            ServerSettings.layerTest(ENABLED).pipe(Layer.orDie),
             sqliteLayer,
             layerSource(source),
             Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
@@ -234,6 +237,7 @@ export const layerTransport = ({
   featureInstructions,
   onHttpBody = () => {},
   projection,
+  settings = ENABLED,
   source = {},
   sql,
 }: {
@@ -244,6 +248,7 @@ export const layerTransport = ({
   readonly featureInstructions?: string;
   readonly onHttpBody?: (body: string) => void;
   readonly projection?: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
   readonly source?: SourceOptions;
   readonly sql?: SqlClient.SqlClient;
 }) => {
@@ -319,6 +324,7 @@ export const layerTransport = ({
     ),
     Layer.provideMerge(
       ServerSettings.layerTest({
+        ...settings,
         providerInstances: { [PROVIDER_ID]: { driver, enabled: true } },
         textGenerators: {
           [GENERATOR_ID]: {

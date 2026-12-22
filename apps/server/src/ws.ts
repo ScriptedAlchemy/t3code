@@ -323,6 +323,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as FeatureProviderDispatches from "./textGeneration/FeatureProviderDispatches.ts";
 import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import { DomainCommit } from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -3906,6 +3907,7 @@ const layerWsRpc = (
 
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
+          [WS_METHODS.pluginsGenerationUsage]: () => FeatureProviderDispatches.usageToday(sql),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
           [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
           [WS_METHODS.pluginsPreviewWatch]: (input) =>

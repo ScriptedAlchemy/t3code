@@ -32,6 +32,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { PluginTaskExecution } from "../orchestration-v2/PluginTaskExecution.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -85,6 +86,7 @@ const layer = EffectWorker.layer.pipe(
   Layer.provideMerge(FeatureHostLayers.layerProjects),
   Layer.provideMerge(FeatureHostLayers.layerEvents),
   Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "feature-host-" })),
+  Layer.provide(ServerSettings.layerTest()),
   Layer.provide(VcsProcess.layer),
   Layer.provide(NodeServices.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),

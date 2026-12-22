@@ -3003,6 +3003,22 @@
   "a9406cb603a18154": "Angehängte Bilder",
   "d18a37db2d462005": ["Datei: ", ["name"]],
   "27a6b1d0f7d6626c": "Neuer Thread",
+  "ea2b33276d923e40": [
+    ["calls"],
+    " von ",
+    ["limit"],
+    " Aufrufen heute. Angehalten bis Mitternacht."
+  ],
+  "4f2e365adce4d421": [
+    ["calls"],
+    " von ",
+    ["limit"],
+    " Aufrufen heute, ",
+    ["tokens"],
+    " Tokens. Angehalten bis Mitternacht."
+  ],
+  "3df8676828a75095": [["calls"], " von ", ["limit"], " Aufrufen heute"],
+  "4e0ca1147e8feddc": [["calls"], " von ", ["limit"], " Aufrufen heute, ", ["tokens"], " Tokens"],
   "65a50986c7272583": "Schreibgeschützt",
   "9de35f14a75f98a8": "Du hast die Steuerung",
   "643c9b87c32198a6": "Der Agent hat die Steuerung",
@@ -17973,6 +17989,14 @@
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
+  "9deae3f5c9da2159": "Modellnutzung durch Plugins",
+  "a30d9907b8a0815b": "Stoppt alle eigenen Modellaufrufe von Plugins. Agentenläufe, die Plugins in Threads starten, laufen weiter, ebenso Thread-Titel, Commit-Nachrichten und die übrige Textgenerierung von T3 Code.",
+  "c1f16e44f347c24e": "Modellnutzung durch Plugins pausieren",
+  "164579ed2e09d692": "Dieses Plugin darf ein Modell aufrufen, bis zu einer täglichen Anzahl von Aufrufen. Agentenläufe, die es in Threads startet, werden weder begrenzt noch gezählt.",
+  "36ceb92404e279e4": ["Tägliches Aufruflimit für ", ["pluginId"], " auf Standard zurücksetzen"],
+  "5f3a028a6315cbf3": ["Tägliches Aufruflimit für ", ["pluginId"]],
+  "7048f1a7783fc47f": [["pluginId"], " darf ein Modell aufrufen"],
+  "8544bee158672dc1": "Kein installiertes Plugin ruft im Hintergrund ein Modell auf.",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {
@@ -21351,6 +21375,7 @@
   "97159b8f9c3349a4": "nutzung kontingent rate limit zurücksetzen wiederherstellen fortsetzen",
   "cac7d70a0cd22347": "ausblenden einklappen laufende überwachende threads posteingang seitenleiste in arbeit ablage",
   "743dda5e37bdd614": "beta ordner projektbaum klassische seitenleiste",
+  "05b046fa117c8cdf": "Plugins Hintergrund Generierung Modellaufrufe Tageslimit Tokens Nutzung Kosten ausschalten",
   "43eeee8c6cc810b8": "beta schlichte seitenleiste ordner zeilen mehrzeilig branch pull request details",
   "87826b0c9c56666e": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat zen nur endgültige antworten",
   "c5fe746ec731243f": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe ansagen vorlesen nachrichten aktivität schritte",

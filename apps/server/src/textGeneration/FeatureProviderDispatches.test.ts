@@ -4,9 +4,12 @@ import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperati
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Result from "effect/Result";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as Dispatches from "./FeatureProviderDispatches.ts";
 import {
   makeScratchLedgerDatabase,
@@ -22,6 +25,12 @@ const claim = {
   scope: { environmentId: "environment-1", projectId: "project-1", threadId: "thread-1" },
 };
 const route = { instanceId: "provider-1", model: "model-1", revision: "revision-1" };
+const layerSettings = (dailyCallLimit?: number) =>
+  ServerSettings.ServerSettingsService.layerTest({
+    pluginGeneration: {
+      [claim.pluginId]: { enabled: true, ...(dailyCallLimit && { dailyCallLimit }) },
+    },
+  });
 const stale = new FeatureGenerationError({ code: "stale", retryable: false });
 
 it.effect(
@@ -66,7 +75,7 @@ it.effect(
         );
         assert.strictEqual(yield* fake.calls, 1);
       }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open), Effect.scoped);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(layerSettings())),
 );
 
 it.effect(
@@ -96,7 +105,7 @@ it.effect(
       assert.strictEqual(row?.outcome, "interrupted");
       assert.isNotNull(row?.finished_at);
       assert.strictEqual(yield* fake.calls, 1);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(layerSettings())),
 );
 
 it.effect("keeps provider-reported usage when the response is interrupted", () =>
@@ -127,5 +136,41 @@ it.effect("keeps provider-reported usage when the response is interrupted", () =
     const [row] = yield* ledger.listForTask(claim.taskId, claim.commandId);
     assert.strictEqual(row?.outcome, "interrupted");
     assert.deepStrictEqual(row?.usage_json, usage);
-  }).pipe(Effect.scoped),
+  }).pipe(Effect.scoped, Effect.provide(layerSettings())),
+);
+
+it.effect("concurrent calls from two clients share one daily limit that resets the next day", () =>
+  Effect.gen(function* () {
+    const db = yield* makeScratchLedgerDatabase;
+    const fake = yield* makeFakeProvider;
+    const clients = yield* Effect.all([db.open, db.open]);
+    const ledgers = yield* Effect.forEach(clients, (sql) =>
+      Effect.provideService(Dispatches.make, SqlClient.SqlClient, sql),
+    );
+    const call = (index: number, pluginId = claim.pluginId) =>
+      ledgers[index % 2]!.run(
+        { ...claim, pluginId, commandId: `command-${pluginId}-${index}` },
+        route,
+        Effect.void,
+        fake.returns("reply"),
+      );
+    const results = yield* Effect.forEach(
+      Array.from({ length: 8 }, (_, index) => index),
+      (index) => Effect.result(call(index)),
+      { concurrency: "unbounded" },
+    );
+    assert.strictEqual(yield* fake.calls, 3);
+    assert.deepStrictEqual(
+      results.flatMap((result) => (Result.isFailure(result) ? [result.failure.code] : [])),
+      Array.from({ length: 5 }, () => "daily-limit" as const),
+    );
+    assert.deepStrictEqual(yield* Dispatches.usageToday(clients[0]!), {
+      plugins: [{ pluginId: claim.pluginId, calls: 3, tokens: null }],
+    });
+
+    yield* TestClock.adjust("1 day");
+    assert.deepStrictEqual(yield* Dispatches.usageToday(clients[0]!), { plugins: [] });
+    yield* call(9);
+    assert.strictEqual(yield* fake.calls, 4);
+  }).pipe(Effect.scoped, Effect.provide(layerSettings(3))),
 );

@@ -444,6 +444,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       operations: Object.freeze(
         release.operations.map((operation) => Object.freeze({ ...operation })),
       ),
+      ...(release.domains?.some((domain) =>
+        domain.tasks.some((task) => task.resourceClass === "generation"),
+      ) && { usesModels: true }),
     };
     const providerConflict = conflicts(release);
     if (!enabled || providerConflict) {
@@ -610,10 +613,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         operations,
         bindingsForTools,
         openIssues: release.evidence?.version === "3" && release.evidence.openIssues === true,
-        hasGenerationTasks:
-          release.domains?.some((domain) =>
-            domain.tasks.some((task) => task.resourceClass === "generation"),
-          ) ?? false,
+        hasGenerationTasks: advertised.usesModels === true,
         queryWorker,
         projectStorage,
         subscriptions: new Map(release.subscriptions?.map((entry) => [entry.localId, entry])),
