@@ -1865,7 +1865,7 @@ export const layerFromSelection = (
 export const layerEmpty = Layer.succeed(FeatureRuntime, {
   catalog: [],
   catalogChanges: Stream.empty,
-  retry: () => Effect.succeed("unavailable"),
+  retry: Effect.fn("FeatureRuntime.retry")(() => Effect.succeed("unavailable" as const)),
   tools: [],
   invokeTool: Effect.fn("FeatureRuntime.invokeTool")(({ requestId }: FeatureToolInput) =>
     Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false })),

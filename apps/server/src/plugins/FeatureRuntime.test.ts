@@ -1404,13 +1404,15 @@ describe("feature activation and operations", () => {
           target: "node",
           activate: activation,
         };
+        const loading = Promise.withResolvers<unknown>();
         const fiber = yield* Effect.forkChild(
           build(
             fixture({
-              load: () =>
-                Effect.runPromise(
-                  (during === "load" ? hold : Effect.void).pipe(Effect.as({ featurePlugin })),
-                ),
+              load: () => {
+                if (during !== "load") return Promise.resolve({ featurePlugin });
+                Deferred.doneUnsafe(started, Effect.void);
+                return loading.promise;
+              },
             }),
           ).pipe(Effect.provideService(FeatureSelectionCheck, () => Effect.sync(() => saved))),
         );
@@ -1423,6 +1425,7 @@ describe("feature activation and operations", () => {
           expect(yield* runtime.retry(release.pluginId)).toBe("changed");
         }
         yield* Deferred.succeed(resume, undefined);
+        loading.resolve({ featurePlugin });
         yield* catalogWhere(runtime, ({ startup }) => startup?.status === "changed");
         expect(runtime.catalog[0]?.available).toBe(false);
         expect(activated).toBe(during === "load" ? 0 : 1);

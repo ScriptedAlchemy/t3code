@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerConfig from "../config.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
@@ -211,7 +212,14 @@ it.effect(
       const companions = yield* installer(stateDir);
       yield* companions.enable(source, pin);
       const read = onCompanionHost(readFeatureInstallation(stateDir));
+      const layerConfig = Layer.effect(
+        ServerConfig.ServerConfig,
+        Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, stateDir })),
+      ).pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "finalization-config-" })),
+      );
       const host = FeatureRuntime.layer.pipe(
+        Layer.provide(layerConfig),
         Layer.provideMerge(DomainCommit.layer),
         Layer.provideMerge(
           Layer.mergeAll(DomainRegistry.layer, TaskRegistry.layer, SecureRandom.layerWebCrypto),
