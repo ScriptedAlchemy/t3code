@@ -21,13 +21,13 @@ import {
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
+  type SettingsFileFault,
+  type SettingsRejectedIssue,
   type ManagedPolicySummary,
   globalIdleCompaction,
   isSecretReference,
   type SecretReference,
   type SecretProviderId,
-  type SettingsFileFault,
-  type SettingsRejectedIssue,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
@@ -462,9 +462,6 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** Set while the settings file is rejected and `getSettings` answers with defaults. */
-    readonly getFileIssue: Effect.Effect<SettingsRejectedIssue | undefined>;
-
     /** Host-only approval fence, read with the corresponding committed settings under the write lock. */
     readonly getSecretUseSnapshot: (
       selection: SecretUseSelection,
@@ -491,6 +488,9 @@ export class ServerSettingsService extends Context.Service<
       name: McpServerName,
       server: McpServerProjectOverride | null,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    /** Set while the settings file is rejected and `getSettings` answers with defaults. */
+    readonly getFileIssue: Effect.Effect<SettingsRejectedIssue | undefined>;
 
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
@@ -571,7 +571,6 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    getFileIssue: Effect.undefined,
     getSecretUseSnapshot: (selection) =>
       writeSemaphore.withPermits(1)(
         getSettings.pipe(
@@ -606,6 +605,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
       ),
+    getFileIssue: Effect.undefined,
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
     get streamChanges() {
@@ -852,7 +852,11 @@ export const readServerSettingsFileFailure = Effect.gen(function* () {
     });
   }
   if (raw.value === undefined) return Option.none();
-  const { fault } = decodeSettingsFile(raw.value, managed, retiredCliHomePath(path, stateDir));
+  const { failure: fault } = decodeSettingsFile(
+    raw.value,
+    managed,
+    retiredCliHomePath(path, stateDir),
+  );
   return fault === undefined ? Option.none() : Option.some({ settingsPath, fault });
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFileFailure"));
 const LegacyProviderSettingsJson = fromLenientJson(
@@ -1018,7 +1022,7 @@ function decodeSettingsFile(
     retiredCliConfig: retiredInference?.retiredCliConfig ?? false,
     retiredProxy:
       Exit.isSuccess(parsed) && isSettingsRecord(parsed.value) ? parsed.value.cliProxy : undefined,
-    fault: failure === undefined ? undefined : settingsFileFault(Cause.squash(failure)),
+    failure: failure === undefined ? undefined : settingsFileFault(Cause.squash(failure)),
   };
 }
 
@@ -1440,21 +1444,6 @@ const make = Effect.gen(function* () {
     },
   );
 
-  let lastFileIssue: SettingsRejectedIssue | undefined;
-  /** Rereading a file with the same fault keeps its start time, so clients see one episode. */
-  const trackFileIssue = (fault: SettingsFileFault | undefined) =>
-    Effect.map(Clock.currentTimeMillis, (now) => {
-      const same =
-        fault?.reason === lastFileIssue?.reason && fault?.setting === lastFileIssue?.setting;
-      if (!same) {
-        lastFileIssue =
-          fault === undefined
-            ? undefined
-            : { kind: "settings.rejected", ...fault, since: now, path: settingsPath };
-      }
-      return lastFileIssue;
-    });
-
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
@@ -1489,7 +1478,7 @@ const make = Effect.gen(function* () {
       retiredInferenceSecrets = file.retiredInferenceSecrets;
       retiredCliConfig = file.retiredCliConfig;
       retiredProxy = file.retiredProxy;
-      fault = file.fault;
+      fault = file.failure;
       if (fault !== undefined) {
         yield* Effect.logWarning("settings.json was rejected, using defaults", {
           path: settingsPath,
@@ -1630,6 +1619,21 @@ const make = Effect.gen(function* () {
     }
     return { settings: migrated, fileIssue: yield* trackFileIssue(fault), legacyProxyOnDisk };
   });
+
+  let lastFileIssue: SettingsRejectedIssue | undefined;
+  /** Rereading a file with the same fault keeps its start time, so clients see one episode. */
+  const trackFileIssue = (fault: SettingsFileFault | undefined) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      const same =
+        fault?.reason === lastFileIssue?.reason && fault?.setting === lastFileIssue?.setting;
+      if (!same) {
+        lastFileIssue =
+          fault === undefined
+            ? undefined
+            : { kind: "settings.rejected", ...fault, since: now, path: settingsPath };
+      }
+      return lastFileIssue;
+    });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
     capacity: 1,
@@ -2180,10 +2184,6 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    getFileIssue: Cache.get(settingsCache, cacheKey).pipe(
-      Effect.map((loaded) => loaded.fileIssue),
-      Effect.orElseSucceed(() => undefined),
-    ),
     getSecretUseSnapshot: (selection) =>
       writeSemaphore.withPermits(1)(
         getMaterializedSettings.pipe(
@@ -2233,6 +2233,10 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
       ),
+    getFileIssue: Cache.get(settingsCache, cacheKey).pipe(
+      Effect.map((loaded) => loaded.fileIssue),
+      Effect.orElseSucceed(() => undefined),
+    ),
     withSettingsSnapshot,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
