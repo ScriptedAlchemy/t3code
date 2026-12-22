@@ -239,6 +239,7 @@
         "src/threadPolicyServer.ts!",
         "src/threadRoutingServer*.ts!",
         "src/threadContinuationServer.ts!",
+        "src/threadPolicyControls.tsx!",
       ],
       "ignoreIssues": {
         "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1}.{ts,tsx}": [
@@ -247,6 +248,7 @@
         "src/threadPolicyServer.ts": ["exports"],
         "src/threadRoutingServer*.ts": ["exports"],
         "src/threadContinuationServer.ts": ["exports"],
+        "src/threadPolicyControls.tsx": ["exports"],
       },
     },
     "packages/plugin-follow": {

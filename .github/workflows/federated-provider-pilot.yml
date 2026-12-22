@@ -58,6 +58,8 @@ on:
       - apps/server/src/orchestration-v2/runtimeLayer.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
+      - apps/server/src/orchestration-v2/ThreadPolicyCommand*
+      - apps/server/src/persistence/OrchestrationCommandReceipts.ts
       - apps/server/src/ws.test.ts
       - apps/server/src/mcp/toolkits/features/**
       - apps/server/src/peer/PeerForwarding*
@@ -127,6 +129,9 @@ on:
       - packages/client-runtime/src/state/orchestrationV2Projection*
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
+      - packages/client-runtime/src/rpc/threadPolicies*
+      - packages/client-runtime/src/state/threadPolicyRecovery*
+      - packages/client-runtime/src/platform/threadPolicyRecoveryStore.ts
       - packages/client-runtime/src/state/environmentServers.ts
       - packages/client-runtime/stories/RpcSession.story.ts
       - packages/provider-cursor/**
@@ -221,6 +226,11 @@ jobs:
       - name: Stage feature UI artifacts
         run: node scripts/stage-feature-federation.ts
 
+      - name: Build and stage the independent thread policy controls
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:thread-policy-web
+          node scripts/stage-feature-federation.ts --thread-policy
+
       - name: Test plugin release compatibility and ownership
         run: vp run --filter @t3tools/plugin-api test
 
@@ -254,6 +264,7 @@ jobs:
           src/peer/PeerForwarding.test.ts
           src/scheduledTasks/ScheduledTaskService.webhook.test.ts
           src/auth/RpcAuthorization.test.ts
+          src/orchestration-v2/ThreadPolicyCommand.test.ts
           src/feedback/FeedbackReport.test.ts
           src/http.test.ts
           src/plugins/FeatureServices.integration.test.ts
@@ -299,6 +310,8 @@ jobs:
           src/secretRequest.test.ts
           src/rpc/featureOperations.test.ts
           src/state/orchestrationV2Projection.test.ts
+          src/rpc/threadPolicies.test.ts
+          src/state/threadPolicyRecovery.test.ts
           stories/RpcSession.story.ts
 
       - name: Test workspace ownership and third-party notices
@@ -313,6 +326,7 @@ jobs:
           src/federation/uiPlugins.test.ts
           src/federation/featurePlugins.test.ts
           src/federation/featureClientLifetime.test.ts
+          src/federation/hostThreadPolicyClient.test.ts
           src/components/chat/composerSubmission.test.ts
           src/components/settings/providerStatus.test.ts
           src/components/settings/SecretProviderDialog.logic.test.ts
@@ -371,6 +385,17 @@ jobs:
         run: |
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+
+      - name: Recover a policy change through the emitted composer controls
+        working-directory: apps/web
+        run: vp test run --config test/feature-ui.vite.config.ts --maxWorkers=1 test/feature-thread-policy.browser.test.tsx
+
+      - name: Upload thread policy controls before and after recovery
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thread-policy-controls
+          path: apps/web/test/__screenshots__/thread-policy-*.png
+          if-no-files-found: error
 
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3

@@ -27,6 +27,10 @@
       "types": "./src/threadContinuationMetadata.ts",
       "import": "./src/threadContinuationMetadata.ts"
     },
+    "./thread-policy-controls": {
+      "types": "./src/threadPolicyControlsRelease.ts",
+      "import": "./src/threadPolicyControlsRelease.ts"
+    },
     "./operation": {
       "types": "./src/operation.ts",
       "import": "./src/operation.ts"
@@ -56,6 +60,7 @@
     "build:preview": "rslib build --config rslib.preview-node.config.ts",
     "build:thread-routing": "rslib build --config rslib.thread-routing-node.config.ts",
     "build:thread-continuation": "rslib build --config rslib.thread-continuation-node.config.ts",
+    "build:thread-policy-web": "rslib build --config rslib.thread-policy-web.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {
