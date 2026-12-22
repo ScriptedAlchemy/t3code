@@ -236,7 +236,6 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../mcp/delegatedTaskModes.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
@@ -2208,7 +2207,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.workflowRun !== undefined
     )
       return resolveThreadPolicy(command.threadId, BUILTIN_CHAT_POLICY_BINDING);
-    return serverSettings.getSettings.pipe(
+    return serverSettings.getThreadPolicyDefault(command.projectId).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("Cannot read the thread policy default", { cause }),
       ),
@@ -2216,11 +2215,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         () =>
           new ThreadPolicyRefusal({ threadId: commandThreadId(command), reason: "unavailable" }),
       ),
-      Effect.flatMap((settings) =>
-        ThreadPolicyRegistry.resolveThreadPolicyDefault(
-          resolveProjectSettings(settings, command.projectId).settings.defaultThreadPolicySelection,
-          threadPolicies,
-        ).pipe(toPolicyRefusal(command.threadId)),
+      Effect.flatMap((selection) =>
+        ThreadPolicyRegistry.resolveThreadPolicyDefault(selection, threadPolicies).pipe(
+          toPolicyRefusal(command.threadId),
+        ),
       ),
     );
   };
@@ -22593,15 +22591,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       return yield* ThreadPolicyRegistry.admitThreadPolicyDelegation(
-        serverSettings.getSettings.pipe(
-          Effect.flatMap((settings) =>
-            ThreadPolicyRegistry.resolveThreadPolicyDefault(
-              resolveProjectSettings(settings, policy.projectId).settings
-                .defaultThreadPolicySelection,
-              threadPolicies,
+        serverSettings
+          .getThreadPolicyDefault(policy.projectId)
+          .pipe(
+            Effect.flatMap((selection) =>
+              ThreadPolicyRegistry.resolveThreadPolicyDefault(selection, threadPolicies),
             ),
           ),
-        ),
         `for project ${policy.projectId}`,
         request,
       );

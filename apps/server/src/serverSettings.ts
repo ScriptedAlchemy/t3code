@@ -26,6 +26,7 @@ import {
   isSecretReference,
   type SecretReference,
   type SecretProviderId,
+  type ThreadPolicyDefaultSelection,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
@@ -51,6 +52,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
@@ -458,6 +460,11 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** The policy new threads in a project inherit. Fails while the settings file is rejected. */
+    readonly getThreadPolicyDefault: (
+      projectId: ProjectId | null,
+    ) => Effect.Effect<ThreadPolicyDefaultSelection, ServerSettingsError>;
+
     /** Host-only approval fence, read with the corresponding committed settings under the write lock. */
     readonly getSecretUseSnapshot: (
       selection: SecretUseSelection,
@@ -564,6 +571,13 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    getThreadPolicyDefault: (projectId) =>
+      getSettings.pipe(
+        Effect.map(
+          (settings) =>
+            resolveProjectSettings(settings, projectId).settings.defaultThreadPolicySelection,
+        ),
+      ),
     getSecretUseSnapshot: (selection) =>
       writeSemaphore.withPermits(1)(
         getSettings.pipe(
@@ -1414,6 +1428,30 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // Read from disk: `getSettings` answers a rejected file with defaults and lags an outside edit,
+  // so either could run a thread under ordinary chat when the user chose a policy.
+  const getThreadPolicyDefault = Effect.fn("ServerSettings.getThreadPolicyDefault")(function* (
+    projectId: ProjectId | null,
+  ) {
+    let settings = managed.defaults;
+    if (yield* readConfigExists) {
+      const file = decodeSettingsFile(
+        yield* readRawConfig,
+        managed,
+        retiredCliHomePath(pathService, stateDir),
+      );
+      if (file.failure !== undefined)
+        return yield* new ServerSettingsError({
+          settingsPath,
+          operation: "read-file",
+          cause: Cause.squash(file.failure),
+        });
+      settings = file.settings;
+    }
+    return resolveProjectSettings(managed.applyLocks(settings), projectId).settings
+      .defaultThreadPolicySelection;
+  });
+
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
@@ -2131,6 +2169,7 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    getThreadPolicyDefault,
     getSecretUseSnapshot: (selection) =>
       writeSemaphore.withPermits(1)(
         getMaterializedSettings.pipe(

@@ -676,6 +676,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("a locked thread policy default wins over the settings file", () => {
+    const locked = {
+      kind: { pluginId: "example/managed", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "Managed review" },
+    };
+    return Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(settingsPath, `{ "defaultThreadPolicySelection": null }`);
+      assert.deepEqual(yield* service.getThreadPolicyDefault(null), locked);
+    }).pipe(
+      Effect.provide(
+        layerServerSettings({
+          schemaVersion: 1,
+          organization: "Example",
+          settings: { defaultThreadPolicySelection: { value: locked, locked: true } },
+        }),
+      ),
+    );
+  });
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

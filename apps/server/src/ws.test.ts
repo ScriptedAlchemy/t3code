@@ -16,7 +16,9 @@ import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSessionId,
   CALM_HOST_PRESSURE,
@@ -577,6 +579,50 @@ it.effect("advertises legacy code methods according to each connection's permiss
       projectCodeIndexEvents: false,
       projectCodeFileHistory: true,
     });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect("only a session that can run tasks changes the policy new threads inherit", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const project = ProjectId.make("policy-project");
+    yield* settings.updateSettings({
+      projectSettingsOverrides: { [project]: { defaultThreadPolicySelection: "distribution" } },
+    });
+    const update = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      RpcTest.makeClient(pickWsRpcs([WS_METHODS.serverUpdateSettings])).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("policy-default", scopes).pipe(
+            Layer.provide(layerServerConfigRpcServices("policy-default")),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+        Effect.map((client) => client[WS_METHODS.serverUpdateSettings]),
+      );
+    const savedOverride = settings.getSettings.pipe(
+      Effect.map((saved) => saved.projectSettingsOverrides[project]),
+    );
+    const reset = { patch: { projectSettingsOverrides: { [project]: null } } };
+    const withProvider = {
+      ...reset,
+      providerInstanceMutation: {
+        operation: "upsert" as const,
+        instanceId: ProviderInstanceId.make("policy_codex"),
+        instance: { driver: ProviderDriverKind.make("codex") },
+      },
+    };
+
+    const settingsOnly = yield* update([AuthSettingsWriteScope, AuthProvidersManageScope]);
+    for (const request of [reset, withProvider]) {
+      const refused = yield* settingsOnly(request).pipe(Effect.flip);
+      assert.include(refused, { operation: "write-thread-policy-default" });
+    }
+    assert.deepEqual(yield* savedOverride, { defaultThreadPolicySelection: "distribution" });
+    assert.notProperty((yield* settings.getSettings).providerInstances, "policy_codex");
+
+    const operator = yield* update([AuthSettingsWriteScope, AuthOrchestrationOperateScope]);
+    yield* operator(reset);
+    assert.isUndefined(yield* savedOverride);
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
