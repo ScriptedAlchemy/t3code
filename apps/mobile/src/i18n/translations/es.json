@@ -4997,6 +4997,7 @@
     "."
   ],
   "5f6aaaac8ca19fe2": "Introduce una referencia de secreto válida.",
+  "0bad5203c9c01952": [["machine"], " no pudo leer su configuración"],
   "4b2d18a03a38f7fd": [["machine"], " usa la configuración predeterminada"],
   "6f0730c4161a1a4f": [
     "T3 Code no pudo leer ",

@@ -5145,6 +5145,7 @@
     "."
   ],
   "5f6aaaac8ca19fe2": "Podaj poprawną referencję sekretu.",
+  "0bad5203c9c01952": ["Nie udało się odczytać ustawień na: ", ["machine"]],
   "4b2d18a03a38f7fd": [["machine"], " używa ustawień domyślnych"],
   "6f0730c4161a1a4f": [
     "T3 Code nie może odczytać pliku ",

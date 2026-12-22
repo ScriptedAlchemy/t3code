@@ -2869,6 +2869,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "server settings after a failed read",
+  (it) => {
+    it.effect("keeps the last good settings and announces the file once it reads again", () =>
+      Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const aside = `${settingsPath}.aside`;
+        // A folder at the path fails every read and leaves the real file as it was.
+        const block = fs
+          .rename(settingsPath, aside)
+          .pipe(Effect.andThen(fs.makeDirectory(settingsPath)));
+        const recovered = Effect.gen(function* () {
+          const changes = yield* service.subscribeChanges;
+          yield* fs.remove(settingsPath, { recursive: true });
+          yield* fs.rename(aside, settingsPath);
+          yield* TestClock.adjust("1 second");
+          const change = Option.getOrThrow(yield* Stream.runHead(changes));
+          assert.isUndefined(yield* service.getFileIssue);
+          return change;
+        }).pipe(Effect.scoped);
+
+        // Nothing read yet: conservative defaults until the file reads.
+        yield* fs.writeFileString(settingsPath, '{"defaultAutoPull": true}');
+        yield* block;
+        assert.isFalse((yield* service.getSettings).defaultAutoPull);
+        assert.isTrue((yield* recovered).defaultAutoPull);
+
+        // Once saved, those settings stay in use when a refused save rereads the file.
+        yield* service.updateSettings({ addProjectBaseDirectory: "~/saved" });
+        yield* block;
+        yield* Effect.flip(service.updateSettings({ defaultAutoPull: false }));
+        assert.equal((yield* service.getFileIssue)?.reason, "unreadable");
+        const kept = yield* service.getSettings;
+        assert.isTrue(kept.defaultAutoPull);
+        assert.equal(kept.addProjectBaseDirectory, "~/saved");
+        assert.deepEqual(yield* recovered, kept);
+      }).pipe(Effect.provide(layerServerSettings())),
+    );
+  },
+);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "server settings under a managed policy",
   (it) => {
     const policy: ManagedPolicyDocument = {

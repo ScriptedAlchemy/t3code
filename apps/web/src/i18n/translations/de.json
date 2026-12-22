@@ -16999,6 +16999,7 @@
   "093313bf5d058a1a": ["Angemeldet als ", ["account"], " mit EXPO_TOKEN auf dem Server."],
   "3c13e8661fe5ee4c": ["Angemeldet als ", ["account"], " mit dem eas login des Servers."],
   "5f6aaaac8ca19fe2": "Gib eine gültige Geheimnisreferenz ein.",
+  "0bad5203c9c01952": [["machine"], " konnte die Einstellungen nicht lesen"],
   "4b2d18a03a38f7fd": [["machine"], " verwendet Standardeinstellungen"],
   "6f0730c4161a1a4f": [
     "T3 Code konnte ",

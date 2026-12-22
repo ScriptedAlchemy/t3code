@@ -4900,6 +4900,7 @@
     " shows."
   ],
   "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "0bad5203c9c01952": [["machine"], " could not read its settings"],
   "4b2d18a03a38f7fd": [["machine"], " is using default settings"],
   "6f0730c4161a1a4f": [
     "T3 Code could not read ",

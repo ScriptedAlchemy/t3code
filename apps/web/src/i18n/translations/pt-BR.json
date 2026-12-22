@@ -16959,6 +16959,7 @@
   "093313bf5d058a1a": ["Conectado como ", ["account"], " com o EXPO_TOKEN do servidor."],
   "3c13e8661fe5ee4c": ["Conectado como ", ["account"], " com o eas login do servidor."],
   "5f6aaaac8ca19fe2": "Informe uma referência de segredo válida.",
+  "0bad5203c9c01952": [["machine"], " não conseguiu ler as configurações"],
   "4b2d18a03a38f7fd": [["machine"], " está usando as configurações padrão"],
   "6f0730c4161a1a4f": [
     "O T3 Code não conseguiu ler ",

@@ -1456,9 +1456,10 @@ const make = Effect.gen(function* () {
 
     const raw = yield* readSettingsFile(fs, settingsPath).pipe(Effect.exit);
     if (Exit.isFailure(raw)) {
-      settings = rejectedFileSettings(managed);
+      // A failed read says nothing about the contents, so keep the last settings read or saved.
+      settings = lastGoodSettings ?? rejectedFileSettings(managed);
       fault = { reason: "unreadable" };
-      yield* Effect.logWarning("failed to read settings.json, using defaults", {
+      yield* Effect.logWarning("failed to read settings.json", {
         path: settingsPath,
         cause: raw.cause,
       });
@@ -1617,23 +1618,40 @@ const make = Effect.gen(function* () {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
+    if (settingsFileTrusted) lastGoodSettings = migrated;
     return { settings: migrated, fileIssue: yield* trackFileIssue(fault), legacyProxyOnDisk };
   });
 
+  let lastGoodSettings: ServerSettings | undefined;
   let lastFileIssue: SettingsRejectedIssue | undefined;
+  // A read error can pass without the file changing, so no watch event would follow.
+  const recoverUnreadableFile: Effect.Effect<void> = Effect.suspend(() =>
+    readSettingsFile(fs, settingsPath).pipe(
+      Effect.andThen(revalidateAndEmit),
+      Effect.ignore,
+      Effect.delay("1 second"),
+      Effect.repeat({ while: () => lastFileIssue?.reason === "unreadable" }),
+      Effect.asVoid,
+    ),
+  );
   /** Rereading a file with the same fault keeps its start time, so clients see one episode. */
-  const trackFileIssue = (fault: SettingsFileFault | undefined) =>
-    Effect.map(Clock.currentTimeMillis, (now) => {
-      const same =
-        fault?.reason === lastFileIssue?.reason && fault?.setting === lastFileIssue?.setting;
-      if (!same) {
-        lastFileIssue =
-          fault === undefined
-            ? undefined
-            : { kind: "settings.rejected", ...fault, since: now, path: settingsPath };
+  const trackFileIssue = Effect.fn("serverSettings.trackFileIssue")(function* (
+    fault: SettingsFileFault | undefined,
+  ) {
+    const same =
+      fault?.reason === lastFileIssue?.reason && fault?.setting === lastFileIssue?.setting;
+    if (!same) {
+      const since = yield* Clock.currentTimeMillis;
+      lastFileIssue =
+        fault === undefined
+          ? undefined
+          : { kind: "settings.rejected", ...fault, since, path: settingsPath };
+      if (fault?.reason === "unreadable") {
+        yield* Effect.forkIn(recoverUnreadableFile, watcherScope);
       }
-      return lastFileIssue;
-    });
+    }
+    return lastFileIssue;
+  });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
     capacity: 1,
@@ -2019,6 +2037,7 @@ const make = Effect.gen(function* () {
               fileIssue: undefined,
               legacyProxyOnDisk,
             });
+            lastGoodSettings = next;
             materialized = { source: next, value: toEffective(materializedExit.value) };
             secretUseRevisions.observe(materialized.value, { patch, mutation });
             return materialized.value;

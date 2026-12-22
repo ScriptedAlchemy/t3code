@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { type M, mSource, msg } from "gt-i18n";
 
-/** One machine running on default settings because it rejected its settings file. */
+/** One machine that rejected its settings file or could not read it. */
 export interface SettingsFileNotice {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -61,15 +61,16 @@ export function settingsFileNoticeText(
 ): { readonly title: string; readonly description: string } {
   const file = issue.path ?? "settings.json";
   const { setting } = issue;
-  const title = resolve(msg`${{ machine }} is using default settings`);
   if (issue.reason === "unreadable") {
+    // The machine keeps the last settings it read, so it may not be on defaults.
     return {
-      title,
+      title: resolve(msg`${{ machine }} could not read its settings`),
       description: resolve(
         msg`T3 Code could not read ${{ file }}. On ${{ machine }}, check that the file can be opened. You cannot save settings until then. T3 Code has not changed the file.`,
       ),
     };
   }
+  const title = resolve(msg`${{ machine }} is using default settings`);
   if (setting === undefined) {
     return {
       title,

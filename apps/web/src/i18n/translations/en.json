@@ -16724,6 +16724,7 @@
   "093313bf5d058a1a": ["Signed in as ", ["account"], " with EXPO_TOKEN on the server."],
   "3c13e8661fe5ee4c": ["Signed in as ", ["account"], " with the server's eas login."],
   "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "0bad5203c9c01952": [["machine"], " could not read its settings"],
   "4b2d18a03a38f7fd": [["machine"], " is using default settings"],
   "6f0730c4161a1a4f": [
     "T3 Code could not read ",

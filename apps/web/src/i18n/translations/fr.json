@@ -17008,6 +17008,7 @@
   "093313bf5d058a1a": ["Connecté en tant que ", ["account"], " avec EXPO_TOKEN sur le serveur."],
   "3c13e8661fe5ee4c": ["Connecté en tant que ", ["account"], " avec le eas login du serveur."],
   "5f6aaaac8ca19fe2": "Saisissez une référence de secret valide.",
+  "0bad5203c9c01952": [["machine"], " n’a pas pu lire ses paramètres"],
   "4b2d18a03a38f7fd": [["machine"], " utilise les paramètres par défaut"],
   "6f0730c4161a1a4f": [
     "T3 Code n’a pas pu lire ",

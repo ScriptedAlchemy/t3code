@@ -15,6 +15,7 @@ files. A server that signs in with OAuth needs signing in again in T3 Code.
 
 If the file isn't valid JSON or holds a value T3 Code can't read, T3 Code runs on default settings
 until the file is fixed. The app names the setting at fault, and you can't save settings until then.
+If the file can't be opened, T3 Code keeps the last settings it read and tries again every second.
 
 ## MCP servers
 
