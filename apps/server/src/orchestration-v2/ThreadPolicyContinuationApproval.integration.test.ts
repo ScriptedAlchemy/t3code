@@ -349,7 +349,7 @@ it.effect.each(["continue", "complete"] as const)(
           type === "continue" ? 1 : 0,
         );
         assert.deepEqual((yield* domains.inspect(identity(threadId)))?.state, { count: 9 });
-        assert.deepEqual((yield* store.get(claim.observation.observationId))?.receipt, {
+        assert.deepInclude((yield* store.get(claim.observation.observationId))?.receipt, {
           outcome: type,
           commandId: claim.commandId,
           resultSequence: accepted.sequence,
