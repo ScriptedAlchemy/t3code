@@ -562,6 +562,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
   }
   for (const test of docReaderTests(files)) tests.add(test);
+  if (files.some((file) => file.startsWith("apps/server/src/orchestration-v2/wakeDelivery.")))
+    tests.add("packages/plugin-tla-ts/src/shippedRules.test.ts");
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
   const { vitestTests, nodeTests } = splitTests(tests, platform);

@@ -78,6 +78,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // packages/plugin-tla-ts/src/shippedRules.test.ts reads TLA-ts models from disk.
+        "src/**/*.tla.ts",
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],
