@@ -174,6 +174,11 @@ export function layerRuntime(
   return ProviderReplayHarness.layerWithRegistry({ name }, adapters, {
     databaseLayer: database,
     runEffectWorker: false,
+    settings: {
+      providerInstances: {
+        [providerInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    },
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(features, stores, routing, continuation, commitHooks, environment, database),
