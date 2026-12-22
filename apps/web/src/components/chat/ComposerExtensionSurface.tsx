@@ -1,13 +1,15 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import {
   ComposerExtensionSurface as PublicComposerExtensionSurface,
+  ComposerLayoutSurface,
   createComposerController,
+  type ComposerHostParts,
   type ComposerActionButtonProps,
   type ComposerSnapshot,
 } from "@t3tools/plugin-api/ui";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 
-import { getUiComposition, useUiCompositionValue } from "../../federation/uiComposition";
+import { useUiComposition, useUiCompositionValue } from "../../federation/uiComposition";
 import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { registerComposerCommandTarget } from "../../federation/uiCommands";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -33,6 +35,8 @@ export function useComposerExtension(input: Omit<ComposerSnapshot, "revision">) 
       snapshot.decorators.length > 0 ||
       snapshot.contextCodecs.length > 0 ||
       snapshot.hasComposerValidators ||
+      snapshot.composerPreparers.length > 0 ||
+      snapshot.layout !== null ||
       snapshot.commands.length > 0
       ? "enabled"
       : "disabled";
@@ -110,6 +114,7 @@ interface ComposerExtensionSurfaceProps {
   readonly onEdit: ComposerExtensionEdit;
   readonly onSubmit: ComposerExtensionSubmit;
   readonly children?: ReactNode;
+  readonly layoutParts?: ComposerHostParts;
 }
 
 export function ComposerEditorExtensionSurface({
@@ -129,16 +134,36 @@ export function ComposerEditorExtensionSurface({
   );
 }
 
+export function ComposerExtensionLayout({
+  snapshot,
+  ...props
+}: Omit<ComposerExtensionSurfaceProps, "surface" | "layoutParts"> & {
+  readonly snapshot: ComposerSnapshot | null;
+  readonly parts: ComposerHostParts;
+}) {
+  if (!snapshot) return props.children;
+  return (
+    <ComposerExtensionSurface
+      {...props}
+      key={JSON.stringify([snapshot.environmentId, snapshot.draftKey])}
+      snapshot={snapshot}
+      layoutParts={props.parts}
+    />
+  );
+}
+
 export function ComposerExtensionSurface({
   surface = "footer",
   snapshot,
   onEdit,
   onSubmit,
   children,
+  layoutParts,
 }: ComposerExtensionSurfaceProps & { readonly snapshot: ComposerSnapshot }) {
   const edit = useStableCallback(onEdit);
   const submit = useStableCallback(onSubmit);
   const [owner] = useState(() => createHostComposerController(snapshot, edit, submit));
+  const isLayout = layoutParts !== undefined;
   const hasCommands = useUiCompositionValue((snapshot) => snapshot.commands.length > 0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the external controller subscription lifetime, including Strict Mode reconnects
@@ -151,14 +176,24 @@ export function ComposerExtensionSurface({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers this draft to composer-scoped plugin commands while the footer is mounted
   useLayoutEffect(
     () =>
-      surface === "footer" && hasCommands
+      surface === "footer" && !isLayout && hasCommands
         ? registerComposerCommandTarget(owner.controller)
         : undefined,
-    [owner, surface, hasCommands],
+    [owner, surface, isLayout, hasCommands],
   );
 
-  const registry = getUiComposition();
-  const composition = (
+  const registry = useUiComposition();
+  const composition = layoutParts ? (
+    <ComposerLayoutSurface
+      registry={registry}
+      controller={owner.controller}
+      parts={layoutParts}
+      ActionButton={ComposerExtensionActionButton}
+      onError={reportComposerExtensionError}
+    >
+      {children}
+    </ComposerLayoutSurface>
+  ) : (
     <PublicComposerExtensionSurface
       surface={surface}
       registry={registry}
@@ -170,7 +205,13 @@ export function ComposerExtensionSurface({
     </PublicComposerExtensionSurface>
   );
   const { toolbar, decorators, replacement } = registry.getSnapshot();
-  if (surface === "footer" && toolbar.length === 0 && decorators.length === 0 && !replacement) {
+  if (
+    !layoutParts &&
+    surface === "footer" &&
+    toolbar.length === 0 &&
+    decorators.length === 0 &&
+    !replacement
+  ) {
     return composition;
   }
   return (

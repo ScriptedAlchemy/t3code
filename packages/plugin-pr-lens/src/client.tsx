@@ -550,12 +550,15 @@ function ReviewWorkspace(props: ReviewLayoutProps) {
   }
   const hasMap = mode === "explore" || ready;
   const inspecting = hasMap && opened !== null;
+  function showDiff(path: string, trigger: HTMLElement | null) {
+    origin.current = trigger;
+    setOpened(path);
+  }
   const revealLocation: ReviewLayoutProps["revealLocation"] = async (path, position, options) => {
     const trigger = canvas.current?.ownerDocument.activeElement;
     const result = await props.revealLocation(path, position, options);
     if (result.status === "accepted") {
-      if (trigger && "focus" in trigger) origin.current = trigger as HTMLElement;
-      setOpened(path);
+      showDiff(path, trigger && "focus" in trigger ? (trigger as HTMLElement) : null);
     }
     return result;
   };
@@ -605,11 +608,7 @@ function ReviewWorkspace(props: ReviewLayoutProps) {
       </header>
       {mode === "explore" ? (
         <Suspense fallback={<p className={styles.note}>Loading code explorer…</p>}>
-          <ExplorePanel
-            {...props}
-            revealLocation={revealLocation}
-            onNarrative={() => setMode("narrative")}
-          />
+          <ExplorePanel {...props} onOpened={showDiff} onNarrative={() => setMode("narrative")} />
         </Suspense>
       ) : (
         <GraphPanel

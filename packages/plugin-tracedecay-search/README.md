@@ -2,7 +2,7 @@
 
 **Find symbol** searches the Git checkout of the current thread in the web and desktop composer. The client sends only the search text. The server returns up to ten names, kinds and relative locations from a sample of files. An empty result can miss declarations outside that sample.
 
-Before the first message, **Find symbol** uses the selected host's project code search if the host supports it and the connection has `filesystem:read`. A draft searches the project's current checkout, including when the first message will start on another branch or worktree.
+Before the first message, **Find symbol** uses the selected host's project code search if the host supports it and the connection has `filesystem:read`. A draft searches the project's current checkout, including when the first message will start on another branch or worktree. If the checkout is still being indexed, the dialog says so and shows the results once the index is ready, without another search.
 
 The built-in search and code intelligence tools stay available.
 

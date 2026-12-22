@@ -21,12 +21,21 @@ import {
   requireDirectory,
   encodeFeatureActivation,
   featureInstallationRoot,
+  featureInventoryName,
   readFeatureActivation,
   readFeatureDistribution,
   verifyFeatureArtifact,
   verifyFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
-import { InstalledFeatureSelection } from "@t3tools/plugin-api/feature-release";
+import {
+  type FeatureDependencyUnavailableReason,
+  type PlannedFeatureService,
+  planFeatureDependencies,
+} from "@t3tools/plugin-api/feature-dependency-plan";
+import {
+  InstalledFeatureSelection,
+  projectServerFeatures,
+} from "@t3tools/plugin-api/feature-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -70,9 +79,30 @@ const decodeCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(Companion
   onExcessProperty: "error",
 });
 
-type Verified = Effect.Success<ReturnType<typeof verifyFeatureInstallation>>;
+type Verified = ReturnType<typeof checkDependencies>;
 type Activation = Effect.Success<ReturnType<typeof readFeatureActivation>>;
-type Distribution = Effect.Success<ReturnType<typeof readFeatureDistribution>>;
+
+function dependencyFailures(
+  selection: InstalledFeatureSelection,
+  entries: ReadonlyArray<LocalFeatureInstallPointer>,
+) {
+  const { plugins } = projectServerFeatures(selection);
+  const enabled = plugins.flatMap(({ enabled, release }) => (enabled ? [release] : []));
+  const plan = planFeatureDependencies(enabled, new Set(enabled.map(({ pluginId }) => pluginId)));
+  return plan.plugins.flatMap(({ pluginId, unavailable, services }) => {
+    if (!unavailable) return [];
+    const index = selection.plugins.findIndex(({ release }) => release.pluginId === pluginId);
+    const lockSha256 = entries[index]!.lockSha256;
+    return [{ pluginId, reason: unavailable, lockSha256, services }];
+  });
+}
+
+function checkDependencies(verified: Effect.Success<ReturnType<typeof verifyFeatureInstallation>>) {
+  return {
+    ...verified,
+    dependencyFailures: dependencyFailures(verified.installation.selection, verified.entries),
+  };
+}
 
 const describe = (verified: Verified, canRollback: boolean) => ({
   canRollback,
@@ -83,11 +113,17 @@ const describe = (verified: Verified, canRollback: boolean) => ({
     verified.entries,
     (plugin, entry) => ({
       ...plugin,
+      enabled:
+        plugin.enabled &&
+        !verified.dependencyFailures.some(({ pluginId }) => pluginId === plugin.release.pluginId),
       lockSha256: entry.lockSha256,
       companion: entry.format === 2,
     }),
   ),
-  unavailable: verified.installation.unavailable,
+  unavailable: [
+    ...verified.installation.unavailable,
+    ...verified.dependencyFailures.map(({ pluginId, reason }) => ({ pluginId, reason })),
+  ],
 });
 type Status = ReturnType<typeof describe>;
 
@@ -151,12 +187,53 @@ export class FeaturePluginInstaller extends Context.Service<
   }
 >()("t3/plugins/FeaturePluginInstaller") {}
 
-const requireComplete = Effect.fn("FeaturePluginInstaller.requireComplete")(function* (
-  verified: Pick<Verified, "installation">,
+function newDependencyFailure(
+  services: ReadonlyArray<PlannedFeatureService>,
+  previous: ReadonlyArray<PlannedFeatureService>,
+): FeatureDependencyUnavailableReason | undefined {
+  for (const { localId, required, matches, provider, cyclic } of services) {
+    const before = previous.find((service) => service.localId === localId)!;
+    if (matches.length > 1) {
+      if (matches.some((id) => !before.matches.includes(id))) return `ambiguous-service:${localId}`;
+      continue;
+    }
+    const [match] = matches;
+    if (cyclic && (!before.cyclic || match !== before.matches[0])) return "dependency-cycle";
+    if (!required || provider || before.matches.length === 0) continue;
+    if (match === undefined) return `missing-service:${localId}`;
+    if (before.provider || !before.matches.includes(match))
+      return `unavailable-provider:${localId}`;
+  }
+}
+
+const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable")(function* (
+  verified: Verified,
+  current?: Verified,
 ) {
   const unavailable = verified.installation.unavailable[0];
   if (unavailable) {
     return yield* new ProviderInstallationError({ problem: unavailable.reason });
+  }
+  if (verified.dependencyFailures.length === 0) return;
+  const baselines = [current?.dependencyFailures ?? []];
+  if (current?.installation.unavailable.length) {
+    const requested = dependencyFailures(current.requestedSelection, current.entries);
+    const damaged = new Set(current.damagedInventories.values());
+    baselines[0] = [
+      ...current.dependencyFailures,
+      ...requested.filter(({ lockSha256 }) => damaged.has(lockSha256)),
+    ];
+    baselines.push(requested);
+  }
+  for (const previous of baselines) {
+    for (const { pluginId, lockSha256, reason, services } of verified.dependencyFailures) {
+      const existing = previous.find((failure) => failure.lockSha256 === lockSha256);
+      const problem = existing ? newDependencyFailure(services, existing.services) : reason;
+      if (!problem) continue;
+      return yield* new ProviderInstallationError({
+        problem: `Feature plugin '${pluginId}' has an unavailable service dependency (${problem}).`,
+      });
+    }
   }
 });
 
@@ -195,16 +272,68 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     root,
     encodeFeatureActivation,
   );
-  const inspect = (pointer: unknown) => verifyFeatureInstallation(root, pointer);
+  const inspect = (pointer: unknown) =>
+    verifyFeatureInstallation(root, pointer).pipe(Effect.map(checkDependencies));
+
+  const stageFeature = Effect.fn("FeaturePluginInstaller.stageFeature")(function* <Release, E, R>(
+    activation: Activation,
+    operation: "enable" | "stage" | "install" | "add",
+    distribution: Parameters<typeof stageDistribution<Release, E, R>>[0],
+    verify: (directory: string, release: Release, digest: string) => Effect.Effect<unknown, E, R>,
+  ) {
+    const pin = distribution.pointer.lockSha256;
+    const { digest } = distribution.artifacts[0]!;
+    const active = activation?.active;
+    const current =
+      activation &&
+      (yield* inspect(active).pipe(
+        Effect.catch((error) => {
+          if (operation === "install") return Effect.undefined;
+          if (!isFeatureInstallPointer(active)) return Effect.fail(error);
+          const entries =
+            active.format === 2 && active.entries !== undefined ? active.entries : [active];
+          return entries.some((entry) => entry.lockSha256 === pin)
+            ? Effect.undefined
+            : Effect.fail(error);
+        }),
+      ));
+    if (
+      (operation === "install" || operation === "add") &&
+      current?.entries.some(
+        (entry, index) =>
+          entry.lockSha256 === pin && current.installation.selection.plugins[index]!.enabled,
+      )
+    ) {
+      return current;
+    }
+    const owner = current?.damagedInventories.get(digest);
+    if (owner === pin || (activation && !current && operation !== "install")) {
+      if (operation === "stage") {
+        return yield* new ProviderInstallationError({
+          problem: "Enable the active feature to repair its installed files.",
+        });
+      }
+      const candidate = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: ".repair-" });
+      const store = yield* makePluginArtifactStore("feature", candidate, encodeFeatureActivation);
+      yield* store.stageDistribution(distribution, verify);
+      const repaired = yield* verifyFeatureInstallation(root, active, {
+        root: candidate,
+        lockSha256: pin,
+      });
+      yield* requireActivatable(checkDependencies(repaired), current);
+    }
+    yield* stageDistribution(distribution, verify, owner);
+    return current;
+  });
 
   const acquireCompanion = Effect.fn("FeaturePluginInstaller.acquireCompanion")(function* (
     source: string,
     pin: string,
-    activating = false,
+    enable?: { readonly activation: Activation },
   ) {
     const readVariant = Effect.fnUntraced(function* (bytes: Uint8Array) {
       const variant = yield* readPinnedCompanionVariant(bytes, pin);
-      if (activating) yield* validateCompanionHostCompatibility(variant);
+      if (enable) yield* validateCompanionHostCompatibility(variant);
       return variant;
     });
     if (!isFeatureSha256(pin)) {
@@ -238,10 +367,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       const lockBytes = yield* readPluginFile(path.join(locks, pin + ".json"), MAX_METADATA_BYTES);
       const variant = yield* readVariant(lockBytes);
       yield* requireDirectory(installed);
-      yield* verifyCompanionArtifact(path.join(installed, variant.inventorySha256), variant);
+      const name = yield* featureInventoryName(installed, variant.inventorySha256, pin);
+      yield* verifyCompanionArtifact(path.join(installed, name), variant);
       return variant;
     }).pipe(Effect.option);
-    if (Option.isSome(cached)) return cached.value;
+    if (Option.isSome(cached)) return { variant: cached.value, current: undefined };
 
     const local = path.resolve(source);
     if (remote === undefined) yield* requireDirectory(local);
@@ -256,7 +386,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           yield* requireDirectory(store);
           const variants = path.join(store, "installed");
           yield* requireDirectory(variants);
-          return yield* verifyCompanionArtifact(path.join(variants, digest), variant);
+          return yield* verifyCompanionArtifact(
+            path.join(variants, digest),
+            variant,
+            "distribution",
+          );
         })
       : acquireCompanionArtifact(variant, (file, limit, exactSize) =>
           readRemoteCompanionFile(
@@ -265,41 +399,37 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             exactSize,
           ),
         );
-    yield* stageDistribution(
+    const current = yield* stageFeature(
+      enable ? enable.activation : yield* readFeatureActivation(root),
+      enable ? "enable" : "stage",
       {
         pointer: { lockSha256: pin },
         lockBytes,
         artifacts: [{ ...artifact, release: variant, digest }],
       },
-      verifyCompanionArtifact,
+      (directory, variant) => verifyCompanionArtifact(directory, variant),
     );
-    return variant;
+    return { variant, current };
   });
 
   const stage = Effect.fn("FeaturePluginInstaller.stage")(function* (source: string, pin: string) {
-    const variant = yield* exclusive("stage", acquireCompanion(source, pin));
+    const { variant } = yield* exclusive("stage", acquireCompanion(source, pin));
     return `Staged ${variant.release.pluginId} ${variant.release.releaseId} (${variant.inventorySha256}). Feature activation unchanged.`;
   }, Effect.provide(context));
 
   const installSelection = Effect.fn("FeaturePluginInstaller.installSelection")(function* (
     pointer: FeatureInstallPointer,
     activation: Activation,
-    distribution?: Distribution,
     current?: Verified,
   ) {
     const unchanged =
       activation !== undefined && canonicalizeJson(activation.active) === canonicalizeJson(pointer);
     const previous = unchanged ? activation.previous : activation?.active;
-    if (unchanged) {
-      const existing =
-        current ?? (yield* inspect(pointer).pipe(Effect.orElseSucceed(() => undefined)));
-      if (existing?.installation.unavailable.length === 0) {
-        return describe(existing, previous !== undefined);
-      }
-    }
-    if (distribution) yield* stageDistribution(distribution, verifyFeatureArtifact);
-    const installed = yield* inspect(pointer);
-    yield* requireComplete(installed);
+    const installed =
+      unchanged && current?.installation.unavailable.length === 0
+        ? current
+        : yield* inspect(pointer);
+    yield* requireActivatable(installed, current);
     if (!unchanged) {
       const selected = selectionPointer(
         installed.entries,
@@ -318,11 +448,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       "enable",
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root);
-        const { release } = yield* acquireCompanion(source, pin, true);
+        const { variant, current: before } = yield* acquireCompanion(source, pin, { activation });
+        const current = before ?? (activation && (yield* inspect(activation.active)));
         const entry = { format: 2 as const, lockSha256: pin, enabled: true };
-        const current = activation && (yield* inspect(activation.active));
-        const pointer = current ? withFeature(current, release.pluginId, entry) : entry;
-        return yield* installSelection(pointer, activation, undefined, current);
+        const pointer = current ? withFeature(current, variant.release.pluginId, entry) : entry;
+        return yield* installSelection(pointer, activation, current);
       }),
     );
   }, Effect.provide(context));
@@ -336,7 +466,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       "install",
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root, { recoverMalformed: true });
-        return yield* installSelection(distribution.pointer, activation, distribution);
+        yield* stageFeature(activation, "install", distribution, verifyFeatureArtifact);
+        return yield* installSelection(distribution.pointer, activation);
       }),
     );
   }, Effect.provide(context));
@@ -348,24 +479,12 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       "add to",
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root);
-        if (!activation) {
-          return yield* installSelection(distribution.pointer, activation, distribution);
-        }
-        const { active } = activation;
-        const current = yield* inspect(active).pipe(
-          Effect.catch((error) => {
-            if (!isFeatureInstallPointer(active)) return Effect.fail(error);
-            const entries =
-              active.format === 2 && active.entries !== undefined ? active.entries : [active];
-            if (!entries.some(({ lockSha256 }) => lockSha256 === pin)) return Effect.fail(error);
-            // A missing or damaged copy of this lock can prevent inspection of the selection.
-            return stageDistribution(distribution, verifyFeatureArtifact).pipe(
-              Effect.andThen(inspect(active)),
-            );
-          }),
-        );
-        const pointer = withFeature(current, pluginId, distribution.pointer);
-        return yield* installSelection(pointer, activation, distribution, current);
+        const before = yield* stageFeature(activation, "add", distribution, verifyFeatureArtifact);
+        const current = before ?? (activation && (yield* inspect(activation.active)));
+        const pointer = current
+          ? withFeature(current, pluginId, distribution.pointer)
+          : distribution.pointer;
+        return yield* installSelection(pointer, activation, current);
       }),
     );
   }, Effect.provide(context));
@@ -421,12 +540,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         if (entries.every((entry, index) => entry === current.entries[index])) {
           return describe(current, activation.previous !== undefined);
         }
-        const editor = current.installation.selection.selectedEditor;
+        const editor = current.pointer.format === 2 ? current.pointer.selectedEditor : undefined;
         const owner = editor?.slice(0, editor.lastIndexOf("/"));
         const disabled = yield* inspect(
           selectionPointer(entries, pluginId && pluginId !== owner ? editor : undefined),
         );
-        yield* requireComplete(disabled);
         yield* activate(disabled.pointer, current.pointer);
         return describe(disabled, true);
       }),
@@ -473,7 +591,9 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           });
         }
         const previous = yield* inspect(activation.previous);
-        yield* requireComplete(previous);
+        const current =
+          previous.dependencyFailures.length > 0 ? yield* inspect(activation.active) : undefined;
+        yield* requireActivatable(previous, current);
         yield* activate(previous.pointer, activation.active);
         return describe(previous, true);
       }),

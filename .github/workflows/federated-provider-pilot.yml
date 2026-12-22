@@ -23,6 +23,7 @@ on:
       - apps/server/package.json
       - apps/server/tsconfig.json
       - apps/server/vite.config.ts
+      - apps/server/scripts/check-feature-services-runtime.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
@@ -38,14 +39,18 @@ on:
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
+      - apps/server/src/mcp/toolkits/features/**
+      - apps/server/src/peer/PeerForwarding*
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
       - apps/server/src/persistence/FederationMigrations.ts
       - apps/server/src/persistence/FederationMigrations/**
+      - apps/server/src/persistence/OrchestrationEventStore*
       - apps/server/src/persistence/Sqlite.ts
       - apps/server/src/persistence/databaseMigrationHead.ts
       - apps/server/src/cloud/servicePreflight.ts
       - apps/server/src/provider/**
+      - apps/server/src/pullRequest/PullRequestService.ts
       - apps/server/src/usage/**
       - apps/server/src/server.ts
       - apps/server/src/ws.ts
@@ -85,6 +90,10 @@ on:
       - apps/web/test/federation*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/test/browser-toolbar*
+      - apps/web/src/components/preview/BrowserExtensionSurface.tsx
+      - apps/web/src/components/preview/PreviewChromeRow.tsx
+      - apps/web/src/components/preview/previewExtensionActions*
       - apps/web/test/secret-provider-dialog*
       - apps/web/test/feature-*
       - apps/desktop/**
@@ -110,6 +119,7 @@ on:
       - packages/plugin-tla-ts/**
       - packages/plugin-tracedecay-search/**
       - examples/plugin-thread-context/**
+      - examples/plugin-browser-action/**
       - packages/provider-core/**
       - packages/provider-acp/**
       - packages/provider-testing/**
@@ -174,7 +184,7 @@ jobs:
         run: >-
           vp exec effect-tsgo vp check --no-fmt
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
-          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context packages/contracts
+          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context examples/plugin-browser-action packages/contracts
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts
 
@@ -211,17 +221,32 @@ jobs:
           src/secrets/ApprovedSecretUse.test.ts
           src/secrets/SecretRequests.test.ts
           src/mcp/toolkits/environment/handlers.test.ts
+          src/mcp/toolkits/features/toolkit.test.ts
+          src/mcp/toolkits/features/peerReads.test.ts
+          src/peer/PeerForwarding.test.ts
           src/scheduledTasks/ScheduledTaskService.webhook.test.ts
           src/auth/RpcAuthorization.test.ts
           src/feedback/FeedbackReport.test.ts
           src/http.test.ts
+          src/plugins/FeatureServices.integration.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureEvidenceHost.test.ts
+          src/plugins/FeatureLinkedPullRequestEvidence.test.ts
+          src/plugins/FeatureProjectWorkers.lifecycle.test.ts
+          src/persistence/OrchestrationEventStore.projectChanges.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/nodeArtifact.test.ts
           src/ws.test.ts
           src/provider/ProviderInstanceRegistryHydration.test.ts
           src/provider/providerInstallation.test.ts
           src/usage/UsageService.test.ts
+
+      - name: Verify emitted Node services in both cold load orders
+        timeout-minutes: 3
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:node-services
+          node apps/server/scripts/check-feature-services-runtime.ts --order forward
+          node apps/server/scripts/check-feature-services-runtime.ts --order reverse
 
       - name: Test the shared client catalog
         working-directory: packages/client-runtime
@@ -274,6 +299,14 @@ jobs:
         timeout-minutes: 3
         run: vp test run --config test/federation.vite.config.ts
 
+      - name: Build the browser toolbar fixture
+        run: vp run --filter @t3tools/plugin-browser-action build:federation
+
+      - name: Run the emitted toolbar actions in Chromium
+        working-directory: apps/web
+        timeout-minutes: 3
+        run: vp test run --config test/browser-toolbar.vite.config.ts
+
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web
         timeout-minutes: 5
@@ -319,6 +352,38 @@ jobs:
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
         run: node apps/server/scripts/check-provider-federation.ts
+
+      - name: Upgrade and roll back an installed provider across hosts
+        timeout-minutes: 6
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          revision=5e524a4df2036435abd7d3d37e82e636361a876d
+          scratch="$(mktemp -d "$RUNNER_TEMP/provider-matrix.XXXXXX")"
+          trap 'rm -rf "$scratch"' EXIT
+          previous="$scratch/previous"
+          account="$scratch/account"
+          mkdir "$previous" "$account"
+          git fetch --no-tags --depth=1 origin "$revision"
+          git archive "$revision" -- . ':(exclude).repos' ':(exclude)apps/mobile/modules/t3-terminal/Vendor/**/*.a' | tar -x -C "$previous"
+          (
+            cd "$previous"
+            vp install --frozen-lockfile --filter=t3... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts...
+            vp run --filter @t3tools/provider-fixture build:federation
+          )
+          checker=apps/server/scripts/check-provider-federation.ts
+          cp "$checker" "$previous/$checker"
+          node_bin="$(command -v node)"
+          phase() {
+            (cd "$1" && env -i HOME="$account" T3CODE_HOME="$account" "$node_bin" "$checker" matrix "$account" "$2")
+          }
+          phase "$previous" create
+          phase "$PWD" reopen-v1
+          phase "$PWD" upgrade
+          phase "$previous" reopen-v2
+          phase "$previous" rollback
 
       - name: Load the selected Grok Node release and verify host service identity
         timeout-minutes: 3

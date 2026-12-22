@@ -69,9 +69,14 @@ const reactTests = [
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/features/usage/useResetCredit.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
+  "src/federation/nativeFixture.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;
+// The native federation fixture is Metro source: JSX in `.js`, compiled like the host's own pages.
+const nativeFixtureRoot = normalizePath(
+  NodeURL.fileURLToPath(new URL("../../scripts/fixtures/native-federation/", import.meta.url)),
+);
 const require = NodeModule.createRequire(import.meta.url);
 const babel: {
   transformAsync: (
@@ -112,10 +117,11 @@ export default defineConfig({
             name: `mobile-release-react-compiler-${testPlatform}`,
             enforce: "pre",
             async transform(code, id) {
+              const file = normalizePath(id);
+              const fixture = file.startsWith(nativeFixtureRoot) && /\.js$/.test(id);
               if (
-                !normalizePath(id).startsWith(sourceRoot) ||
-                !/\.tsx?$/.test(id) ||
-                /\.test\.tsx?$/.test(id)
+                !fixture &&
+                (!file.startsWith(sourceRoot) || !/\.tsx?$/.test(id) || /\.test\.tsx?$/.test(id))
               ) {
                 return;
               }
