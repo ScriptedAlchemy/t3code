@@ -293,7 +293,11 @@ export class UsageService extends Context.Service<
 
 export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
-  const { usageDrivers, preparedInputs } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const {
+    usageDrivers,
+    preparedInputs,
+    providerPlugins = [],
+  } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
   const transcriptReaders = usageDrivers.flatMap((driver) =>
     driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
   );
@@ -317,8 +321,19 @@ export const make = Effect.gen(function* () {
     ["grok", grokUsageFormat],
     ...transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
   ]);
+  // Host readers have no ID: a change to their parsing bumps the scan cache version instead.
+  const readerIds = new Map(
+    transcriptReaders.flatMap(({ driver, reader }) => {
+      const plugin = providerPlugins.find(
+        ({ available, driverKinds }) => available && driverKinds.includes(driver.driverKind),
+      );
+      if (plugin === undefined) return [];
+      const id = JSON.stringify([plugin.pluginId, plugin.releaseId, plugin.hostApiVersion]);
+      return [[reader.provider, id] as const];
+    }),
+  );
   function decodeSnapshot(document: unknown) {
-    const files = decodeScanCache(document, transcriptFormats);
+    const files = decodeScanCache(document, transcriptFormats, readerIds);
     const saved = document as { readonly baseId?: unknown; readonly files?: unknown } | null;
     return {
       files,
@@ -1411,14 +1426,11 @@ export const make = Effect.gen(function* () {
     readonly update?: { readonly entry: CachedFile; readonly replaces: CachedFile | undefined };
   }> {
     const cached = fileCache.get(filePath);
-    // Provider is part of the identity: if both providers were ever pointed
-    // at one directory, a hit parsed by the other parser must not be reused.
-    if (
-      cached &&
-      cached.size === size &&
-      cached.mtimeMs === mtimeMs &&
-      cached.provider === provider
-    ) {
+    const readerId = readerIds.get(provider);
+    // Provider and reader are part of the identity: if both providers were ever pointed at one
+    // directory, or a plugin released a new reader, the other parser's result must not be reused.
+    const sameReader = cached?.provider === provider && cached.readerId === readerId;
+    if (cached && cached.size === size && cached.mtimeMs === mtimeMs && sameReader) {
       return {
         records:
           cached.tailRecords.length === 0
@@ -1432,9 +1444,7 @@ export const make = Effect.gen(function* () {
     // Only a strictly grown file may resume. Same size with a new mtime, or
     // a shrunken file, means rewritten content; re-parse it whole.
     const resumeFrom =
-      cached !== undefined && cached.provider === provider && size > cached.size
-        ? cached.position
-        : undefined;
+      cached !== undefined && sameReader && size > cached.size ? cached.position : undefined;
 
     const parsed = yield* Effect.promise(() => readTranscriptRecords(filePath, format, resumeFrom));
     // A read failure is not an empty transcript: caching it under this
@@ -1508,6 +1518,7 @@ export const make = Effect.gen(function* () {
           size,
           mtimeMs,
           provider,
+          ...(readerId === undefined ? {} : { readerId }),
           records,
           tailRecords,
           malformedRecords: parsed.malformedRecords,

@@ -52,6 +52,8 @@ import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsag
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import { ClaudeDriver } from "../provider/Drivers/ClaudeDriver.ts";
+import { claudeUsageFormat, claudeUsageReader } from "../provider/Drivers/claudeUsage.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -2926,6 +2928,129 @@ describe("UsageService", () => {
         `interruption left the next matching request pending at scheduler check ${orphanedAt}`,
       );
     }),
+  );
+
+  it.effect(
+    "recounts live transcripts for a new plugin reader and keeps deleted ones through rollback",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const deletedBy = (release: string) =>
+          NodePath.join(NodePath.dirname(transcript), `deleted-${release}.jsonl`);
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await NodeFSP.writeFile(deletedBy("v1"), claudeLine(2, 100, undefined, "session-2"));
+        });
+
+        // Each release multiplies output tokens by its factor and saves state only it can decode.
+        const read = (release?: { readonly id: string; readonly factor: number }) => {
+          let parsedLines = 0;
+          const convert = (records: readonly UsageRecord[]) => {
+            parsedLines += 1;
+            return records.map((record) => ({
+              ...record,
+              totals: {
+                ...record.totals,
+                outputTokens: record.totals.outputTokens * (release?.factor ?? 1),
+              },
+            }));
+          };
+          const id = release?.id ?? "host";
+          const driver = {
+            ...ClaudeDriver,
+            usage: {
+              ...claudeUsageReader,
+              format: {
+                ...claudeUsageFormat,
+                parseLine: (line: string) => convert(claudeUsageFormat.parseLine(line, undefined)),
+                parseProjected: (projected: unknown) =>
+                  convert(claudeUsageFormat.parseProjected(projected, undefined)),
+                ...(release === undefined
+                  ? {}
+                  : {
+                      state: {
+                        initial: () => ({ release: id }),
+                        schema: Schema.Struct({ release: Schema.Literal(id) }),
+                      },
+                    }),
+              },
+            },
+          };
+          return Effect.gen(function* () {
+            const service = yield* UsageService.make;
+            const summary = yield* service.readSummary(WINDOW);
+            yield* service.awaitPersisted;
+            return {
+              tokens: totalOutputTokens(summary),
+              cost: summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
+              sessions: summary.sources.find(({ fingerprint }) => fingerprint.provider === "claude")
+                ?.distinctSessions,
+              parsedLines,
+            };
+          }).pipe(
+            Effect.scoped,
+            Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+              drivers: [],
+              usageDrivers: [driver],
+              providerPlugins:
+                release === undefined
+                  ? []
+                  : [
+                      {
+                        pluginId: "example/claude",
+                        releaseId: release.id,
+                        hostApiVersion: "1",
+                        driverKinds: [ClaudeDriver.driverKind],
+                        available: true,
+                      },
+                    ],
+            }),
+          );
+        };
+        const v1 = { id: "v1", factor: 1 };
+        const v2 = { id: "v2", factor: 2 };
+        const result = (tokens: number, sessions: number, parsedLines: number) => ({
+          tokens,
+          cost: tokens,
+          sessions,
+          parsedLines,
+        });
+
+        yield* Effect.gen(function* () {
+          assert.deepStrictEqual(yield* read(v1), result(105, 2, 2));
+          assert.deepStrictEqual(yield* read(v1), result(105, 2, 0));
+
+          yield* Effect.promise(() => NodeFSP.rm(deletedBy("v1")));
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(deletedBy("v2"), claudeLine(3, 1000, undefined, "session-3")),
+          );
+          // The unchanged transcript is recounted; the deleted one keeps what v1 counted.
+          assert.deepStrictEqual(yield* read(v2), result(10 + 100 + 2000, 3, 2));
+          yield* Effect.promise(() => NodeFSP.rm(deletedBy("v2")));
+          assert.deepStrictEqual(yield* read(v2), result(10 + 100 + 2000, 3, 0));
+
+          assert.deepStrictEqual(yield* read(v1), result(5 + 100 + 2000, 3, 1));
+          assert.deepStrictEqual(yield* read(v2), result(10 + 100 + 2000, 3, 1));
+
+          // Without the plugin the host reads the file. It also grew, and is read whole instead of
+          // resuming after v2's counts.
+          yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(4, 3)));
+          assert.deepStrictEqual(yield* read(), result(8 + 100 + 2000, 3, 2));
+          assert.deepStrictEqual(yield* read(), result(8 + 100 + 2000, 3, 0));
+          assert.deepStrictEqual(yield* read(v2), result(16 + 100 + 2000, 3, 2));
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-reader-release",
+              home,
+              settings,
+              ratesDocument: {
+                "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
+              },
+            }),
+          ),
+        );
+      }),
   );
 
   it.effect("persists only changed transcripts and restores their usage after deletion", () =>
