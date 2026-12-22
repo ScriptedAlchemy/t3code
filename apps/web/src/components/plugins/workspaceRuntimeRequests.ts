@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -72,7 +73,7 @@ export function requestDestination(input: {
   };
 }
 
-type FocusResult = "focused" | "typing" | "unavailable" | "cancelled";
+type FocusResult = "focused" | "shown" | "unavailable" | "cancelled";
 
 export type RuntimeRequestFocusController = (
   target: WorkspaceFocusTarget,
@@ -80,6 +81,7 @@ export type RuntimeRequestFocusController = (
   lifecycle: {
     readonly isAvailable: () => boolean;
     readonly isTyping?: (() => boolean) | undefined;
+    readonly viewer: string;
     readonly onSettled: (result: FocusResult) => void;
     readonly signal?: AbortSignal;
   },
@@ -99,6 +101,7 @@ export function focusRuntimeRequest(input: {
   readonly signal?: AbortSignal;
 }): Promise<WorkspaceActionResult> {
   const { target, request, destination, signal } = input;
+  const viewer = `[data-chat-thread-key="${CSS.escape(scopedThreadKey(target))}"]`;
   const isCurrent = () => !signal?.aborted && (input.isCurrent?.() ?? true);
   return new Promise((resolve) => {
     let settled = false;
@@ -121,7 +124,7 @@ export function focusRuntimeRequest(input: {
         settle({ status: "refused", reason: "unavailable" });
       } else {
         settle(
-          destination.otherWindow || result === "typing"
+          destination.otherWindow || result === "shown"
             ? { status: "completed", returnFocus: false }
             : { status: "completed" },
         );
@@ -141,7 +144,7 @@ export function focusRuntimeRequest(input: {
             : request.kind === "user_input"
               ? "composer"
               : "conversation",
-          selector: `[data-chat-thread-key="${CSS.escape(scopedThreadKey(target))}"] [data-runtime-request-id="${CSS.escape(request.id)}"]`,
+          selector: `${viewer} [data-runtime-request-id="${CSS.escape(request.id)}"]`,
           reveal: true,
         },
         destination.window.document,
@@ -149,6 +152,7 @@ export function focusRuntimeRequest(input: {
           isAvailable,
           onSettled,
           isTyping: input.isTyping,
+          viewer,
           ...(signal && { signal }),
         },
       );
@@ -195,6 +199,15 @@ const readThreadMembership = createEnvironmentRpcCommand(connectionAtomRuntime, 
   label: "environment-data:workspace-runtime-request:thread-membership",
   tag: ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
 });
+
+/** An answered request never becomes pending again, so even a retained copy settles this. */
+export function isRequestAnswered(
+  owner: Pick<ThreadStructure, "runtimeRequests"> | null,
+  requestId: RuntimeRequestResource["requestId"],
+) {
+  const request = owner?.runtimeRequests.find(({ id }) => id === requestId);
+  return request !== undefined && request.status !== "pending";
+}
 
 /** The server reads and live thread detail a project-wide request lookup uses. */
 const appProjectRequestIo = {
@@ -261,8 +274,7 @@ export function revealProjectRuntimeRequest(
     Effect.sync(() => io.holdOwner(target)),
     (release) => Effect.sync(release),
   );
-  const readRequest = () => {
-    const current = io.owner(target);
+  const readRequest = (current = io.owner(target)) => {
     const owner = Option.getOrNull(current.data);
     if (owner?.thread.projectId !== projectId || Option.isSome(current.error)) return null;
     return resolveWorkspaceRuntimeRequest({
@@ -286,10 +298,16 @@ export function revealProjectRuntimeRequest(
     )
       return null;
     yield* holdLiveDetail;
+    // A thread viewed recently starts from a retained copy that is marked live before it has
+    // caught up, so a request it does not know may still arrive.
     const loaded = yield* io.ownerChanges(target).pipe(
       Stream.filter(
         (state) =>
-          state.status === "live" || state.status === "deleted" || Option.isSome(state.error),
+          state.status === "deleted" ||
+          Option.isSome(state.error) ||
+          (state.status === "live" &&
+            (readRequest(state) !== null ||
+              isRequestAnswered(Option.getOrNull(state.data), input.requestId))),
       ),
       Stream.runHead,
     );

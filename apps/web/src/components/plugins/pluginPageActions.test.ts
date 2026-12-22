@@ -98,6 +98,7 @@ function setup() {
   const held: ScopedThreadRef[] = [];
   const released: ScopedThreadRef[] = [];
   let ownerLoad: Promise<void> | undefined;
+  const ownerUpdate = Promise.withResolvers<EnvironmentThreadState>();
   const io: ProjectRuntimeRequestIo = {
     membership: (_environmentId, threadIds) =>
       Effect.sync(() => {
@@ -112,11 +113,15 @@ function setup() {
     },
     owner: (target) => states.get(target.threadId) ?? EMPTY_ENVIRONMENT_THREAD_STATE,
     ownerChanges: (target) =>
-      Stream.fromEffect(
-        Effect.promise(async () => {
-          await ownerLoad;
-          return states.get(target.threadId) ?? EMPTY_ENVIRONMENT_THREAD_STATE;
-        }),
+      Stream.concat(
+        Stream.fromEffect(
+          Effect.promise(async () => {
+            await ownerLoad;
+            return states.get(target.threadId) ?? EMPTY_ENVIRONMENT_THREAD_STATE;
+          }),
+        ),
+        // Live detail stays open for updates after the first state.
+        Stream.fromEffect(Effect.promise(() => ownerUpdate.promise)),
       ),
   };
   const mainDocument = { title: "main" } as Document;
@@ -215,6 +220,10 @@ function setup() {
       const load = Promise.withResolvers<void>();
       ownerLoad = load.promise;
       return load.resolve;
+    },
+    updateOwner: (state: EnvironmentThreadState) => {
+      states.set(owner, state);
+      ownerUpdate.resolve(state);
     },
     leaveRoute: () => {
       routed = null;
@@ -334,9 +343,24 @@ describe("project page request travel", () => {
     expect(fixture.membershipReads).toEqual([]);
   });
 
-  it("refuses a request that is no longer pending without selecting another one", async () => {
+  it("waits for a request that a retained copy of the thread does not have yet", async () => {
     using fixture = setup();
     fixture.states.set(owner, liveThread(owner, [pending(earlier)]));
+    const result = fixture.request();
+    await vi.waitFor(() => expect(fixture.held).toHaveLength(1));
+    await settled();
+    fixture.updateOwner(liveThread(owner, [pending(earlier), pending(wanted)]));
+    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    fixture.lifecycle().onSettled("focused");
+    await expect(result).resolves.toEqual({ status: "completed" });
+  });
+
+  it("refuses an answered request at once without selecting another one", async () => {
+    using fixture = setup();
+    fixture.states.set(
+      owner,
+      liveThread(owner, [pending(earlier), { ...pending(wanted), status: "resolved" }]),
+    );
 
     await expect(fixture.request()).resolves.toEqual({ status: "refused", reason: "unavailable" });
     expect(fixture.routes).toEqual([]);

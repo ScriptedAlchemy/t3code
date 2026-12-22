@@ -65,6 +65,8 @@ export interface PluginPageActionHost {
   /** Uncovers the owner's conversation before its route opens. */
   readonly prepareThread: (target: ScopedThreadRef) => void;
   readonly focus: RuntimeRequestFocusController;
+  /** The user is typing on the page, which stays mounted under the request. */
+  readonly isTyping?: () => boolean;
   readonly reportUnavailable: () => void;
   readonly loadRequest?: typeof revealProjectRuntimeRequest;
 }
@@ -123,6 +125,7 @@ export function createPageRequestAction(host: PluginPageActionHost): OpenRuntime
           request,
           destination,
           focus: host.focus,
+          isTyping: popout ? undefined : host.isTyping,
           signal: AbortSignal.any([controller.signal, focus.signal]),
           isCurrent,
           open: () => {

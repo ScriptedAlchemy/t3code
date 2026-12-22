@@ -89,7 +89,7 @@ describe("runtime request focus port", () => {
     expect(results).toEqual([]);
     typing = true;
     frame();
-    expect(results).toEqual(["typing"]);
+    expect(results).toEqual(["shown"]);
   });
 
   it.each([

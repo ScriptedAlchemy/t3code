@@ -17,6 +17,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { getUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { watchTyping } from "~/lib/editableFocus";
 import { randomUUID } from "~/lib/utils";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "~/rightPanelLayout";
 import {
@@ -223,13 +224,17 @@ export function usePluginPageRequestActions(
   };
   const openOwnRequest = createPageRequestAction(requestHost);
   // The user stays on this page: another project's thread opens over it, not by route.
-  const openOtherRequest = (project: Extract<ProjectAdmission, { status: "admitted" }>) => {
+  const openOtherRequest = (
+    project: Extract<ProjectAdmission, { status: "admitted" }>,
+    isTyping: () => boolean,
+  ) => {
     const { invoker } = captureSourceOrigin({ view: window, projectId, panel: null });
     const admitted = () => hostIsCurrent() && project.isCurrent();
     let opened: PluginRequestView | undefined;
     const open = createPageRequestAction({
       ...requestHost,
       keepsPage: true,
+      isTyping,
       projectId: project.projectId,
       sourceProjectId: projectId,
       hostIsCurrent: admitted,
@@ -278,19 +283,23 @@ export function usePluginPageRequestActions(
       return openOwnRequest(request);
     const project = admitProject(request.projectId);
     if (project.status === "refused") return project;
-    const open = openOtherRequest(project);
+    const typing = watchTyping(window.document);
+    const open = openOtherRequest(project, typing.isTyping);
     // Claimed before the viewer loads, so a later choice on this page replaces this one.
     const claimed = requestHost.navigation();
     claimed.current?.abort();
     const loading = new AbortController();
     claimed.current = loading;
-    try {
-      await loadRequestThread();
-    } catch {
-      if (claimed.current === loading) claimed.current = null;
-      return loading.signal.aborted ? inactive : { status: "failed" };
-    }
-    return loading.signal.aborted ? inactive : open(request);
+    const openLoaded = async (): ReturnType<typeof open> => {
+      try {
+        await loadRequestThread();
+      } catch {
+        if (claimed.current === loading) claimed.current = null;
+        return loading.signal.aborted ? inactive : { status: "failed" };
+      }
+      return loading.signal.aborted ? inactive : open(request);
+    };
+    return openLoaded().finally(typing.stop);
   };
   const sourceHost = {
     environmentId,

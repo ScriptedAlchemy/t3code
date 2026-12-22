@@ -77,6 +77,7 @@ import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
 import {
   focusRuntimeRequest,
+  isRequestAnswered,
   readRuntimeRequestSession,
   requestDestination,
   revealProjectRuntimeRequest,
@@ -434,7 +435,7 @@ function WorkspacePanelInstance(props: {
     if (!evidence)
       return { status: "refused", reason: inActivity ? "unavailable" : "scope-mismatch" };
     const status = readThreadStatus(target);
-    if (status === "deleted" || (inActivity && status === "live"))
+    if (status === "deleted" || isRequestAnswered(readThread(target), requestId))
       return { status: "refused", reason: "unavailable" };
     const generation = readFeatureGeneration();
     const session = readRuntimeRequestSession(environmentId);
@@ -600,8 +601,10 @@ function WorkspacePanelInstance(props: {
         !projectRootIsLive(projectRequestEvidence.includeArchived)
       )
         return false;
-      const status = readThreadStatus(scopeThreadRef(environmentId, threadId));
-      return status !== "deleted" && (!inActivity || status !== "live");
+      const target = scopeThreadRef(environmentId, threadId);
+      return (
+        readThreadStatus(target) !== "deleted" && !isRequestAnswered(readThread(target), requestId)
+      );
     }
     if (!connection || !resourceAllowed(resource)) return false;
     switch (resource.kind) {

@@ -56,6 +56,8 @@ import {
   dispatchedCommands,
   dropConnection,
   installFakeEnvironment,
+  publishFakeThread,
+  publishFakeThreads,
   publishFeaturePlugins,
   threadWithHistory,
   type FakeThread,
@@ -155,10 +157,14 @@ const pageId = "example/alpha/page";
 const checkoutDigest = "a".repeat(64);
 const refused = (reason: string) => ({ status: "refused", reason });
 
-function withRequest(thread: FakeThread, kind: "command" | "user_input"): FakeThread {
+function withRequest(
+  thread: FakeThread,
+  kind: "command" | "user_input",
+  name = "request",
+): FakeThread {
   const source = thread.items.at(-1)!;
   const request = {
-    id: RuntimeRequestId.make(`${thread.id}-request`),
+    id: RuntimeRequestId.make(`${thread.id}-${name}`),
     kind,
     nodeId: NodeId.make(`${thread.id}-node`),
     providerTurnId: null,
@@ -215,10 +221,13 @@ const archive = (projectId: ProjectId) => {
   });
 };
 
+let foreignThreads = 0;
+
 /** Opens the app on alpha's page, or on a thread whose panel shows alpha. */
 async function openHost(
   at: "page" | "thread" = "page",
   requestKind: "command" | "user_input" = "command",
+  requestProject: ProjectId = other.id,
 ) {
   await using stack = new AsyncDisposableStack();
   await page.viewport(1360, 900);
@@ -230,10 +239,10 @@ async function openHost(
   gates.sidePane = undefined;
   const own = threadWithHistory("own", 1);
   const foreign = withRequest(
-    // T3 keeps a thread's details between tests, so each kind of request has its own thread.
+    // T3 keeps a thread's details between tests, so each test has its own thread.
     {
-      ...threadWithHistory(requestKind === "command" ? "foreign" : "asking", 1),
-      projectId: other.id,
+      ...threadWithHistory(`foreign-${++foreignThreads}`, 1),
+      projectId: requestProject,
     },
     requestKind,
   );
@@ -371,6 +380,17 @@ async function openHost(
     holdFiles: () => {
       held.files = true;
     },
+    /** Answers the pending approval and asks a question in the same thread. */
+    askNext: async (answered: FakeThread) => {
+      const next = withRequest(answered, "user_input", "next");
+      const requests = [
+        { ...answered.runtimeRequests![0]!, status: "resolved" as const },
+        ...next.runtimeRequests!,
+      ];
+      threads.splice(threads.indexOf(answered), 1, { ...next, runtimeRequests: requests });
+      await act(() => publishFakeThreads(threads));
+      return requests[1]!.id;
+    },
     disable: () => installed.dispose(),
     reload: async () => {
       installed = await composeUiPlugins(selection);
@@ -378,7 +398,7 @@ async function openHost(
   };
 }
 
-const requestSelector = `[data-runtime-request-id="foreign-request"]`;
+const requestSelector = '[data-runtime-request-id^="foreign-"]';
 
 it("gives nested components and a nested remote the hooks of the surface that contains them", async () => {
   const host = await openHost();
@@ -452,9 +472,102 @@ it("opens another project's question over the page", async () => {
   await expect(actions!.openRuntimeRequest(host.request())).resolves.toEqual({
     status: "completed",
   });
-  expect(document.activeElement?.getAttribute("data-runtime-request-id")).toBe("asking-request");
+  expect(document.activeElement?.getAttribute("data-runtime-request-id")).toBe(
+    host.foreign.runtimeRequests![0]!.id,
+  );
   expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
 });
+
+it.for([
+  ["page", "other"],
+  ["page", "own"],
+  ["thread", "other"],
+  ["thread", "own"],
+] as const)(
+  "opens a new request from a %s after the %s project's thread was viewed",
+  async ([at, project]) => {
+    // T3 keeps the closed thread's details, still marked live, without the new request.
+    const host = await openHost(at, "command", project === "own" ? PROJECT_ID : other.id);
+    await using _app = host.app;
+    const open = async (requestId: RuntimeRequestId) => {
+      const { actions } = host.reading("alpha:child");
+      await expect(
+        actions!.openRuntimeRequest({
+          ...host.request(host.foreign.projectId),
+          requestId,
+        }),
+      ).resolves.toEqual({ status: "completed" });
+      expect(document.activeElement?.getAttribute("data-runtime-request-id")).toBe(requestId);
+    };
+    await open(host.foreign.runtimeRequests![0]!.id);
+    if (at === "thread") {
+      const ref = { environmentId: ENVIRONMENT_ID, threadId: host.own.id };
+      await act(() =>
+        useRightPanelStore.getState().openPluginPanel(ref, "example/alpha/panel", "alpha panel"),
+      );
+    } else if (project === "own") await act(() => host.router.history.back());
+    else await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(document.querySelector(requestSelector)).toBeNull());
+    await vi.waitFor(() => expect(host.reading("alpha:child").actions).toBeDefined());
+    const next = await host.askNext(host.foreign);
+    await open(next);
+  },
+);
+
+it("waits for a new request in the panel's own live thread", async () => {
+  const host = await openHost("thread");
+  await using _app = host.app;
+  const { canOpenResource } = globalThis.hostPanel!.actions;
+  const asking = withRequest(host.own, "command", `next-${host.foreign.id}`);
+  const resource = {
+    ...host.request(PROJECT_ID),
+    threadId: host.own.id,
+    requestId: asking.runtimeRequests![0]!.id,
+  };
+  await vi.waitFor(() => expect(canOpenResource!(resource)).toBe(true));
+  const opening = host.reading("alpha:child").actions!.openRuntimeRequest(resource);
+  await vi.waitFor(() => expect(host.members.started).toBeGreaterThan(0));
+  await act(() => publishFakeThread(asking));
+  await expect(opening).resolves.toEqual({ status: "completed" });
+  await act(() =>
+    publishFakeThread({
+      ...asking,
+      runtimeRequests: [{ ...asking.runtimeRequests![0]!, status: "resolved" }],
+    }),
+  );
+  expect(canOpenResource!(resource)).toBe(false);
+});
+
+it.for(["typing", "unfocusable"] as const)(
+  "keeps a page request open without focus when the user is %s",
+  async (reason) => {
+    const host = await openHost();
+    await using _app = host.app;
+    const field = document.body.appendChild(document.createElement("textarea"));
+    using _field = { [Symbol.dispose]: () => field.remove() };
+    const membership = Promise.withResolvers<void>();
+    host.members.gate = membership.promise;
+    const opening = host.reading("alpha:child").actions!.openRuntimeRequest(host.request());
+    await vi.waitFor(() => expect(host.members.started).toBeGreaterThan(0));
+    using focus = vi.spyOn(HTMLElement.prototype, "focus");
+    if (reason === "typing") {
+      field.focus();
+      await userEvent.keyboard("half a ");
+    } else {
+      // As when the page moves focus back each time the request takes it.
+      focus.mockImplementation(() => undefined);
+    }
+    membership.resolve();
+    await expect(opening).resolves.toEqual({ status: "completed", returnFocus: false });
+    await vi.waitFor(() =>
+      expect(document.querySelector(`[role="dialog"] ${requestSelector}`)).not.toBeNull(),
+    );
+    if (reason === "typing") {
+      await userEvent.keyboard("sentence");
+      expect(field.value).toBe("half a sentence");
+    }
+  },
+);
 
 it("opens another project's file and request from a panel", async () => {
   const host = await openHost("thread");
@@ -482,7 +595,11 @@ it("opens another project's file and request from a panel", async () => {
   // Both places that name the thread say whose approval this is.
   const title = `${host.foreign.title} · ${other.title}`;
   expect(pane?.querySelector("h2")?.textContent).toBe(title);
-  await expect.element(host.screen.getByRole("button", { name: title, exact: true })).toBeVisible();
+  const tab = host.screen.getByRole("button", { name: title, exact: true });
+  await expect.element(tab).toBeVisible();
+  // Neither name is cut off while the tab has room to grow.
+  for (const name of tab.element().querySelectorAll("bdi"))
+    expect(name.scrollWidth).toBe(name.clientWidth);
   expect(host.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${host.own.id}`);
 });
 
