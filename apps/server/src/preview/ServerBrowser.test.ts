@@ -814,9 +814,9 @@ it.live("fills only the field its own agent captured, until a human takes the ta
         const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
         yield* viewer.input({ type: "takeControl" });
         // Taking control signals the end by itself, which closes the card.
-        expect(
-          yield* targets.awaitEnd(second).pipe(Effect.timeoutOption("5 seconds")),
-        ).toEqual(Option.some("revoked"));
+        expect(yield* targets.awaitEnd(second).pipe(Effect.timeoutOption("5 seconds"))).toEqual(
+          Option.some("revoked"),
+        );
         expect((yield* fill(second.useId).pipe(Effect.flip)).reason).toBe("stale");
         expect(yield* value).toBe("");
       }).pipe(

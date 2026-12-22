@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// oxlint-disable effecttsgo/node-builtin-import -- One synchronous read of React's own build files.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -44,7 +45,10 @@ const caller = {
   },
 };
 const secretRef = SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef");
-const document = (form: string, rest = "") => `<!doctype html><meta charset="utf-8"><title>Fixture</title>
+const document = (
+  form: string,
+  rest = "",
+) => `<!doctype html><meta charset="utf-8"><title>Fixture</title>
   ${form}<iframe id="frame" srcdoc="<input id='password' type='password'>"></iframe>${rest}
   <script>globalThis.submits = 0; globalThis.inputs = 0;
     document.addEventListener('submit', e => { e.preventDefault(); globalThis.submits++; });
@@ -52,12 +56,18 @@ const document = (form: string, rest = "") => `<!doctype html><meta charset="utf
   </script>`;
 const field = '<input id="password" type="password" name="password">';
 const login = (inner = field, rest = "") =>
-  document(`<form id="login" action="/login">${inner}<button id="go">Sign in</button></form>`, rest);
+  document(
+    `<form id="login" action="/login">${inner}<button id="go">Sign in</button></form>`,
+    rest,
+  );
 const elsewhere = 'formaction="https://other.example.test/x"';
 
 /** Pages whose field must never reach a card. */
 const refusedPages: ReadonlyArray<readonly [string, string]> = [
-  ["form to another site", login().replace('action="/login"', 'action="https://other.example.test"')],
+  [
+    "form to another site",
+    login().replace('action="/login"', 'action="https://other.example.test"'),
+  ],
   ["button to another site", login(`${field}<button ${elsewhere}>Go</button>`)],
   ["image button to another site", login(`${field}<input type="image" ${elsewhere}>`)],
   ["outside button to another site", login(field, `<button form="login" ${elsewhere}>Go</button>`)],
@@ -256,7 +266,10 @@ const proof = Effect.gen(function* () {
   NodeAssert.equal(yield* value, "synthetic-password");
 
   const rejecting = yield* prepare(
-    login(field, "<script>password.addEventListener('input', () => { password.value = ''; })</script>"),
+    login(
+      field,
+      "<script>password.addEventListener('input', () => { password.value = ''; })</script>",
+    ),
   );
   NodeAssert.equal((yield* fill(rejecting.useId)).outcome, "uncertain");
 
@@ -267,7 +280,7 @@ const proof = Effect.gen(function* () {
 
   for (const [name, change] of endingChanges) {
     const binding = yield* prepare(login());
-    const before = { reads, nativeFills };
+    const before: { reads: number; nativeFills: number } = { reads, nativeFills };
     yield* native(() => page.evaluate(`{ ${change} }`));
     // The card closes on this signal, before anyone tries to fill.
     const end = yield* targets.awaitEnd(binding).pipe(Effect.timeoutOption("5 seconds"));
@@ -287,7 +300,12 @@ const proof = Effect.gen(function* () {
   }
 
   const named = yield* prepare(
-    login(field.replace(">", ' aria-label="Password&#10;Website&#9; https://bank.example &#x202e;moc">')),
+    login(
+      field.replace(
+        ">",
+        ' aria-label="Password&#10;Website&#9; https://bank.example &#x202e;moc">',
+      ),
+    ),
   );
   NodeAssert.equal(named.fieldName, "Password Website https://bank.example moc");
 
@@ -295,18 +313,21 @@ const proof = Effect.gen(function* () {
   const revoked = yield* prepare(login());
   let checks = 0;
   const beforeRevoked = nativeFills;
-  yield* targets
-    .fill(caller, { useId: revoked.useId, secretRef }, (_binding, sink) =>
-      sink(
-        "synthetic-password",
-        Effect.suspend(() =>
-          ++checks === 1
-            ? Effect.void
-            : Effect.fail(new BrowserCredentialError({ reason: "unavailable" })),
+  yield* (
+    targets
+      // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- This fills a browser credential field.
+      .fill(caller, { useId: revoked.useId, secretRef }, (_binding, sink) =>
+        sink(
+          "synthetic-password",
+          Effect.suspend(() =>
+            ++checks === 1
+              ? Effect.void
+              : Effect.fail(new BrowserCredentialError({ reason: "unavailable" })),
+          ),
         ),
-      ),
-    )
-    .pipe(Effect.flip);
+      )
+      .pipe(Effect.flip)
+  );
   NodeAssert.equal(checks, 2);
   NodeAssert.equal(nativeFills, beforeRevoked);
   NodeAssert.equal(yield* value, "");

@@ -165,7 +165,8 @@ const withService = <A, E>(
                   ? Effect.fail(new BrowserCredentialError({ reason: "stale" }))
                   : Effect.void;
               }),
-            awaitEnd: () => options.field === undefined ? Effect.never : Deferred.await(options.field.end),
+            awaitEnd: () =>
+              options.field === undefined ? Effect.never : Deferred.await(options.field.end),
           }),
         ),
       ).pipe(Layer.provide(NodeCrypto.layer)),

@@ -278,9 +278,10 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
     const remaining = capture.expiresAt - (yield* Clock.currentTimeMillis);
     return yield* capture.target.awaitInvalidation.pipe(
       Effect.as("revoked" as const),
-      Effect.raceFirst(
-        Effect.sleep(Duration.millis(Math.max(0, remaining))).pipe(Effect.as("expired" as const)),
-      ),
+      Effect.timeoutOrElse({
+        duration: Duration.millis(Math.max(0, remaining)),
+        orElse: () => Effect.succeed("expired" as const),
+      }),
     );
   });
 

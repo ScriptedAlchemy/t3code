@@ -5130,7 +5130,7 @@
   "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
   "ae5217891f33d8de": "Dostęp agenta 24 h",
   "e2e8254c030c566c": "Ukryte przed agentem",
-  "09f74ae97bac9030": "Zezwala na jednorazowe wypełnienie wybranego pola bez wysyłania formularza. Witryna otrzyma wartość.",
+  "49b211568dc2cce6": "Wypełnia to pole jeden raz i nie wysyła formularza. Potem witryna i agent mogą odczytać wartość.",
   "8e204ff0a93b163a": "Poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
   "a378af4be3c2c500": "Poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
   "72c6b7436463f88a": "Witryna",
@@ -5140,7 +5140,9 @@
   "a731337cdb37db50": "Zatwierdzono jednorazowe wypełnienie w przeglądarce",
   "00a4005ffdca4a10": "Użyte przez agenta",
   "529c1788b5185f6f": "Wygasło. Poproś ponownie",
+  "5481e7b1e73f1dc7": "Minął czas na to wypełnienie w przeglądarce. Agent może poprosić ponownie",
   "a21e711d7c0fed69": "Odwołano. Poproś ponownie",
+  "d8b429358eefa095": "Strona lub prośba się zmieniła. Agent może poprosić ponownie",
   "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
   "5fb4815acc6947ae": "Konto",
   "8da03f673567b074": [
@@ -5151,6 +5153,7 @@
     "."
   ],
   "5f6aaaac8ca19fe2": "Podaj poprawną referencję sekretu.",
+  "a8e62e8f4041ba11": "Strona się zmieniła lub minął czas, więc nic nie wypełniono. Agent może poprosić ponownie.",
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],

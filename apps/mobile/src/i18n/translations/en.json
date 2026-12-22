@@ -4885,7 +4885,7 @@
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
   "ae5217891f33d8de": "Agent access for 24h",
   "e2e8254c030c566c": "Hidden from agent",
-  "09f74ae97bac9030": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "49b211568dc2cce6": "Fills this field once and doesn't submit the form. After that, the website and the agent can read the value.",
   "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "72c6b7436463f88a": "Website",
@@ -4895,7 +4895,9 @@
   "a731337cdb37db50": "Approved for one browser fill",
   "00a4005ffdca4a10": "Used by the agent",
   "529c1788b5185f6f": "Expired. Ask again for a fresh one",
+  "5481e7b1e73f1dc7": "Time ran out for this browser fill. The agent can ask again",
   "a21e711d7c0fed69": "Revoked. Ask again for a fresh one",
+  "d8b429358eefa095": "The page or request changed. The agent can ask again",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
   "5fb4815acc6947ae": "Account",
   "8da03f673567b074": [
@@ -4906,6 +4908,7 @@
     " shows."
   ],
   "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "a8e62e8f4041ba11": "The page changed or time ran out, so nothing was filled. The agent can ask again.",
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
   "a033a865a7861bfe": ["Authenticated as ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authenticated as ", ["account"]],

@@ -4935,7 +4935,7 @@
   "56bee13ecd65205d": "Lagras säkert, visas aldrig för agenten",
   "ae5217891f33d8de": "Agentåtkomst i 24 h",
   "e2e8254c030c566c": "Dolt för agenten",
-  "09f74ae97bac9030": "Godkänner att det valda fältet fylls i en gång utan att formuläret skickas. Webbplatsen får värdet.",
+  "49b211568dc2cce6": "Fyller i fältet en gång och skickar inte formuläret. Därefter kan webbplatsen och agenten läsa värdet.",
   "8e204ff0a93b163a": "Hålls utanför chatten, i en privat fil som den här agentens kommandon kan läsa i 24 timmar",
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "72c6b7436463f88a": "Webbplats",
@@ -4945,7 +4945,9 @@
   "a731337cdb37db50": "Godkänt för en ifyllning i webbläsaren",
   "00a4005ffdca4a10": "Använt av agenten",
   "529c1788b5185f6f": "Utgått. Be om en ny",
+  "5481e7b1e73f1dc7": "Tiden för den här ifyllningen i webbläsaren gick ut. Agenten kan be igen",
   "a21e711d7c0fed69": "Återkallad. Be om en ny",
+  "d8b429358eefa095": "Sidan eller begäran har ändrats. Agenten kan be igen",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
   "5fb4815acc6947ae": "Konto",
   "8da03f673567b074": [
@@ -4956,6 +4958,7 @@
     " visar."
   ],
   "5f6aaaac8ca19fe2": "Ange en giltig hemlighetsreferens.",
+  "a8e62e8f4041ba11": "Sidan ändrades eller så gick tiden ut, så inget fylldes i. Agenten kan be igen.",
   "6e0ac92f285866e9": ["Inte tillgängligt på den här servern: ", ["hint"]],
   "a033a865a7861bfe": ["Autentiserad som ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autentiserad som ", ["account"]],

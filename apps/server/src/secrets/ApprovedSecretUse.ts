@@ -391,9 +391,7 @@ const make = Effect.gen(function* () {
       Effect.raceFirst(sessionInvalidated),
       Effect.raceFirst(requestInvalidated),
       Effect.raceFirst(
-        Deferred.await(grant.cancelled).pipe(
-          Effect.andThen(Effect.suspend(() => Effect.fail(refusal(grant)))),
-        ),
+        Deferred.await(grant.cancelled).pipe(Effect.andThen(Effect.failSync(() => refusal(grant)))),
       ),
       Effect.timeoutOption(Duration.millis(remaining)),
     );
@@ -450,7 +448,10 @@ const make = Effect.gen(function* () {
       ? Effect.succeed("revoked" as const)
       : browserTargets.value.awaitEnd(binding)
     ).pipe(
-      Effect.raceFirst(Effect.sleep(APPROVAL_TTL_MS).pipe(Effect.as("expired" as const))),
+      Effect.timeoutOrElse({
+        duration: APPROVAL_TTL_MS,
+        orElse: () => Effect.succeed("expired" as const),
+      }),
       Effect.flatMap((end) =>
         Effect.gen(function* () {
           const grant = grants.get(id);

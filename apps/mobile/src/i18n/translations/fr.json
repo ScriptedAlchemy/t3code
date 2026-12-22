@@ -5005,7 +5005,7 @@
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
   "ae5217891f33d8de": "Accès agent 24 h",
   "e2e8254c030c566c": "Masqué pour l’agent",
-  "09f74ae97bac9030": "Autorise un seul remplissage du champ sélectionné, sans envoyer le formulaire. Le site web reçoit la valeur.",
+  "49b211568dc2cce6": "Remplit ce champ une seule fois, sans envoyer le formulaire. Ensuite, le site web et l'agent peuvent lire la valeur.",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "72c6b7436463f88a": "Site web",
@@ -5015,7 +5015,9 @@
   "a731337cdb37db50": "Approuvé pour un seul remplissage dans le navigateur",
   "00a4005ffdca4a10": "Utilisé par l'agent",
   "529c1788b5185f6f": "Expiré. Demandez-en un nouveau",
+  "5481e7b1e73f1dc7": "Le délai de ce remplissage dans le navigateur est écoulé. L'agent peut refaire une demande",
   "a21e711d7c0fed69": "Révoqué. Demandez-en un nouveau",
+  "d8b429358eefa095": "La page ou la demande a changé. L'agent peut refaire une demande",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
   "5fb4815acc6947ae": "Compte",
   "8da03f673567b074": [
@@ -5026,6 +5028,7 @@
     "."
   ],
   "5f6aaaac8ca19fe2": "Saisissez une référence de secret valide.",
+  "a8e62e8f4041ba11": "La page a changé ou le délai est écoulé, donc rien n'a été rempli. L'agent peut refaire une demande.",
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
   "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],

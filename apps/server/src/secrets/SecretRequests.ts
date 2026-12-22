@@ -296,33 +296,32 @@ const make = Effect.gen(function* () {
         return yield* new SecretRequestError({ reason: "agent_stopped" });
       }
     });
-    const approve = (
+    const approve = Effect.fn("SecretRequests.approve")(function* (
       granted: AuthenticatedSession,
       source: { readonly reference: SecretReference } | { readonly value: string },
-    ) =>
-      Effect.gen(function* () {
-        const close = closeCard({ threadId: input.threadId, turnItemId: item.id });
-        yield* approvals
-          .approve(
-            {
-              threadId: input.threadId,
-              turnItemId: input.turnItemId,
-              ref: yield* refFor(input.threadId, item.id),
-              principal: granted,
-              ...source,
-            },
-            (approvalId) => complete(undefined, approvalId),
-            close,
-          )
-          .pipe(
-            Effect.onError(() =>
-              removeAnswered(input.threadId, item).pipe(
-                // The field can end just after the card was recorded as saved.
-                Effect.andThen(item.browserUse === undefined ? Effect.void : close("revoked")),
-              ),
+    ) {
+      const close = closeCard({ threadId: input.threadId, turnItemId: item.id });
+      yield* approvals
+        .approve(
+          {
+            threadId: input.threadId,
+            turnItemId: input.turnItemId,
+            ref: yield* refFor(input.threadId, item.id),
+            principal: granted,
+            ...source,
+          },
+          (approvalId) => complete(undefined, approvalId),
+          close,
+        )
+        .pipe(
+          Effect.onError(() =>
+            removeAnswered(input.threadId, item).pipe(
+              // The field can end just after the card was recorded as saved.
+              Effect.andThen(item.browserUse === undefined ? Effect.void : close("revoked")),
             ),
-          );
-      });
+          ),
+        );
+    });
     if (input.answer.type === "reference") {
       if (principal === undefined)
         return yield* new SecretRequestError({ reason: "reference_unreadable" });
