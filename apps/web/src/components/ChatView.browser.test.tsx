@@ -26,7 +26,6 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import "~/components/files/FilePreviewPanel";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useOperatorPresenceSnapshot } from "~/components/plugins/useOperatorPresence";
@@ -1066,7 +1065,7 @@ function ObservedActivity({ threadId }: { threadId: ThreadId }) {
   return <output aria-label={`${threadId} activity`}>{JSON.stringify(activity ?? null)}</output>;
 }
 
-it("reports what the user views to its own thread only, without naming the file", async () => {
+it("reports what the user views to its own thread only", async () => {
   const history = threadWithHistory("viewed", 1);
   const { threadId, runId, startedAt, completedAt, updatedAt } = history.items[0]!;
   const thread: FakeThread = {
@@ -1146,11 +1145,6 @@ it("reports what the user views to its own thread only, without naming the file"
     { target: "[data-timeline-row-kind='proposed-plan'] h3", activity: { kind: "plan" } },
     { target: "[data-message-role='user']", activity: { kind: "history" } },
     {
-      open: () => panel.openFile(ref, "secrets/.env"),
-      target: `${surface} [data-file-breadcrumbs]`,
-      activity: { kind: "file" },
-    },
-    {
       open: () =>
         panel.openLinkedThread(ref, {
           viaEnvironmentId: ENVIRONMENT_ID,
@@ -1162,6 +1156,7 @@ it("reports what the user views to its own thread only, without naming the file"
       target: `${surface} [data-message-role='user']`,
       activity: null,
     },
+    { target: `${surface} [data-timeline-row-kind='proposed-plan'] h3`, activity: null },
   ];
   for (const { open, target, activity } of views) {
     if (open) await act(open);

@@ -1918,8 +1918,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ref={attachTimelineViewportElement}
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
-            // A read-only timeline shows a thread this environment does not own.
-            data-operator-activity={citationThreadRef ? "history" : undefined}
+            data-operator-activity="history"
             data-timeline-loading={loading ? "true" : undefined}
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
