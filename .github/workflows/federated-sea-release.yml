@@ -4,7 +4,8 @@ name: Federated Linux arm64 SEA release proof
 # release toolchain, runs its layout, bundled libatomic, launcher and server
 # smoke checks, then serves an independently emitted provider fixture to the
 # extracted executable. The child server runs with an empty PATH and a
-# disposable home, and its trace must show both a successful
+# disposable home, is told not to rebuild PATH from a login shell, and fails the
+# job if it starts one anyway. Its trace must show both a successful
 # ProviderPlugins.loadRelease and FixtureDriver.create.
 #
 # Manual dispatch can instead verify the cli-linux-arm64 artifact from a
@@ -32,6 +33,8 @@ on:
       - apps/server/scripts/cli.ts
       - apps/server/scripts/cliExecutableTarget.ts
       - apps/server/vite.config.ts
+      - apps/server/src/bootstrap.ts
+      - apps/server/src/os-jank.ts
       - apps/server/src/plugins/**
       - apps/server/src/provider/ProviderDriverCatalog.ts
       - apps/server/src/provider/ProviderInstanceRegistry.ts
@@ -39,6 +42,7 @@ on:
       - examples/provider-fixture/**
       - native/project-memory/**
       - native/resource-monitor/**
+      - packages/contracts/src/desktopBootstrap.ts
       - packages/contracts/src/providerInstance.ts
       - packages/plugin-api/**
       - packages/provider-core/**
@@ -59,7 +63,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: federated-sea-release-${{ github.event.pull_request.number || github.ref }}
+  group: federated-sea-release-${{ github.event.pull_request.number || github.ref }}-${{ inputs.release_run || 'build' }}
   cancel-in-progress: true
 
 jobs:
@@ -157,7 +161,7 @@ jobs:
             exit 1
           fi
           archive_name="$(basename "${archives[0]}")"
-          if [[ ! "$archive_name" =~ ^t3-(.+)-linux-arm64\.tar\.gz$ ]]; then
+          if [[ ! "$archive_name" =~ ^t3-([0-9A-Za-z.+-]+)-linux-arm64\.tar\.gz$ ]]; then
             echo "::error::Unexpected cli-linux-arm64 archive name: $archive_name" >&2
             exit 1
           fi
@@ -327,12 +331,22 @@ jobs:
           curl --fail --silent --show-error --retry-connrefused --retry 10 --retry-delay 1 \
             http://127.0.0.1:3102/mf-manifest.json > /dev/null
 
+          # At startup the server rebuilds PATH from a login shell unless its bootstrap
+          # envelope says the environment is ready. An unreadable envelope is ignored, so
+          # the SHELL canary, which that probe tries first, proves the envelope took effect.
+          cat > "$root/bootstrap.json" <<'JSON'
+          {"mode":"desktop","noBrowser":true,"port":47710,"host":"127.0.0.1","desktopBootstrapToken":"","tailscaleServeEnabled":false,"tailscaleServePort":443,"shellEnvironmentPrepared":true}
+          JSON
+          printf '#!/bin/sh\n: > "%s"\nexit 1\n' "$root/login-shell-used" > "$root/canary-shell"
+          chmod +x "$root/canary-shell"
+
           cd "$root/app"
-          env -i PATH='' HOME="$root/home" TMPDIR="$root/tmp" TEMP="$root/tmp" USERPROFILE="$root/home" \
+          env -i PATH='' SHELL="$root/canary-shell" HOME="$root/home" TMPDIR="$root/tmp" TEMP="$root/tmp" USERPROFILE="$root/home" \
             T3CODE_HOME="$root/home" \
             T3CODE_PROVIDER_PLUGINS="$selection" \
             T3CODE_TELEMETRY_ENABLED=false \
-            "$exe" serve --host 127.0.0.1 --port 47710 --no-browser > "$root/sea.log" 2>&1 &
+            "$exe" serve --mode web --host 127.0.0.1 --port 47710 --no-browser --bootstrap-fd 3 \
+            3< "$root/bootstrap.json" > "$root/sea.log" 2>&1 &
           server_pid=$!
 
           trace="$root/home/userdata/logs/server.trace.ndjson"
@@ -346,6 +360,10 @@ jobs:
             if curl --silent --fail --max-time 2 http://127.0.0.1:47710/ > /dev/null && [[ -s "$trace" ]]; then
               if jq -se '[.[] | select(.type == "effect-span" and .exit._tag == "Success") | .name] |
                 index("ProviderPlugins.loadRelease") != null and index("FixtureDriver.create") != null' "$trace" > /dev/null 2>&1; then
+                if [[ -e "$root/login-shell-used" ]]; then
+                  echo "::error::The extracted SEA started a login shell, so its PATH may include host tools." >&2
+                  exit 1
+                fi
                 cp "$trace" "$RUNNER_TEMP/federated-sea-evidence/server-trace.ndjson"
                 cp "$root/sea.log" "$RUNNER_TEMP/federated-sea-evidence/sea.log"
                 jq -n \
@@ -359,6 +377,7 @@ jobs:
                     executable: "t3",
                     executable_sha256: $executable_sha256,
                     pulled_from_remote: $remote,
+                    login_shell_started: false,
                     requiredSuccessfulSpans: ["ProviderPlugins.loadRelease", "FixtureDriver.create"]
                   }' > "$RUNNER_TEMP/federated-sea-evidence/federation.json"
                 echo "The extracted Linux arm64 SEA loaded the emitted fixture remote and created FixtureDriver." >> "$GITHUB_STEP_SUMMARY"
