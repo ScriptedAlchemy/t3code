@@ -185,7 +185,9 @@ it.effect("a call lost in a crash still counts and is never reported as unsent",
       // The crash is a database whose last write was the reservation.
       yield* sql`CREATE TRIGGER lose_settlement BEFORE UPDATE OF outcome
         ON t3_feature_provider_dispatches BEGIN SELECT RAISE(ABORT, 'crashed'); END`;
-      yield* Effect.flip(ledger.run(claim, route, Effect.void, (gate) => gate(Effect.fail(stale))));
+      yield* Effect.flip(
+        ledger.run(claim, route, Effect.void, (gate) => gate(Effect.fail(stale), Effect.void)),
+      );
       assert.isFalse(yield* ledger.nothingSent(claim));
       const next = { ...claim, commandId: "command-2" };
       const refusal = yield* Effect.flip(

@@ -82,9 +82,13 @@ const refused = (code: "background-off" | "daily-limit") =>
 const mayHaveBeenSent = (sql: SqlClient.SqlClient) =>
   sql`NOT (outcome = 'unknown' AND finished_at IS NOT NULL)`;
 
-/** Wraps every check made before sending, so the ledger confirms the call as the last one. */
+/**
+ * Wraps every check made before sending. `recheck` runs after the ledger confirms the call, because
+ * the task, consent, sources or account can change during that write. It must only read.
+ */
 export type DispatchGate = <E>(
   checks: Effect.Effect<void, E>,
+  recheck: Effect.Effect<void, E>,
 ) => Effect.Effect<void, E | FeatureGenerationError>;
 
 const startOfToday = DateTime.now.pipe(
@@ -193,8 +197,6 @@ export const make = Effect.gen(function* () {
             AND dispatch_id NOT IN ${sql.in(ids)}) + ${ids.length} <= ${dailyCallLimit}
       RETURNING dispatch_id`.pipe(Effect.mapError(internal));
     if (counted.length === 0) return yield* refused("daily-limit");
-    // Last, so a pause saved during the write above still stops the call.
-    yield* admit(pluginId);
   });
 
   const settle = Effect.fn("FeatureProviderDispatches.settle")(
@@ -261,9 +263,12 @@ export const make = Effect.gen(function* () {
       const ids = step === undefined ? [id] : [id, answerId];
       let passed = false;
       let notSent = true;
-      const gate: DispatchGate = (checks) =>
+      const gate: DispatchGate = (checks, recheck) =>
         checks.pipe(
           Effect.andThen(confirm(ids, claim.pluginId)),
+          Effect.andThen(recheck),
+          // Last, so a pause saved during any step above still stops the call.
+          Effect.andThen(admit(claim.pluginId)),
           Effect.onExit((exit) =>
             Effect.sync(() => {
               passed ||= Exit.isSuccess(exit);

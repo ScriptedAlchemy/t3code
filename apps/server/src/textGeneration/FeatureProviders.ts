@@ -51,6 +51,8 @@ export interface FeatureProviderDispatch {
   readonly assertCurrent: () => Effect.Effect<void, FeatureGenerationError>;
   /** Run the task's evidence check only at the native transport, after discovery. */
   readonly beforeDispatch?: Effect.Effect<void, FeatureGenerationError>;
+  /** T3's own reads of the task and its sources, repeated as the last step before sending. */
+  readonly stillAllowed?: Effect.Effect<void, FeatureGenerationError>;
 }
 
 export class FeatureProviders extends Context.Service<
@@ -208,14 +210,9 @@ export const make = Effect.gen(function* () {
         prompt,
         outputSchema,
         beforeDispatch: gate(
-          preflight.pipe(
-            // The plugin may await storage or worker reads while the account changes.
-            Effect.andThen(
-              request.beforeDispatch
-                ? request.beforeDispatch.pipe(Effect.andThen(preflight))
-                : Effect.void,
-            ),
-          ),
+          preflight.pipe(Effect.andThen(request.beforeDispatch ?? Effect.void)),
+          // The account can change while the plugin reads storage or the ledger writes.
+          (request.stillAllowed ?? Effect.void).pipe(Effect.andThen(preflight)),
         ).pipe(
           Effect.mapError(
             (cause) =>

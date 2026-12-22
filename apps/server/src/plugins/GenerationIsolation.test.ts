@@ -27,6 +27,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -398,6 +399,7 @@ it.effect("sends the provider only the claim, model, revision and prompt", () =>
         "outputSchema",
         "prompt",
         "revision",
+        "stillAllowed",
       ]);
       assert.deepStrictEqual(run.modelSelection, {
         instanceId: PROVIDER_CHOICE.instanceId,
@@ -1183,6 +1185,92 @@ it.effect.each(["native", "configured"] as const)(
         ),
       );
     }).pipe(Effect.scoped),
+);
+
+/** Runs `change` as the ledger starts its final write, the last wait before a call is sent. */
+const duringConfirm = (sql: SqlClient.SqlClient, change: Effect.Effect<void>) =>
+  new Proxy(sql, {
+    apply: (target, self, args: [TemplateStringsArray, ...unknown[]]) => {
+      const statement: Effect.Effect<unknown, SqlError.SqlError> = Reflect.apply(
+        target,
+        self,
+        args,
+      );
+      return Array.isArray(args[0]) && args[0].join("").includes("SET started_at = MAX")
+        ? change.pipe(Effect.andThen(statement))
+        : statement;
+    },
+  });
+
+it.effect.each(
+  (["native", "configured"] as const).flatMap((route) =>
+    (["task", "sources", "account"] as const).map((changed) => ({ route, changed })),
+  ),
+)("$route: a changed $changed during the ledger's final write sends nothing", (testCase) =>
+  Effect.gen(function* () {
+    const { route, changed } = testCase;
+    let sent = 0;
+    let done = false;
+    let change: Effect.Effect<void> = Effect.sync(() => {
+      done = true;
+    });
+    const sql = duringConfirm(
+      yield* (yield* makeScratchLedgerDatabase).open,
+      Effect.suspend(() => change),
+    );
+    yield* Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      if (changed === "account" && route === "configured")
+        change = settings
+          .updateSettings({
+            textGenerators: {
+              [GENERATOR_ID]: {
+                kind: "openaiCompatible",
+                baseUrl: "https://changed.invalid/v1",
+                enabled: true,
+                apiKey: "",
+              },
+            },
+          })
+          .pipe(Effect.orDie, Effect.asVoid);
+      const port = yield* GenerationPort.GenerationPort;
+      const generation = yield* port.forTask({
+        claim,
+        isCurrent: () => true,
+        admitted: Effect.sync(() => changed !== "task" || !done),
+        sourcesCurrent: () => Effect.sync(() => changed !== "sources" || !done),
+      });
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      const refusal = yield* (
+        route === "configured"
+          ? generation.generate(request)
+          : generation.provider!.generate({ ...providerRequest, modelSelection })
+      ).pipe(Effect.flip);
+      assert.strictEqual(sent, 0);
+      assert.isTrue(refusal.notSent);
+      assert.isEmpty((yield* usageToday(sql)).plugins);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          sql,
+          account: Effect.sync(() =>
+            changed === "account" && done ? "new@example.invalid" : "old@example.invalid",
+          ),
+          native: ({ beforeDispatch }) =>
+            beforeDispatch.pipe(
+              Effect.andThen(Effect.sync(() => void sent++)),
+              Effect.as({ answer: "ok" }),
+            ),
+          http: Effect.sync(() => {
+            sent++;
+            return answers();
+          }),
+        }),
+      ),
+    );
+  }).pipe(Effect.scoped),
 );
 
 it.effect("a call held over midnight cannot exceed the limit of the day it is sent", () => {

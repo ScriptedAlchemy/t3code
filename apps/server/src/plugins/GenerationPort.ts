@@ -244,13 +244,12 @@ const make = Effect.gen(function* () {
         // look like a charge.
         yield* dispatches.admit(claim.pluginId);
         const check = yield* DispatchAdmission;
-        if (check) {
-          yield* check;
-          // Evidence reads may suspend while the user withdraws consent or cancels the task.
-          yield* checkSources("dispatch");
-        }
-        yield* assertCurrent();
+        if (check) yield* check;
       });
+      // Evidence reads and the ledger may suspend while the user withdraws consent or cancels.
+      const stillAllowed = Effect.suspend(() =>
+        checkSources("dispatch").pipe(Effect.andThen(assertCurrent())),
+      );
 
       const { projectId, threadId } = claim.scope;
       // One read snapshot keeps the workspace and the history revision from disagreeing.
@@ -396,6 +395,7 @@ const make = Effect.gen(function* () {
                 outputSchema: Schema.toEncoded(request.output),
                 assertCurrent,
                 beforeDispatch,
+                stillAllowed,
               }),
               request.output,
               input.timeoutMs,
@@ -447,6 +447,9 @@ const make = Effect.gen(function* () {
               yield* runner.checkConfig;
               yield* assertCurrent();
               yield* beforeDispatch;
+            });
+            const recheck = Effect.gen(function* () {
+              yield* stillAllowed;
               yield* runner.checkConfig;
               if (source !== undefined)
                 yield* sourceUnchanged(source, policy.history, historyRevision);
@@ -467,7 +470,7 @@ const make = Effect.gen(function* () {
                     prompt,
                     outputSchema,
                     maxOutputTokens,
-                    beforeDispatch: gate(checks).pipe(
+                    beforeDispatch: gate(checks, recheck).pipe(
                       Effect.mapError((error) =>
                         error._tag === "FeatureGenerationError"
                           ? generationAdmissionError(error)
