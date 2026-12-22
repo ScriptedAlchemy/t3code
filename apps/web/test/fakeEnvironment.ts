@@ -328,7 +328,8 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     status: latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
-    latestUserMessageAt: AT,
+    // A side chat without a run has no message yet, so a start may reuse it.
+    latestUserMessageAt: thread.sideChatOf && latest === undefined ? null : AT,
     hasActionableProposedPlan: false,
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,
@@ -500,14 +501,16 @@ const handlers: Record<string, (input: never) => unknown> = {
         }
         if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
           return Effect.succeed({ sequence: sequence + 1 });
-        const fork: FakeThread = {
+        // A resent fork finds the side chat it already made.
+        const existing = threads.find((thread) => thread.id === command.targetThreadId);
+        const fork: FakeThread = existing ?? {
           id: command.targetThreadId,
           title: command.title ?? "Side chat",
           sideChatOf: command.sourceThreadId,
           runs: [],
           items: [],
         };
-        threads = [...threads, fork];
+        if (existing === undefined) threads = [...threads, fork];
         sequence += 1;
         return Queue.offer(shellSubscriber, {
           kind: "thread.updated",

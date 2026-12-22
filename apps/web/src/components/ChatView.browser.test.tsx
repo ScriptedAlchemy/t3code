@@ -5,6 +5,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  CommandId,
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   PlanId,
@@ -16,6 +17,7 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { makeUnconfirmedSideChatForks } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -716,10 +718,21 @@ async function renderSideChatDraft(
   name: string,
   runtimeMode: RuntimeMode,
   options: Parameters<typeof installFakeEnvironment>[1],
+  /** A side chat an earlier start made without learning that it did. */
+  unconfirmed?: FakeThread,
 ) {
   const thread = threadWithHistory(name, 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  const environment = installFakeEnvironment([thread], options);
+  if (unconfirmed) {
+    makeUnconfirmedSideChatForks(() => window.sessionStorage).write(threadRef, {
+      targetThreadId: unconfirmed.id,
+      commandId: CommandId.make(`${name}-fork`),
+    });
+  }
+  const environment = installFakeEnvironment(
+    unconfirmed ? [thread, unconfirmed] : [thread],
+    options,
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -763,6 +776,18 @@ async function renderSideChatDraft(
       environment[Symbol.dispose]();
     },
   };
+}
+
+/** The settings and messages sent to the side chat of the last fork. */
+function sideChatCommands() {
+  const target = dispatchedCommands().findLast((command) => command.type === "thread.fork");
+  return dispatchedCommands().filter(
+    (command) =>
+      (command.type === "thread.runtime-mode.set" ||
+        command.type === "thread.interaction-mode.set" ||
+        command.type === "message.dispatch") &&
+      command.threadId === target?.targetThreadId,
+  );
 }
 
 it.each([
@@ -817,20 +842,7 @@ it.each([
     await vi.waitFor(() =>
       expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
     );
-    const fork = dispatchedCommands().find((command) => command.type === "thread.fork");
-    const settingsAndMessage = new Set([
-      "thread.runtime-mode.set",
-      "thread.interaction-mode.set",
-      "message.dispatch",
-    ]);
-    expect(
-      dispatchedCommands().filter(
-        (command) =>
-          settingsAndMessage.has(command.type) &&
-          "threadId" in command &&
-          command.threadId === fork?.targetThreadId,
-      ),
-    ).toEqual([
+    expect(sideChatCommands()).toEqual([
       // The side chat inherits full access from its thread.
       ...(runtimeMode === "full-access"
         ? []
@@ -844,32 +856,88 @@ it.each([
   },
 );
 
-it("/side puts the message back when its side chat cannot switch to plan mode", async () => {
-  using _uploads = acceptAttachmentUploads();
-  await using draft = await renderSideChatDraft("side-plan-refused", "full-access", {
-    acceptCommands: true,
-    holdCommand: (command) => command.type === "thread.interaction-mode.set",
-  });
-  await vi.waitFor(() =>
-    expect(dispatchedCommands().map((command) => command.type)).toContain(
-      "thread.interaction-mode.set",
-    ),
-  );
-  await rejectPendingCommand("Plan mode is unavailable.");
+it.each([
+  { earlier: "is still empty", started: false },
+  { earlier: "turns out to have its own run", started: true },
+])(
+  "/side keeps the settings at Send when the side chat of an unconfirmed start $earlier",
+  async ({ started }) => {
+    const name = `side-unconfirmed-${started ? "started" : "empty"}`;
+    const unconfirmed: FakeThread = {
+      ...threadWithHistory(`${name}-earlier`, started ? 1 : 0),
+      sideChatOf: ThreadId.make(name),
+      // Unknown to this client until its fork is resent.
+      ...(started ? { olderSettled: true as const } : {}),
+    };
+    const upload = Promise.withResolvers<void>();
+    using _uploads = acceptAttachmentUploads(upload.promise);
+    await using draft = await renderSideChatDraft(
+      name,
+      "approval-required",
+      { acceptCommands: true },
+      unconfirmed,
+    );
+    draft.store.setModelSelection(
+      draft.threadRef,
+      { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      { explicit: true, replaceOptions: true },
+    );
+    draft.store.setRuntimeMode(draft.threadRef, "full-access");
+    upload.resolve();
 
-  await expect.element(page.getByText("Plan mode is unavailable.")).toBeVisible();
-  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
-  expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?");
-  const fork = dispatchedCommands().find((command) => command.type === "thread.fork");
-  expect(dispatchedCommands()).toContainEqual(
-    expect.objectContaining({
-      type: "thread.delete",
-      threadId: fork?.targetThreadId,
-      onlyIfUnused: true,
-    }),
-  );
-  expect(dispatchedCommands().map((command) => command.type)).not.toContain("message.dispatch");
-});
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+    );
+    const forks = dispatchedCommands().filter((command) => command.type === "thread.fork");
+    expect(forks).toHaveLength(started ? 2 : 1);
+    expect(forks[0]?.targetThreadId).toBe(unconfirmed.id);
+    // Either side chat has full access until told otherwise.
+    expect(sideChatCommands()).toEqual([
+      expect.objectContaining({
+        type: "thread.runtime-mode.set",
+        runtimeMode: "approval-required",
+      }),
+      expect.objectContaining({ type: "thread.interaction-mode.set", interactionMode: "plan" }),
+      expect.objectContaining({
+        type: "message.dispatch",
+        modelSelection: expect.objectContaining({ model: "gpt-5.5" }),
+      }),
+    ]);
+  },
+);
+
+it.each([
+  { setting: "permissions", refused: "thread.runtime-mode.set", runtimeMode: "approval-required" },
+  { setting: "plan mode", refused: "thread.interaction-mode.set", runtimeMode: "full-access" },
+] as const)(
+  "/side puts the message back when its side chat cannot take the $setting at Send",
+  async ({ refused, runtimeMode }) => {
+    using _uploads = acceptAttachmentUploads();
+    await using draft = await renderSideChatDraft(refused.replaceAll(".", "-"), runtimeMode, {
+      acceptCommands: true,
+      holdCommand: (command) => command.type === refused,
+    });
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().map((command) => command.type)).toContain(refused),
+    );
+    await rejectPendingCommand("The setting is unavailable.");
+
+    const fork = dispatchedCommands().find((command) => command.type === "thread.fork");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands()).toContainEqual(
+        expect.objectContaining({
+          type: "thread.delete",
+          threadId: fork?.targetThreadId,
+          onlyIfUnused: true,
+        }),
+      ),
+    );
+    expect(sideChatCommands().map((command) => command.type)).toEqual([refused]);
+    await expect.element(page.getByText("The setting is unavailable.")).toBeVisible();
+    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+    expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?");
+  },
+);
 
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
