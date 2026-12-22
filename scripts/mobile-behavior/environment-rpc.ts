@@ -37,6 +37,25 @@ export class EnvironmentRpcOpenError extends Schema.TaggedError<EnvironmentRpcOp
   { message: Schema.String, cause: Schema.Defect() },
 ) {}
 
+const OPEN_FRAME = JSON.stringify({ _tag: "Pong" });
+
+const openFailure = (error: Socket.SocketError, token: string) => {
+  const { reason } = error;
+  // An unknown open failure carries the WebSocket error event, such as "Unexpected server response: 401".
+  const event = (reason._tag === "SocketOpenError" ? reason.cause : undefined) as
+    | { readonly error?: unknown; readonly message?: unknown }
+    | undefined;
+  const detail =
+    event?.error instanceof Error
+      ? event.error.message
+      : typeof event?.message === "string"
+        ? event.message
+        : "";
+  const text =
+    detail === "" || detail === reason.message ? reason.message : `${reason.message}: ${detail}`;
+  return token === "" ? text : text.replaceAll(token, "[redacted]");
+};
+
 /**
  * Builds the RPC protocol in the caller's scope and returns once its first socket is open, so no
  * call is issued, and no mutation can be lost or repeated, across a failed first open.
@@ -51,6 +70,18 @@ export const connectEnvironmentRpc = Effect.fn("environmentRpc.connect")(functio
     reader: socket.reader.pipe(
       Effect.tap(() => Deferred.succeed(opened, undefined)),
       Effect.tapError((error) => Deferred.fail(opened, error)),
+      // Effect 4.2 starts the ping clock at the dial and restarts it only on a decoded frame, so an
+      // open slower than the ping interval left the server seconds, not the full timeout. A
+      // synthetic Pong (which RpcClient discards) restarts it at each open, before any real frame.
+      Effect.map(({ pull, upgrade }) => {
+        let fresh = true;
+        return {
+          upgrade,
+          pull: Effect.suspend(() =>
+            fresh ? ((fresh = false), Effect.succeed([OPEN_FRAME] as const)) : pull,
+          ),
+        };
+      }),
     ),
     writer: socket.writer,
   });
@@ -69,7 +100,7 @@ export const connectEnvironmentRpc = Effect.fn("environmentRpc.connect")(functio
     Effect.mapError(
       (cause) =>
         new EnvironmentRpcOpenError({
-          message: `The server's RPC WebSocket ${socketUrl(origin)} did not open (${cause.reason.message}; limit ${ENVIRONMENT_RPC_OPEN_TIMEOUT}).`,
+          message: `The server's RPC WebSocket ${socketUrl(origin)} did not open (${openFailure(cause, token)}; limit ${ENVIRONMENT_RPC_OPEN_TIMEOUT}).`,
           cause,
         }),
     ),

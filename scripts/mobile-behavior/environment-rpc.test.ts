@@ -31,6 +31,8 @@ const group = RpcGroup.make(
 const fixture = Effect.fn("environmentRpc.fixture")(function* (
   protocolOptions: Parameters<typeof RpcClient.layerProtocolSocket>[0] = { pingInterval: "1 hour" },
   openFirst = true,
+  // Connects through connectEnvironmentRpc, whose own protocol options apply, opening after this.
+  slowOpen?: Duration.Input,
 ) {
   const clock = yield* Clock.Clock;
   const connected = yield* Queue.unbounded<void>();
@@ -134,28 +136,50 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* (
     Effect.provideService(HttpClient.HttpClient, http),
     Effect.provideService(Socket.WebSocketConstructor, constructor),
   );
-  const context = yield* Layer.build(
-    RpcClient.layerProtocolSocket(protocolOptions).pipe(
-      Layer.provide(Layer.succeed(Socket.Socket, socket)),
-      Layer.provide(RpcSerialization.layerJson),
-      Layer.provide(
-        Layer.succeed(RpcClient.ConnectionHooks, {
-          onConnect: Queue.offer(connected, undefined).pipe(Effect.asVoid),
-          onDisconnect: Queue.offer(disconnected, undefined).pipe(Effect.asVoid),
-        }),
-      ),
-    ),
-  );
-  const client = yield* RpcClient.make(group).pipe(Effect.provideContext(context));
+  const hooks = {
+    onConnect: Queue.offer(connected, undefined).pipe(Effect.asVoid),
+    onDisconnect: Queue.offer(disconnected, undefined).pipe(Effect.asVoid),
+  };
   const nextDial = Effect.gen(function* () {
     const dial = yield* Queue.take(dials);
     yield* dial.listening;
     return dial;
   });
-  const first = yield* nextDial;
-  if (openFirst) {
-    expect(first.open()).toBe(true);
-    yield* Queue.take(connected);
+  const opening = (dial: Effect.Success<typeof nextDial>, after: Duration.Input) =>
+    Effect.gen(function* () {
+      // The server says nothing from the open until the test resumes it.
+      state.silent = true;
+      yield* TestClock.adjust(after);
+      expect(dial.open()).toBe(true);
+      yield* Queue.take(connected);
+    });
+  let client;
+  let first;
+  if (slowOpen === undefined) {
+    const context = yield* Layer.build(
+      RpcClient.layerProtocolSocket(protocolOptions).pipe(
+        Layer.provide(Layer.succeed(Socket.Socket, socket)),
+        Layer.provide(RpcSerialization.layerJson),
+        Layer.provide(Layer.succeed(RpcClient.ConnectionHooks, hooks)),
+      ),
+    );
+    client = yield* RpcClient.make(group).pipe(Effect.provideContext(context));
+    first = yield* nextDial;
+    if (openFirst) {
+      expect(first.open()).toBe(true);
+      yield* Queue.take(connected);
+    }
+  } else {
+    const connecting = yield* connectEnvironmentRpc(origin, bearer).pipe(
+      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.provideService(Socket.WebSocketConstructor, constructor),
+      Effect.provideService(RpcClient.ConnectionHooks, hooks),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    first = yield* nextDial;
+    yield* opening(first, slowOpen);
+    const context = yield* Fiber.join(connecting);
+    client = yield* RpcClient.make(group).pipe(Effect.provideContext(context));
   }
   const resume = () => {
     state.silent = false;
@@ -171,6 +195,7 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* (
     first,
     dials,
     nextDial,
+    opening,
     resume,
   };
 });
@@ -302,51 +327,63 @@ it.effect("waits past Effect's ten-second open default and sends the launch once
   ),
 );
 
+const manualDials = Effect.fn("environmentRpc.manualDials")(function* () {
+  const dials = yield* Queue.unbounded<{
+    open: () => void;
+    reject: (event: object) => void;
+    sent: string[];
+  }>();
+  const constructor: Socket.WebSocketConstructor["Service"] = () => {
+    const listeners = new Map<string, Set<(event: Socket.WebSocketEvent) => void>>();
+    const dial = { sent: [] as string[], open: () => {}, reject: (_: object) => {} };
+    let readyState = 0;
+    const ws: Socket.WebSocketLike = {
+      get readyState() {
+        return readyState;
+      },
+      addEventListener(type, listener) {
+        listeners.set(type, (listeners.get(type) ?? new Set()).add(listener));
+      },
+      removeEventListener(type, listener) {
+        listeners.get(type)?.delete(listener);
+      },
+      close() {
+        readyState = 3;
+      },
+      send(data) {
+        const frame = JSON.parse(String(data)) as { _tag: string; id?: string };
+        dial.sent.push(frame._tag);
+        const reply = (message: unknown) =>
+          listeners
+            .get("message")
+            ?.forEach((listener) => listener({ data: JSON.stringify(message) }));
+        if (frame._tag === "Ping") reply({ _tag: "Pong" });
+        if (frame._tag === "Request")
+          reply({ _tag: "Exit", requestId: frame.id, exit: { _tag: "Success", value: "ok" } });
+      },
+    };
+    dial.open = () => {
+      readyState = 1;
+      listeners.get("open")?.forEach((listener) => listener({}));
+    };
+    // Shaped like the ws package's ErrorEvent, which Socket's event type does not describe.
+    dial.reject = (event) =>
+      listeners.get("error")?.forEach((listener) => listener(event as Socket.WebSocketEvent));
+    Queue.offerUnsafe(dials, dial);
+    return ws;
+  };
+  const connect = connectEnvironmentRpc(origin, bearer).pipe(
+    Effect.provideService(Socket.WebSocketConstructor, constructor),
+    Effect.exit,
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  return { dials, connect };
+});
+
 it.effect("bounds the first open with a named error and issues no call before it opens", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const dials = yield* Queue.unbounded<{ open: () => void; sent: string[] }>();
-      const constructor: Socket.WebSocketConstructor["Service"] = () => {
-        const listeners = new Map<string, Set<(event: Socket.WebSocketEvent) => void>>();
-        const dial = { sent: [] as string[], open: () => {} };
-        let readyState = 0;
-        const ws: Socket.WebSocketLike = {
-          get readyState() {
-            return readyState;
-          },
-          addEventListener(type, listener) {
-            listeners.set(type, (listeners.get(type) ?? new Set()).add(listener));
-          },
-          removeEventListener(type, listener) {
-            listeners.get(type)?.delete(listener);
-          },
-          close() {
-            readyState = 3;
-          },
-          send(data) {
-            const frame = JSON.parse(String(data)) as { _tag: string; id?: string };
-            dial.sent.push(frame._tag);
-            const reply = (message: unknown) =>
-              listeners
-                .get("message")
-                ?.forEach((listener) => listener({ data: JSON.stringify(message) }));
-            if (frame._tag === "Ping") reply({ _tag: "Pong" });
-            if (frame._tag === "Request")
-              reply({ _tag: "Exit", requestId: frame.id, exit: { _tag: "Success", value: "ok" } });
-          },
-        };
-        dial.open = () => {
-          readyState = 1;
-          listeners.get("open")?.forEach((listener) => listener({}));
-        };
-        Queue.offerUnsafe(dials, dial);
-        return ws;
-      };
-      const connect = connectEnvironmentRpc(origin, bearer).pipe(
-        Effect.provideService(Socket.WebSocketConstructor, constructor),
-        Effect.exit,
-        Effect.forkScoped({ startImmediately: true }),
-      );
+      const { dials, connect } = yield* manualDials();
 
       const never = yield* connect;
       const unanswered = yield* Queue.take(dials);
@@ -374,6 +411,83 @@ it.effect("bounds the first open with a named error and issues no call before it
       expect(yield* client.mutate({ value: "launch" })).toBe("ok");
       expect(accepted.sent.filter((tag) => tag === "Request")).toEqual(["Request"]);
       expect(yield* Queue.size(dials)).toBe(0);
+    }),
+  ),
+);
+
+it.effect("names a refused upgrade's reason without the bearer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { dials, connect } = yield* manualDials();
+      const refused = yield* connect;
+      const response = `Unexpected server response: 401 for Bearer ${bearer}`;
+      (yield* Queue.take(dials)).reject({ message: response, error: new Error(response) });
+      const exit = yield* Fiber.join(refused);
+      const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+      expect(error).toMatchObject({ _tag: "EnvironmentRpcOpenError" });
+      const message = (error as Error).message;
+      expect(message).toContain("Unexpected server response: 401");
+      expect(message).not.toContain(bearer);
+      expect(yield* Queue.size(dials)).toBe(0);
+    }),
+  ),
+);
+
+const silentAfterSlowOpen = Effect.fn("environmentRpc.silentAfterSlowOpen")(function* (
+  peer: Effect.Success<ReturnType<typeof fixture>>,
+  silence: Duration.Input,
+) {
+  const pending = yield* peer.client
+    .mutate({ value: "launch" })
+    .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+  expect(yield* Queue.take(peer.requests)).toBe("launch");
+  yield* TestClock.adjust(silence);
+  peer.resume();
+  return yield* Fiber.join(pending);
+});
+
+it.effect(
+  "gives the server the full ping timeout after an open slower than Effect's interval",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = yield* fixture(undefined, true, "12 seconds");
+        expect(yield* silentAfterSlowOpen(peer, "12 seconds")).toStrictEqual(
+          Exit.succeed("launch"),
+        );
+        expect(yield* Queue.size(peer.disconnected)).toBe(0);
+        expect(peer.received).toEqual(["launch"]);
+      }),
+    ),
+);
+
+it.effect(
+  "still fails a mutation when the server stays silent past the timeout after a slow open",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = yield* fixture(undefined, true, "12 seconds");
+        const exit = yield* silentAfterSlowOpen(peer, "21 seconds");
+        expect(String(Exit.isFailure(exit) && Cause.squash(exit.cause))).toContain(
+          "SocketReadError",
+        );
+        expect(peer.received).toEqual(["launch"]);
+      }),
+    ),
+);
+
+it.effect("gives a slow reconnect the same full ping timeout", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const peer = yield* fixture(undefined, true, "0 seconds");
+      peer.resume();
+      peer.first.close();
+      yield* Queue.take(peer.disconnected);
+      yield* TestClock.adjust("500 millis");
+      yield* peer.opening(yield* peer.nextDial, "12 seconds");
+      expect(yield* silentAfterSlowOpen(peer, "12 seconds")).toStrictEqual(Exit.succeed("launch"));
+      expect(yield* Queue.size(peer.disconnected)).toBe(0);
+      expect(peer.received).toEqual(["launch"]);
     }),
   ),
 );
