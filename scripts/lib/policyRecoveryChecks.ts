@@ -1,6 +1,8 @@
 import * as NodeAssert from "node:assert/strict";
 
 import type {
+  NodeId,
+  OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   RunId,
   ThreadId,
@@ -8,6 +10,7 @@ import type {
   ThreadPolicyState,
 } from "@t3tools/contracts";
 import {
+  policyRecoveryDomain,
   policyRecoveryFollowUp,
   policyRecoveryKind,
   policyRecoveryIdentity,
@@ -28,13 +31,26 @@ export const policyRecoverySelection = {
   config: {},
 };
 
+type RunIdentity = Pick<OrchestrationV2Run, "id" | "userMessageId"> & {
+  readonly policyWork?: OrchestrationV2Run["policyWork"] | undefined;
+};
+
+export const runIdentity = (run: OrchestrationV2Run): RunIdentity => ({
+  id: run.id,
+  userMessageId: run.userMessageId,
+  policyWork: run.policyWork,
+});
+
 /** What the first launch created. Later launches must find the same identities. */
 export interface PolicyRecoveryBaseline {
-  readonly parentRunId: RunId;
   readonly childThreadId: ThreadId;
-  readonly initialRunId: RunId;
-  readonly queuedRunId: RunId;
-  readonly unrelatedRunId: RunId;
+  readonly taskId: NodeId;
+  readonly runs: {
+    readonly parent: RunIdentity;
+    readonly initial: RunIdentity;
+    readonly queued: RunIdentity;
+    readonly unrelated: RunIdentity;
+  };
   readonly proposals: {
     readonly stop: ThreadPolicyApproval;
     readonly decline: ThreadPolicyApproval;
@@ -86,20 +102,27 @@ export const completionNotices = (projection: OrchestrationV2ThreadProjection) =
       : [],
   );
 
-const requireRun = (projection: OrchestrationV2ThreadProjection, runId: RunId, label: string) => {
-  const run = projection.runs.find((candidate) => candidate.id === runId);
+const requireRun = (
+  projection: OrchestrationV2ThreadProjection,
+  original: RunIdentity,
+  label: string,
+) => {
+  const run = projection.runs.find((candidate) => candidate.id === original.id);
   NodeAssert.ok(run, `${label} is retained.`);
+  NodeAssert.equal(run.userMessageId, original.userMessageId, `${label} keeps its message ID.`);
+  NodeAssert.deepEqual(run.policyWork, original.policyWork, `${label} keeps its policy work.`);
   return run;
 };
 
 /** The provider received this run's original input once, in the only turn the run has. */
 const assertDelivered = (
   projection: OrchestrationV2ThreadProjection,
-  runId: RunId,
+  original: RunIdentity,
   text: string,
   label: string,
 ) => {
-  const run = requireRun(projection, runId, label);
+  const run = requireRun(projection, original, label);
+  const runId = run.id;
   const message = projection.messages.find((item) => item.id === run.userMessageId);
   NodeAssert.equal(message?.text, text, `${label} keeps its original message.`);
   const starts = providerStarts(projection).filter((input) => input.runId === runId);
@@ -124,12 +147,13 @@ const assertDelivered = (
 /** Queued work that never reached the provider. */
 const assertUndelivered = (
   projection: OrchestrationV2ThreadProjection,
-  runId: RunId,
+  original: RunIdentity,
   expected: { readonly status: "queued" | "cancelled"; readonly held?: boolean },
   text: string,
   label: string,
 ) => {
-  const run = requireRun(projection, runId, label);
+  const run = requireRun(projection, original, label);
+  const runId = run.id;
   NodeAssert.equal(run.status, expected.status, `${label} is ${expected.status}.`);
   NodeAssert.equal(run.startedAt, null, `${label} never started.`);
   if (expected.held !== undefined)
@@ -145,6 +169,12 @@ const assertUndelivered = (
     NodeAssert.equal(message?.text, text, `${label} keeps its original message.`);
     return;
   }
+  NodeAssert.ok(
+    projection.messages.every(
+      (message) => message.id !== run.userMessageId && message.runId !== runId,
+    ),
+    `${label} left no message.`,
+  );
   for (const { item } of projection.visibleTurnItems) {
     if (item.type !== "user_message") continue;
     NodeAssert.notEqual(item.messageId, run.userMessageId, `${label} left no input by message.`);
@@ -200,8 +230,20 @@ const soleTask = (
   NodeAssert.equal(task.runId, sourceRunId, `${label} belongs to its source run.`);
   NodeAssert.equal(task.childThreadId, child.thread.id, `${label} links its child.`);
   NodeAssert.equal(
-    task.policyOwnership?.pluginId,
-    policyRecoveryIdentity.pluginId,
+    child.thread.lineage.parentThreadId,
+    parent.thread.id,
+    `${label} keeps its child under its parent.`,
+  );
+  NodeAssert.deepEqual(
+    task.policyOwnership,
+    {
+      pluginId: policyRecoveryIdentity.pluginId,
+      domainId: policyRecoveryDomain.localId,
+      kindLocalId: policyRecoveryKind.localId,
+      kindContractVersion: policyRecoveryKind.contractVersion,
+      bindingRevision: 2,
+      key: "review",
+    },
     `${label} keeps its policy owner.`,
   );
   return task;
@@ -233,24 +275,25 @@ export function checkPolicyRecovery(
 
   NodeAssert.deepEqual(
     stop.projection.runs.map((run) => run.id),
-    [baseline.parentRunId],
+    [baseline.runs.parent.id],
     "The stopped thread has only its original run.",
   );
   const parentRun = assertDelivered(
     stop.projection,
-    baseline.parentRunId,
+    baseline.runs.parent,
     policyRecoveryPrompts.delegate,
     "The original request",
   );
-  soleTask(stop.projection, child, parentRun.id, "The held review");
+  const heldTask = soleTask(stop.projection, child, parentRun.id, "The held review");
+  NodeAssert.equal(heldTask.id, baseline.taskId, "The held review keeps its task ID.");
   NodeAssert.deepEqual(
     child.runs.map((run) => run.id).toSorted(),
-    [baseline.initialRunId, baseline.queuedRunId, baseline.unrelatedRunId].toSorted(),
+    [baseline.runs.initial.id, baseline.runs.queued.id, baseline.runs.unrelated.id].toSorted(),
     "The owned child has only its original runs.",
   );
   const initial = assertDelivered(
     child,
-    baseline.initialRunId,
+    baseline.runs.initial,
     policyRecoveryTask(policyRecoveryPrompts.delegate),
     "The owned child's first run",
   );
@@ -262,14 +305,14 @@ export function checkPolicyRecovery(
     );
   assertUndelivered(
     child,
-    baseline.queuedRunId,
+    baseline.runs.queued,
     settled ? { status: "cancelled" } : { status: "queued", ...(first ? {} : { held: true }) },
     policyRecoveryFollowUp,
     "The owned follow-up",
   );
   assertUndelivered(
     child,
-    baseline.unrelatedRunId,
+    baseline.runs.unrelated,
     { status: "queued", ...(first ? {} : { held: true }) },
     unrelatedPrompt,
     "The unrelated request",
@@ -309,7 +352,7 @@ export function checkPolicyRecovery(
   NodeAssert.equal(sources.length, 1, "Approval starts one source run.");
   const source = assertDelivered(
     restore.projection,
-    sources[0]!.id,
+    sources[0]!,
     policyRecoveryPrompts.propose,
     "The approved request",
   );
@@ -318,7 +361,7 @@ export function checkPolicyRecovery(
   NodeAssert.equal(restoredChild.runs.length, 1, "The approved child runs once.");
   const execution = assertDelivered(
     restoredChild,
-    restoredChild.runs[0]!.id,
+    restoredChild.runs[0]!,
     policyRecoveryTask(policyRecoveryPrompts.propose),
     "The approved child",
   );

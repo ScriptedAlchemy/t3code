@@ -36,6 +36,7 @@ import {
   completionNotices,
   policyRecoverySelection,
   providerStarts,
+  runIdentity,
   unrelatedPrompt,
   type PolicyRecoveryBaseline,
   type PolicyRecoveryObservation,
@@ -179,7 +180,22 @@ let browser: Browser | undefined;
 let client: PolicyRecoveryClient | undefined;
 let page: Page | undefined;
 
+const isRunning = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw cause;
+  }
+};
+
 const launch = async (phase: string, routingEntry: string): Promise<Launch> => {
+  const previous = launches.at(-1);
+  if (previous) {
+    enter("waiting for the previous backend to exit");
+    await waitFor(async () => (isRunning(previous.runtime.pid) ? undefined : true));
+  }
   enter(`launching with routing code ${phase}`);
   const running = NodeChildProcess.spawn(
     executable,
@@ -403,11 +419,10 @@ const createWork = async (app: Launch): Promise<PolicyRecoveryBaseline> => {
   await view.open(threads.stop);
   await view.send(policyRecoveryPrompts.delegate, "Submit message");
   const parentRun = await waitForThread(current, threads.stop, held);
-  const childThreadId = await waitForThread(
-    current,
-    threads.stop,
-    (projection) => projection.subagents[0]?.childThreadId ?? undefined,
-  );
+  const { taskId, childThreadId } = await waitForThread(current, threads.stop, (projection) => {
+    const task = projection.subagents[0];
+    return task?.childThreadId ? { taskId: task.id, childThreadId: task.childThreadId } : undefined;
+  });
   const initial = await waitForThread(current, childThreadId, held);
   enter("queueing an owned follow-up");
   await view.send(policyRecoveryPrompts.enqueue, "Steer message");
@@ -443,11 +458,14 @@ const createWork = async (app: Launch): Promise<PolicyRecoveryBaseline> => {
   };
   await view.capture("available");
   return {
-    parentRunId: parentRun.id,
     childThreadId,
-    initialRunId: initial.id,
-    queuedRunId: queued.id,
-    unrelatedRunId: unrelated.id,
+    taskId,
+    runs: {
+      parent: runIdentity(parentRun),
+      initial: runIdentity(initial),
+      queued: runIdentity(queued),
+      unrelated: runIdentity(unrelated),
+    },
     proposals,
   };
 };
@@ -466,7 +484,7 @@ const answerWithoutCode = async (app: Launch, baseline: PolicyRecoveryBaseline) 
   await view.capture("missing");
   await view.button("Stop generation").click();
   await waitForThread(current, baseline.childThreadId, (projection) =>
-    projection.runs.find((run) => run.id === baseline.queuedRunId && run.status === "cancelled"),
+    projection.runs.find((run) => run.id === baseline.runs.queued.id && run.status === "cancelled"),
   );
   await status(threads.stop, "cancelled");
   await view.captureSettled("Cancelled", "missing-stopped");
