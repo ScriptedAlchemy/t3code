@@ -9,6 +9,7 @@ import {
   type ThreadPolicyApproval,
   type ThreadPolicyScope,
 } from "@t3tools/contracts";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -90,7 +91,7 @@ export const readWitness = Effect.fn("PolicyApproval.readWitness")(function* (th
   const thread = yield* projections.getThread(threadId);
   const records = yield* projections.getThreadRecords(threadId, ["runs", "runtimeRequests"], {
     runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
-    latestRunLimit: 1,
+    includeLatestExecutedRun: true,
     runLimit: 257,
     runtimeRequestStatuses: ["pending"],
   });
@@ -102,6 +103,12 @@ export const readWitness = Effect.fn("PolicyApproval.readWitness")(function* (th
     thread.lineage.relationshipToParent === "subagent"
   )
     return yield* new ThreadPolicyRefusal({ threadId, reason: "stale-decision" });
+  // Dropping a queued run does no work, so one that later work already passed is left out.
+  // If it runs after all, it becomes the latest executed run and changes the witness.
+  const latest = latestExecutedRun(records.runs);
+  const runs = records.runs.filter(
+    (run) => run.status !== "queued" || latest === null || run.ordinal > latest.ordinal,
+  );
   // Streaming and presentation writes advance core revisions. Only state that can
   // change admission belongs in the durable witness; fresh revisions fence commit.
   return canonicalJson({
@@ -127,7 +134,7 @@ export const readWitness = Effect.fn("PolicyApproval.readWitness")(function* (th
       limitRecovery: thread.limitRecovery,
       rollbackRequestId: thread.rollbackRequestId,
     },
-    runs: records.runs.map((run) => ({
+    runs: runs.map((run) => ({
       id: run.id,
       ordinal: run.ordinal,
       status: run.status,

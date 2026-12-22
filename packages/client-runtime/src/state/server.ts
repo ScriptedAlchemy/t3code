@@ -2015,6 +2015,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:manage-feature-companions",
       tag: WS_METHODS.serverManageFeatureCompanions,
     }),
+    managePeekabooAccess: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:manage-peekaboo-access",
+      tag: WS_METHODS.serverManagePeekabooAccess,
+    }),
     manageProviderPlugins: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:manage-provider-plugins",
       tag: WS_METHODS.serverManageProviderPlugins,

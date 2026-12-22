@@ -1,9 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
-import { type SettingsSearchItem } from "./settingsSearch";
+import { filterAvailableSettingsSearchItems, type SettingsSearchItem } from "./settingsSearch";
 
 const THEME_ITEM: SettingsSearchItem = { id: "theme", title: "Theme", to: "/settings/appearance" };
 const settingsSearch = vi.hoisted((): { items: ReadonlyArray<SettingsSearchItem> } => ({
@@ -17,7 +18,6 @@ function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
 vi.mock("./useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => settingsSearch.items,
   useHasSecretProvidersEnvironment: () => false,
-  useHasMcpGatewayEnvironment: () => false,
 }));
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
@@ -166,4 +166,46 @@ it("navigates from a section label in the compact search overlay and closes on b
   await search.click();
   await userEvent.keyboard("{Escape}");
   expect(documentEscapes).toBe(1);
+});
+
+it("opens Tools and jumps to the companion and Peekaboo sections without MCP", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1280, 800);
+  const mac = EnvironmentId.make("mac");
+  setup(
+    filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+      tools: new Map([
+        ["feature-companions", [mac]],
+        ["peekaboo-access", [mac]],
+      ]),
+    }),
+  );
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/tools"));
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  for (const [query, name, hash] of [
+    ["computer use", /Peekaboo/, "peekaboo-access"],
+    ["feature companions", /Feature companions/, "feature-companions"],
+  ] as const) {
+    await search.fill(query);
+    await page.getByRole("option", { name }).click();
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location).toMatchObject({ pathname: "/settings/tools", hash }),
+    );
+  }
 });

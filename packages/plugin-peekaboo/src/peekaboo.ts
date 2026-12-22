@@ -219,9 +219,15 @@ export const localHost: PeekabooHost = {
   },
 };
 
+const osPermissions = [
+  ["Screen Recording", "screen-recording"],
+  ["Accessibility", "accessibility"],
+  ["Event Synthesizing", "event-synthesizing"],
+] as const;
 const failed = (reason: Failure) => Effect.fail(reason);
 const unrecognized = () => "peekaboo-incompatible" as const;
-const nativeError = (reason: Failure) => new PluginPreviewError({ code: "capture", reason });
+const nativeError = (reason: Failure | PluginPreviewError) =>
+  typeof reason === "string" ? new PluginPreviewError({ code: "capture", reason }) : reason;
 // Exact-window see publishes a receipt even without an outcome. Background click
 // also projects the same target as target_identity.
 const matchesTarget = (
@@ -301,18 +307,22 @@ export function makePeekaboo(host: PeekabooHost) {
         Schema.decodeUnknownEffect(schema)(data).pipe(Effect.mapError(unrecognized)),
       ),
     );
-  const ready = Effect.gen(function* () {
+  // Reads the Bridge's grants. Peekaboo never prompts for a status read.
+  const grants = Effect.gen(function* () {
     if (host.platform !== "darwin") return yield* failed("unsupported-host");
     const status = yield* command(
       ["permissions", "status"],
       permissions,
       "peekaboo-bridge-unavailable",
     );
-    const granted = (name: string) =>
-      status.permissions.some((p) => p.name === name && p.isGranted);
-    if (!granted("Screen Recording")) return yield* failed("screen-recording-denied");
-    if (!granted("Accessibility")) return yield* failed("accessibility-denied");
-    if (!granted("Event Synthesizing")) return yield* failed("event-synthesizing-denied");
+    return osPermissions.map(([name, permission]) => ({
+      permission,
+      granted: status.permissions.some((p) => p.name === name && p.isGranted),
+    }));
+  });
+  const ready = Effect.gen(function* () {
+    const missing = (yield* grants).find((grant) => !grant.granted);
+    if (missing) return yield* failed(`${missing.permission}-denied`);
   });
   const apps = Effect.gen(function* () {
     yield* ready;
@@ -357,6 +367,7 @@ export function makePeekaboo(host: PeekabooHost) {
   const capture = Effect.fn("Peekaboo.capture")(function* ({
     target,
     purpose,
+    authorize,
   }: Parameters<FeaturePreviewImplementation["capture"]>[0]) {
     const selected = yield* resolve(target);
     const directory = yield* Effect.acquireRelease(
@@ -368,6 +379,7 @@ export function makePeekaboo(host: PeekabooHost) {
     );
     const file = NodePath.join(directory, "window.png");
     const captured = yield* Clock.currentTimeMillis;
+    yield* authorize;
     const response = yield* execute(
       ["see", ...selected.args, "--no-elements", "--format", "png", "--path", file],
       "window-lost",
@@ -434,73 +446,77 @@ export function makePeekaboo(host: PeekabooHost) {
       }),
     };
   }, Effect.mapError(nativeError));
-  const click = Effect.fn("Peekaboo.click")(
-    function* ({
-      target,
-      receipt: token,
-      x,
-      y,
-      authorize,
-    }: Parameters<NonNullable<FeaturePreviewImplementation["click"]>>[0]) {
-      const frame = yield* Schema.decodeEffect(receipt)(token).pipe(
-        Effect.mapError(() => "stale-observation" as const),
-      );
-      if (frame.appId !== target.sourceSessionId || frame.windowId !== target.targetId)
-        return yield* failed("window-lost");
-      if (
-        !Number.isInteger(x) ||
-        !Number.isInteger(y) ||
-        x < 0 ||
-        y < 0 ||
-        x >= frame.bounds.width ||
-        y >= frame.bounds.height
-      )
-        return yield* failed("invalid-point");
-      const selected = yield* resolve(target);
-      if (!matchesList(frame.bounds, selected.bounds)) return yield* failed("window-changed");
-      yield* authorize;
-      const age = (yield* Clock.currentTimeMillis) - frame.captured;
-      if (age < 0 || age > 10_000) return yield* failed("stale-observation");
-      const response = yield* execute(
-        ["click", ...selected.args, "--snapshot", frame.snapshot, "--at", x + "," + y],
-        "input-unconfirmed",
-      ).pipe(
-        Effect.mapError((reason) => new PluginPreviewError({ code: "input-uncertain", reason })),
-      );
-      const { data, effect, outcome } = response;
-      const uncertain = new PluginPreviewError({
-        code: "input-uncertain",
-        reason: "input-unconfirmed",
-      });
-      if (
-        effect !== "confirmed" ||
-        !isConfirmedChange(outcome) ||
-        !matchesTarget(response, target, "click") ||
-        !isClick(data)
-      )
-        return yield* uncertain;
-      const { targetPoint } = data;
-      const { coordinate } = targetPoint;
-      const { targetPID, targetWindow } = coordinate;
-      if (
-        String(data.targetWindowId) !== target.targetId ||
-        (targetPoint.snapshotId !== undefined && targetPoint.snapshotId !== frame.snapshot) ||
-        String(targetPID) !== selected.pid ||
-        targetWindow.windowID !== data.targetWindowId ||
-        !matchesBounds(targetWindow.bounds, frame.bounds) ||
-        ![data.inputCoordinates, targetPoint.original, coordinate.input].every((p) =>
-          at(p, x, y),
-        ) ||
-        ![
-          data.screenCoordinates,
-          data.clickLocation,
-          targetPoint.resolved,
-          coordinate.resolved,
-        ].every((p) => at(p, frame.bounds.x + x, frame.bounds.y + y))
-      )
-        return yield* uncertain;
+  const click = Effect.fn("Peekaboo.click")(function* ({
+    target,
+    receipt: token,
+    x,
+    y,
+    authorize,
+  }: Parameters<NonNullable<FeaturePreviewImplementation["click"]>>[0]) {
+    const frame = yield* Schema.decodeEffect(receipt)(token).pipe(
+      Effect.mapError(() => "stale-observation" as const),
+    );
+    if (frame.appId !== target.sourceSessionId || frame.windowId !== target.targetId)
+      return yield* failed("window-lost");
+    if (
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      x < 0 ||
+      y < 0 ||
+      x >= frame.bounds.width ||
+      y >= frame.bounds.height
+    )
+      return yield* failed("invalid-point");
+    const selected = yield* resolve(target);
+    if (!matchesList(frame.bounds, selected.bounds)) return yield* failed("window-changed");
+    yield* authorize;
+    const age = (yield* Clock.currentTimeMillis) - frame.captured;
+    if (age < 0 || age > 10_000) return yield* failed("stale-observation");
+    const response = yield* execute(
+      ["click", ...selected.args, "--snapshot", frame.snapshot, "--at", x + "," + y],
+      "input-unconfirmed",
+    ).pipe(
+      Effect.mapError((reason) => new PluginPreviewError({ code: "input-uncertain", reason })),
+    );
+    const { data, effect, outcome } = response;
+    const uncertain = new PluginPreviewError({
+      code: "input-uncertain",
+      reason: "input-unconfirmed",
+    });
+    if (
+      effect !== "confirmed" ||
+      !isConfirmedChange(outcome) ||
+      !matchesTarget(response, target, "click") ||
+      !isClick(data)
+    )
+      return yield* uncertain;
+    const { targetPoint } = data;
+    const { coordinate } = targetPoint;
+    const { targetPID, targetWindow } = coordinate;
+    if (
+      String(data.targetWindowId) !== target.targetId ||
+      (targetPoint.snapshotId !== undefined && targetPoint.snapshotId !== frame.snapshot) ||
+      String(targetPID) !== selected.pid ||
+      targetWindow.windowID !== data.targetWindowId ||
+      !matchesBounds(targetWindow.bounds, frame.bounds) ||
+      ![data.inputCoordinates, targetPoint.original, coordinate.input].every((p) => at(p, x, y)) ||
+      ![
+        data.screenCoordinates,
+        data.clickLocation,
+        targetPoint.resolved,
+        coordinate.resolved,
+      ].every((p) => at(p, frame.bounds.x + x, frame.bounds.y + y))
+    )
+      return yield* uncertain;
+  }, Effect.mapError(nativeError));
+  return {
+    apps,
+    windows,
+    implementation: {
+      declaration: preview,
+      capture,
+      click,
+      readiness: grants.pipe(Effect.mapError(nativeError)),
     },
-    Effect.mapError((error) => (typeof error === "string" ? nativeError(error) : error)),
-  );
-  return { apps, windows, implementation: { declaration: preview, capture, click } };
+  };
 }

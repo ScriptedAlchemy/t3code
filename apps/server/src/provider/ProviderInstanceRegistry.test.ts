@@ -31,6 +31,7 @@ import {
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -47,6 +48,8 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
@@ -228,7 +231,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     Layer.provideMerge(layerBase),
   );
 
-  it.effect("replaces only the selected account's catalog and retires its prepared inputs", () =>
+  it.effect("refreshes the prepared catalog in open sessions on just one account", () =>
     Effect.gen(function* () {
       const id = ProviderInstanceId.make("codex_route");
       const otherId = ProviderInstanceId.make("codex_other");
@@ -255,6 +258,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const selected = withProviderPreparationSelection(configured, selectedRoute);
       const inputs = createPreparedProviderInputs();
       const created: Parameters<typeof CodexDriver.create>[0][] = [];
+      const turns: McpToolkitSupport.ScriptedStartedTurn[] = [];
       const models = [
         {
           slug: "vendor/model",
@@ -283,11 +287,18 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
                 driverKind: CodexDriver.driverKind,
                 continuationKey: "direct",
               },
-              orchestrationAdapter: {},
+              orchestrationAdapter: McpToolkitSupport.makeScriptedProviderAdapter({
+                instanceId: input.instanceId,
+                driver: CodexDriver.driverKind,
+                model: "Other/Model",
+                cwd: "/workspace",
+                capabilities: CodexProviderCapabilities,
+                turns,
+              }),
               snapshot: {
                 getSnapshot: Effect.succeed(snapshot),
                 refresh: Effect.succeed(snapshot),
-                streamChanges: Stream.empty,
+                streamChanges: Stream.make(snapshot),
               },
               snapshotForCwd: () => Effect.succeed({ ...snapshot, workspaceModels: models }),
             } as unknown as ProviderInstance;
@@ -295,6 +306,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       };
       let preparations = 0;
       let disposed = 0;
+      let credential = "fixture-key";
+      let offline = false;
       const ids = ["vendor/model", "Other/Model", "traex/gpt-6.2-sol", "gpt-6.2-sol"] as const;
       let catalog: NonNullable<ProviderPreparationPatch["catalog"]> = {
         endpoint: 2,
@@ -326,9 +339,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
                       disposed++;
                     }),
                   );
+                  if (offline) return yield* Effect.fail("private transport detail");
                   return {
-                    config: { customModels: ["bridge"] },
-                    environment: [{ name: "VISIBLE", value: "prepared", sensitive: false }],
+                    config: { customModels: catalog.models },
+                    environment: [{ name: "VISIBLE", value: credential, sensitive: true }],
                     continuationKey: "fixture",
                     catalog,
                   };
@@ -395,7 +409,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(created[0]?.config.customModels).toEqual([]);
       expect(created[0]?.environment).toEqual([
         env[1],
-        { name: "VISIBLE", value: "prepared", sensitive: false },
+        { name: "VISIBLE", value: "fixture-key", sensitive: true },
       ]);
       expect(created[1]?.config.customModels).toEqual(["saved"]);
       expect(inputs.get(driver.driverKind, id, selected)?.input).toMatchObject({
@@ -403,13 +417,67 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       });
       expect(inputs.get(driver.driverKind, id, configured)).toBeUndefined();
 
+      const open = (model: string) => AdapterHarness.open(prepared.orchestrationAdapter, { model });
+      const session = yield* open("Other/Model");
+      const thread = yield* session.ensureThread();
+      yield* thread.startTurn("already running");
+      const added = "Local/Flash-1214";
+      const updated = {
+        endpoint: 2,
+        models: [added, "vendor/model", "traex/gpt-6.2-sol", added],
+        displayNames: [[added, "Local Flash"]],
+      } as const;
+      catalog = updated;
+      expect((yield* prepared.snapshot.refresh).models).toEqual(reordered);
+      expect(preparations).toBe(1);
+      expect((yield* Effect.flip(open(added)))._tag).toBe("ProviderAdapterProtocolError");
+      yield* prepared.refreshModels!();
+      const refreshed = yield* prepared.snapshot.getSnapshot;
+      expect(refreshed.preparationCatalog).toEqual({
+        ...snapshot.preparationCatalog,
+        modelCount: 3,
+      });
+      expect(refreshed.continuation).toEqual(snapshot.continuation);
+      expect(refreshed.models.map(({ slug, name }) => [slug, name])).toEqual([
+        ["vendor/model", "Friendly Name"],
+        [added, "Local Flash"],
+        ["traex/gpt-6.2-sol", "Driver Sol"],
+      ]);
+      expect((yield* prepared.snapshotForCwd!("/workspace")).workspaceModels).toEqual(
+        refreshed.models,
+      );
+      expect(yield* Stream.runCollect(prepared.snapshot.streamChanges)).toEqual([refreshed]);
+      expect(created[0]?.preparedModelIds).toEqual([added, "vendor/model", "traex/gpt-6.2-sol"]);
+      expect(yield* registry.getInstance(id)).toBe(prepared);
+      expect(disposed).toBe(1);
+      yield* open(added);
+      for (const model of ["Other/Model", added.toLowerCase(), "Local Flash", "alias"]) {
+        expect((yield* Effect.flip(open(model)))._tag).toBe("ProviderAdapterProtocolError");
+        const start = thread.startTurn("invalid", { modelSelection: { instanceId: id, model } });
+        expect((yield* Effect.flip(start))._tag).toBe("ProviderAdapterProtocolError");
+      }
+      catalog = { ...updated, endpoint: 1, models: ["wrong-route"] };
+      yield* Effect.flip(prepared.refreshModels!());
+      catalog = { ...updated, models: ["wrong-account"] };
+      credential = "different-key";
+      yield* Effect.flip(prepared.refreshModels!());
+      offline = true;
+      const failure = yield* Effect.flip(prepared.refreshModels!());
+      expect(failure.detail).not.toContain("private transport detail");
+      expect((yield* prepared.snapshot.refresh).models).toEqual(refreshed.models);
+      yield* thread.startTurn("next", { modelSelection: { instanceId: id, model: added } });
+      expect(turns.map(({ turn }) => turn.modelSelection.model)).toEqual(["Other/Model", added]);
+      expect(direct.refreshModels).toBeUndefined();
+      expect(created).toHaveLength(2);
+      offline = false;
+      credential = "fixture-key";
+
       const removed = withProviderPreparationSelection(configured, "example/preparation#removed");
       yield* mutator.reconcile({ [id]: removed, [otherId]: configured });
       expect(yield* registry.getInstance(id)).toBeUndefined();
       expect((yield* registry.listUnavailable)[0]?.unavailableReason).toContain("unavailable");
       expect(inputs.get(driver.driverKind, id, selected)).toBeUndefined();
-      expect(disposed).toBe(1);
-      expect(preparations).toBe(1);
+      expect(disposed).toBe(preparations);
       expect(yield* registry.getInstance(otherId)).toBe(direct);
 
       catalog = { endpoint: 2, models: ids };

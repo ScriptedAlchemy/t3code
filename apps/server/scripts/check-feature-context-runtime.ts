@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import * as NodeAssert from "node:assert/strict";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -26,10 +27,17 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { acquireThreadContextArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
 import { makeThread, threadCreatedEvent } from "../testkit/PersistenceFixtures.ts";
@@ -360,9 +368,416 @@ const proof = Effect.gen(function* () {
   );
 });
 
+const RecoveryPhase = Schema.Literals(["unsent", "pending", "missing", "accepted", "recovered"]);
+type RecoveryPhase = typeof RecoveryPhase.Type;
+const StoredDelivery = Schema.Struct({
+  deliveryId: Schema.String,
+  messageId: Schema.String,
+  planDigest: Schema.String,
+  status: ContextDeliveryStore.DeliveryStatus,
+});
+const RecoveryCheckpoint = Schema.fromJsonString(
+  Schema.Struct({
+    phase: RecoveryPhase,
+    pid: Schema.Int,
+    cursor: Schema.String,
+    deliveries: Schema.Array(StoredDelivery),
+  }),
+);
+const encodeCheckpoint = Schema.encodeEffect(RecoveryCheckpoint);
+const decodeCheckpoint = Schema.decodeUnknownEffect(RecoveryCheckpoint);
+const checkpointPrefix = "Context process checkpoint ";
+const refusedMessage = "context-crash-before-dispatch";
+const consumedMessage = "context-crash-after-consumption";
+const classifyUnacknowledged = () => "uncertain" as const;
+
+const deliveryIdentity = ({
+  deliveryId,
+  messageId,
+  planDigest,
+  status,
+}: typeof StoredDelivery.Type) => ({ deliveryId, messageId, planDigest, status });
+const publicReceipt = (row: typeof StoredDelivery.Type) => ({
+  ...row,
+  status: row.status === "pending" ? ("uncertain" as const) : row.status,
+});
+const storedDeliveriesSql = `
+  SELECT delivery_id AS deliveryId, json_extract(request_json, '$.messageId') AS messageId,
+    plan_digest AS planDigest, status
+  FROM plugin_context_deliveries
+  WHERE environment_id = ? AND project_id = ? AND thread_id = ?
+  ORDER BY delivery_id`;
+const owner = [scope.environmentId, scope.projectId, scope.threadId] as const;
+const readStoredDeliveries = Schema.decodeUnknownSync(Schema.Array(StoredDelivery));
+
+const recoveryChild = Command.make(
+  "recovery-child",
+  {
+    phase: Flag.Literals("phase", RecoveryPhase.literals),
+    directory: Flag.String("directory"),
+    notesEntry: Flag.String("notes-entry"),
+    policyEntry: Flag.String("policy-entry"),
+    cursor: Flag.String("cursor"),
+  },
+  ({ phase, directory, notesEntry, policyEntry, cursor }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stdin } = yield* Stdio.Stdio;
+      const releases = [notes.release(notesEntry), policy.release(policyEntry)];
+      const database = path.join(directory, "state.sqlite");
+      const providerLog = path.join(directory, "provider-effects.txt");
+      yield* Effect.gen(function* () {
+        const runtime = yield* FeatureRuntime.FeatureRuntime;
+        const registry = yield* ContextRegistry.ContextRegistry;
+        const coordinator = yield* ContextCoordinator.ContextCoordinator;
+        const journal = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const sql = yield* SqlClient.SqlClient;
+        yield* Effect.addFinalizer(() =>
+          fs
+            .writeFileString(path.join(directory, `${phase}.finalized`), "closed")
+            .pipe(Effect.orDie),
+        );
+        NodeAssert.deepEqual(
+          runtime.catalog.map((entry) => entry.available),
+          [phase !== "missing", phase !== "missing"],
+        );
+        const checkpoint = Effect.fn("ContextProof.checkpoint")(function* (position: string) {
+          const deliveries = readStoredDeliveries(yield* sql.unsafe(storedDeliveriesSql, owner));
+          const projected = (yield* journal.read(scope)).map(({ request, ...row }) =>
+            deliveryIdentity({ ...row, messageId: request.messageId }),
+          );
+          NodeAssert.deepEqual(
+            projected.toSorted((a, b) => a.deliveryId.localeCompare(b.deliveryId)),
+            deliveries
+              .map(publicReceipt)
+              .toSorted((a, b) => a.deliveryId.localeCompare(b.deliveryId)),
+          );
+          const [mode] = yield* sql<{ journal_mode: string }>`PRAGMA journal_mode`;
+          NodeAssert.equal(mode?.journal_mode, "wal");
+          yield* Console.log(
+            checkpointPrefix +
+              (yield* encodeCheckpoint({ phase, pid: process.pid, cursor: position, deliveries })),
+          );
+        });
+        // The parent's pipe keeps the crash checkpoint live and closes if the parent exits early.
+        const awaitTermination = Stream.runDrain(stdin).pipe(
+          Effect.andThen(Effect.die(new Error(`Parent closed the ${phase} checkpoint`))),
+        );
+        const consume = Effect.fn("ContextProof.consume")(function* (id: string, context: string) {
+          const blocks = context.split("\n\n");
+          NodeAssert.equal(blocks.length, 2);
+          NodeAssert.match(blocks[0]!, /\nProject policy: /);
+          NodeAssert.match(blocks[1]!, /\nProject note: /);
+          const file = yield* fs.open(providerLog, { flag: "a" });
+          yield* file.writeAll(new TextEncoder().encode(id + "\n"));
+          yield* file.sync;
+        }, Effect.scoped);
+        const forbidSend = () => Effect.die(new Error(`Unexpected provider dispatch in ${phase}`));
+        const refuseReplay = Effect.fn("ContextProof.refuseReplay")(function* (
+          id: string,
+          reason: "uncertain" | "already-delivered",
+        ) {
+          const input = delivery(id);
+          NodeAssert.equal(
+            (yield* Effect.flip(coordinator.checkReplay(input.turn))).reason,
+            reason,
+          );
+          NodeAssert.equal(
+            (yield* Effect.flip(coordinator.deliver(input, forbidSend, classifyUnacknowledged)))
+              .reason,
+            reason,
+          );
+        });
+
+        switch (phase) {
+          case "unsent": {
+            yield* seed(scope.environmentId);
+            const initialCursor = (yield* journal.observations(scope, policy.identity.pluginId, {}))
+              .cursor;
+            let prepared = false;
+            const failure = yield* Effect.flip(
+              coordinator.deliver(
+                {
+                  ...delivery(refusedMessage),
+                  isCurrent: Effect.sync(() => !prepared),
+                  onPrepared: () => {
+                    prepared = true;
+                  },
+                },
+                forbidSend,
+                classifyUnacknowledged,
+              ),
+            );
+            NodeAssert.equal(failure._tag, "ContextPreparationError");
+            NodeAssert.equal(failure.reason, "stale");
+            yield* coordinator.checkReplay(delivery(refusedMessage).turn);
+            return yield* checkpoint(initialCursor).pipe(Effect.andThen(awaitTermination));
+          }
+          case "pending":
+            return yield* coordinator.deliver(
+              delivery(consumedMessage),
+              (context) =>
+                consume(consumedMessage, context).pipe(
+                  Effect.andThen(checkpoint(cursor)),
+                  Effect.andThen(awaitTermination),
+                ),
+              classifyUnacknowledged,
+            );
+          case "missing":
+            yield* refuseReplay(consumedMessage, "uncertain");
+            yield* coordinator.checkReplay(delivery(refusedMessage).turn);
+            NodeAssert.equal(
+              (yield* Effect.flip(
+                coordinator.deliver(delivery(refusedMessage), forbidSend, classifyUnacknowledged),
+              )).reason,
+              "unavailable",
+            );
+            return yield* checkpoint(cursor);
+          case "accepted":
+            yield* refuseReplay(consumedMessage, "uncertain");
+            yield* coordinator.deliver(
+              delivery(refusedMessage),
+              (context) => consume(refusedMessage, context),
+              classifyUnacknowledged,
+            );
+            return yield* checkpoint(cursor).pipe(Effect.andThen(awaitTermination));
+          case "recovered": {
+            yield* refuseReplay(consumedMessage, "uncertain");
+            yield* refuseReplay(refusedMessage, "already-delivered");
+            const registration = registry.get(policy.identity.pluginId, policy.declaration.localId);
+            NodeAssert.ok(registration);
+            const request = { ...delivery(refusedMessage).turn, scope };
+            const invocation = registration.invocation(request);
+            const history = yield* invocation.queryDeliveries({});
+            const records = (yield* journal.read(scope)).map(({ request, ...row }) =>
+              deliveryIdentity({ ...row, messageId: request.messageId }),
+            );
+            const byId = (a: typeof StoredDelivery.Type, b: typeof StoredDelivery.Type) =>
+              a.deliveryId.localeCompare(b.deliveryId);
+            NodeAssert.equal(history.coverage, "unknown");
+            NodeAssert.equal(history.nextCursor, null);
+            NodeAssert.deepEqual(
+              history.items.map(({ receipt }) => deliveryIdentity(receipt)).toSorted(byId),
+              records.toSorted(byId),
+            );
+            const observations = yield* invocation.readDeliveryObservations({ cursor });
+            NodeAssert.equal(observations.hasMore, false);
+            NodeAssert.equal(observations.resync, undefined);
+            const [unsent, pending, accepted] = ["unsent", "uncertain", "accepted"].map(
+              (status) => {
+                const record = records.find((row) => row.status === status);
+                NodeAssert.ok(record);
+                return record;
+              },
+            );
+            NodeAssert.deepEqual(
+              observations.items.map(({ receipt }) => {
+                NodeAssert.equal(receipt.contributorId, policy.declaration.localId);
+                NodeAssert.equal(receipt.releaseId, policy.identity.releaseId);
+                return deliveryIdentity(receipt);
+              }),
+              [
+                { ...unsent, status: "uncertain" },
+                unsent,
+                pending,
+                { ...accepted, status: "uncertain" },
+                accepted,
+              ],
+            );
+            NodeAssert.deepEqual(
+              yield* invocation.readDeliveryObservations({ cursor }),
+              observations,
+            );
+            const caughtUp = yield* invocation.readDeliveryObservations({
+              cursor: observations.cursor,
+            });
+            NodeAssert.deepEqual(caughtUp.items, []);
+            NodeAssert.equal(caughtUp.resync, undefined);
+            const otherOwner = registration.invocation({
+              ...request,
+              scope: { ...scope, threadId: ThreadId.make("unrelated-thread") },
+            });
+            NodeAssert.deepEqual((yield* otherOwner.queryDeliveries({})).items, []);
+            const refusedCursor = yield* otherOwner.readDeliveryObservations({ cursor });
+            NodeAssert.equal(refusedCursor.resync, "invalid-cursor");
+            NodeAssert.deepEqual(refusedCursor.items, []);
+            return yield* checkpoint(cursor);
+          }
+        }
+      }).pipe(Effect.provide(host(database, scope.environmentId, releases)), Effect.scoped);
+    }),
+);
+
+const processRecovery = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-context-process-recovery-" });
+  const { entry: notesEntry } = yield* acquireThreadContextArtifacts(0, "context-notes-node");
+  const { entry: policyEntry } = yield* acquireThreadContextArtifacts(0, "context-policy-node");
+  const unavailable = (entry: string) => new URL("./missing/mf-manifest.json", entry).href;
+  const runPhase = Effect.fn("ContextProof.runPhase")(
+    function* (phase: RecoveryPhase, cursor = "") {
+      const crash = phase === "unsent" || phase === "pending" || phase === "accepted";
+      const child = yield* spawner.spawn(
+        ChildProcess.make(
+          process.execPath,
+          [
+            import.meta.filename,
+            "recovery-child",
+            "--phase",
+            phase,
+            "--directory",
+            directory,
+            "--notes-entry",
+            phase === "missing" ? unavailable(notesEntry) : notesEntry,
+            "--policy-entry",
+            phase === "missing" ? unavailable(policyEntry) : policyEntry,
+            "--cursor",
+            cursor,
+          ],
+          {
+            detached: false,
+            stdin: "pipe",
+            stdout: "pipe",
+            stderr: "inherit",
+            env: { HOME: directory, USERPROFILE: directory, T3CODE_HOME: directory },
+            extendEnv: false,
+            forceKillAfter: "3 seconds",
+          },
+        ),
+      );
+      const diagnosticLines: string[] = [];
+      const result = yield* child.stdout.pipe(
+        Stream.decodeText(),
+        Stream.splitLines,
+        Stream.tap((line) =>
+          Effect.sync(() => {
+            diagnosticLines.push(line);
+            if (diagnosticLines.length > 20) diagnosticLines.shift();
+          }),
+        ),
+        Stream.filter((line) => line.startsWith(checkpointPrefix)),
+        Stream.mapEffect((line) => decodeCheckpoint(line.slice(checkpointPrefix.length))),
+        Stream.runHead,
+      );
+      if (Option.isNone(result)) {
+        const status = yield* child.exitStatus;
+        return yield* Effect.die(
+          new Error(
+            `Missing ${phase} checkpoint (${status._tag === "Exited" ? status.code : status.signal})\n${diagnosticLines.join("\n")}`,
+          ),
+        );
+      }
+      NodeAssert.equal(result.value.phase, phase);
+      NodeAssert.equal(result.value.pid, child.pid);
+      NodeAssert.notEqual(child.pid, process.pid);
+      if (crash) {
+        yield* child.kill({ killSignal: "SIGKILL", forceKillAfter: "3 seconds" });
+      }
+      const status = yield* child.exitStatus;
+      NodeAssert.deepEqual(
+        status,
+        crash ? { _tag: "Signaled", signal: "SIGKILL" } : { _tag: "Exited", code: 0 },
+      );
+      const finalized = yield* fs.exists(path.join(directory, `${phase}.finalized`));
+      NodeAssert.equal(finalized, !crash);
+      let walBytes: string | undefined;
+      if (crash) {
+        const wal = yield* fs.stat(path.join(directory, "state.sqlite-wal"));
+        NodeAssert.ok(wal.size > 32n, `${phase} must leave SQLite WAL frames after SIGKILL`);
+        walBytes = wal.size.toString();
+      }
+      const providerEffects = (yield* fs
+        .readFileString(path.join(directory, "provider-effects.txt"))
+        .pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(""),
+          ),
+        ))
+        .trim()
+        .split("\n")
+        .filter(Boolean);
+      yield* Console.log("Context process recovery receipt", {
+        ...result.value,
+        status,
+        finalized,
+        walBytes,
+        providerEffects,
+      });
+      return { ...result.value, providerEffects };
+    },
+    Effect.scoped,
+    Effect.timeout("45 seconds"),
+  );
+
+  const unsent = yield* runPhase("unsent");
+  const first = unsent.deliveries[0];
+  NodeAssert.ok(first);
+  NodeAssert.equal(first.messageId, refusedMessage);
+  NodeAssert.equal(first.status, "unsent");
+  NodeAssert.equal(unsent.deliveries.length, 1);
+  NodeAssert.deepEqual(unsent.providerEffects, []);
+
+  const pending = yield* runPhase("pending", unsent.cursor);
+  NodeAssert.equal(pending.deliveries.length, 2);
+  NodeAssert.deepEqual(
+    pending.deliveries.find((row) => row.deliveryId === first.deliveryId),
+    first,
+  );
+  const inFlight = pending.deliveries.find((row) => row.messageId === consumedMessage);
+  NodeAssert.ok(inFlight);
+  NodeAssert.equal(inFlight.status, "pending");
+  NodeAssert.deepEqual(pending.providerEffects, [consumedMessage]);
+
+  const missing = yield* runPhase("missing", unsent.cursor);
+  NodeAssert.deepEqual(missing.deliveries, pending.deliveries);
+  NodeAssert.deepEqual(missing.providerEffects, pending.providerEffects);
+
+  const accepted = yield* runPhase("accepted", unsent.cursor);
+  NodeAssert.equal(accepted.deliveries.length, 3);
+  NodeAssert.deepEqual(
+    accepted.deliveries.filter((row) => row.status !== "accepted"),
+    pending.deliveries,
+  );
+  const settled = accepted.deliveries.find((row) => row.status === "accepted");
+  NodeAssert.ok(settled);
+  NodeAssert.equal(settled.messageId, refusedMessage);
+  NodeAssert.equal(new Set(accepted.deliveries.map(({ deliveryId }) => deliveryId)).size, 3);
+  NodeAssert.ok(accepted.deliveries.every(({ planDigest }) => planDigest.length > 0));
+  NodeAssert.deepEqual(accepted.providerEffects, [consumedMessage, refusedMessage]);
+
+  const recovered = yield* runPhase("recovered", unsent.cursor);
+  NodeAssert.deepEqual(recovered.deliveries, accepted.deliveries);
+  NodeAssert.deepEqual(recovered.providerEffects, accepted.providerEffects);
+  NodeAssert.equal(
+    new Set([unsent, pending, missing, accepted, recovered].map(({ pid }) => pid)).size,
+    5,
+  );
+  yield* Effect.sync(() => {
+    using database = new NodeSqlite.DatabaseSync(path.join(directory, "state.sqlite"), {
+      readOnly: true,
+    });
+    NodeAssert.equal(database.prepare("PRAGMA quick_check").get()?.quick_check, "ok");
+    NodeAssert.deepEqual(
+      readStoredDeliveries(database.prepare(storedDeliveriesSql).all(...owner)),
+      accepted.deliveries,
+    );
+  });
+  yield* Console.log(
+    "Context process recovery passed with five fresh processes, three SIGKILL checkpoints, durable owner-scoped history and two controlled provider effects.",
+  );
+});
+
 if (import.meta.main) {
-  Command.run(
-    Command.make("check-feature-context-runtime", {}, () => proof),
-    { version: "0.0.0" },
-  ).pipe(Effect.scoped, Effect.provide(NodeServices.layer), NodeRuntime.runMain);
+  const command = Command.make("check-feature-context-runtime", {}, () =>
+    Effect.scoped(proof).pipe(Effect.andThen(Effect.scoped(processRecovery))),
+  ).pipe(Command.withSubcommands([recoveryChild]));
+  Command.run(command, { version: "0.0.0" }).pipe(
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+    NodeRuntime.runMain,
+  );
 }

@@ -142,7 +142,7 @@ export const FeatureContextDeliveryObservation = Schema.Struct({
   nativeBoundary: Schema.optionalKey(
     Schema.Struct({
       session: FeatureContextNativeSession,
-      reason: Schema.Literals(["identified", "replaced", "compacted", "closed"]),
+      reason: Schema.Literals(["identified", "replaced", "compacted", "closed", "rolled-back"]),
     }),
   ),
 });
