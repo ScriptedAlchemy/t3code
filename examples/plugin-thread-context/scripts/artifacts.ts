@@ -17,7 +17,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 const artifactDirectories = {
   node: "federation/node",
   "thread-policy-node": "thread-policy/node",
-  "thread-routing-node": "federation/thread-routing-node",
+  "thread-routing-node": "thread-routing/node",
   "thread-continuation-node": "thread-continuation/node",
   "context-notes-node": "context/notes-node",
   "context-policy-node": "context/policy-node",
@@ -99,8 +99,7 @@ export const acquireThreadContextArtifacts = (
     target === "node" ? { transaction: "transaction/node", scoring: "scoring/node" } : {},
   );
 
-export const acquirePreviewArtifacts = (port: number) =>
-  acquireArtifacts(port, "federation/preview-node");
+export const acquirePreviewArtifacts = (port: number) => acquireArtifacts(port, "preview/node");
 
 /** Promise adapter for the existing packaged-app script; every server resource belongs to this scope. */
 export async function serveThreadContextArtifacts(port = 3103) {
