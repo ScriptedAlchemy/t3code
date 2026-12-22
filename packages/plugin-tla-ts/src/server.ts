@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import type { PluginOperationJson } from "@t3tools/contracts";
 import {
   FeatureContextInvocation,
+  type FeatureContextDeliveryPage,
   type FeatureContextImplementation,
   type FeatureContextReadError,
 } from "@t3tools/plugin-api/feature-context";
@@ -49,6 +50,8 @@ declare const __TLA_TS_PROJECT_WORKER__: FeatureProjectWorkerDeclaration;
 type Query<E> = (
   input: typeof WorkerInput.Type,
 ) => Effect.Effect<typeof PluginOperationJson.Type, E>;
+
+type Deliveries = Pick<FeatureContextDeliveryPage, "items" | "coverage">;
 
 const CONTEXT_TIMEOUT = "2500 millis";
 const READ_TIMEOUT = "8 seconds";
@@ -139,29 +142,11 @@ const contextQuery = Effect.gen(function* () {
   FeatureContextInvocation
 >;
 
-const collect: FeatureContextImplementation["collect"] = Effect.fn("TlaTs.collect")(function* () {
-  const query = yield* contextQuery;
-  if (!query) return [];
-  const { readWorkspace } = yield* FeatureEvidence;
-  const workspace = yield* readWorkspace;
-  const directory = `${workspace.worktreePath ?? workspace.workspaceRoot}/${MODEL_DIRECTORY}`;
-  const info = yield* Effect.tryPromise({
-    try: () => NodeFSP.lstat(directory),
-    catch: () => "unavailable" as const,
-  }).pipe(Effect.option);
-  if (Option.isNone(info) || !info.value.isDirectory()) return [];
-  const report = yield* runCheck(query).pipe(Effect.timeoutOption(CONTEXT_TIMEOUT));
-  if (Option.isNone(report)) return [];
-  const items = reportItems(report.value);
-  if (items.length === 0) return [];
-  const invocation = yield* FeatureContextInvocation;
-  const { id, continuityEpoch } = yield* invocation.readNativeSession;
-  const latest = (sourceId: string) =>
-    invocation.queryDeliveries({
-      source: { sourceId },
-      nativeSession: { id, continuityEpoch },
-      limit: 1,
-    });
+/** The items the agent has not been told, given the latest delivery that named a source. */
+export const unreported = Effect.fn("TlaTs.unreported")(function* <E>(
+  items: ReturnType<typeof reportItems>,
+  latest: (sourceId: string) => Effect.Effect<Deliveries, E>,
+) {
   const fresh = [];
   for (const item of items) {
     const { items: deliveries, coverage } = yield* latest(item.sourceId);
@@ -183,6 +168,32 @@ const collect: FeatureContextImplementation["collect"] = Effect.fn("TlaTs.collec
   const pendingViolation = fresh.some((item) => item.status === "violation");
   return fresh.flatMap(({ status, ...item }) =>
     pendingViolation && status === "checked" ? [] : [item],
+  );
+});
+
+const collect: FeatureContextImplementation["collect"] = Effect.fn("TlaTs.collect")(function* () {
+  const query = yield* contextQuery;
+  if (!query) return [];
+  const { readWorkspace } = yield* FeatureEvidence;
+  const workspace = yield* readWorkspace;
+  const directory = `${workspace.worktreePath ?? workspace.workspaceRoot}/${MODEL_DIRECTORY}`;
+  const info = yield* Effect.tryPromise({
+    try: () => NodeFSP.lstat(directory),
+    catch: () => "unavailable" as const,
+  }).pipe(Effect.option);
+  if (Option.isNone(info) || !info.value.isDirectory()) return [];
+  const report = yield* runCheck(query).pipe(Effect.timeoutOption(CONTEXT_TIMEOUT));
+  if (Option.isNone(report)) return [];
+  const items = reportItems(report.value);
+  if (items.length === 0) return [];
+  const invocation = yield* FeatureContextInvocation;
+  const { id, continuityEpoch } = yield* invocation.readNativeSession;
+  return yield* unreported(items, (sourceId) =>
+    invocation.queryDeliveries({
+      source: { sourceId },
+      nativeSession: { id, continuityEpoch },
+      limit: 1,
+    }),
   );
 });
 
