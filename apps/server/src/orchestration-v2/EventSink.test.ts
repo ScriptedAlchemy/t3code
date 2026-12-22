@@ -1569,12 +1569,24 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
     Effect.gen(function* () {
       const laneHeld = yield* Deferred.make<void>();
       const releaseLane = yield* Deferred.make<void>();
+      const transitionWritten = yield* Deferred.make<void>();
       const layerPausingOutbox = Layer.effect(
         EffectOutbox.EffectOutboxV2,
         Effect.gen(function* () {
           const delegate = yield* EffectOutbox.EffectOutboxV2;
           return EffectOutbox.EffectOutboxV2.of({
             ...delegate,
+            // The transition enqueues last, just before it waits for the held lane.
+            enqueue: (effects) =>
+              delegate
+                .enqueue(effects)
+                .pipe(
+                  Effect.tap(() =>
+                    Deferred.succeed(transitionWritten, undefined).pipe(
+                      Effect.when(Deferred.isDone(laneHeld)),
+                    ),
+                  ),
+                ),
             notifyAvailable: (lanes, count) =>
               Deferred.succeed(laneHeld, undefined).pipe(
                 Effect.andThen(Deferred.await(releaseLane)),
@@ -1624,7 +1636,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           })
           .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Deferred.await(laneHeld);
-        const sourceChecked = yield* Deferred.make<void>();
+        let sourceChecked = false;
         let current = true;
         const transition = yield* sink
           .writeIfRunCurrent({
@@ -1633,7 +1645,10 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
             activeAttemptId,
             expectedStatus: "starting",
             contextTransition: {
-              isCurrent: Deferred.succeed(sourceChecked, undefined).pipe(Effect.as(true)),
+              isCurrent: Effect.sync(() => {
+                sourceChecked = true;
+                return true;
+              }),
               isGenerationCurrent: () => current,
             },
             events: [
@@ -1641,11 +1656,14 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
             ],
           })
           .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(sourceChecked);
+        yield* Deferred.await(transitionWritten);
+        const checkedBeforeLane = sourceChecked;
         if (unload) current = false;
         yield* Deferred.succeed(releaseLane, undefined);
         yield* Fiber.join(holder);
         const result = yield* Fiber.join(transition);
+        // Asserted only after the lane is free: the paused holder cannot be interrupted.
+        assert.isTrue(checkedBeforeLane, "the source check must run before the lane wait");
         return {
           result,
           status: (yield* projections.getThreadProjection(threadId)).runs[0]?.status,

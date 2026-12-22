@@ -1342,15 +1342,19 @@ describe("session transition admission", () => {
         const { coordinator } = yield* boot([
           {
             pluginId: "example/context",
-            transition: () =>
-              Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+            // Without the allowance this proposal arrives late and is accepted, instead of hanging.
+            transition: (request) =>
+              Deferred.succeed(entered, undefined).pipe(
+                Effect.andThen(Effect.sleep("4 seconds")),
+                Effect.andThen(restart(request)),
+              ),
           },
         ]);
         const fiber = yield* coordinator
           .prepareSessionTransition(transitionInput)
           .pipe(Effect.flip, Effect.forkChild);
         yield* Deferred.await(entered);
-        yield* TestClock.adjust("3 seconds");
+        yield* TestClock.adjust("4 seconds");
         expect((yield* Fiber.join(fiber)).reason).toBe("unavailable");
       }),
     ),

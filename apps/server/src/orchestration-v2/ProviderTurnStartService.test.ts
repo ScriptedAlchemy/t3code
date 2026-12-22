@@ -4379,6 +4379,47 @@ effectIt.effect("resumes a native session marked broken without an abandonment s
   }),
 );
 
+// Each case differs from an abandoned session in one way, so replacing it would drop a live conversation.
+effectIt.effect.each([
+  "a healthy session whose summary still waits",
+  "a broken session that already received its summary",
+  "a broken session summarized from another thread",
+] as const)("resumes %s", (reason) =>
+  Effect.gen(function* () {
+    const harness = transitionHarness(false, { ensureThreadFailure: "initialize timed out" });
+    canonicalRecoveryHistory(harness);
+    const abandoned = yield* abandonWithoutReplacement(harness);
+    harness.setProjection({
+      ...abandoned,
+      providerThreads: abandoned.providerThreads.map((thread) =>
+        reason === "a healthy session whose summary still waits"
+          ? { ...thread, status: "idle" as const }
+          : thread,
+      ),
+      contextHandoffs: abandoned.contextHandoffs.map((handoff) => ({
+        ...handoff,
+        ...(reason === "a broken session that already received its summary"
+          ? {
+              delivery: {
+                nativeThreadId: "existing-native-conversation",
+                status: "inline" as const,
+                itemIds: [],
+              },
+            }
+          : {}),
+        ...(reason === "a broken session summarized from another thread"
+          ? { fromProviderThreadIds: [ProviderThreadId.make("another-provider-thread")] }
+          : {}),
+      })),
+    });
+    harness.prepareProviderHandoff.mockClear();
+    yield* harness.start;
+    const start = harness.startRootRun.mock.calls[0]![0];
+    expect(start.providerThread.nativeThreadRef?.nativeId).toBe("existing-native-conversation");
+    expect(harness.prepareProviderHandoff).not.toHaveBeenCalled();
+  }),
+);
+
 effectIt.effect.each([
   "imported",
   "inherited",
