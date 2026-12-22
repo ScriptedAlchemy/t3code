@@ -1,3 +1,5 @@
+import * as NodeZlib from "node:zlib";
+
 import { LocalProviderInstallPointer } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -5,7 +7,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import {
   FeaturePluginRelease,
@@ -303,29 +304,24 @@ export const validateCompanionHostCompatibility = Effect.fn(
 export const expandFeatureWorkerResource = Effect.fn("FeatureInstallation.expandWorkerResource")(
   function* (bytes: Uint8Array, expansion: NonNullable<FeatureProjectWorkerResource["gzip"]>) {
     const digest = yield* Digest.Digest;
-    const corrupt = new ProviderInstallationError({
-      problem: "Expanded worker resource size or SHA-256 differs from its declaration.",
+    const corrupt = (cause?: unknown) =>
+      new ProviderInstallationError({
+        problem: "Expanded worker resource size or SHA-256 differs from its declaration.",
+        cause,
+      });
+    // Native gunzip, not DecompressionStream: engines expand to about 150 MB inside the plugin
+    // startup limit, and streaming them through JavaScript is several times slower under load.
+    // maxOutputLength stops an archive that expands past its declared size.
+    const expanded = yield* Effect.callback<Uint8Array, ProviderInstallationError>((resume) => {
+      NodeZlib.gunzip(bytes, { maxOutputLength: expansion.size }, (cause, result) => {
+        resume(cause ? Effect.fail(corrupt(cause)) : Effect.succeed(result));
+      });
     });
-    const gzip = yield* Effect.try({
-      try: () =>
-        new Blob([Uint8Array.from(bytes)]).stream().pipeThrough(new DecompressionStream("gzip")),
-      catch: () => corrupt,
-    });
-    const expanded = new Uint8Array(expansion.size);
-    let offset = 0;
-    yield* Stream.fromReadableStream({ evaluate: () => gzip, onError: () => corrupt }).pipe(
-      Stream.runForEach((chunk) => {
-        if (offset + chunk.byteLength > expanded.byteLength) return Effect.fail(corrupt);
-        expanded.set(chunk, offset);
-        offset += chunk.byteLength;
-        return Effect.void;
-      }),
-    );
     if (
-      offset !== expansion.size ||
+      expanded.byteLength !== expansion.size ||
       (yield* digest.digestHex(Digest.sha256, expanded)) !== expansion.sha256
     ) {
-      return yield* corrupt;
+      return yield* corrupt();
     }
     return expanded;
   },
