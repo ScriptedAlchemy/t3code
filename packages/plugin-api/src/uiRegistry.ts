@@ -1,6 +1,7 @@
 import { prepareComposerIntent, type ComposerPreparationResult } from "./uiIntent.ts";
 import type { ComponentType } from "react";
 
+import type { FeatureDependencyUnavailableKind } from "./featureDependencyPlan.ts";
 import type { BrowserSurfaceProps } from "./browser.ts";
 
 import type {
@@ -27,11 +28,15 @@ import {
 import type { UiViewContribution } from "./uiViews.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
 
+/** Why a plugin was withheld, in terms a host can translate without parsing messages. */
+export type UiUnavailableReason = FeatureDependencyUnavailableKind;
+
 export interface UiDiagnostic {
   readonly pluginId: string;
   readonly contributionId?: string;
   readonly stage: "load" | "activation" | "render" | "validation" | "cleanup";
   readonly message: string;
+  readonly unavailable?: UiUnavailableReason;
 }
 
 export interface RegisteredUiComponent {
@@ -146,7 +151,11 @@ export interface ComposerUiRegistrySnapshot {
 
 export interface ComposerUiRegistry {
   readonly register: (release: BrowserUiPluginRelease, module: unknown) => () => void;
-  readonly markUnavailable: (pluginId: string, error: unknown) => void;
+  readonly markUnavailable: (
+    pluginId: string,
+    error: unknown,
+    reason?: UiUnavailableReason,
+  ) => void;
   readonly reportRenderFailure: (contributionId: string, error: unknown) => void;
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
   readonly subscribe: (listener: () => void) => () => void;
@@ -238,7 +247,13 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 const allow = Object.freeze({ decision: "allow" } as const);
 const emptyContributions = Object.freeze([]);
 
-export function createComposerUiRegistry(input: BrowserUiPluginSelection): ComposerUiRegistry {
+const unavailableValidatorMessage = (id: string) =>
+  `Required composer validation '${id}' is unavailable.`;
+
+export function createComposerUiRegistry(
+  input: BrowserUiPluginSelection,
+  hasRequiredServices?: (snapshot: ComposerIntent["snapshot"], pluginId: string) => boolean,
+): ComposerUiRegistry {
   const selection = decodeBrowserUiPluginSelection(input);
   const planned = orderContributions(selection);
   const preparers = planned.filter(
@@ -619,13 +634,18 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         throw error;
       }
     },
-    markUnavailable: (pluginId: string, error: unknown) => {
+    markUnavailable: (pluginId: string, error: unknown, reason?: UiUnavailableReason) => {
       if (!selected.has(pluginId)) throw new Error(`UI plugin '${pluginId}' is not selected.`);
       const registration = registrations.get(pluginId);
       registrations.delete(pluginId);
       // Record the load failure before cleanup: a replacement registered from inside
       // cleanup clears this plugin's diagnostics, so the newer load stays healthy.
-      record({ pluginId, stage: "load", message: errorMessage(error) });
+      record({
+        pluginId,
+        stage: "load",
+        message: errorMessage(error),
+        ...(reason === undefined ? {} : { unavailable: reason }),
+      });
       publishAround(() => registration?.cleanup());
     },
     reportRenderFailure: (contributionId: string, error: unknown) => {
@@ -686,7 +706,7 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
         return Object.freeze({
           decision: "reject",
           contributionId: missing,
-          message: `Required composer validation '${missing}' is unavailable.`,
+          message: unavailableValidatorMessage(missing),
         });
       const captured: ComposerIntent = Object.freeze({
         ...intent,
@@ -695,6 +715,18 @@ export function createComposerUiRegistry(input: BrowserUiPluginSelection): Compo
       for (const entry of admitted) {
         const contribution = implementation(entry);
         if (contribution?.kind !== "composer.intent.validate") continue;
+        if (
+          entry.release.requiredServices?.length &&
+          !hasRequiredServices?.(captured.snapshot, entry.release.pluginId)
+        ) {
+          if (entry.declaration.kind === contribution.kind && entry.declaration.required)
+            return Object.freeze({
+              decision: "reject",
+              contributionId: entry.id,
+              message: unavailableValidatorMessage(entry.id),
+            });
+          continue;
+        }
         try {
           const result: unknown = contribution.validate(captured);
           if (typeof result === "object" && result !== null && "decision" in result) {

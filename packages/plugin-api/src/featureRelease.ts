@@ -215,7 +215,12 @@ export function isHostedFeatureRelease(release: FeaturePluginRelease): boolean {
     !release.resources &&
     release.contributions.every(({ kind }) => BROWSER_UI_CONTRIBUTION_KINDS.has(kind)) &&
     [release.providedServices, release.requiredServices, release.optionalServices].every(
-      (services) => !services?.some(({ token }) => token.target !== "node"),
+      (services) =>
+        !services?.some(
+          ({ token }) =>
+            token.target === "native" ||
+            (token.target === "web" && release.artifacts.web === undefined),
+        ),
     )
   );
 }

@@ -177,6 +177,7 @@ import {
 } from "./composerContextUndo";
 import type { ThreadSyncPhase } from "../../threadSync";
 import { ComposerBanner } from "./ComposerBanner";
+import { UnavailableExtensionsNotice } from "./ComposerExtensionNotice";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -5359,6 +5360,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
+          <UnavailableExtensionsNotice scope={extensionSnapshot} />
           <ComposerBannerStack items={shelfItems} />
           {layoutSnapshot ? null : composerContextItems}
           <ReadAloudBar />

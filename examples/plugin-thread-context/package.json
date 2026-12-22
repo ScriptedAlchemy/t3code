@@ -51,6 +51,18 @@
       "types": "./src/threadPolicyMetadata.ts",
       "import": "./src/threadPolicyMetadata.ts"
     },
+    "./web-service-provider": {
+      "types": "./src/webServiceProvider.ts",
+      "import": "./src/webServiceProvider.ts"
+    },
+    "./web-service-consumer": {
+      "types": "./src/webServiceConsumer.tsx",
+      "import": "./src/webServiceConsumer.tsx"
+    },
+    "./web-service-metadata": {
+      "types": "./src/webServiceMetadata.ts",
+      "import": "./src/webServiceMetadata.ts"
+    },
     "./client": {
       "types": "./src/client.tsx",
       "import": "./src/client.tsx"
