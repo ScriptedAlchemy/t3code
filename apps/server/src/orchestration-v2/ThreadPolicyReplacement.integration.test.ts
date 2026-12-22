@@ -8,7 +8,7 @@ import {
   EventId,
   MessageId,
   TurnItemId,
-  type RunId,
+  RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
@@ -483,6 +483,93 @@ it.effect.each(["parent", "child"] as const)(
       assert.include(error.cause, { _tag: "ThreadPolicyRefusal", reason: "stale-decision" });
       assert.deepEqual(yield* orchestrator.getThreadProjection(threadId), before);
     }).pipe(Effect.provide(layerRuntime("stop-fence")), Effect.scoped),
+);
+
+it.effect.each(["starting", "queued"] as const)(
+  "keeps the ownership of a run created as %s through its batch after Stop",
+  (created) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* activate(undefined, undefined, 10);
+      yield* createProject();
+      const parent = create("batch-fence");
+      yield* orchestrator.dispatch(parent);
+      const [task] = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents;
+      if (!task?.childThreadId) return yield* Effect.die("Expected an owned child");
+      const threadId = task.childThreadId;
+      yield* orchestrator.dispatch(send(parent.threadId, "batch-fence:enqueue", "enqueue"));
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.policyWork?.key === "follow-up",
+      );
+      if (!queued?.policyWork) return yield* Effect.die("Expected a queued execution");
+      const { policyWork, ...ownerless } = queued;
+      const occurredAt = yield* DateTime.now;
+      const createAndStart = (key: string, ordinal: number) => {
+        const run = {
+          ...ownerless,
+          id: RunId.make(key),
+          userMessageId: MessageId.make(`${key}:message`),
+          ordinal,
+        };
+        const event = { threadId, runId: run.id, occurredAt };
+        return sink.write({
+          events: [
+            {
+              ...event,
+              id: EventId.make(`${key}:created`),
+              type: "run.created",
+              payload: { ...run, status: created, policyWork: { ...policyWork, key } },
+            },
+            {
+              ...event,
+              id: EventId.make(`${key}:started`),
+              type: "run.updated",
+              payload: { ...run, status: "starting" },
+            },
+          ],
+        });
+      };
+      const runs = orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map((child) => new Map(child.runs.map((run) => [String(run.id), run]))));
+
+      yield* createAndStart("before-stop", 50);
+      const live = (yield* runs).get("before-stop");
+      assert.strictEqual(live?.status, "starting");
+      assert.strictEqual(live?.policyWork?.key, "before-stop");
+
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId,
+        commandId: CommandId.make("batch-fence:stop"),
+      });
+      const error = yield* createAndStart("after-stop", 51).pipe(Effect.flip);
+      assert.include(error.cause, { _tag: "ThreadPolicyRefusal", reason: "stale-decision" });
+      assert.isFalse((yield* runs).has("after-stop"));
+
+      // An explicit release hands the run to the user, so the Stop no longer holds it.
+      const event = { threadId, runId: queued.id, occurredAt };
+      yield* sink.write({
+        events: [
+          {
+            ...event,
+            id: EventId.make("batch-fence:released"),
+            type: "run.policy-released",
+            payload: { runId: queued.id },
+          },
+          {
+            ...event,
+            id: EventId.make("batch-fence:user-start"),
+            type: "run.updated",
+            payload: { ...ownerless, status: "starting" },
+          },
+        ],
+      });
+      const released = (yield* runs).get(queued.id);
+      assert.strictEqual(released?.status, "starting");
+      assert.isUndefined(released?.policyWork);
+    }).pipe(Effect.provide(layerRuntime("batch-fence")), Effect.scoped),
 );
 
 it.effect("returns busy for a settled policy execution while its child task remains open", () =>
