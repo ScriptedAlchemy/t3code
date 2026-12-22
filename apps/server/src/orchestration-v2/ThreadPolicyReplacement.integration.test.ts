@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
   EventId,
   MessageId,
@@ -437,6 +438,20 @@ it.effect(
       assert.lengthOf(restored, 1);
       assert.isTrue(restored[0]?.outsideHistoryWindow);
       assert.isTrue(bounded.projection.turnItems.some((item) => item.id === notice.id));
+      yield* orchestrator.rebindThreadPolicy(
+        {
+          scope: identity(threadId).scope,
+          commandId: CommandId.make("reset-to-chat"),
+          expectedBindingRevision: 1,
+          selection: BUILTIN_CHAT_POLICY_BINDING,
+        },
+        [AuthOrchestrationOperateScope],
+      );
+      const reset = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
+      assert.deepEqual(
+        reset.pendingPolicyApprovalItems?.map((item) => item.id),
+        [notice.id],
+      );
       yield* orchestrator.dispatch({
         type: "thread.stop",
         threadId,

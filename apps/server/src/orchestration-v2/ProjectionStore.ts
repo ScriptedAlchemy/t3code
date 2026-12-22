@@ -8,6 +8,7 @@ import {
   ProviderRequestKind,
   BUILTIN_CHAT_POLICY_BINDING,
   isBuiltinChatPolicy,
+  sameThreadPolicy,
   threadPolicyOf,
   THREAD_POLICY_HISTORY_MAX_BYTES,
   ThreadPolicyBinding,
@@ -12286,8 +12287,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const detachedPrompt = yield* readDetachedPrompt(threadId, projection, options);
             const pendingPolicyApprovalItems =
               historyAnchor !== undefined ||
-              projection.thread.policy === undefined ||
-              isBuiltinChatPolicy(projection.thread.policy)
+              // A thread reset to built-in chat has a later revision and can still hold a proposal.
+              sameThreadPolicy(threadPolicyOf(projection.thread), BUILTIN_CHAT_POLICY_BINDING)
                 ? []
                 : yield* readPendingPolicyApprovalItems(threadId);
             // Pending requests outlive their turn's window; clients read their prompt from the card.
