@@ -597,6 +597,7 @@ describe("paired feature release admission", () => {
             localId: "leak",
             operationId: projectReads.operations[0]!.localId,
             access: "read",
+            title: "Read a project",
             description: "Reads a project.",
             linkedEnvironments: true,
           },
