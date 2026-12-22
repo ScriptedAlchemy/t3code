@@ -29,6 +29,7 @@ import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import type * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import type { FeatureToolBinding, ToolDispatch } from "../../../plugins/FeatureToolDispatch.ts";
 import { PEEKABOO_PLUGIN_ID } from "../../../plugins/Peekaboo.ts";
+import type * as PeekabooAccess from "../../../plugins/PeekabooAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
@@ -61,6 +62,12 @@ const requireFeatureCaller = Effect.fn("FeatureMcpTool.requireCaller")(function*
 const linkedThreadRequired = new OrchestratorMcpFailure({
   code: "invalid_request",
   message: "Specify the threadId in the linked environment when calling a feature tool there.",
+});
+
+const peekabooAccessOff = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message:
+    "Peekaboo access is off on this Mac. Tell the user they can turn it on in Settings > Tools > Peekaboo. Do not switch backends.",
 });
 
 const featureUnavailableToLink = new OrchestratorMcpFailure({
@@ -235,6 +242,7 @@ export const make = (
   dispatch: ToolDispatch,
   commits: DomainCommit.DomainCommit["Service"] | undefined,
   previews?: FeaturePreviews.FeaturePreviews["Service"],
+  peekabooAccess?: PeekabooAccess.PeekabooAccess["Service"],
 ) => {
   const bindings: ReadonlyArray<FeatureToolBinding> = servedBindings(dispatch, previews);
   const { toolkit, tools, operations, previewBindings, peerTargets, previewClick } =
@@ -359,6 +367,11 @@ export const make = (
             message: "Specify threadId when calling a feature tool outside a T3 thread.",
           });
         let native: FeaturePreviews.PeekabooCaller | undefined;
+        // Stop needs no grant, so revoked access still has a way out.
+        const grant =
+          peekaboo && binding.declaration.localId !== "peekaboo_stop"
+            ? peekabooAccess?.current()
+            : undefined;
         if (peekaboo) {
           if (
             invocation.thread?.peekaboo !== "installed" ||
@@ -406,6 +419,7 @@ export const make = (
             }).pipe(Effect.orElseSucceed(() => false)),
           };
           if (!stopping) {
+            if (grant === undefined) return yield* peekabooAccessOff;
             yield* assertFullAccess(caller, "Peekaboo requires full-access/default permission.");
             if (
               invocation.runtimeModeCeiling !== undefined &&
@@ -491,6 +505,8 @@ export const make = (
             code: "capability_denied",
             message: "The Peekaboo request has ended.",
           });
+        if (grant !== undefined && peekabooAccess?.current()?.id !== grant.id)
+          return yield* peekabooAccessOff;
         return yield* Effect.fromResult(result);
       });
       return [

@@ -17942,6 +17942,7 @@
   "dfabc4c20ab78d41": "Ninguna licencia coincide con esa búsqueda.",
   "a6f0345697704afa": "Cargando avisos de código abierto…",
   "b52370a0dcac31a2": "Repetir la vista previa de la animación del panel",
+  "058d0992a755c7d4": "No se pudo actualizar el acceso de Peekaboo.",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -18134,6 +18135,46 @@
     " de este proyecto prepara los hilos en worktrees con sus propios comandos. Se ejecutan en la máquina de este entorno con tus permisos y solo tal como se aprobaron aquí: un comando cuyo texto cambia necesita aprobación de nuevo."
   ],
   "8e73b883d41d4102": "Desactivado",
+  "f5a54f21f4947d73": "Esta conexión tiene el permiso «Cambiar ajustes del entorno» (settings:write). El acceso completo también requiere «Controlar vistas previas nativas» (native:input). Los permisos de macOS son independientes.",
+  "1a9d3c6271ed7d83": "Observar ventanas y hacer clic en ellas.",
+  "f6b65f2108be5341": "Capturar ventanas sin hacer clic.",
+  "a4f847d60080d0a0": "Desactivar el acceso de Peekaboo",
+  "b0544cdc136fcdbd": [
+    "El acceso total permite a los agentes listar apps y ventanas en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", capturar la ventana que elijan y hacer clic en ella."
+  ],
+  "bdf69edbe1e8cdba": "Se aplica a todos los hilos de este Mac para tu usuario de macOS y dura hasta que lo cambies aquí. T3 Code no vuelve a preguntar.",
+  "6f19d3d943104ae8": "Los modos de permiso de los hilos, la política del host y la privacidad de macOS siguen aplicándose. Los entornos vinculados y otros Mac no obtienen acceso.",
+  "a7d8ea32c31db2c5": [
+    "Activar acceso total para ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "38a1e3c26121346b": "Activa el complemento de Peekaboo y reinicia este entorno para volver a usarlo.",
+  "82dd58b0011a4f96": "Instala y activa Peekaboo en «Complementos de funciones» y reinicia este entorno.",
+  "6de04c202611851f": "No se pudo cargar el complemento de Peekaboo. Comprueba la instalación y reinicia este entorno.",
+  "076351dc26d6c490": "Permisos de macOS",
+  "4f0b69908bd4d2a5": "Volver a comprobar",
+  "02241e8f7740186a": "La restricción está activa, pero no se pudo guardar. Vuelve a intentarlo antes de reiniciar T3 Code.",
+  "17b0142941b6fd5d": "Volver a guardar",
+  "e7746e184245437f": "Peekaboo tiene los permisos de macOS que necesita.",
+  "a2a0d72a207764af": [
+    "En ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", abre Ajustes del Sistema, luego Privacidad y seguridad, y permite Peekaboo en:"
+  ],
+  "2caf7660d5f07f77": "Grabación de pantalla (Grabación de pantalla y audio del sistema en macOS 15 o posterior)",
+  "7a3c102c0ec3286e": "Accesibilidad (Control del dispositivo y acceso a los datos en macOS 27 o posterior)",
+  "b69e7e4c5f38394b": "T3 Code nunca cambia estos ajustes. Vuelve a comprobar después de permitirlos.",
   "f6a91589456cca50": "Aprobado",
   "c92657bb7f2293ff": "Necesita aprobación",
   "f1e5c1be1ac92361": "Aprobar",
@@ -19836,6 +19877,33 @@
   "031f46152ebac07b": ["Configurar capturas para ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Configurar capturas",
   "69a369f4b19909de": "Grabación de pantalla",
+  "06b4122b0a506c71": "Peekaboo solo funciona en macOS.",
+  "311be5da13f5dbd9": "Instala la CLI de Peekaboo en este Mac y vuelve a comprobar los permisos.",
+  "756b4d53ffdf261a": "Abre Peekaboo.app en este Mac, inicia Bridge y vuelve a comprobar los permisos.",
+  "00a62bcb330fe7b9": "Esta versión de Peekaboo no es compatible.",
+  "60399bbe1402ad85": "T3 Code no pudo leer los permisos de macOS.",
+  "e21a97854d3690bc": "Acceso de Computer Use",
+  "a13bd1739af363d6": "Permite que los agentes observen ventanas de apps de Mac y hagan clic en ellas en este entorno.",
+  "e8148f0170dba7ec": "Nivel de acceso de Peekaboo",
+  "98e813cfbd42963c": "Gestionar acceso",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Los agentes usan Peekaboo a través de T3 Code en el Mac que ejecuta sus hilos. Eliges el acceso una vez para ese Mac y tu usuario de macOS.",
+  "cd3d5bf5ff721ea0": "Peekaboo necesita que este entorno se ejecute en un Mac con una sesión de usuario iniciada.",
+  "bfa8f0eeacf43196": [
+    "Acceso en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5574c20e473ddb5b": "Acceso total",
+  "599e33741a7214f1": "Solo observar",
   "aa1b8a90a7b8453e": "Captura la ventana que estás usando.",
   "ee651b1d47da38e8": "Incluye texto y controles de la app capturada.",
   "29f56c2d422b090a": "Opcional. Incluye texto y controles de la app capturada.",
@@ -20810,6 +20878,7 @@
   "101fae6e491fcc9e": "Se añade al prompt de los títulos de hilos nuevos y regenerados.",
   "c8d5543577ecec87": "Restablecer las instrucciones de títulos de hilos al valor predeterminado",
   "4a1a459e284d0d3e": "Limita los títulos a unas pocas palabras. Empieza por el tema principal.",
+  "4721b2266154e6e8": "Elige un entorno con acceso a estas herramientas.",
   "66029954dc3532cb": "Servidores MCP",
   "1ed037385c0ab77b": "Servidores de este proyecto",
   "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
@@ -21419,6 +21488,8 @@
   "4789486105d5b4aa": "modelo api clave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de hilos mensajes de commit",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
+  "89afc1f641c1d9c9": "complementos instalar activar desactivar revertir versiones servidor",
+  "f66824287d59f629": "uso del ordenador acceso completo observar ventanas hacer clic grabación de pantalla accesibilidad",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",
   "9218dce2812c9f0d": "permitir desactivar activar abrir controlar herramientas de vista previa sesiones proyecto anulación",

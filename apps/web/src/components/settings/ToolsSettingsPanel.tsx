@@ -18,7 +18,7 @@ import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -54,8 +54,11 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { FeatureCompanionsDialog } from "./FeatureCompanionsDialog";
+import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { SettingsScopeNotice } from "./SettingsScopeNotice";
+import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
 import {
   classifyMcpServerGroup,
   configOf,
@@ -81,32 +84,58 @@ const AGENT_GRID =
 const SUBGRID_ROW =
   "@min-[42rem]/tools-table:col-span-full @min-[42rem]/tools-table:grid-cols-subgrid @min-[42rem]/tools-table:gap-x-4";
 
-/**
- * Settings → Tools: the environment's own MCP servers, which every agent there gets, the sign-ins
- * T3 holds for them, and the servers agents load from their own configs, ready to add. With a
- * project selected, the servers that project adds come first.
- */
 export function ToolsSettingsPanel() {
   const gt = useGT();
-  const { environment } = useSettingsScope();
-  if (environment === null) {
+  const { environment, scope } = useSettingsScope();
+  const tools = useToolsSettingsEnvironments();
+  const hash = useLocation({ select: (location) => location.hash });
+  const target = tools.get(hash);
+  const eligible = target ?? [...tools.values()].flat();
+  if (eligible.length === 0) {
     return (
       <SettingsPageContainer>
-        <SettingsSection id="mcp-servers" title={gt`MCP servers`}>
-          {null}
-        </SettingsSection>
+        <p className="text-sm text-muted-foreground">
+          <T>No environments available</T>
+        </p>
       </SettingsPageContainer>
     );
   }
+  const projectScoped = scope.kind === "project" || scope.kind === "checkout";
+  const id = environment?.environmentId;
+  const showMcp = id !== undefined && tools.get("mcp-servers")?.includes(id);
+  if (
+    !environment ||
+    !eligible.includes(environment.environmentId) ||
+    (projectScoped && (target !== undefined || !showMcp))
+  ) {
+    return (
+      <SettingsScopeNotice
+        target="environment"
+        eligibleEnvironmentIds={eligible}
+        {...(target && { targetId: hash })}
+      >
+        {gt`Choose an environment with access to these tools.`}
+      </SettingsScopeNotice>
+    );
+  }
+  const { environmentId, label } = environment;
   return (
-    <ToolsSections key={environment.environmentId} environmentId={environment.environmentId} />
+    <SettingsPageContainer key={environmentId}>
+      {!projectScoped && tools.get("feature-companions")?.includes(environmentId) ? (
+        <FeatureCompanionsDialog environmentId={environmentId} environmentLabel={label} />
+      ) : null}
+      {!projectScoped && tools.get("peekaboo-access")?.includes(environmentId) ? (
+        <PeekabooAccessSettings environmentId={environmentId} environmentLabel={label} />
+      ) : null}
+      {showMcp ? <McpSections environmentId={environmentId} /> : null}
+    </SettingsPageContainer>
   );
 }
 
-function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function McpSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
-  const { scope, groups, environment } = useSettingsScope();
+  const { scope, groups } = useSettingsScope();
   const navigate = useNavigate();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   // Changing servers and reading other agents' configs both need the providers permission.
@@ -182,14 +211,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
 
   return (
-    <SettingsPageContainer>
-      {environment?.serverConfig?.environment.capabilities.featureCompanionManagement &&
-      !projectScoped ? (
-        <FeatureCompanionsDialog
-          environmentId={environmentId}
-          environmentLabel={environment.label}
-        />
-      ) : null}
+    <>
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
           {failures.map(
@@ -404,7 +426,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         </FoldedSettingsSection>
       ) : null}
       {servers.dialog}
-    </SettingsPageContainer>
+    </>
   );
 }
 

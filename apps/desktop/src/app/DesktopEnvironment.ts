@@ -3,6 +3,7 @@ import type {
   DesktopAppStageLabel,
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
+  DesktopPackagedPluginDefaults,
   FeatureInstallPointer,
   ProviderInstallPointer,
 } from "@t3tools/contracts";
@@ -56,6 +57,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly baseDir: string;
     readonly configuredT3Home: Option.Option<string>;
     readonly stateDir: string;
+    readonly packagedPluginDefaults?: DesktopPackagedPluginDefaults;
     readonly featureActivation: Effect.Effect<
       FeatureInstallPointer | "none",
       ProviderInstallationError
@@ -225,6 +227,10 @@ const make = Effect.fn("desktop.environment.make")(function* (
     baseDir,
     configuredT3Home: config.t3Home,
     stateDir,
+    ...(input.isPackaged &&
+      !isDevelopment && {
+        packagedPluginDefaults: { appPath: input.appPath, resourcesPath },
+      }),
     featureActivation: yield* Effect.cached(readFeaturePin(stateDir).pipe(Effect.provide(files))),
     providerActivation: yield* Effect.cached(readProviderPin(stateDir).pipe(Effect.provide(files))),
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
