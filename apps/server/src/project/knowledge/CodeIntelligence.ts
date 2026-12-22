@@ -55,6 +55,7 @@ import {
   removeIndexRoot,
   tryLockBuild,
 } from "./codeIndexLocks.ts";
+import type { ThreadCodeReader } from "./threadCodeReader.ts";
 import type { CodeIntelligenceCommand } from "./codeIntelligenceWorkerThread.ts";
 
 // Each build is a process parsing a whole checkout, and indexing starts without anyone asking.
@@ -127,9 +128,10 @@ export type CodeIndexRefreshOutcome =
 export class CodeIntelligence extends Context.Service<
   CodeIntelligence,
   {
-    /** Answers from the published index generation and never waits for a build. */
+    /** A configured reader handles saved threads. Drafts use the published project index. */
     readonly query: (
       input: ProjectCodeQueryInputType,
+      readThread?: ThreadCodeReader,
     ) => Effect.Effect<
       ProjectCodeQueryResultType,
       | CheckoutLookupError
@@ -201,6 +203,7 @@ const WorkerReply = Schema.Union([
   }),
   Schema.Struct({ error: Schema.String }),
 ]);
+const decodeThreadResult = Schema.decodeUnknownOption(ProjectCodeQueryResult);
 const decodeWorkerReply = Schema.decodeUnknownSync(WorkerReply);
 type WorkerTerminal = Exclude<typeof WorkerReply.Type, { readonly progress: unknown }>;
 
@@ -767,9 +770,37 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
   );
 
   const query: CodeIntelligence["Service"]["query"] = Effect.fn("CodeIntelligence.query")(
-    function* (input) {
+    function* (input, readThread) {
       const checkoutPath = yield* resolveCheckout(input);
       const normalizedQuery = yield* normalizeQueryPaths(input.query, checkoutPath, workspacePaths);
+      const threadId = input.threadId;
+      if (threadId !== undefined && readThread) {
+        const failed = (reason: CodeIntelligenceInspectionFailed["reason"]) =>
+          new CodeIntelligenceInspectionFailed({
+            projectId: input.projectId,
+            threadId,
+            path: checkoutPath,
+            reason,
+          });
+        const value = yield* readThread({
+          projectId: input.projectId,
+          threadId,
+          query: normalizedQuery,
+        }).pipe(
+          Effect.tapError(({ code }) =>
+            Effect.logWarning("Thread code plugin query failed", { threadId, code }),
+          ),
+          Effect.mapError(() => failed("worker-failed")),
+        );
+        const decoded = decodeThreadResult(value);
+        if (
+          Option.isNone(decoded) ||
+          decoded.value.operation !== normalizedQuery.operation ||
+          decoded.value.checkoutPath !== checkoutPath
+        )
+          return yield* failed("invalid-result");
+        return decoded.value;
+      }
       const indexRoot = indexRootOf(checkoutPath);
       const { generation: published } = yield* Effect.acquireRelease(
         Effect.try({

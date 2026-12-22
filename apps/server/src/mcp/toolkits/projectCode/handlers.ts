@@ -1,17 +1,18 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as CodeIntelligence from "../../../project/knowledge/CodeIntelligence.ts";
+import { selectedThreadCodeReader } from "../../../project/knowledge/threadCodeReader.ts";
 import * as FileHistory from "../../../project/knowledge/FileHistory.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { ProjectCodeToolkit } from "./tools.ts";
 
 const queryFailure = (
-  error:
-    | CodeIntelligence.CodeIntelligenceProjectNotFound
-    | CodeIntelligence.CodeIntelligenceThreadMismatch
-    | CodeIntelligence.CodeIntelligencePathOutsideCheckout
-    | CodeIntelligence.CodeIntelligenceInspectionFailed,
+  error: Effect.Error<ReturnType<CodeIntelligence.CodeIntelligence["Service"]["query"]>>,
 ) => {
   switch (error._tag) {
     case "CodeIntelligenceProjectNotFound":
@@ -39,7 +40,9 @@ const queryFailure = (
   }
 };
 
-export const layer = McpToolAccess.toLayer(ProjectCodeToolkit, {
+const handlers = (
+  reader: Effect.Success<typeof selectedThreadCodeReader>,
+): McpToolAccess.Handlers<typeof ProjectCodeToolkit.tools> => ({
   t3_project_code_query: McpToolAccess.readsWithCapability(
     {
       capability: "project-code",
@@ -59,18 +62,27 @@ export const layer = McpToolAccess.toLayer(ProjectCodeToolkit, {
           });
         }
         const code = yield* CodeIntelligence.CodeIntelligence;
-        return yield* code
-          .query(input)
-          .pipe(
-            Effect.mapError((error) =>
-              error._tag === "CodeIntelligenceProjectNotFound" ||
-              error._tag === "CodeIntelligenceThreadMismatch" ||
-              error._tag === "CodeIntelligencePathOutsideCheckout" ||
-              error._tag === "CodeIntelligenceInspectionFailed"
-                ? queryFailure(error)
-                : unavailable(),
-            ),
+        let readThread;
+        if (reader && input.threadId !== undefined) {
+          const sessionId = scope.client?.sessionId ?? scope.thread?.providerSessionId;
+          if (!sessionId || scope.client?.linked) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "A plugin code query requires a directly authenticated caller.",
+            });
+          }
+          readThread = reader(
+            scope.environmentId,
+            {
+              sessionId,
+              scopes: scope.capabilities.has("orchestration")
+                ? [AuthFilesystemReadScope, AuthOrchestrationReadScope]
+                : [AuthFilesystemReadScope],
+            },
+            scope.isSessionCurrent,
           );
+        }
+        return yield* code.query(input, readThread).pipe(Effect.mapError(queryFailure));
       }),
   ),
   t3_project_file_history: McpToolAccess.reads((input) =>
@@ -90,3 +102,8 @@ export const layer = McpToolAccess.toLayer(ProjectCodeToolkit, {
     }),
   ),
 });
+
+export const layer = McpToolAccess.toLayer(
+  ProjectCodeToolkit,
+  Effect.map(selectedThreadCodeReader, handlers),
+);
