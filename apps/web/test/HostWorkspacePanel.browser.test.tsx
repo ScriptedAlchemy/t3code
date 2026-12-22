@@ -356,7 +356,7 @@ it("shows source a panel opens from its own worktree or a child agent's checkout
         kind: "file",
         environmentId: ENVIRONMENT_ID,
         threadId: child.id,
-        path: "src/child.ts",
+        path: "/workspace/render/src/child.ts",
         line: 2,
       },
     ],
