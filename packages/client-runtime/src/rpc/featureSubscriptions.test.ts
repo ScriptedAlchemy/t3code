@@ -197,10 +197,13 @@ describe("feature subscriptions", () => {
       const requests = yield* Queue.unbounded<PluginSubscriptionInput>();
       const { generation: _generation, ...starting } = { ...plugin, available: false };
       const { supervisor } = yield* harness({
-        ...session((input) => {
-          Queue.offerUnsafe(requests, input);
-          return Stream.never;
-        }, { ...config, featurePlugins: [starting] }),
+        ...session(
+          (input) => {
+            Queue.offerUnsafe(requests, input);
+            return Stream.never;
+          },
+          { ...config, featurePlugins: [starting] },
+        ),
         subscribeServerConfig: () =>
           Stream.succeed({ version: 1 as const, type: "snapshot" as const, config }),
       });
