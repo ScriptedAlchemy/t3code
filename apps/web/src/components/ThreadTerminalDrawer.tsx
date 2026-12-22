@@ -2099,6 +2099,7 @@ export default function ThreadTerminalDrawer({
         ref={drawerRef}
         {...(!isPanel && visible ? terminalArea : {})}
         data-thread-terminal-drawer
+        data-operator-activity="terminal"
         data-terminal-owner={isPanel ? "right-panel" : "drawer"}
         className={drawerClassName}
         style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
@@ -2129,6 +2130,7 @@ export default function ThreadTerminalDrawer({
       ref={drawerRef}
       {...(!isPanel && visible ? terminalArea : {})}
       data-thread-terminal-drawer
+      data-operator-activity="terminal"
       data-terminal-owner={isPanel ? "right-panel" : "drawer"}
       className={drawerClassName}
       style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
