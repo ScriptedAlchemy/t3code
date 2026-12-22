@@ -59,7 +59,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const gt = useGT();
   const m = useMessages();
   const captureOperatorAction = use(OperatorActionContext);
-  const menuKeyRef = useRef<{ readonly isTrusted: boolean } | null>(null);
+  const menuInputRef = useRef<{ readonly isTrusted: boolean } | null>(null);
   const respond = async (
     decision: ProviderApprovalDecision,
     event: { readonly isTrusted: boolean },
@@ -134,13 +134,18 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                   key={option.decision}
                   disabled={disabled || isResponding || !canRespond}
                   aria-description={option.warning}
-                  // The menu turns a key press into a scripted click, so trust the key instead.
+                  // The menu turns a key press, or a drag released on an item, into a scripted
+                  // click, so trust that input instead.
                   onKeyDown={(event) => {
-                    menuKeyRef.current = event.key === "Enter" || event.key === " " ? event : null;
+                    menuInputRef.current =
+                      event.key === "Enter" || event.key === " " ? event : null;
+                  }}
+                  onPointerUp={(event) => {
+                    menuInputRef.current = event;
                   }}
                   onClick={(event) => {
-                    const input = event.isTrusted ? event : (menuKeyRef.current ?? event);
-                    menuKeyRef.current = null;
+                    const input = event.isTrusted ? event : (menuInputRef.current ?? event);
+                    menuInputRef.current = null;
                     void respond(option.decision, input);
                   }}
                 >

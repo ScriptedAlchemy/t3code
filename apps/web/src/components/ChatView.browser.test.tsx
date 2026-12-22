@@ -530,7 +530,13 @@ it("a rejected send leaves the timeline and tells panels nothing, unlike an acce
 
   expect(actions).not.toHaveBeenCalled();
   hold = false;
-  await userEvent.keyboard("{Enter}");
+  // A script pressing the button sends, and tells panels nothing.
+  document
+    .querySelector<HTMLButtonElement>('[data-chat-composer-form] button[type="submit"]')!
+    .click();
+  await expect.poll(() => editor.element().textContent).toBe("");
+  await userEvent.click(editor);
+  await userEvent.keyboard("Typed by hand{Enter}");
   await vi.waitFor(() => expect(actions).toHaveReturnedWith({ kind: "sent" }));
   expect(actions).toHaveBeenCalledOnce();
 });
