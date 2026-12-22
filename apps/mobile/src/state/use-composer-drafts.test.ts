@@ -21,6 +21,7 @@ import {
   type ComposerContextRecord,
   EnvironmentId,
   MessageId,
+  ProjectFactId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -2001,6 +2002,42 @@ describe("putting a held approval message back", () => {
     expect(comments.context?.records).toMatchObject([
       { text: "Rename this" },
       { text: "Delete this instead" },
+    ]);
+  });
+
+  const knowledgeRecord = (factId: string): ComposerContextRecord => ({
+    version: 1,
+    kind: "project-knowledge",
+    contextId: ComposerContextId.make("project-knowledge"),
+    label: `Knowledge ${factId}`,
+    knowledge: {
+      environmentId: EnvironmentId.make("held-environment"),
+      projectId: ProjectId.make("held-project"),
+      selections: [{ kind: "fact", factId: ProjectFactId.make(factId), revision: 1 }],
+      maxBytes: 1000,
+    },
+  });
+
+  it("forgets it when the draft is cleared or its words are deleted, even if settings stay", () => {
+    const settings: ComposerDraft = { text: "", attachments: [], runtimeMode: "full-access" };
+    const once = restore({ [key]: settings }, held("a", "Rotate the key"));
+    expect(once[key]?.restoredMessages).toHaveLength(1);
+    expect(clearComposerDraftContentState(once, key)[key]).toEqual(settings);
+
+    appAtomRegistry.set(composerDraftsAtom, once);
+    setComposerDraftText(key, "Rotate the key\n\nTyped after");
+    expect(getComposerDraftSnapshot(key).restoredMessages).toHaveLength(1);
+    setComposerDraftText(key, "Never mind");
+    expect(JSON.stringify(getComposerDraftSnapshot(key))).not.toContain("Rotate the key");
+  });
+
+  it("keeps the project knowledge of each message", () => {
+    const withKnowledge = (id: string) =>
+      held(id, `Use ${formatComposerContextReference(knowledgeRecord(id))}`, [knowledgeRecord(id)]);
+    const both = restore(restore({}, withKnowledge("one")), withKnowledge("two"))[key]!;
+    expect(both.context?.records.map(({ label }) => label)).toEqual([
+      "Knowledge one",
+      "Knowledge two",
     ]);
   });
 });

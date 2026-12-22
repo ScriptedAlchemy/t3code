@@ -4,13 +4,17 @@ import {
   ComposerContextId,
   type ComposerContextRecord,
   EnvironmentId,
+  MessageId,
+  ProjectFactId,
+  ProjectId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { partializeComposerDraftStoreState, useComposerDraftStore } from "../../composerDraftStore";
-import { addHeldMessageToDraft } from "./chatViewSend";
+import { addHeldMessageToDraft, heldMessagePartsLeftOut, restoreHeldMessage } from "./chatViewSend";
 
 const draftTarget = {
   environmentId: EnvironmentId.make("held-environment"),
@@ -55,7 +59,15 @@ const restore = (message: RestorableHeldMessage, body = "notes") =>
     draftTarget,
   });
 
-beforeEach(() => store().clearComposerContent(draftTarget));
+const saved = () => JSON.stringify(partializeComposerDraftStoreState(store()));
+const reload = () => {
+  const { merge } = useComposerDraftStore.persist.getOptions();
+  const state = JSON.parse(saved());
+  store().clearComposerContent(draftTarget);
+  useComposerDraftStore.setState(merge!(state, store()));
+};
+
+beforeEach(() => useComposerDraftStore.setState({ draftsByThreadKey: {} }));
 
 it("adds a held message once after what was typed, and again once the draft is cleared", () => {
   const message = withFile("a", "held-notes");
@@ -78,10 +90,7 @@ it("still recognises a repeated restore after a reload", () => {
   const message = withFile("a", "held-notes");
   const restored = restore(message);
   const [copy] = draft()!.files;
-  const { merge } = useComposerDraftStore.persist.getOptions();
-  const saved = JSON.parse(JSON.stringify(partializeComposerDraftStoreState(store())));
-  store().clearComposerContent(draftTarget);
-  useComposerDraftStore.setState(merge!(saved, store()));
+  reload();
 
   expect(restore(message)).toBe(restored);
   expect(draft()?.files.map(({ id }) => id)).toEqual([copy!.id]);
@@ -158,4 +167,157 @@ it("restores a held request to implement a plan", () => {
   const text = "PLEASE IMPLEMENT THIS PLAN:\n\nStep one";
   expect(restore(held("a", text))).toBe(text);
   expect(restore(held("a", text))).toBe(text);
+});
+
+it("gives a restored file its contents back when a reload lost them, in the row it had", async () => {
+  const message = withFile("a", "held-notes");
+  const restored = restore(message);
+  reload();
+  expect(draft()?.files.map((entry) => entry.file)).toEqual([null]);
+
+  expect(restore(message)).toBe(restored);
+  expect(await Promise.all(draft()!.files.map((entry) => entry.file?.text()))).toEqual(["notes"]);
+});
+
+it("does not keep restored words the user deleted, and puts them back when asked", () => {
+  // A chosen setting keeps the draft itself alive once its text is gone.
+  store().setRuntimeMode(draftTarget, "full-access");
+  restore(held("a", "Rotate the key"));
+  expect(saved()).toContain("Rotate the key");
+  store().setPrompt(draftTarget, "Never mind");
+  expect(saved()).not.toContain("Rotate the key");
+  expect(restore(held("a", "Rotate the key"))).toBe("Never mind\n\nRotate the key");
+});
+
+describe("what a held message carries besides text and files", () => {
+  const knowledgeRecord = (factId: string): ComposerContextRecord => ({
+    version: 1,
+    kind: "project-knowledge",
+    contextId: ComposerContextId.make("project-knowledge"),
+    label: `Knowledge ${factId}`,
+    knowledge: {
+      environmentId: EnvironmentId.make("held-environment"),
+      projectId: ProjectId.make("held-project"),
+      selections: [{ kind: "fact", factId: ProjectFactId.make(factId), revision: 1 }],
+      maxBytes: 1000,
+    },
+  });
+  const annotation = {
+    version: 1 as const,
+    kind: "preview-annotation" as const,
+    contextId: ComposerContextId.make("preview-annotation_button"),
+    label: "Button",
+    annotationId: "button",
+    pageUrl: "http://localhost/",
+    pageTitle: "Home",
+    comment: "Make this blue",
+    targetSummary: "Button",
+    styleChanges: [],
+    screenshotContextId: ComposerContextId.make("image_button"),
+  };
+  const screenshot = {
+    version: 1 as const,
+    kind: "image" as const,
+    contextId: ComposerContextId.make("image_button"),
+    label: "button.png",
+    attachmentId: "held-screenshot",
+    name: "button.png",
+    mimeType: "image/png",
+    sizeBytes: 5,
+  };
+  const reply = (id: string) => ({
+    version: 1 as const,
+    kind: "response" as const,
+    contextId: ComposerContextId.make(`response_${id}`),
+    label: `Reply ${id}`,
+    itemId: TurnItemId.make(`item-${id}`),
+    citation: {
+      version: 1 as const,
+      ...draftTarget,
+      messageId: MessageId.make(id),
+      text: "Earlier answer",
+      start: 0,
+      end: 14,
+      prefix: "",
+      suffix: "",
+    },
+  });
+
+  it("puts back a message that is only a page annotation, with its screenshot", () => {
+    const message: RestorableHeldMessage = {
+      ...held("a", chip(annotation), [annotation, screenshot]),
+      attachments: [
+        {
+          type: "image",
+          id: ChatAttachmentId.make("held-screenshot"),
+          name: "button.png",
+          mimeType: "image/png",
+          sizeBytes: 5,
+        },
+      ],
+    };
+    const restored = restore(message);
+    expect(draft()?.previewAnnotations).toMatchObject([{ comment: "Make this blue" }]);
+    // The shared id is what makes the image this annotation's screenshot.
+    expect(draft()?.images.map(({ id }) => id)).toEqual([draft()?.previewAnnotations[0]?.id]);
+    expect(restored).toContain("t3-context://v1/preview-annotation/");
+    expect(heldMessagePartsLeftOut(message, draftTarget)).toEqual([]);
+
+    expect(restore(message)).toBe(restored);
+    expect(draft()?.previewAnnotations).toHaveLength(1);
+    expect(draft()?.images).toHaveLength(1);
+
+    restore({ ...message, approvalId: "b" });
+    expect(draft()?.previewAnnotations).toHaveLength(2);
+    expect(draft()?.images).toHaveLength(2);
+  });
+
+  it("puts back the reply and project knowledge", () => {
+    const message = held("a", `${chip(reply("one"))} Use ${chip(knowledgeRecord("one"))} here`, [
+      reply("one"),
+      knowledgeRecord("one"),
+    ]);
+    expect(restore(message)).toBe(`Use ${chip(knowledgeRecord("one"))} here`);
+    expect(draft()?.replyTo).toEqual(reply("one"));
+    expect(draft()?.knowledgeContexts).toEqual([knowledgeRecord("one")]);
+    expect(heldMessagePartsLeftOut(message, draftTarget)).toEqual([]);
+
+    // A dismissed reply is a missing part like any other.
+    store().setReplyTo(draftTarget, null);
+    expect(restore(message)).toBe(`Use ${chip(knowledgeRecord("one"))} here`);
+    expect(draft()?.replyTo).toEqual(reply("one"));
+  });
+
+  it("says what the draft could not take, and leaves what it holds alone", async () => {
+    store().setReplyTo(draftTarget, reply("mine"));
+    store().setKnowledgeContext(draftTarget, knowledgeRecord("mine") as never);
+    const plugin = {
+      version: 1 as const,
+      kind: "example-ticket" as const,
+      contextId: ComposerContextId.make("ticket"),
+      label: "Ticket 7",
+      payload: { id: 7 },
+    };
+    const message = held(
+      "a",
+      `${chip(reply("held"))} Use ${chip(knowledgeRecord("held"))} for ${chip(plugin)} now`,
+      [reply("held"), knowledgeRecord("held"), plugin],
+    );
+    restore(message);
+    expect(draft()?.replyTo).toEqual(reply("mine"));
+    expect(draft()?.knowledgeContexts).toEqual([knowledgeRecord("mine")]);
+    expect(draft()?.prompt).toBe(`${chip(knowledgeRecord("mine"))} \n\nUse for now`);
+
+    // Every part that fits is in the draft, so this restore only has the rest to report.
+    const { error, notice } = (await restoreHeldMessage({
+      message,
+      environmentId: draftTarget.environmentId,
+      draftTarget,
+      composerHasPendingAttachments: false,
+      createAssetUrl: undefined as never,
+    })) as { error: string | null; notice?: string | null };
+    expect(error).toBeNull();
+    for (const label of ["Reply held", "Knowledge held", "Ticket 7"])
+      expect(notice).toContain(label);
+  });
 });

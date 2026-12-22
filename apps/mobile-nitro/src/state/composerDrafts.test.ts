@@ -89,6 +89,9 @@ it("puts a held message ahead of the same words, and remembers it until the draf
 
   setComposerDraftText("held", "continue\n\nTyped after");
   expect(readComposerDraft("held").restoredMessages).toEqual([restored]);
+  setComposerDraftText("held", "Never mind");
+  expect(readComposerDraft("held").restoredMessages).toEqual([]);
+  addHeldMessageToComposerDraft("held", "continue", [], restored);
   clearComposerDraft("held");
   expect(readComposerDraft("held").restoredMessages).toBeUndefined();
 });

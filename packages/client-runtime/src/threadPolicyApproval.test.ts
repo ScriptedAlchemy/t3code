@@ -11,6 +11,7 @@ import {
   heldApprovalMessageDisplay,
   heldMessageMissingFromDraft,
   threadPolicyApprovalDisplay,
+  withoutDeletedMessages,
 } from "./threadPolicyApproval.ts";
 
 describe("host approval presentation", () => {
@@ -194,13 +195,39 @@ describe("held approval message", () => {
       expect(missing("", [])).toMatchObject({ text: message.text, held: [undefined] });
       expect(missing("")).toMatchObject({ text: message.text, held: [copy], complete: false });
       const fileGone = missing("Read first", []);
-      expect(fileGone).toMatchObject({ text: chip("held-file"), held: [undefined] });
+      expect(fileGone).toMatchObject({
+        text: chip("held-file"),
+        held: [undefined],
+        complete: false,
+      });
+      // Even where no chip shows that the file is gone.
+      const chipless = heldMessageMissingFromDraft(
+        { ...message, text: "Read first", context: { version: 1, records: [] } },
+        { text: "Read first", attachments: [], restoredMessages },
+      );
+      expect(chipless).toMatchObject({ text: "", held: [undefined], complete: false });
       // The words were not placed again, so the record still knows them.
       expect(fileGone.restoredBy({ text: chip("new"), attachmentIds: ["new"] })).toEqual({
         approvalId: "approval",
         text: placed.text,
         attachmentIds: ["new"],
       });
+    });
+
+    it("forgets restored words once they are deleted, but not the files that stay", () => {
+      const words = { approvalId: "words", text: "yes", attachmentIds: [] };
+      const both = [...restoredMessages, words];
+      expect(withoutDeletedMessages(both, `${placed.text}\n\nyes`)).toBe(both);
+      expect(withoutDeletedMessages(both, "yes, later")).toEqual([
+        { ...restoredMessages[0], text: null },
+      ]);
+      expect(
+        heldMessageMissingFromDraft(message, {
+          text: placed.text,
+          attachments: [copy],
+          restoredMessages: withoutDeletedMessages(both, ""),
+        }),
+      ).toMatchObject({ text: message.text, held: [copy], complete: false });
     });
 
     it("never takes other content for the message", () => {

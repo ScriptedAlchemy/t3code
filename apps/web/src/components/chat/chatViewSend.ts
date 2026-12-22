@@ -1,5 +1,7 @@
 import {
   CommandId,
+  type ComposerContextRecord,
+  type ProjectKnowledgeContextRecord,
   type EnvironmentId,
   type ModelSelection,
   type ProviderInteractionMode,
@@ -35,6 +37,8 @@ import { newThreadId } from "~/lib/utils";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  composerFileNeedsReattach,
+  type ComposerThreadDraftState,
   type ComposerThreadTarget,
   terminalContextDedupKey,
   useComposerDraftStore,
@@ -60,12 +64,18 @@ import {
   asKnownContextRecord,
   fileContextReference,
   imageContextReference,
+  isResponseContextRecord,
+  isSameComposerContextPayload,
+  previewAnnotationContextId,
+  previewAnnotationContextReference,
+  previewAnnotationFromRecord,
   reviewCommentContextId,
   reviewCommentContextReference,
   reviewCommentFromRecord,
   terminalContextDraftFromRecord,
   terminalContextReference,
 } from "../../lib/composerContextRecords";
+import { elementContextToPreviewAnnotation } from "../../lib/elementContext";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
@@ -181,6 +191,48 @@ export async function startFanoutThread(input: {
   }
 }
 
+const isKnowledgeRecord = (
+  record: ComposerContextRecord,
+): record is ProjectKnowledgeContextRecord =>
+  record.kind === "project-knowledge" && "knowledge" in record;
+
+/** A message's page annotations as draft entries, with the attachment that is each one's screenshot. */
+function annotationsForDraft(
+  message: Pick<ChatMessage, "context">,
+  held: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment | undefined>,
+  draft: ComposerThreadDraftState | null,
+) {
+  const records = message.context?.records ?? [];
+  const annotated = new Set(draft?.previewAnnotations.map(({ id }) => id));
+  const taken = new Set([...annotated, ...(draft?.images ?? []).map(({ id }) => id)]);
+  const heldIds = new Set(held.map((attachment) => attachment?.id));
+  return records.flatMap((candidate) => {
+    const record = asKnownContextRecord(candidate);
+    if (record?.kind !== "preview-annotation" && record?.kind !== "element") return [];
+    const imported =
+      record.kind === "element"
+        ? elementContextToPreviewAnnotation(record, randomUUID(), new Date().toISOString())
+        : previewAnnotationFromRecord(record);
+    // The draft may still hold this annotation's screenshot after losing the annotation.
+    const free =
+      !taken.has(imported.id) || (heldIds.has(imported.id) && !annotated.has(imported.id));
+    const annotation = free ? imported : { ...imported, id: randomUUID() };
+    taken.add(annotation.id);
+    annotated.add(annotation.id);
+    const screenshot =
+      record.kind === "preview-annotation" && record.screenshotContextId
+        ? records.find(({ contextId }) => contextId === record.screenshotContextId)
+        : undefined;
+    return [
+      {
+        contextId: record.contextId,
+        annotation,
+        screenshotId: screenshot && "attachmentId" in screenshot ? screenshot.attachmentId : null,
+      },
+    ];
+  });
+}
+
 /**
  * Appends a sent message to a draft: its text with chips pointing at the draft's own copies of
  * its attachments, and the context those chips need. `files` are its attachments in order, and
@@ -190,7 +242,11 @@ function addSentMessageToDraft(input: {
   readonly message: Pick<ChatMessage, "text" | "context" | "attachments">;
   readonly files: ReadonlyArray<File>;
   readonly held?: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment | undefined>;
-  readonly keepPlanPrompt?: boolean;
+  /**
+   * Also puts back what rewinding leaves out: page annotations, project knowledge and a request to
+   * implement a plan.
+   */
+  readonly everything?: boolean;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly threadId: ThreadId;
 }) {
@@ -201,6 +257,9 @@ function addSentMessageToDraft(input: {
   const chipsByAttachmentId = new Map<string, string>();
   /** The draft's copy of each attachment, in the message's order. */
   const attachmentIds: string[] = [];
+  const annotations = input.everything
+    ? annotationsForDraft(message, heldAttachments ?? [], store.getComposerDraft(draftTarget))
+    : [];
   files.forEach((file, index) => {
     const kept = heldAttachments?.[index];
     const keptFor = message.attachments?.[index];
@@ -211,15 +270,19 @@ function addSentMessageToDraft(input: {
       attachmentIds.push(kept.id);
       return;
     }
+    const original = message.attachments?.[index];
     const attachment = {
-      id: randomUUID(),
+      // A screenshot belongs to the annotation whose id it has.
+      id:
+        annotations.find(
+          (entry) => entry.screenshotId !== null && entry.screenshotId === original?.id,
+        )?.annotation.id ?? randomUUID(),
       name: file.name,
       mimeType: file.type,
       sizeBytes: file.size,
       file,
     };
     attachmentIds.push(attachment.id);
-    const original = message.attachments?.[index];
     let reference;
     if (original?.type === "image") {
       const image = {
@@ -286,11 +349,29 @@ function addSentMessageToDraft(input: {
       formatInlineContextReference(reviewCommentContextReference(restored)),
     );
   }
+  for (const { contextId, annotation } of annotations) {
+    attachmentChips.set(
+      contextId,
+      formatInlineContextReference(previewAnnotationContextReference(annotation)),
+    );
+  }
+  // A draft holds one selection of project knowledge, and a different one there is the user's.
+  const currentKnowledge = store.getComposerDraft(draftTarget)?.knowledgeContexts?.[0];
+  const knowledge = input.everything ? message.context?.records.find(isKnowledgeRecord) : undefined;
+  const placesKnowledge =
+    knowledge !== undefined &&
+    (currentKnowledge === undefined || isSameComposerContextPayload(currentKnowledge, knowledge));
+  if (placesKnowledge) {
+    attachmentChips.set(
+      knowledge.contextId,
+      formatInlineContextReference(currentKnowledge ?? knowledge),
+    );
+  }
   const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
   const { prompt: restoredPrompt, mentions } = recallComposerMessage(
     message,
     attachmentChips,
-    input.keepPlanPrompt,
+    input.everything,
   );
   const nextPrompt =
     restoredPrompt.length === 0
@@ -316,6 +397,18 @@ function addSentMessageToDraft(input: {
       store.addReviewComment(draftTarget, comment, { appendReference: false });
     }
   }
+  for (const { annotation } of annotations) {
+    if (restoredPrompt.includes(previewAnnotationContextId(annotation.id))) {
+      store.addPreviewAnnotation(draftTarget, annotation, { appendReference: false });
+    }
+  }
+  if (
+    placesKnowledge &&
+    currentKnowledge === undefined &&
+    restoredPrompt.includes(knowledge.contextId)
+  ) {
+    store.setKnowledgeContext(draftTarget, knowledge, { appendReference: false });
+  }
   store.addImages(draftTarget, images, { allowDuplicates: true });
   store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
   return { prompt: nextPrompt, text: restoredPrompt, attachmentIds };
@@ -323,16 +416,47 @@ function addSentMessageToDraft(input: {
 
 const heldMessageMissing = (message: RestorableHeldMessage, draftTarget: ScopedThreadRef) => {
   const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
-  const attachments = [...(draft?.images ?? []), ...(draft?.files ?? [])];
+  const files = draft?.files ?? [];
   return {
-    draftAttachmentCount: attachments.length,
+    draftAttachmentCount: (draft?.images.length ?? 0) + files.length,
     ...heldMessageMissingFromDraft(message, {
       text: draft?.prompt ?? "",
-      attachments,
+      // A reload can leave only a file's row, which is not the file.
+      attachments: [
+        ...(draft?.images ?? []),
+        ...files.filter((file) => !composerFileNeedsReattach(file)),
+      ],
       restoredMessages: draft?.restoredMessages,
     }),
   };
 };
+
+/** The composer shows what a message replies to beside its text, and holds one reply at a time. */
+function putBackReply(message: RestorableHeldMessage, draftTarget: ScopedThreadRef) {
+  const store = useComposerDraftStore.getState();
+  const reply = message.context?.records.find(isResponseContextRecord);
+  if (reply && !store.getComposerDraft(draftTarget)?.replyTo) store.setReplyTo(draftTarget, reply);
+}
+
+/** The labels of what the draft could not take from a held message put back in it. */
+export function heldMessagePartsLeftOut(
+  message: RestorableHeldMessage,
+  draftTarget: ScopedThreadRef,
+): ReadonlyArray<string> {
+  const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+  return (message.context?.records ?? []).flatMap((record) => {
+    const known = asKnownContextRecord(record);
+    const knowledge = draft?.knowledgeContexts?.[0];
+    const isLeftOut =
+      known === undefined || known.kind === "mention" || known.kind === "skill"
+        ? true
+        : known.kind === "response"
+          ? draft?.replyTo?.contextId !== known.contextId
+          : known.kind === "project-knowledge" &&
+            !(knowledge && isSameComposerContextPayload(knowledge, known));
+    return isLeftOut ? [record.label] : [];
+  });
+}
 
 /**
  * Adds what the draft is missing of a held message after anything typed since, and returns the
@@ -344,6 +468,11 @@ export function addHeldMessageToDraft(input: {
   readonly draftTarget: ScopedThreadRef;
 }): string | null {
   const { message, files, draftTarget } = input;
+  const store = useComposerDraftStore.getState();
+  heldMessageMissing(message, draftTarget).earlier?.attachmentIds.forEach((id, index) => {
+    const file = files[index];
+    if (file) store.reattachFile(draftTarget, id, file);
+  });
   const missing = heldMessageMissing(message, draftTarget);
   if (!missing.complete) {
     const added = missing.held.filter((attachment) => attachment === undefined).length;
@@ -352,18 +481,23 @@ export function addHeldMessageToDraft(input: {
       message: { ...message, text: missing.text, attachments: [...message.attachments] },
       files,
       held: missing.held,
-      keepPlanPrompt: true,
+      everything: true,
       draftTarget,
       threadId: draftTarget.threadId,
     });
-    useComposerDraftStore.getState().addRestoredMessage(draftTarget, missing.restoredBy(placed));
+    putBackReply(message, draftTarget);
+    store.addRestoredMessage(draftTarget, missing.restoredBy(placed));
+  } else {
+    putBackReply(message, draftTarget);
   }
   return useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt ?? "";
 }
 
 /**
  * Puts the message an ended approval held back into the thread's draft, after anything typed
- * since and without repeating what the draft still holds. Returns the restored prompt, or the error to show; on error the draft is untouched.
+ * since and without repeating what the draft still holds. Returns the restored prompt, with a
+ * notice when the draft could not take all of it, or the error to show. On error the draft keeps
+ * what it had.
  */
 export async function restoreHeldMessage(input: {
   readonly message: RestorableHeldMessage;
@@ -375,16 +509,21 @@ export async function restoreHeldMessage(input: {
   >[0]["createAssetUrl"];
 }): Promise<
   | { readonly error: string; readonly prompt?: never }
-  | { readonly error: null; readonly prompt: string }
+  | { readonly error: null; readonly prompt: string; readonly notice: string | null }
 > {
   const m = await getMessages();
   const { environmentId, draftTarget, message } = input;
+  const restored = (prompt: string) => {
+    const items = heldMessagePartsLeftOut(message, draftTarget).join(", ");
+    return {
+      error: null,
+      prompt,
+      notice: items === "" ? null : m(msg`The composer could not take back: ${{ items }}`),
+    };
+  };
   try {
     if (heldMessageMissing(message, draftTarget).complete) {
-      return {
-        error: null,
-        prompt: addHeldMessageToDraft({ message, files: [], draftTarget }) ?? "",
-      };
+      return restored(addHeldMessageToDraft({ message, files: [], draftTarget }) ?? "");
     }
     if (input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing, then try again.")));
@@ -404,7 +543,7 @@ export async function restoreHeldMessage(input: {
         m(msg("Make room for this message's attachments in the composer, then try again.")),
       );
     }
-    return { error: null, prompt };
+    return restored(prompt);
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : m(msg("Could not put the message back.")),

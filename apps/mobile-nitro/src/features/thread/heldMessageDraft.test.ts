@@ -3,6 +3,9 @@ import {
   ChatAttachmentId,
   ComposerContextId,
   type ComposerContextRecord,
+  EnvironmentId,
+  ProjectFactId,
+  ProjectId,
 } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { expect, it } from "vite-plus/test";
@@ -66,6 +69,7 @@ const restore = (draft: Draft, message: RestorableHeldMessage) => {
     message,
     message.attachments.map(() => ({ ...file, id })),
     draft,
+    () => `chip-${id}`,
   );
   const next: Draft =
     added === null
@@ -117,4 +121,34 @@ it("puts back every message that only looks like what the draft holds", () => {
   expect(restore(renamed.draft, comment("b", "Delete this instead")).added?.records).toMatchObject([
     { text: "Delete this instead" },
   ]);
+});
+
+const knowledgeRecord = (factId: string): ComposerContextRecord => ({
+  version: 1,
+  kind: "project-knowledge",
+  contextId: ComposerContextId.make("project-knowledge"),
+  label: `Knowledge ${factId}`,
+  knowledge: {
+    environmentId: EnvironmentId.make("held-environment"),
+    projectId: ProjectId.make("held-project"),
+    selections: [{ kind: "fact", factId: ProjectFactId.make(factId), revision: 1 }],
+    maxBytes: 1000,
+  },
+});
+
+it("keeps each message's own record when two share an id", () => {
+  const using = (approvalId: string, record: ComposerContextRecord) =>
+    held(approvalId, `Use ${formatComposerContextReference(record)}`, [record]);
+  for (const [one, two] of [
+    [knowledgeRecord("one"), knowledgeRecord("two")],
+    [commentRecord("same", "Rename this"), commentRecord("same", "Delete this instead")],
+  ] as const) {
+    const first = restore({ text: "", attachments: [] }, using("a", one));
+    const second = restore(first.draft, using("b", two));
+    const records = [...first.added!.records, ...second.added!.records];
+    // The draft keeps one record for each id.
+    expect(new Set(records.map(({ contextId }) => contextId)).size).toBe(2);
+    for (const { contextId } of records) expect(second.draft.text).toContain(contextId);
+    expect(restore(second.draft, using("a", one)).added).toBeNull();
+  }
 });

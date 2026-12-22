@@ -12322,6 +12322,7 @@
   "0c2408352fbf45df": "Nie udało się wysłać wiadomości.",
   "bfc21e2e57c739c5": "Zezwól na ponowienie",
   "63add4da61975ae9": "Poprzednie żądanie może już działać. Najpierw sprawdź jego wątek. Zezwolić na kolejne wysłanie, które może utworzyć duplikat wątku?",
+  "792703989b50b892": ["Pole wiadomości nie mogło przyjąć z powrotem: ", ["items"]],
   "08f26367974ca76b": "Poczekaj, aż załączniki zostaną przygotowane, i spróbuj ponownie.",
   "b92250a512ed4ca2": "Zrób w kompozytorze miejsce na załączniki tej wiadomości i spróbuj ponownie.",
   "fae87e8256f924cf": "Nie udało się przywrócić wiadomości.",

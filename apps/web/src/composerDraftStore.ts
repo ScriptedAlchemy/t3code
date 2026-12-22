@@ -70,6 +70,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import {
   RestoredHeldMessage,
+  withoutDeletedMessages,
   withRestoredHeldMessage,
 } from "@t3tools/client-runtime/thread-policy-approval";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
@@ -833,6 +834,8 @@ interface ComposerDraftStoreState {
     files: ComposerFileAttachment[],
     options?: { allowDuplicates?: boolean; appendReference?: boolean },
   ) => { addedIds: string[]; committedIds: string[] };
+  /** Gives a file that lost its bytes in a reload `file` back, keeping its row and chip. */
+  reattachFile: (threadRef: ComposerThreadTarget, fileId: string, file: File) => void;
   removeFile: (threadRef: ComposerThreadTarget, fileId: string) => void;
   /** Drops attachments another draft now holds: previews stay live, text and contexts stay put. */
   removeMovedAttachments: (threadRef: ComposerThreadTarget, ids: ReadonlySet<string>) => void;
@@ -3693,6 +3696,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...existing,
               prompt,
+              restoredMessages: withoutDeletedMessages(existing.restoredMessages, prompt),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -4214,6 +4218,25 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             };
           });
           return { addedIds: acceptedIds, committedIds };
+        },
+        reattachFile: (threadRef, fileId, file) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          set((state) => {
+            const current = state.draftsByThreadKey[threadKey];
+            const lost = current?.files.find((entry) => entry.id === fileId);
+            if (!current || !lost || !composerFileNeedsReattach(lost)) return state;
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: {
+                  ...current,
+                  files: current.files.map((entry) =>
+                    entry === lost ? { ...entry, file } : entry,
+                  ),
+                },
+              },
+            };
+          });
         },
         removeFile: (threadRef, fileId) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";

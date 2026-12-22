@@ -1,5 +1,6 @@
 import {
   RestoredHeldMessage,
+  withoutDeletedMessages,
   withRestoredHeldMessage,
 } from "@t3tools/client-runtime/thread-policy-approval";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
@@ -1485,7 +1486,12 @@ export function setComposerDraftText(draftKey: string, value: string): void {
     const context = referencedComposerContext(value, existing.context);
     const draft = withReferencedContextFiles(existing, value, context);
     removed = existing.attachments.filter((attachment) => !draft.attachments.includes(attachment));
-    return withComposerDraft(current, draftKey, draft);
+    const restoredMessages = withoutDeletedMessages(existing.restoredMessages, value);
+    return withComposerDraft(
+      current,
+      draftKey,
+      restoredMessages === undefined ? draft : { ...draft, restoredMessages },
+    );
   });
   scheduleUnusedComposerAttachmentCleanup(removed);
 }

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   RestoredHeldMessage,
+  withoutDeletedMessages,
   withRestoredHeldMessage,
 } from "@t3tools/client-runtime/thread-policy-approval";
 import {
@@ -157,7 +158,10 @@ export function useComposerDraftsReady(): boolean {
 
 export function setComposerDraftText(key: string, text: string): void {
   if (readComposerDraft(key).text === text) return;
-  update(key, (draft) => ({ ...draft, text }));
+  update(key, (draft) => {
+    const restoredMessages = withoutDeletedMessages(draft.restoredMessages, text);
+    return { ...draft, text, ...(restoredMessages && { restoredMessages }) };
+  });
 }
 
 /**

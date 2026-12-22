@@ -53,8 +53,8 @@ export type RestorableHeldMessage = ThreadPolicyApprovalMessage & {
 /** What restoring one held message put in a draft. Saved with the draft and cleared with it. */
 export const RestoredHeldMessage = Schema.Struct({
   approvalId: Schema.String,
-  /** Its text as the draft received it. */
-  text: Schema.String,
+  /** Its text as the draft received it, or null once the user has deleted it. */
+  text: Schema.NullOr(Schema.String),
   /** The draft's copies of its attachments, in the message's order. */
   attachmentIds: Schema.Array(Schema.String),
 });
@@ -76,6 +76,31 @@ const comparableLines = (text: string) =>
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter((line) => line !== "")
     .join("\n");
+
+const holdsLines = (draftLines: string, text: string) => {
+  const lines = comparableLines(text);
+  return lines === "" || `\n${draftLines}\n`.includes(`\n${lines}\n`);
+};
+
+/** Drops restored text the draft's new `text` no longer holds, so deleted words are not saved. */
+export function withoutDeletedMessages(
+  restored: ReadonlyArray<RestoredHeldMessage> | undefined,
+  text: string,
+): ReadonlyArray<RestoredHeldMessage> | undefined {
+  if (restored === undefined || restored.length === 0) return restored;
+  const draftLines = comparableLines(text);
+  const deleted = restored.filter(
+    (entry) => entry.text !== null && !holdsLines(draftLines, entry.text),
+  );
+  if (deleted.length === 0) return restored;
+  return restored.flatMap((entry) =>
+    !deleted.includes(entry)
+      ? [entry]
+      : entry.attachmentIds.length === 0
+        ? []
+        : [{ ...entry, text: null }],
+  );
+}
 
 /**
  * What putting a held message back would still add to a draft. Only an earlier restore of the same
@@ -102,10 +127,8 @@ export function heldMessageMissingFromDraft<Attachment extends { readonly id: st
       : draft.attachments.find((attachment) => attachment.id === id);
   });
   let text = message.text === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ? "" : message.text;
-  const words = earlier === undefined ? null : comparableLines(earlier.text);
-  const hasText =
-    words !== null &&
-    (words === "" || `\n${comparableLines(draft.text)}\n`.includes(`\n${words}\n`));
+  const earlierText = earlier?.text ?? null;
+  const hasText = earlierText !== null && holdsLines(comparableLines(draft.text), earlierText);
   if (hasText) {
     // Only files that are gone still need their chips.
     const missingIds = new Set<string>(
@@ -126,14 +149,14 @@ export function heldMessageMissingFromDraft<Attachment extends { readonly id: st
     held,
     /** The record of the last restore of this approval into the draft. */
     earlier,
-    complete: earlier !== undefined && hasText && !held.includes(undefined),
+    complete: hasText && !held.includes(undefined),
     /** The record to save with the draft once `placed` has been added to it. */
     restoredBy: (placed: {
       readonly text: string;
       readonly attachmentIds: ReadonlyArray<string>;
     }): RestoredHeldMessage => ({
       approvalId: message.approvalId,
-      text: hasText && earlier !== undefined ? earlier.text : placed.text,
+      text: hasText ? earlierText : placed.text,
       attachmentIds: placed.attachmentIds,
     }),
   };

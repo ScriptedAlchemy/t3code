@@ -6,6 +6,7 @@ import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ScopedThreadRef } from "@t3too
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
+import { randomUUID } from "../../platform/native.ts";
 import {
   copySentAttachments,
   discardAttachmentFiles,
@@ -34,7 +35,7 @@ export async function restoreHeldMessage(
     const copies = await copySentAttachments(ref.environmentId, message.attachments);
     // Read after the files load, and added without a pause, so a second restore sees the first.
     const draft = readDraft();
-    const content = heldMessageDraftContent(message, copies, draft);
+    const content = heldMessageDraftContent(message, copies, draft, randomUUID);
     const attachments = content?.attachments ?? [];
     if (draft.attachments.length + attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       discardAttachmentFiles(copies);

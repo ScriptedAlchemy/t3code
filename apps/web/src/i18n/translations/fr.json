@@ -11369,6 +11369,7 @@
   "0c2408352fbf45df": "Échec de l’envoi du message.",
   "bfc21e2e57c739c5": "Autoriser une nouvelle tentative",
   "63add4da61975ae9": "La demande précédente est peut-être déjà en cours. Vérifiez d’abord son fil. Autoriser un nouvel envoi qui pourrait créer un fil en double ?",
+  "792703989b50b892": ["La zone de saisie n’a pas pu reprendre : ", ["items"]],
   "08f26367974ca76b": "Attendez que les pièces jointes soient prêtes, puis réessayez.",
   "b92250a512ed4ca2": "Faites de la place dans la zone de saisie pour les pièces jointes de ce message, puis réessayez.",
   "fae87e8256f924cf": "Impossible de remettre le message.",

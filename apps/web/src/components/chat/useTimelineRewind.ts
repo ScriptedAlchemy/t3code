@@ -196,7 +196,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     });
     if (restored.error !== null) return restored.error;
     if (typeof readDraftTarget() !== "string") showRestoredPrompt(restored.prompt);
-    return null;
+    return restored.notice;
   };
   const onRestoreHeldMessageStable = useStableCallback(onRestoreHeldMessage);
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
