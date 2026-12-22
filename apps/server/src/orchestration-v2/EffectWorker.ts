@@ -777,21 +777,10 @@ export const layerExecutor: Layer.Layer<
                 }),
             ),
           );
-        case "attachment.cleanup": {
-          const request = effect.request;
-          return Effect.gen(function* () {
-            // Another message or answer may share the file, or a stale queued edit may restore it.
-            const referenced = new Set(
-              request.skipReferenced
-                ? yield* projectionStore.getThreadAttachmentIds(effect.threadId, {
-                    includeShownByLiveFork: true,
-                  })
-                : [],
-            );
-            yield* resourceCleanup.cleanupAttachments(
-              request.attachmentIds.filter((id) => !referenced.has(id)),
-            );
-          }).pipe(
+        case "attachment.cleanup":
+          // Another live thread or fork may use the file. Its own cleanup removes it later.
+          return projectionStore.claimUnusedFiles(effect.request.attachmentIds).pipe(
+            Effect.flatMap(resourceCleanup.cleanupAttachments),
             Effect.mapError(
               (cause) =>
                 new OrchestrationEffectExecutionError({
@@ -801,7 +790,6 @@ export const layerExecutor: Layer.Layer<
                 }),
             ),
           );
-        }
         case "thread-content.purge":
           return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
             Effect.asVoid,

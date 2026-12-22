@@ -856,6 +856,7 @@ export const layerFromEventStore = Layer.effect(
         yield* sql`
           UPDATE orchestration_v2_effect_outbox
           SET payload_json = CASE
+            WHEN NOT json_valid(payload_json) THEN '{}'
             WHEN json_type(payload_json, '$.title') = 'text'
               THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
             ELSE json_remove(payload_json, '$.feedback', '$.answers')
@@ -957,6 +958,7 @@ export const layerFromEventStore = Layer.effect(
             yield* sql`
               UPDATE orchestration_v2_effect_outbox
               SET payload_json = CASE
+                WHEN NOT json_valid(payload_json) THEN '{}'
                 WHEN json_type(payload_json, '$.title') = 'text'
                   THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
                 ELSE json_remove(payload_json, '$.feedback', '$.answers')

@@ -238,27 +238,55 @@ const createProject = Effect.fn("ProjectPluginDataTest.createProject")(function*
 });
 type Project = Effect.Success<ReturnType<typeof createProject>>;
 
-const deleteProject = ({ projectId }: Project) =>
-  Effect.flatMap(EventSink.EventSinkV2, (sink) =>
-    sink.commitProjectCommand({
-      commandId: CommandId.make(`delete:${projectId}`),
-      projectId,
-      commandType: "project.delete",
-      acceptedAt: DateTime.makeUnsafe(at),
-      event: {
-        eventId: EventId.make(`deleted:${projectId}`),
-        aggregateKind: "project",
-        aggregateId: projectId,
-        occurredAt: at,
-        commandId: CommandId.make(`delete:${projectId}`),
-        causationEventId: null,
-        correlationId: null,
-        metadata: {},
-        type: "project.deleted",
-        payload: { projectId, deletedAt: at },
-      },
+/** Deletes the project's live threads first, as the project service does. */
+const deleteProject = Effect.fn("ProjectPluginDataTest.deleteProject")(function* ({
+  projectId,
+}: Project) {
+  const sql = yield* SqlClient.SqlClient;
+  const sink = yield* EventSink.EventSinkV2;
+  const threads = yield* sql<{ thread_id: string }>`
+    SELECT thread_id FROM orchestration_v2_projection_threads
+    WHERE project_id = ${projectId} AND deleted_at IS NULL`;
+  const deletedAt = DateTime.makeUnsafe(at);
+  yield* sink.write({
+    events: threads.map(({ thread_id }) => {
+      const threadId = ThreadId.make(thread_id);
+      return {
+        id: EventId.make(`deleted:${threadId}`),
+        type: "thread.deleted" as const,
+        threadId,
+        occurredAt: deletedAt,
+        payload: makeThread(threadId, deletedAt, { projectId, deletedAt }),
+      };
     }),
-  );
+  });
+  const commandId = CommandId.make(`delete:${projectId}`);
+  yield* sink.commitProjectCommand({
+    commandId,
+    projectId,
+    commandType: "project.delete",
+    acceptedAt: deletedAt,
+    event: {
+      eventId: EventId.make(`deleted:${projectId}`),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt: at,
+      commandId,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.deleted",
+      payload: { projectId, deletedAt: at },
+    },
+  });
+});
+/** As an older version left it: deleted, with nothing queued to remove the data. */
+const markDeleted = Effect.fn("ProjectPluginDataTest.markDeleted")(function* (project: Project) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE projection_projects SET deleted_at = ${at} WHERE project_id = ${project.projectId}`;
+  yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${at}
+    WHERE thread_id = ${project.threadId}`;
+});
 
 const installPlugins = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -369,7 +397,11 @@ it.effect("removes only the deleted project's data, for every plugin", () =>
     assert.isAbove(yield* maintenance.purgeProjectPluginData(gone.projectId), 0);
     const { orchestration_v2_effect_outbox: outbox, ...after } = yield* readTables;
     const { orchestration_v2_effect_outbox: outboxBefore, ...expected } = before;
-    assert.deepEqual(after, expected);
+    // Deleting the thread moves the host's own revision counter on.
+    const { plugin_domain_core_revisions: counters, ...kept } = after;
+    const { plugin_domain_core_revisions: countersBefore, ...expectedKept } = expected;
+    assert.lengthOf(counters!, countersBefore!.length);
+    assert.deepEqual(kept, expectedKept);
     for (const row of outboxBefore!) assert.include(outbox!, row);
     // A failed effect holds back worktree cleanup, so its row stays without the plugin's text.
     const failed = yield* sql<{ status: string; payload: string; last_error: string | null }>`
@@ -388,15 +420,13 @@ it.effect.each([false, true])(
   "the maintenance pass removes data of projects deleted earlier (offline=%s)",
   (offline) =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
       const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
       yield* installPlugins;
       const gone = yield* createProject("earlier", "/work/earlier");
       const kept = yield* createProject("kept", "/work/kept");
       yield* writeRows(gone);
       yield* writeRows(kept);
-      // As an older version left it: deleted, with nothing queued to remove the data.
-      yield* sql`UPDATE projection_projects SET deleted_at = ${at} WHERE project_id = ${gone.projectId}`;
+      yield* markDeleted(gone);
       const keptRows = rowsOf(yield* readTables, kept);
 
       yield* maintenance.pruneEventStore(Effect.void, { offline });
@@ -453,6 +483,23 @@ it.effect("a moved thread's data follows the project it is in now", () =>
   }).pipe(Effect.provide(layerFor())),
 );
 
+it.effect("a live thread keeps its data even when its project is deleted", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* installPlugins;
+    const stranded = yield* createProject("stranded", "/work/stranded");
+    yield* writeRows(stranded);
+    const before = yield* threadRows(stranded);
+    yield* sql`UPDATE projection_projects SET deleted_at = ${at}
+      WHERE project_id = ${stranded.projectId}`;
+
+    yield* maintenance.pruneEventStore(Effect.void);
+    assert.deepEqual(yield* threadRows(stranded), before);
+    assert.lengthOf((yield* readTables).plugin_project_records!, 0);
+  }).pipe(Effect.provide(layerFor())),
+);
+
 it.effect("queues the removal of uploads that only a purged approval still names", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -476,9 +523,7 @@ it.effect("queues the removal of uploads that only a purged approval still names
     }
     yield* sql`UPDATE plugin_thread_policy_approvals SET record_json = '{broken'
       WHERE proposal_id = ${`${plugins[1]}:${gone.threadId}`}`;
-    yield* sql`UPDATE projection_projects SET deleted_at = ${at} WHERE project_id = ${gone.projectId}`;
-    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${at}
-      WHERE thread_id = ${gone.threadId}`;
+    yield* markDeleted(gone);
 
     yield* maintenance.pruneEventStore(Effect.void);
     assert.deepEqual(yield* sql`SELECT DISTINCT thread_id FROM plugin_thread_policy_approvals`, [
@@ -491,7 +536,6 @@ it.effect("queues the removal of uploads that only a purged approval still names
     assert.deepEqual(cleanup.request, {
       type: "attachment.cleanup",
       attachmentIds: [`upload:${gone.projectId}`],
-      skipReferenced: true,
     });
     assert.isTrue(
       Option.isNone(yield* outbox.claimNext({ workerId: "worker", lane: "housekeeping" })),
@@ -508,12 +552,12 @@ it.effect("an unreadable row does not stop the purge", () =>
     const kept = yield* createProject("unreadable", "/work/unreadable");
     yield* writeRows(gone);
     yield* writeRows(kept);
+    yield* deleteProject(gone);
     yield* sql`UPDATE plugin_domain_commands SET receipt_json = '{broken'
       WHERE command_id LIKE ${`%${kept.threadId}`}`;
     yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json = '{broken'
       WHERE thread_id = ${gone.threadId} AND status = 'failed'`;
     const keptRows = rowsOf(yield* readTables, kept);
-    yield* deleteProject(gone);
 
     const logged: Array<unknown> = [];
     yield* maintenance

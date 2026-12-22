@@ -56,6 +56,7 @@ import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
 import { purgePluginDataEffect } from "../plugins/ProjectPluginData.ts";
+import * as RemovalGuards from "./RemovalGuards.ts";
 import { deliveryScrubEffect } from "../project/knowledge/deliveryScrubSchedule.ts";
 
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -194,6 +195,8 @@ export interface EventSinkV2Shape {
 
   readonly write: (input: {
     readonly skipUnchangedNode?: boolean;
+    /** Copies threads this database already held, which may sit in a deleted project. */
+    readonly importedHistory?: boolean;
     /** Return no events if another thread owns this native session at commit time. */
     readonly unlessNativeThreadOwned?: Pick<
       OrchestrationV2ProviderThread,
@@ -727,9 +730,14 @@ const layerBase: Layer.Layer<
       );
     });
 
+    const withSql = Effect.provideService(SqlClient.SqlClient, sql);
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-      Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+      Effect.fnUntraced(function* (
+        storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+        importedHistory = false,
+      ) {
+        if (!importedHistory) yield* withSql(RemovalGuards.refuseRemovedTargets(storedEvents));
         const enqueueFinalization =
           featureHooks?.prepareFinalization === undefined
             ? undefined
@@ -1024,7 +1032,10 @@ const layerBase: Layer.Layer<
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
-        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd" | "skipUnchangedNode">,
+        Pick<
+          Parameters<EventSinkV2Shape["write"]>[0],
+          "moveTurnItemToEnd" | "skipUnchangedNode" | "importedHistory"
+        >,
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -1131,7 +1142,7 @@ const layerBase: Layer.Layer<
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
           });
-          const outcomes = yield* applyStoredEvents(committed);
+          const outcomes = yield* applyStoredEvents(committed, input.importedHistory);
           yield* effectOutbox.enqueue(input.effects);
           yield* checkThreadPolicyPins(input, true);
           return { committed, outcomes };
@@ -2076,6 +2087,14 @@ const layerBase: Layer.Layer<
             } else if (claim !== undefined) {
               return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
             }
+            yield* withSql(
+              RemovalGuards.refuseRemovedFiles(
+                input.threadId,
+                "command" in payload && payload.command.type === "message.dispatch"
+                  ? payload.command.attachments.map(({ id }) => id)
+                  : [],
+              ),
+            );
             yield* approvals.insert(proposal.record);
           }
           const continuation = input.continuation;
@@ -2995,6 +3014,8 @@ const layerBase: Layer.Layer<
           if (!(yield* commandReceipts.insertIfAbsent(reserved))) {
             return { receipt: yield* existingProjectReceipt(input.commandId), event: undefined };
           }
+          if (input.event.type === "project.deleted")
+            yield* withSql(RemovalGuards.refuseWhileProjectHasThreads(input.projectId));
           const event = yield* eventStore.appendProjectEvent(input.event);
           yield* projectStore.apply(event);
           if (event.type === "project.deleted") {

@@ -1,0 +1,224 @@
+import {
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
+
+/** A thread would join, or start using, something whose removal has already begun. */
+export class RemovedTargetError extends Schema.TaggedError<RemovedTargetError>()(
+  "RemovedTargetError",
+  { threadId: ThreadId, target: Schema.Literals(["project", "fork-source", "file"]) },
+) {
+  override get message(): string {
+    const reason = {
+      project: "Its project was deleted.",
+      "fork-source": "The thread it forks was deleted.",
+      file: "An attached file was removed.",
+    }[this.target];
+    return `Thread ${this.threadId} was not changed. ${reason}`;
+  }
+}
+
+/** A thread joined the project after its threads were listed for deletion. */
+export class ProjectStillUsedError extends Schema.TaggedError<ProjectStillUsedError>()(
+  "ProjectStillUsedError",
+  { projectId: ProjectId },
+) {
+  override get message(): string {
+    return `Project ${this.projectId} still has a thread.`;
+  }
+}
+
+const isProjectStillUsedError = Schema.is(ProjectStillUsedError);
+export function causedByProjectStillUsed(error: unknown): boolean {
+  if (isProjectStillUsedError(error)) return true;
+  return error instanceof Error && error.cause !== undefined
+    ? causedByProjectStillUsed(error.cause)
+    : false;
+}
+
+const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
+function filesUsedBy(event: OrchestrationV2DomainEvent): ReadonlyArray<string> {
+  switch (event.type) {
+    case "message.updated":
+      return event.payload.attachments.map(({ id }) => id);
+    case "turn-item.updated":
+      return event.payload.type === "user_input_request"
+        ? Object.values(event.payload.questionAnswer?.attachmentsByQuestionId ?? {})
+            .flat()
+            .map(({ id }) => id)
+        : [];
+    case "thread.guest-share-updated":
+      return (event.payload.guestShare?.messages ?? []).flatMap((message) =>
+        message.status === "pending" ? (message.attachments ?? []).map(({ id }) => id) : [],
+      );
+    default:
+      return [];
+  }
+}
+
+/** Run inside the transaction that stores the new use. A deleted thread keeps what it had. */
+export const refuseRemovedFiles = Effect.fn("RemovalGuards.refuseRemovedFiles")(function* (
+  threadId: ThreadId,
+  attachmentIds: ReadonlyArray<string>,
+) {
+  if (attachmentIds.length === 0) return;
+  const sql = yield* SqlClient.SqlClient;
+  const removed = yield* sql`
+    SELECT 1 FROM orchestration_v2_attachment_removals
+    WHERE attachment_id IN (SELECT value FROM json_each(${encodeIds(attachmentIds)}))
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL)
+    LIMIT 1`;
+  if (removed.length > 0) return yield* new RemovedTargetError({ threadId, target: "file" });
+});
+
+/**
+ * Every stored thread event passes here, in its own transaction and before it is projected.
+ * Commands check earlier too, but a deletion can commit between that check and this write.
+ */
+export const refuseRemovedTargets = Effect.fnUntraced(function* (
+  storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  for (const { event } of storedEvents) {
+    yield* refuseRemovedFiles(event.threadId, filesUsedBy(event));
+    if (!("projectId" in event.payload) || !("deletedAt" in event.payload)) continue;
+    const thread = event.payload;
+    if (thread.deletedAt !== null) continue;
+    // A thread that is already live in a deleted project can still be changed.
+    const entersDeleted = yield* sql`
+      SELECT 1 FROM projection_projects
+      WHERE project_id = ${thread.projectId} AND deleted_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads AS current
+          WHERE current.thread_id = ${thread.id} AND current.deleted_at IS NULL
+            AND current.project_id = ${thread.projectId})`;
+    if (entersDeleted.length > 0)
+      return yield* new RemovedTargetError({ threadId: thread.id, target: "project" });
+    if (event.type !== "thread.created" || thread.forkedFrom?.type !== "run") continue;
+    const source = yield* sql`
+      SELECT 1 FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${thread.forkedFrom.threadId} AND deleted_at IS NOT NULL`;
+    if (source.length > 0)
+      return yield* new RemovedTargetError({ threadId: thread.id, target: "fork-source" });
+  }
+});
+
+/** Run inside the transaction that deletes the project. */
+export const refuseWhileProjectHasThreads = Effect.fnUntraced(function* (projectId: ProjectId) {
+  const sql = yield* SqlClient.SqlClient;
+  const live = yield* sql`
+    SELECT 1 FROM orchestration_v2_projection_threads
+    WHERE project_id = ${projectId} AND deleted_at IS NULL LIMIT 1`;
+  if (live.length > 0) return yield* new ProjectStillUsedError({ projectId });
+});
+
+/**
+ * Decides which files can go and claims them in one transaction, so nothing can start using one
+ * in between. Returns the claimed files; a retry gets the same ones back.
+ *
+ * `lastShownRun` gives the last run of a deleted thread that a live fork still shows. Whatever is
+ * unclear, such as a message without a known thread, counts as use.
+ */
+const claimGroup = Effect.fnUntraced(function* <E, R>(
+  attachmentIds: ReadonlyArray<string>,
+  lastShownRun: (threadId: ThreadId) => Effect.Effect<number | null, E, R>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const files = sql`json_each(${encodeIds(attachmentIds)}) AS file`;
+      const runOrdinal = (runId: Statement.Fragment) =>
+        sql`COALESCE((SELECT ordinal FROM orchestration_v2_projection_runs WHERE run_id = ${runId}), -1)`;
+      const uses = yield* sql<{
+        id: string;
+        thread_id: ThreadId;
+        /** Null for a use that forks never show. */
+        ordinal: number | null;
+        known: number;
+        deleted: number;
+      }>`
+        SELECT used.id, used.thread_id, used.ordinal, thread.thread_id IS NOT NULL AS known,
+          thread.deleted_at IS NOT NULL AS deleted
+        FROM (
+          SELECT file.value AS id, message.thread_id,
+            ${runOrdinal(sql`message.run_id`)} AS ordinal
+          FROM orchestration_v2_projection_messages AS message
+            INDEXED BY orchestration_v2_projection_messages_files_idx
+          CROSS JOIN ${files} ON instr(CASE WHEN json_valid(message.payload_json)
+            THEN message.payload_json -> '$.attachments' ELSE message.payload_json END, file.value) > 0
+          WHERE CASE WHEN json_valid(message.payload_json)
+            THEN json_array_length(message.payload_json, '$.attachments') ELSE 1 END > 0
+          UNION ALL
+          SELECT file.value, item.thread_id, ${runOrdinal(sql`item.run_id`)}
+          FROM orchestration_v2_projection_threads AS owner
+          CROSS JOIN orchestration_v2_projection_turn_items AS item
+            ON item.thread_id = owner.thread_id AND item.type = 'user_input_request'
+          CROSS JOIN ${files} ON instr(item.payload_json, file.value) > 0
+          UNION ALL
+          SELECT file.value, owner.thread_id, NULL
+          FROM orchestration_v2_projection_threads AS owner
+          CROSS JOIN json_each(CASE WHEN json_valid(owner.payload_json) THEN owner.payload_json ELSE '{}' END,
+              '$.guestShare.messages') AS message
+          CROSS JOIN ${files} ON instr(message.value, file.value) > 0
+          WHERE owner.deleted_at IS NULL AND instr(owner.payload_json, '"guestShare":{') > 0
+            AND json_extract(message.value, '$.status') = 'pending'
+          UNION ALL
+          SELECT file.value, approval.thread_id, NULL
+          FROM plugin_thread_policy_approvals AS approval
+          CROSS JOIN ${files} ON instr(approval.record_json, file.value) > 0
+          WHERE approval.status = 'pending'
+          UNION ALL
+          -- History from before orchestration v2 that is not copied over yet.
+          SELECT file.value, message.thread_id, -1
+          FROM orchestration_v2_legacy_imports AS import
+          JOIN projection_thread_messages AS message ON message.thread_id = import.thread_id
+          CROSS JOIN ${files} ON instr(message.attachments_json, file.value) > 0
+          WHERE import.transcript_imported_at IS NULL
+        ) AS used
+        LEFT JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = used.thread_id`;
+      const inUse = new Set<string>();
+      const shown = new Map<ThreadId, number | null>();
+      for (const use of uses) {
+        if (use.known === 1 && use.deleted === 1) {
+          if (use.ordinal === null) continue;
+          let last = shown.get(use.thread_id);
+          if (last === undefined) {
+            last = yield* lastShownRun(use.thread_id);
+            shown.set(use.thread_id, last);
+          }
+          if (last === null || use.ordinal > last) continue;
+        }
+        inUse.add(use.id);
+      }
+      const unused = attachmentIds.filter((id) => !inUse.has(id));
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`INSERT INTO orchestration_v2_attachment_removals (attachment_id, claimed_at)
+        SELECT value, ${now} FROM json_each(${encodeIds(unused)}) WHERE true
+        ON CONFLICT DO NOTHING`;
+      return unused;
+    }),
+  );
+});
+
+// Each file is decided on its own, so a group only bounds how long one transaction lasts.
+const CLAIM_GROUP_SIZE = 10;
+
+export const claimUnusedFiles = Effect.fn("RemovalGuards.claimUnusedFiles")(function* <E, R>(
+  attachmentIds: ReadonlyArray<string>,
+  lastShownRun: (threadId: ThreadId) => Effect.Effect<number | null, E, R>,
+) {
+  const claimed: Array<string> = [];
+  for (let start = 0; start < attachmentIds.length; start += CLAIM_GROUP_SIZE) {
+    const group = attachmentIds.slice(start, start + CLAIM_GROUP_SIZE);
+    claimed.push(...(yield* claimGroup(group, lastShownRun)));
+  }
+  return claimed;
+});

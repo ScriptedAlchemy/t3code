@@ -15030,7 +15030,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request: {
             type: "attachment.cleanup",
             attachmentIds: droppedAttachmentIds,
-            skipReferenced: true,
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);

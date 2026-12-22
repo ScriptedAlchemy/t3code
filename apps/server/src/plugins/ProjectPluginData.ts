@@ -35,11 +35,12 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
   const projects = sql`SELECT project_id FROM projection_projects WHERE deleted_at IS NOT NULL
     AND ${projectId === undefined ? sql`1 = 1` : sql`project_id = ${projectId}`}`;
   // A thread can move, and its rows keep the project they were written under. The project it is in
-  // now decides; the recorded one only counts for a thread the host does not know.
+  // now decides; the recorded one only counts for a thread the host does not know. A thread that is
+  // still live owns its data even in a deleted project.
   const owned = (thread: Statement.Fragment, recorded: Statement.Fragment = sql`NULL`) =>
     sql`COALESCE(
-      (SELECT owner.project_id FROM orchestration_v2_projection_threads AS owner
-        WHERE owner.thread_id = ${thread}),
+      (SELECT CASE WHEN owner.deleted_at IS NULL THEN '' ELSE owner.project_id END
+        FROM orchestration_v2_projection_threads AS owner WHERE owner.thread_id = ${thread}),
       ${recorded}
     ) IN (${projects})`;
   const ofProject = () => sql`project_id IN (${projects})`;
@@ -160,13 +161,12 @@ const queueUploadCleanup = Effect.fn("ProjectPluginData.queueUploadCleanup")(fun
 ) {
   const now = DateTime.formatIso(yield* DateTime.now);
   const record = sql`CASE WHEN json_valid(record_json) THEN record_json ELSE '{}' END`;
-  // `skipReferenced` keeps a file that a live fork still shows.
   yield* sql`
     INSERT INTO orchestration_v2_effect_outbox (effect_id, command_id, thread_id, effect_type,
       payload_json, status, attempt_count, available_at, created_at, updated_at)
     SELECT 'effect:plugin-data.purge:uploads:' || MIN(proposal_id),
       'effect:plugin-data.purge:uploads:' || MIN(proposal_id), thread_id, 'attachment.cleanup',
-      json_object('type', 'attachment.cleanup', 'skipReferenced', json('true'),
+      json_object('type', 'attachment.cleanup',
         'attachmentIds', json_group_array(DISTINCT json_extract(upload.value, '$.id'))),
       'pending', 0, ${now}, ${now}, ${now}
     FROM plugin_thread_policy_approvals,
