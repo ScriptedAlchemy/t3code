@@ -186,6 +186,9 @@ on:
       - scripts/stage-composer-federation.ts
       - scripts/stage-feature-federation.ts
       - scripts/feature-plugin-smoke-selection.ts
+      - apps/server/scripts/check-packaged-plugin-defaults.ts
+      - apps/server/src/cli/config.ts
+      - apps/server/src/config.ts
       - native/resource-monitor/**
       - native/kde-snap-shot/**
       - native/hyprland-snap-shot/**
