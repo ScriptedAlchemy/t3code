@@ -124,8 +124,11 @@ function observeOperatorPresence(
       publish();
     }
   };
-  const onFocusIn = () => {
-    if (interaction?.kind === "pointer") clearInteraction();
+  const onFocusIn = (event: FocusEvent) => {
+    // A press on static content focuses its scroll container, which is not a new destination.
+    const pressed = interaction?.kind === "pointer" ? interaction.target : null;
+    const followsPress = isElementOfAnyWindow(event.target) && event.target.contains(pressed);
+    if (pressed && !followsPress) clearInteraction();
     publish();
   };
   const onFocusOut = (event: FocusEvent) => {
