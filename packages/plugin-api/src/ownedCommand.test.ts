@@ -1,0 +1,84 @@
+// oxlint-disable effecttsgo/node-builtin-import -- This test owns and kills real processes.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { expect, it } from "vite-plus/test";
+
+import { runOwnedCommand } from "./ownedCommand.ts";
+
+const options = { env: { PATH: "/usr/bin:/bin" }, timeoutMs: 30_000, maxBuffer: 1024 };
+
+/** The command holds a socket open, so its close event is the moment the command is gone. */
+async function hangingCommand(body: (socketPath: string, args: string[]) => Promise<unknown>) {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-owned-"));
+  const socketPath = NodePath.join(directory, "alive.sock");
+  const server = NodeNet.createServer();
+  const connected = NodeEvents.once(server, "connection") as Promise<[NodeNet.Socket]>;
+  server.listen(socketPath);
+  await NodeEvents.once(server, "listening");
+  const hang =
+    'process.on("SIGTERM", () => {}); require("node:net").connect(process.argv[1]); setTimeout(() => process.exit(70), 60_000);';
+  try {
+    const running = body(socketPath, ["-e", hang, socketPath]);
+    const [socket] = await connected;
+    socket.on("error", () => {});
+    socket.resume();
+    return { running, gone: NodeEvents.once(socket, "close"), directory };
+  } finally {
+    server.close();
+  }
+}
+
+it.skipIf(process.platform === "win32")(
+  "kills the command when the process that owns it is killed",
+  async () => {
+    let owner: NodeChildProcess.ChildProcess | undefined;
+    const { gone, directory } = await hangingCommand(async (_socket, args) => {
+      const program = `import { runOwnedCommand } from ${JSON.stringify(import.meta.resolve("./ownedCommand.ts"))};
+        await runOwnedCommand(process.execPath, ${JSON.stringify(args)}, ${JSON.stringify(options)});`;
+      owner = NodeChildProcess.spawn(process.execPath, ["--input-type=module", "-e", program]);
+    });
+    owner!.kill("SIGKILL");
+    await gone;
+    await NodeFSP.rm(directory, { recursive: true });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "rejects an abort and a timeout only after the command is gone",
+  async () => {
+    const abort = new AbortController();
+    const first = await hangingCommand((_socket, args) =>
+      runOwnedCommand(process.execPath, args, { ...options, signal: abort.signal }),
+    );
+    abort.abort();
+    await expect(first.running).rejects.toThrow("aborted");
+    await first.gone;
+
+    const second = await hangingCommand((_socket, args) =>
+      runOwnedCommand(process.execPath, args, { ...options, timeoutMs: 1_500 }),
+    );
+    await expect(second.running).rejects.toThrow("timed out");
+    await second.gone;
+    for (const { directory } of [first, second]) await NodeFSP.rm(directory, { recursive: true });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "passes arguments and results through and names a missing executable",
+  async () => {
+    const args = ["a b", "$HOME", "'quoted'", ""];
+    const echo = ["-e", "console.log(JSON.stringify(process.argv.slice(1)))", ...args];
+    expect(JSON.parse(await runOwnedCommand(process.execPath, echo, options))).toEqual(args);
+    await expect(
+      runOwnedCommand(process.execPath, ["-e", "process.exit(3)"], options),
+    ).rejects.toMatchObject({ code: 3 });
+    await expect(runOwnedCommand("/missing/peekaboo", [], options)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);

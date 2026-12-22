@@ -1,11 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- This Node-only proof invokes a local executable and reads its output file.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import { PLUGIN_PREVIEW_MAX_FRAME_BYTES } from "@t3tools/contracts";
+import { runOwnedCommand } from "@t3tools/plugin-api/owned-command";
 import * as Schema from "effect/Schema";
 
 /**
@@ -375,31 +375,15 @@ const childEnvironment = () => ({
   TMPDIR: NodeOS.tmpdir(),
 });
 
-// Settles only after the child has exited, so an aborted or timed-out run never outlives the
-// caller's cleanup. Node reports abort and timeout before the child is reaped.
-function run(window: PeekabooWindow, args: ReadonlyArray<string>, signal: AbortSignal | undefined) {
-  return new Promise<string>((resolve, reject) => {
-    let result: { readonly error: Error | null; readonly stdout: string } | undefined;
-    NodeChildProcess.execFile(
-      window.executable,
-      [...args, "--json"],
-      {
-        env: childEnvironment(),
-        timeout: 15_000,
-        maxBuffer: 1024 * 1024,
-        killSignal: "SIGKILL",
-        ...(signal && { signal }),
-      },
-      (error, stdout) => {
-        result ??= { error, stdout };
-      },
-    ).once("close", () =>
-      result === undefined || result.error !== null
-        ? reject(new Error("Peekaboo command failed."))
-        : resolve(result.stdout),
-    );
+// Settles only after the command is gone, so an aborted or timed-out run never outlives the
+// caller's cleanup.
+const run = (window: PeekabooWindow, args: ReadonlyArray<string>, signal: AbortSignal | undefined) =>
+  runOwnedCommand(window.executable, [...args, "--json"], {
+    env: childEnvironment(),
+    timeoutMs: 15_000,
+    maxBuffer: 1024 * 1024,
+    signal,
   });
-}
 
 function decode<S extends Schema.Top>(
   schema: S,

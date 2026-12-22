@@ -45,7 +45,8 @@ if (step.hang) {
   // Rename so the watcher sees a complete PID.
   fs.writeFileSync(path.join(directory, "hung.tmp"), String(process.pid));
   fs.renameSync(path.join(directory, "hung.tmp"), path.join(directory, "hung.pid"));
-  setInterval(() => {}, 1_000_000);
+  // A killed proof cannot stop this process, so it also ends itself.
+  setTimeout(() => process.exit(70), 60_000);
 } else {
   if (step.png !== undefined && file !== undefined)
     fs.copyFileSync(path.join(directory, step.png), file);
