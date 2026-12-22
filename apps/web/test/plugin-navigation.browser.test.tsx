@@ -1,5 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
@@ -8,6 +10,7 @@ import {
   ProviderSessionId,
   RuntimeRequestId,
   WS_METHODS,
+  type AuthEnvironmentScope,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type PluginOperationInput,
@@ -33,6 +36,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -49,6 +53,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { environmentProjects } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
+import { environmentSession } from "~/state/session";
 import { getRouter } from "~/router";
 import { environmentThreadDetails, environmentThreadShells } from "~/state/threads";
 import { closeThreadPopout, openThreadPopout } from "~/threadPopoutStore";
@@ -92,7 +97,7 @@ const release = {
   pluginId: "example/navigation",
   releaseId: "v1",
   ...uiHostCompatibility,
-  contributions: [overview, source],
+  contributions: [overview, source, squad],
   artifacts: { web: { entry: "/plugin/mf-manifest.json", expose: "./ui" } },
 } as const;
 const pageId = release.pluginId + "/" + overview.localId;
@@ -314,6 +319,7 @@ async function openResult(scenario: string) {
   );
   const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
   const presented = vi.fn<(props: PluginPageProps, client: FeatureClient) => void>();
+  const panelled = vi.fn<(props: WorkspacePanelProps) => void>();
   function Overview(props: PluginPageProps) {
     const client = useFeatureClient();
     const [selected, setSelected] = useState(false);
@@ -348,6 +354,13 @@ async function openResult(scenario: string) {
       contributions: [
         { ...overview, Component: Overview },
         { ...source, search },
+        {
+          ...squad,
+          Component: (props: WorkspacePanelProps) => {
+            panelled(props);
+            return <h2>Squad map</h2>;
+          },
+        },
       ],
     },
   });
@@ -385,7 +398,18 @@ async function openResult(scenario: string) {
   } as const;
   const path = router.history.location.href;
   const selection = screen.getByRole("button", { name: "Select location" });
-  return { app: stack.move(), heading, selection, path, router, presented, scope, destination };
+  return {
+    app: stack.move(),
+    screen,
+    heading,
+    selection,
+    path,
+    router,
+    presented,
+    panelled,
+    scope,
+    destination,
+  };
 }
 
 it("revokes a page and retained client at the same URL when the effective checkout changes", async () => {
@@ -587,6 +611,58 @@ it("travels to a project with no threads and returns to its originating result",
   await act(() => router.history.back());
   await expect.element(heading).toBeVisible();
   expect(router.history.location.href).toBe(path);
+});
+
+it.for([
+  { origin: "panel", change: "removes the destination" },
+  { origin: "page", change: "revokes access" },
+  { origin: "page", change: "leaves for a thread" },
+] as const)("ends travel from a $origin when someone $change on the way", async (row) => {
+  const { app, screen, router, presented, panelled, scope } = await openResult(
+    row.change.replaceAll(" ", "-"),
+  );
+  await using _app = app;
+  const thread = `/${ENVIRONMENT_ID}/${scope.threadId}`;
+  if (row.origin === "panel") {
+    await act(() => router.navigate({ href: thread }));
+    await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
+    const panelId = release.pluginId + "/" + squad.localId;
+    const ref = { environmentId: ENVIRONMENT_ID, threadId: scope.threadId };
+    await act(() => useRightPanelStore.getState().openPluginPanel(ref, panelId, squad.title));
+    await expect.element(screen.getByRole("heading", { name: "Squad map" })).toBeVisible();
+  }
+  const latest = () =>
+    (row.origin === "panel" ? panelled : presented).mock.lastCall?.[0].projectNavigation;
+  await vi.waitFor(() => expect(latest()?.getSnapshot()).toHaveLength(2));
+  const origin = router.history.location.href;
+  const access = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  const grant = (scopes: ReadonlyArray<AuthEnvironmentScope>) => {
+    const session = AsyncResult.getOrThrow(appAtomRegistry.get(access));
+    appAtomRegistry
+      .ensureNode(access)
+      .setInitialValue(AsyncResult.success({ ...session, scopes: [...scopes] }));
+  };
+  // The session outlives this test's environment.
+  app.defer(() => grant(AuthStandardClientScopes));
+  // The route has moved and the page is loading, but the travel has not been confirmed.
+  const stop = router.subscribe("onBeforeLoad", () => {
+    stop();
+    if (row.change === "removes the destination")
+      appAtomRegistry
+        .ensureNode(environmentProjects.projectAtom({ ...scope, projectId: quietProject.id }))
+        .setInitialValue(null);
+    else if (row.change === "revokes access")
+      grant(AuthStandardClientScopes.filter((held) => held !== AuthOrchestrationReadScope));
+    else void router.navigate({ href: thread });
+  });
+  await expect(act(() => latest()!.openProject(quietProject.id, pageId))).resolves.toEqual({
+    status: "refused",
+    reason: "inactive",
+  });
+  if (row.change === "removes the destination") expect(router.history.location.href).toBe(origin);
+  else if (row.change === "revokes access")
+    expect(router.history.location.pathname).not.toBe(`/extensions/${pageId}`);
+  else expect(router.history.location.pathname).toBe(thread);
 });
 
 it("registers extension settings pages, palette commands and sidebar collections", async () => {
