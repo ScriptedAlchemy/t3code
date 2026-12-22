@@ -1,4 +1,5 @@
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { ChatAttachmentId, ComposerContextId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,6 +9,7 @@ import {
 import {
   hasPendingPolicyApproval,
   heldApprovalMessageDisplay,
+  heldMessageMissingFromDraft,
   threadPolicyApprovalDisplay,
 } from "./threadPolicyApproval.ts";
 
@@ -147,5 +149,49 @@ describe("held approval message", () => {
     expect(hasPendingPolicyApproval(undefined)).toBe(false);
     expect(hasPendingPolicyApproval([notice("declined")])).toBe(false);
     expect(hasPendingPolicyApproval([notice("declined"), notice("pending")])).toBe(true);
+  });
+
+  it("finds only the parts of a held message a draft no longer has", () => {
+    const file = { name: "notes.txt", mimeType: "text/plain", sizeBytes: 5 };
+    const chip = "[notes.txt](t3-context://v1/file/held-file)";
+    const copyChip = "[notes.txt](t3-context://v1/file/copy)";
+    const message = {
+      text: `Read ${chip} first`,
+      attachments: [{ ...file, type: "file" as const, id: ChatAttachmentId.make("held-notes") }],
+      context: {
+        version: 1 as const,
+        records: [
+          {
+            ...file,
+            version: 1 as const,
+            kind: "file" as const,
+            contextId: ComposerContextId.make("held-file"),
+            label: "notes.txt",
+            attachmentId: "held-notes",
+          },
+        ],
+      },
+    };
+    const copy = { ...file, id: "copy" };
+    const missing = (text: string, attachments = [copy]) =>
+      heldMessageMissingFromDraft(message, { text, attachments });
+
+    // Restored, with text typed on either side since.
+    for (const text of [`Read ${copyChip} first`, `Typed before\n\nRead ${copyChip} first. More`])
+      expect(missing(text)).toEqual({ text: "", held: [copy], complete: true });
+    // Sent or cleared.
+    expect(missing("", [])).toEqual({ text: message.text, held: [undefined], complete: false });
+    // Only the words or only the file cleared, or another file of that name.
+    expect(missing("")).toEqual({ text: message.text, held: [copy], complete: false });
+    expect(missing("Read first", [])).toEqual({ text: chip, held: [undefined], complete: false });
+    expect(missing("Read first", [{ ...copy, sizeBytes: 6 }]).complete).toBe(false);
+    // A short message is not found inside a longer word.
+    const short = { text: "ok", attachments: [] };
+    expect(heldMessageMissingFromDraft(short, { text: "looks", attachments: [] }).text).toBe("ok");
+    // One file in the draft stands for one of the message's.
+    const twice = { ...message, attachments: [...message.attachments, ...message.attachments] };
+    expect(
+      heldMessageMissingFromDraft(twice, { text: "Read first", attachments: [copy] }).held,
+    ).toEqual([copy, undefined]);
   });
 });

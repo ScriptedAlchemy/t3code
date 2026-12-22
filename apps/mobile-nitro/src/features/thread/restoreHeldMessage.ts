@@ -1,12 +1,9 @@
+import { heldMessageMissingFromDraft } from "@t3tools/client-runtime/thread-policy-approval";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ScopedThreadRef,
   type ThreadPolicyApprovalMessage,
 } from "@t3tools/contracts";
-import {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -23,42 +20,36 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/composerDrafts.ts";
 import { queueComposerDraft } from "./Composer.tsx";
+import { heldMessageDraftContent } from "./heldMessageDraft.ts";
 
-/** Puts the message an ended approval held back in its thread's draft, with its own file copies. */
+/** Puts the message an ended approval held back in its thread's draft, unless it is still there. */
 export async function restoreHeldMessage(
   ref: ScopedThreadRef,
   message: ThreadPolicyApprovalMessage,
 ): Promise<void> {
   const key = `${ref.environmentId}:${ref.threadId}`;
   await waitForComposerDraftsLoaded();
+  const readDraft = () => ({
+    text: readComposerDraft(key).text,
+    attachments: readDraftAttachments(key),
+  });
+  if (heldMessageMissingFromDraft(message, readDraft()).complete) return;
   await trackDraftImport(key, async () => {
-    const attachments = await copySentAttachments(ref.environmentId, message.attachments);
-    if (
-      readDraftAttachments(key).length + attachments.length >
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
-      discardAttachmentFiles(attachments);
+    const copies = await copySentAttachments(ref.environmentId, message.attachments);
+    // Read after the files load, and added without a pause, so a second restore sees the first.
+    const draft = readDraft();
+    const content = heldMessageDraftContent(message, copies, draft);
+    const attachments = content?.attachments ?? [];
+    if (draft.attachments.length + attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      discardAttachmentFiles(copies);
       throw new Error(
         m(msg("Make room for this message's attachments in the composer, then try again.")),
       );
     }
-    // This composer lists attachments beside the text, so their chips and records stay behind.
-    const records = message.context?.records ?? [];
-    const attachmentChips = new Set<string>(
-      records.flatMap((record) => ("attachmentId" in record ? [record.contextId] : [])),
-    );
-    const text =
-      message.text === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
-        ? ""
-        : replaceComposerContextReferences(message.text, (reference) =>
-            attachmentChips.has(reference.contextId) ? "" : reference.source,
-          ).trim();
+    discardAttachmentFiles(copies.filter((copy) => !attachments.includes(copy)));
+    if (content === null) return;
     restoreDraftAttachments(key, ref.environmentId, attachments);
-    restoreComposerDraft(
-      key,
-      text,
-      records.filter((record) => !attachmentChips.has(record.contextId)),
-    );
+    restoreComposerDraft(key, content.text, content.records);
     queueComposerDraft(ref, readComposerDraft(key).text, "append");
   });
 }

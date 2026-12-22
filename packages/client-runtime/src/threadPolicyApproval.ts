@@ -1,6 +1,7 @@
 import type { ThreadPolicyApproval, ThreadPolicyApprovalMessage } from "@t3tools/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { mSource, msg } from "gt-i18n";
@@ -41,6 +42,67 @@ export function heldApprovalMessageDisplay(message: ThreadPolicyApprovalMessage)
     /** An agent's message was never in this user's composer. */
     restorable: message.createdBy === "user",
   };
+}
+
+// Letters that would make a match part of a longer word, in scripts that put spaces between words.
+const WORD_CHARACTER = /[0-9A-Za-z\u00c0-\u024f\u0370-\u052f]/;
+
+/** Text as a restore can be recognised by: chips by label, except files, whose ids it changes. */
+const comparableText = (text: string) =>
+  replaceComposerContextReferences(text, ({ kind, label }) =>
+    kind === "image" || kind === "file" ? " " : ` ${label} `,
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+
+function containsWords(text: string, words: string): boolean {
+  for (let at = text.indexOf(words); at !== -1; at = text.indexOf(words, at + 1)) {
+    const joins = (inside: string | undefined, outside: string | undefined) =>
+      WORD_CHARACTER.test(inside ?? "") && WORD_CHARACTER.test(outside ?? "");
+    const end = at + words.length;
+    if (!joins(words[0], text[at - 1]) && !joins(words.at(-1), text[end])) return true;
+  }
+  return false;
+}
+
+/**
+ * What putting a held message back would still add to a draft, so a repeated restore adds
+ * nothing and one after a partial clear adds only what is gone. It reads the draft's content
+ * rather than remembering the restore: drafts outlive the page, and a sent one is empty again.
+ */
+export function heldMessageMissingFromDraft<
+  Attachment extends { readonly name: string; readonly sizeBytes: number },
+>(
+  message: Pick<ThreadPolicyApprovalMessage, "text" | "context" | "attachments">,
+  draft: { readonly text: string; readonly attachments: ReadonlyArray<Attachment> },
+) {
+  const unclaimed = [...draft.attachments];
+  /** The draft's own copy of each message attachment, or undefined where it has none. */
+  const held = message.attachments.map((attachment) => {
+    const index = unclaimed.findIndex(
+      ({ name, sizeBytes }) => name === attachment.name && sizeBytes === attachment.sizeBytes,
+    );
+    return index === -1 ? undefined : unclaimed.splice(index, 1)[0];
+  });
+  const messageText = message.text === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ? "" : message.text;
+  const words = comparableText(messageText);
+  let text = messageText;
+  if (words === "" || containsWords(comparableText(draft.text), words)) {
+    // The words are there, so only files that are not still need their chips.
+    const missingIds = new Set<string>(
+      message.attachments.flatMap(({ id }, index) => (held[index] === undefined ? [id] : [])),
+    );
+    const missingChips = new Set<string>(
+      (message.context?.records ?? []).flatMap((record) =>
+        "attachmentId" in record && missingIds.has(record.attachmentId) ? [record.contextId] : [],
+      ),
+    );
+    text = collectComposerContextReferences(messageText)
+      .filter((reference) => missingChips.has(reference.contextId))
+      .map((reference) => reference.source)
+      .join(" ");
+  }
+  return { text, held, complete: text === "" && !held.includes(undefined) };
 }
 
 export function threadPolicyApprovalDisplay(

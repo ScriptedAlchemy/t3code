@@ -1,21 +1,18 @@
+import { heldMessageMissingFromDraft } from "@t3tools/client-runtime/thread-policy-approval";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
   type ThreadId,
   type ThreadPolicyApprovalMessage,
 } from "@t3tools/contracts";
-import {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-  remapComposerContextAttachments,
-} from "@t3tools/shared/composerContextReferences";
 import { getMessages, msg } from "gt-react-native";
 
-import { reidentifyComposerContext } from "../lib/composerContext";
 import { importAttachment } from "../lib/composerContextClipboard";
 import {
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
+import { heldMessageDraftContent } from "../lib/heldMessageDraft";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { uuidv4 } from "../lib/uuid";
 import {
@@ -24,7 +21,14 @@ import {
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
 
-/** Appends the message an ended approval held to its thread's draft, with its own file copies. */
+const removeCopies = (copies: ReadonlyArray<DraftComposerAttachment>) =>
+  Promise.all(
+    copies.map((copy) =>
+      copy.fileUri ? removePersistedComposerAttachmentFile(copy.fileUri) : undefined,
+    ),
+  );
+
+/** Appends what a draft lacks of the message an ended approval held, with its own file copies. */
 export async function restoreHeldMessage(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -34,6 +38,7 @@ export async function restoreHeldMessage(input: {
   const m = await getMessages();
   await waitForComposerDraftsLoaded();
   const draftKey = scopedThreadKey(environmentId, input.threadId);
+  if (heldMessageMissingFromDraft(message, getComposerDraftSnapshot(draftKey)).complete) return;
   const attachments: DraftComposerAttachment[] = [];
   try {
     for (const attachment of message.attachments) {
@@ -52,27 +57,25 @@ export async function restoreHeldMessage(input: {
         ),
       );
     }
+    // Read after the files load, and merged without a pause, so a second restore sees the first.
+    const draft = getComposerDraftSnapshot(draftKey);
+    const content = heldMessageDraftContent(message, attachments, draft, uuidv4);
     if (
-      getComposerDraftSnapshot(draftKey).attachments.length + attachments.length >
+      draft.attachments.length + (content?.attachments.length ?? 0) >
       PROVIDER_SEND_TURN_MAX_ATTACHMENTS
     )
       throw new Error(
         m(msg("Make room for this message's attachments in the composer, then try again.")),
       );
+    const unused = attachments.filter((copy) => content?.attachments.includes(copy) !== true);
+    if (content !== null) await mergeComposerDraftContent(draftKey, content);
+    await removeCopies(unused);
   } catch (error) {
-    await Promise.all(
-      attachments.map((attachment) =>
-        attachment.fileUri ? removePersistedComposerAttachmentFile(attachment.fileUri) : undefined,
-      ),
+    // A copy the draft took before saving failed is the draft's to keep.
+    const kept = new Set(
+      getComposerDraftSnapshot(draftKey).attachments.map((attachment) => attachment.id),
     );
+    await removeCopies(attachments.filter((copy) => !kept.has(copy.id)));
     throw error;
   }
-  // Fresh ids keep a chip the draft already holds from sharing this message's record.
-  const { text, context } = reidentifyComposerContext(
-    message.text === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ? "" : message.text,
-    remapComposerContextAttachments(message.context, message.attachments, attachments)?.records ??
-      [],
-    uuidv4,
-  );
-  await mergeComposerDraftContent(draftKey, { text, context, attachments });
 }

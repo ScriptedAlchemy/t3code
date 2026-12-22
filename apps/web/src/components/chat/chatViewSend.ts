@@ -12,6 +12,7 @@ import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
+import { heldMessageMissingFromDraft } from "@t3tools/client-runtime/thread-policy-approval";
 import { Atom } from "effect/reactivity";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
@@ -37,7 +38,10 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  formatComposerContextReference,
+} from "@t3tools/shared/composerContextReferences";
 import { createModelSelection } from "@t3tools/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -180,20 +184,30 @@ export async function startFanoutThread(input: {
 
 /**
  * Appends a sent message to a draft: its text with chips pointing at the draft's own copies of
- * its attachments, and the context those chips need. `files` are its attachments in order.
+ * its attachments, and the context those chips need. `files` are its attachments in order, and
+ * `held` the ones the draft already has a copy of.
  */
 function addSentMessageToDraft(input: {
   readonly message: Pick<ChatMessage, "text" | "context" | "attachments">;
   readonly files: ReadonlyArray<File>;
+  readonly held?: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment | undefined>;
   readonly draftTarget: ScopedThreadRef | DraftId;
   readonly threadId: ThreadId;
 }): string {
-  const { message, files, draftTarget, threadId } = input;
+  const { message, files, held: heldAttachments, draftTarget, threadId } = input;
   const store = useComposerDraftStore.getState();
   const images: ComposerImageAttachment[] = [];
   const restoredFiles: ComposerFileAttachment[] = [];
   const chipsByAttachmentId = new Map<string, string>();
   files.forEach((file, index) => {
+    const kept = heldAttachments?.[index];
+    const keptFor = message.attachments?.[index];
+    if (kept && keptFor) {
+      const reference =
+        kept.type === "image" ? imageContextReference(kept) : fileContextReference(kept);
+      chipsByAttachmentId.set(keptFor.id, formatInlineContextReference(reference));
+      return;
+    }
     const attachment = {
       id: randomUUID(),
       name: file.name,
@@ -299,9 +313,55 @@ function addSentMessageToDraft(input: {
   return nextPrompt;
 }
 
+const heldMessageMissing = (message: ThreadPolicyApprovalMessage, draftTarget: ScopedThreadRef) => {
+  const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+  const attachments = [...(draft?.images ?? []), ...(draft?.files ?? [])];
+  // The draft holds the message as recalled, so compare that form, with every chip it can keep.
+  const chips = new Map(
+    (message.context?.records ?? []).flatMap((record) =>
+      ["image", "file", "terminal", "review-comment"].includes(record.kind)
+        ? [[record.contextId as string, formatComposerContextReference(record)] as const]
+        : [],
+    ),
+  );
+  const text = recallComposerMessage(message, chips).prompt;
+  return {
+    draftAttachmentCount: attachments.length,
+    ...heldMessageMissingFromDraft(
+      { ...message, text },
+      { text: draft?.prompt ?? "", attachments },
+    ),
+  };
+};
+
+/**
+ * Adds what the draft is missing of a held message after anything typed since, and returns the
+ * draft's prompt. Null when its attachments do not fit. `files` are all of its attachments.
+ */
+export function addHeldMessageToDraft(input: {
+  readonly message: ThreadPolicyApprovalMessage;
+  readonly files: ReadonlyArray<File>;
+  readonly draftTarget: ScopedThreadRef;
+}): string | null {
+  const { message, files, draftTarget } = input;
+  const missing = heldMessageMissing(message, draftTarget);
+  if (!missing.complete) {
+    const added = missing.held.filter((attachment) => attachment === undefined).length;
+    if (missing.draftAttachmentCount + added > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) return null;
+    addSentMessageToDraft({
+      message: { ...message, text: missing.text, attachments: [...message.attachments] },
+      files,
+      held: missing.held,
+      draftTarget,
+      threadId: draftTarget.threadId,
+    });
+  }
+  return useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt ?? "";
+}
+
 /**
  * Puts the message an ended approval held back into the thread's draft, after anything typed
- * since. Returns the restored prompt, or the error to show; on error the draft is untouched.
+ * since and without repeating what the draft still holds. Returns the restored prompt, or the error to show; on error the draft is untouched.
  */
 export async function restoreHeldMessage(input: {
   readonly message: ThreadPolicyApprovalMessage;
@@ -316,35 +376,32 @@ export async function restoreHeldMessage(input: {
   | { readonly error: null; readonly prompt: string }
 > {
   const m = await getMessages();
-  const { environmentId, draftTarget } = input;
-  const message = { ...input.message, attachments: [...input.message.attachments] };
+  const { environmentId, draftTarget, message } = input;
   try {
+    if (heldMessageMissing(message, draftTarget).complete) {
+      return {
+        error: null,
+        prompt: addHeldMessageToDraft({ message, files: [], draftTarget }) ?? "",
+      };
+    }
     if (input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing, then try again.")));
     }
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("The environment is not connected.")));
     const files = await prepareRevertedMessageAttachments({
-      message,
+      message: { attachments: [...message.attachments] },
       environmentId,
       httpBaseUrl: connection.httpBaseUrl,
       createAssetUrl: input.createAssetUrl,
     });
-    const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
-    if (
-      (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
+    // Read again: another restore may have finished while these files loaded.
+    const prompt = addHeldMessageToDraft({ message, files, draftTarget });
+    if (prompt === null) {
       throw new Error(
         m(msg("Make room for this message's attachments in the composer, then try again.")),
       );
     }
-    const prompt = addSentMessageToDraft({
-      message,
-      files,
-      draftTarget,
-      threadId: draftTarget.threadId,
-    });
     return { error: null, prompt };
   } catch (error) {
     return {

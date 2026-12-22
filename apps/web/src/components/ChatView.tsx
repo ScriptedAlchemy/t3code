@@ -29,7 +29,6 @@ import { environmentFileAttachmentBytes } from "./chat/composerAttachmentFiles";
 import { useComposerSelection } from "./chat/useComposerSelection";
 import { useComposerFocus } from "./chat/useComposerFocus";
 import { useProjectCloneBanner } from "./chat/useProjectCloneBanner";
-import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-approval";
 import { useThreadPolicyRecoveryBanner } from "./chat/useThreadPolicyRecoveryBanner";
 import { useAttachmentPreviewHandoff } from "./chat/useAttachmentPreviewHandoff";
 import {
@@ -1710,8 +1709,7 @@ export default function ChatView(props: ChatViewProps) {
     environmentId,
     projectId: activeThread?.projectId ?? null,
     threadId: isServerThread ? (activeThread?.id ?? null) : null,
-    policy: serverProjection?.thread.policy,
-    approvalsWaiting: hasPendingPolicyApproval(serverProjection?.turnItems),
+    projection: serverProjection,
   });
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
   const candidateInstanceIds = [
