@@ -366,9 +366,7 @@ it.effect.each(["approve", "decline", "stop", "reset"] as const)(
       );
       for (const unauthorized of [[], [AuthOrchestrationOperateScope]])
         assert.include(
-          yield* orchestrator
-            .getThreadPolicyApprovalMessage(held, unauthorized)
-            .pipe(Effect.flip),
+          yield* orchestrator.getThreadPolicyApprovalMessage(held, unauthorized).pipe(Effect.flip),
           { _tag: "ThreadPolicyOperationError", code: "forbidden" },
         );
       const { parent: other } = makeSource("approval-other-" + decision);

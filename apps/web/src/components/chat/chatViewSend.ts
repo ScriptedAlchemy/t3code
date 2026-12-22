@@ -348,8 +348,7 @@ export async function restoreHeldMessage(input: {
     return { error: null, prompt };
   } catch (error) {
     return {
-      error:
-        error instanceof Error ? error.message : m(msg("Could not put the message back.")),
+      error: error instanceof Error ? error.message : m(msg("Could not put the message back.")),
     };
   }
 }
@@ -447,7 +446,12 @@ export async function rewindToMessage(input: {
         ),
       });
     }
-    const nextPrompt = addSentMessageToDraft({ message, files, draftTarget, threadId: input.threadId });
+    const nextPrompt = addSentMessageToDraft({
+      message,
+      files,
+      draftTarget,
+      threadId: input.threadId,
+    });
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {
