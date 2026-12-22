@@ -210,6 +210,7 @@ function launcherFixture() {
   }
   write(".gitignore", "node_modules/\nrecords/\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+  write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
   write("package.json", JSON.stringify({ type: "module" }));
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
   write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
@@ -225,7 +226,8 @@ function launcherFixture() {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    const lockfile = args[0] === 'install' && fs.existsSync('pnpm-lock.yaml') ? fs.readFileSync('pnpm-lock.yaml', 'utf8') : undefined;
+    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), lockfile }));
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
       const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -312,7 +314,7 @@ function launcherFixture() {
         },
       );
     },
-    calls: (): Array<{ args: Array<string>; cwd: string }> =>
+    calls: (): Array<{ args: Array<string>; cwd: string; lockfile?: string }> =>
       NodeFS.readdirSync(records).map((file) =>
         JSON.parse(NodeFS.readFileSync(NodePath.join(records, file), "utf8")),
       ),
@@ -360,7 +362,9 @@ it.each(["exec"])("reports a failing %s step with its output", (step) => {
     "install",
     "--lockfile-only",
     "--ignore-scripts",
+    "--no-frozen-lockfile",
   ]);
+  expect(install?.lockfile).toBe("lockfileVersion: '9.0'\n");
   expect(install?.cwd).not.toBe(project.root);
   expect(result.stdout + result.stderr).toContain(`fixture stdout: ${step}`);
   expect(result.stdout + result.stderr).toContain(`fixture stderr: ${step}`);
