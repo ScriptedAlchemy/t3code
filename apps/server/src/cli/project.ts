@@ -28,7 +28,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import type * as FeatureHostLayers from "../plugins/FeatureHostLayers.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -261,8 +263,13 @@ const projectCommandUuid = SecureRandom.SecureRandom.pipe(
   ),
 );
 
-const makeProjectCliRuntimeLayer = (layerProjectService: typeof RuntimeLayer.layerProjectService) =>
+const makeProjectCliRuntimeLayer = (
+  layerProjectService: typeof RuntimeLayer.layerProjectService,
+  layerFeatureEvents: typeof FeatureHostLayers.layerEvents,
+) =>
   layerProjectService.pipe(
+    // Deleting a thread also erases what plugins keep for it, as it does on a running server.
+    Layer.provide(layerFeatureEvents.pipe(Layer.provide(ServerEnvironment.layerIdentity))),
     Layer.provideMerge(ProjectEnrichmentService.layer),
     Layer.provideMerge(RepositoryIdentityResolver.layer),
     Layer.provideMerge(
@@ -437,8 +444,13 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
             >[0]),
         });
       }, Effect.mapError(projectCommandErrorFromServerAnswer)),
-      locally: Effect.promise(() => import("../orchestration-v2/runtimeLayer.ts")).pipe(
-        Effect.flatMap(({ layerProjectService }) =>
+      locally: Effect.promise(() =>
+        Promise.all([
+          import("../orchestration-v2/runtimeLayer.ts"),
+          import("../plugins/FeatureHostLayers.ts"),
+        ]),
+      ).pipe(
+        Effect.flatMap(([{ layerProjectService }, { layerEvents }]) =>
           Effect.gen(function* () {
             const projects = yield* ProjectService.ProjectService;
             return yield* run({
@@ -448,7 +460,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
             });
           }).pipe(
             Effect.provide(
-              makeProjectCliRuntimeLayer(layerProjectService).pipe(
+              makeProjectCliRuntimeLayer(layerProjectService, layerEvents).pipe(
                 Layer.provide(ServerConfig.layer(config)),
                 Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
               ),
