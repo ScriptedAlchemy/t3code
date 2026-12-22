@@ -1,6 +1,5 @@
 import {
   canonicalizeJson,
-  type LocalProviderInstallPointer,
   type ProviderInstallPointer,
   type ProviderPluginManagementInput,
   type ProviderPluginManagementResult,
@@ -74,7 +73,8 @@ export class ProviderPluginInstaller extends Context.Service<
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly add: (url: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
-    readonly disable: () => Effect.Effect<Status, ProviderInstallationError>;
+    readonly enable: (pluginId: string) => Effect.Effect<Status, ProviderInstallationError>;
+    readonly disable: (pluginId?: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly rollback: () => Effect.Effect<Status, ProviderInstallationError>;
     readonly manage: (
       input: ProviderPluginManagementInput,
@@ -234,44 +234,66 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     );
   }, Effect.provide(context));
 
-  const disable = Effect.fn("ProviderPluginInstaller.disable")(function* () {
+  const setEnabled = Effect.fn("ProviderPluginInstaller.setEnabled")(function* (
+    pluginId: string | undefined,
+    enabled: boolean,
+  ) {
+    const operation = enabled ? "enable" : "disable";
     return yield* exclusive(
-      "disable",
+      operation,
       Effect.gen(function* () {
         const activation = yield* readProviderActivation(root);
         if (!activation)
           return yield* new ProviderInstallationError({
-            problem: "No provider installation to disable.",
+            problem: `No provider installation to ${operation}.`,
           });
         const current = yield* inspect(activation.active);
-        if (!current.requestedSelection.plugins.some(({ enabled }) => enabled))
+        const matches = (plugin: { readonly release: { readonly pluginId: string } }) =>
+          pluginId === undefined || plugin.release.pluginId === pluginId;
+        const selected = current.requestedSelection.plugins.filter(matches);
+        if (pluginId !== undefined && selected.length === 0)
+          return yield* new ProviderInstallationError({
+            problem: `Unknown provider plugin '${pluginId}'.`,
+          });
+        if (selected.every((plugin) => plugin.enabled === enabled)) {
+          if (enabled) yield* requireComplete(current);
           return describe(current, activation.previous !== undefined);
-        const local: LocalProviderInstallPointer | undefined = current.local && {
-          ...current.local.pointer,
-          environment: {
-            T3CODE_PROVIDER_PLUGINS: yield* encodeSelection({
-              ...current.local.installation.selection,
-              plugins: current.local.installation.selection.plugins.map((plugin) => ({
-                ...plugin,
-                enabled: false,
-              })),
-            }),
-          },
-        };
+        }
+        let local = current.local?.pointer;
+        const selection = current.local?.requestedSelection;
+        if (local && selection?.plugins.some(matches)) {
+          local = {
+            ...local,
+            environment: {
+              T3CODE_PROVIDER_PLUGINS: yield* encodeSelection({
+                ...selection,
+                plugins: selection.plugins.map((plugin) =>
+                  matches(plugin) ? { ...plugin, enabled } : plugin,
+                ),
+              }),
+            },
+          };
+        }
         const pointer: ProviderInstallPointer =
           current.pointer.format === 1 && local
             ? local
             : {
                 format: 2,
                 ...(local ? { local } : {}),
-                remotes: current.remotes.map((remote) => ({ ...remote, enabled: false })),
+                remotes: current.remotes.map((remote) =>
+                  matches(remote) ? { ...remote, enabled } : remote,
+                ),
               };
+        if (enabled) return yield* replaceWith(pointer, activation);
         const disabled = yield* inspect(pointer);
         yield* activate(pointer, current.pointer);
         return describe(disabled, true);
       }),
     );
   }, Effect.provide(context));
+
+  const enable = (pluginId: string) => setEnabled(pluginId, true);
+  const disable = (pluginId?: string) => setEnabled(pluginId, false);
 
   const rollback = Effect.fn("ProviderPluginInstaller.rollback")(function* () {
     return yield* exclusive(
@@ -305,7 +327,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     };
   });
 
-  return ProviderPluginInstaller.of({ install, add, status, disable, rollback, manage });
+  return ProviderPluginInstaller.of({ install, add, status, enable, disable, rollback, manage });
 });
 
 export const layer = (stateDir: string) => Layer.effect(ProviderPluginInstaller, make(stateDir));

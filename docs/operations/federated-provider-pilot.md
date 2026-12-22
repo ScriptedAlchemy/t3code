@@ -71,6 +71,8 @@ Publish each release at versioned artifact URLs and keep previous files availabl
 These commands work without contacting the publisher.
 
 - `t3 plugins status` checks the saved selection and local files. It cannot confirm remote availability or tell you what a running process has loaded.
+- `t3 plugins disable <plugin-id>` pauses one local or remote plugin and all its drivers. Use the plugin ID from `t3 plugins status`, for example `t3/reference-provider`.
+- `t3 plugins enable <plugin-id>` reactivates the saved release without fetching a new descriptor. Use `add` to refresh a remote release instead.
 - `t3 plugins disable` disables the whole selection and preserves provider ownership and account settings.
 - `t3 plugins rollback` swaps the current selection with the previous one, if available. It can undo a disable. It cannot restore remote files that a publisher replaced or removed.
 
