@@ -774,6 +774,12 @@ export function useComposerSend(input: ComposerSendInput) {
       return true;
     };
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
+      // The picks the user sent with; they may pick others for the next draft during the upload.
+      const settings = {
+        runtimeMode,
+        modelSelection: sendCtx.selectedModelSelection,
+        interactionMode: sendCtx.interactionMode,
+      };
       const replyTo =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
       const prompt = withReplyReference(sideChatCommand.prompt, replyTo);
@@ -859,6 +865,7 @@ export function useComposerSend(input: ComposerSendInput) {
             }),
           }),
           titleSeed: deriveComposerSendTitle(snapshot, m),
+          settings,
         });
       }).finally(() => {
         sendInFlightRef.current = false;
