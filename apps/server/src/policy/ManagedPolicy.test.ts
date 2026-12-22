@@ -4,12 +4,15 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import {
   DEFAULT_SERVER_SETTINGS,
   PROVIDER_PREPARATION_ENV,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerSettings,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -20,6 +23,9 @@ import {
   disallowedDriverReason,
   providerHostEnvironment,
 } from "./managedProviders.ts";
+import * as ManagedSettings from "./managedSettings.ts";
+
+const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
 
 it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
   const loadFrom = (contents: string | undefined) =>
@@ -62,6 +68,38 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       });
     }),
   );
+
+  it("never merges a managed thread policy default into a saved choice", () => {
+    const selection: ThreadPolicySelection = {
+      kind: { pluginId: "example/managed", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "Managed review", nested: { managedOnly: true } },
+    };
+    const managed = ManagedSettings.makeManagedSettings({
+      defaultThreadPolicySelection: { value: selection, locked: false },
+      "storageCleanup.logsAfterDays": { value: 30, locked: false },
+    });
+    if (managed._tag === "Invalid") assert.fail(managed.reason);
+    const read = (saved: unknown) => decodeSettings(managed.settings.withDefaults(saved));
+    assert.deepEqual(read({}).defaultThreadPolicySelection, selection);
+    for (const saved of [
+      null,
+      {
+        kind: { pluginId: "example/local", localId: "discussion", contractVersion: "2" },
+        configVersion: 3,
+        config: { nested: { localOnly: true } },
+      },
+    ]) {
+      const settings = read({ defaultThreadPolicySelection: saved, storageCleanup: {} });
+      assert.deepEqual(settings.defaultThreadPolicySelection, saved);
+      assert.equal(settings.storageCleanup.logsAfterDays, 30);
+    }
+    // The managed value must not supply the version this saved choice lacks.
+    assert.throws(
+      () => read({ defaultThreadPolicySelection: { kind: selection.kind, config: {} } }),
+      Schema.SchemaError,
+    );
+  });
 
   it.effect("tells clients which capabilities the policy switches off", () =>
     Effect.gen(function* () {

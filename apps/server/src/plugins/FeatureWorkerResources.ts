@@ -65,6 +65,7 @@ const encodeInput = Schema.encodeEffect(jsonLine);
 const decodeFrame = Schema.decodeUnknownSync(jsonLine);
 const encodeEnvelope = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encoder = new TextEncoder();
+const STAGE_WRITE_BYTES = 1 << 20;
 const isResourceError = Schema.is(FeatureResourceError);
 const invalidInput = () => new FeatureResourceError({ code: "invalid-input" });
 const integrity = () => new FeatureResourceError({ code: "integrity" });
@@ -154,6 +155,19 @@ const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.scoped, Effect.mapError(integrity)),
   );
 
+  // Linux can throttle one huge write for longer than the plugin startup limit. The same bytes in
+  // small writes finish in a fraction of a second.
+  const writeStaged = Effect.fn("FeatureWorkerResources.writeStaged")(function* (
+    filename: string,
+    contents: Uint8Array,
+    mode: number,
+  ) {
+    const file = yield* fs.open(filename, { flag: "wx", mode });
+    for (let offset = 0; offset < contents.length; offset += STAGE_WRITE_BYTES) {
+      yield* file.writeAll(contents.subarray(offset, offset + STAGE_WRITE_BYTES));
+    }
+  }, Effect.scoped);
+
   const stageResources = Effect.fn("FeatureWorkerResources.stageResources")(function* (
     resourceRoot: string,
     release: FeaturePluginIdentity,
@@ -192,10 +206,7 @@ const make = Effect.gen(function* () {
         expansion ? entry.path.slice(0, -3) : entry.path,
       );
       yield* fs.makeDirectory(path.dirname(target), { recursive: true, mode: 0o700 });
-      yield* fs.writeFile(target, contents, {
-        flag: "wx",
-        mode: entry.kind === "native-worker" ? 0o500 : 0o400,
-      });
+      yield* writeStaged(target, contents, entry.kind === "native-worker" ? 0o500 : 0o400);
       resources.set(localId, { declaration: entry, path: target });
     }
     return resources;
