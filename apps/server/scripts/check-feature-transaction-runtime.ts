@@ -352,7 +352,9 @@ const checkTransaction = Effect.fn("checkTransaction")(function* (
     yield* assert("restored task", () => {
       NodeAssert.equal(settled.revision, 2);
       NodeAssert.deepEqual(
-        settled.records.toSorted((a, b) => (a.key === first.key ? -1 : b.key === first.key ? 1 : 0)),
+        settled.records.toSorted((a, b) =>
+          a.key === first.key ? -1 : b.key === first.key ? 1 : 0,
+        ),
         [first, { key: interrupted.id, schemaVersion: 1, value: { count: 3, threadId } }],
       );
       NodeAssert.equal(worked, true);
@@ -426,8 +428,7 @@ const serveNoteTools = Effect.fn("serveNoteTools")(function* () {
   ) {
     const name = yield* assert(`find ${localId}`, () => {
       const tool = runtime.tools.find(
-        (entry) =>
-          entry.pluginId === identity.pluginId && entry.declaration.localId === localId,
+        (entry) => entry.pluginId === identity.pluginId && entry.declaration.localId === localId,
       );
       NodeAssert.ok(tool);
       return tool.name;

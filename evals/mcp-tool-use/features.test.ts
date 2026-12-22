@@ -265,7 +265,10 @@ it.effect("grades how a model reads, saves and retries through a command tool", 
       }).every((check) => check.pass);
     const reads = { step: 0, tool: read, input: { input: {} }, failed: false };
     const saves = { step: 1, tool: write, input: { commandId: "save", input }, failed: false };
-    const guessed = { ...saves, input: { commandId: "save", input: { ...input, projectRevision: 0 } } };
+    const guessed = {
+      ...saves,
+      input: { commandId: "save", input: { ...input, projectRevision: 0 } },
+    };
     assert.isTrue(passes("FEATURE-COMMAND", "Saved.", [reads, saves]));
     assert.isFalse(passes("FEATURE-COMMAND", "Saved.", [saves, reads]));
     assert.isFalse(passes("FEATURE-COMMAND", "Saved.", [saves]));

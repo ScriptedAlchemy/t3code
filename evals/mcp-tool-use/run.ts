@@ -3267,7 +3267,8 @@ function checkFeatureCatalog({ testCase, base }: Sample) {
   const catalog = base.codex ? codexCatalog(base) : base.deferred;
   for (const [name, codec] of featureToolCodecs) {
     const listed = catalog.some((tool) => normalizeToolName(tool.name) === name);
-    if (listed !== installed.has(name)) throw new Error(`${testCase.id} has an unexpected feature catalog.`);
+    if (listed !== installed.has(name))
+      throw new Error(`${testCase.id} has an unexpected feature catalog.`);
     for (const call of testCase.expect.calls ?? []) {
       if (call.tool !== name) continue;
       const mock = testCase.setup.mocks?.[name];

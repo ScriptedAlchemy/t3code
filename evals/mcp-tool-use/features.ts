@@ -67,17 +67,19 @@ export const FeatureFixture = Schema.Literals(["tla-ts", "project-note"]);
 export type FeatureFixture = typeof FeatureFixture.Type;
 
 export const featureToolCodecs = new Map(
-  Object.values(featureTools).flat().map((tool) => [
-    tool.name,
-    {
-      input: Schema.decodeUnknownOption(
-        Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
-      ),
-      output: Schema.decodeUnknownOption(
-        Schema.toCodecJson(tool.successSchema as Schema.Codec<unknown, unknown>),
-      ),
-    },
-  ]),
+  Object.values(featureTools)
+    .flat()
+    .map((tool) => [
+      tool.name,
+      {
+        input: Schema.decodeUnknownOption(
+          Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
+        ),
+        output: Schema.decodeUnknownOption(
+          Schema.toCodecJson(tool.successSchema as Schema.Codec<unknown, unknown>),
+        ),
+      },
+    ]),
 );
 
 export const TlaResultExpect = Schema.Union([
