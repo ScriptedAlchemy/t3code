@@ -340,6 +340,14 @@ The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP cal
 
 Unset `T3CODE_THREAD_CODE_PLUGIN` and restart the server to restore built-in queries for all threads. This switch leaves both stores intact.
 
+### Open a request from a project page
+
+On web and desktop, a `navigation.page` opened for a project can take the user to a pending approval or question in any thread of that project. Call `actions.openRuntimeRequest({ kind: "runtime-request", environmentId, threadId, requestId })` with the request's canonical owning thread. The thread does not have to be loaded or appear in Activity. [Page contract](../../packages/plugin-api/src/ui.ts)
+
+`actions` is present only while the connection has `orchestration:read` and its server is running the page's exact release. Pages without a project and browser-only releases do not receive it, so handle its absence. No project worker or execution evidence is required.
+
+Before and after loading the owner, the host confirms with the server that it belongs to the page's project. A page that also has a thread scope needs that thread in the same project. The host then opens the exact request in the owner's thread or its pop-out. The promise resolves to `completed` once the request has focus, or to `refused` with a reason if it is no longer pending or the page, release or connection has changed. Opening never answers the request. The user responds with the host's controls, which still require `orchestration:operate`.
+
 ### Read canonical execution evidence
 
 Set the feature release manifest to `format: 29` and declare `evidence: { version: "3" }` to read `node`, `subagent`, `runtime-request` and `provider-thread` records from the admitted thread. Keep the kind and filters fixed when following a query cursor. Read record chunks at the returned revision, follow `nextOffset` and restart the read if it goes stale. Earlier evidence versions keep their existing reads. [Evidence API](../../packages/plugin-api/src/featureEvidence.ts)
