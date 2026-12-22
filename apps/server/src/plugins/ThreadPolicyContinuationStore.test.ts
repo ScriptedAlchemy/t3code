@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
   threadPolicySummaryOf,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -224,6 +225,43 @@ const claimFirst = Effect.fn("ContinuationStore.test.claimFirst")(function* (
   expect(claim).not.toBeNull();
   return claim!;
 });
+
+it.effect("a Stop marker blocks its run's continuation until Retry cancels it", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const store = yield* Store.ThreadPolicyContinuationStore;
+    const marker = (status: "completed" | "cancelled"): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`event:continuation-store:stop:${status}`),
+      type: "turn-item.updated",
+      threadId,
+      runId: run().id,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("turn-item:continuation-store:stop"),
+        threadId,
+        runId: run().id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status,
+        title: "Interrupt requested",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "run_interrupt_request",
+        message: "Stopped",
+      },
+    });
+    yield* commitEvents([marker("completed"), runEvent()]);
+    expect(yield* store.listReady()).toEqual([]);
+    yield* commitEvents([marker("cancelled")]);
+    const claim = yield* claimFirst();
+    expect(yield* store.isClaimCurrent(claim)).toBe(true);
+  }).pipe(Effect.provide(testLayer())),
+);
 
 it.effect("fences expired claims and refunds an attempt when activation disappears", () =>
   Effect.gen(function* () {
