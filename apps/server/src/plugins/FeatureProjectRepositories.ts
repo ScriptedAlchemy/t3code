@@ -99,7 +99,7 @@ const repositoryIdPattern = /^[a-f0-9]{64}\.[a-f0-9]{64}$/;
 const worktreeIdPattern = /^[a-f0-9]{64}\.[a-f0-9]{64}\.[a-f0-9]{64}$/;
 const gitObjectIdPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 /** One repository can hold hundreds of agent worktrees. */
-export const PROJECT_WORKTREE_LIMIT = 512;
+const PROJECT_WORKTREE_LIMIT = 512;
 const WORKTREE_READ_TIMEOUT = "20 seconds";
 /** Shared by every plugin's worktree reads, so they leave Git capacity for the user's own work. */
 const WORKTREE_GIT_CONCURRENCY = 2;
