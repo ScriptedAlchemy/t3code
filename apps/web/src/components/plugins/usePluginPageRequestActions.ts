@@ -49,7 +49,7 @@ import {
   workspaceRuntimeRequestGeneration,
 } from "./workspaceRuntimeRequests";
 import { createWorkspaceSourceAction, openSourceAcrossProjects } from "./workspaceSource";
-import { captureSourceOrigin } from "./WorkspaceSourceDialog";
+import { captureSourceOrigin, supersedePendingSource } from "./WorkspaceSourceDialog";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -61,6 +61,7 @@ const isEnvironmentId = Schema.is(EnvironmentId);
 const isProjectId = Schema.is(ProjectId);
 const isThreadId = Schema.is(ThreadId);
 const focusPort = createRuntimeRequestFocusPort();
+const inactive = { status: "refused", reason: "inactive" } as const;
 
 // Opening a request by route unmounts the page, so its focus phase is kept per page outside it.
 const pageFocus = new Map<string, AbortController>();
@@ -190,7 +191,10 @@ export function usePluginPageRequestActions(
     entry: page,
     generation,
     view: window,
-    navigation: () => navigation,
+    navigation: () => {
+      supersedePendingSource(window);
+      return navigation;
+    },
     startFocus: () =>
       startPageFocus(JSON.stringify([page.instanceId, environmentId, projectId, sourceThreadId])),
     hostIsCurrent,
@@ -221,17 +225,20 @@ export function usePluginPageRequestActions(
   const openOtherRequest = (project: Extract<ProjectAdmission, { status: "admitted" }>) => {
     const { invoker } = captureSourceOrigin({ view: window, projectId, panel: null });
     const admitted = () => hostIsCurrent() && project.isCurrent();
-    return createPageRequestAction({
+    let opened: PluginRequestView | undefined;
+    const open = createPageRequestAction({
       ...requestHost,
+      keepsPage: true,
       projectId: project.projectId,
       sourceProjectId: projectId,
       hostIsCurrent: admitted,
       prepareThread: () => undefined,
       threadRoute: (target) => {
-        let opened = false;
         const shown = Promise.withResolvers<void>();
         const view: PluginRequestView = {
           target,
+          projectId: project.projectId,
+          pageProjectId: projectId,
           invoker,
           isCurrent: () => pageIsCurrent() && admitted(),
           onShown: shown.resolve,
@@ -241,18 +248,24 @@ export function usePluginPageRequestActions(
         };
         return {
           reveal: () => {
-            opened = true;
+            opened = view;
             if (!view.isCurrent()) return;
             showRequest(view);
             // As with a route, the time allowed for focus starts once the thread is on screen.
             return shown.promise;
           },
-          atOrigin: () => !opened,
+          atOrigin: () => opened === undefined,
           isCurrent: () => shownRequest.current === view && view.isCurrent(),
           back: view.close,
         };
       },
     });
+    return async (request: Parameters<typeof open>[0]) => {
+      const result = await open(request);
+      // A later choice ends this one without returning to it.
+      if (result.status !== "completed") opened?.close();
+      return result;
+    };
   };
   const openRuntimeRequest: typeof openOwnRequest = async (resource) => {
     const request = { ...resource };
@@ -265,12 +278,18 @@ export function usePluginPageRequestActions(
     const project = admitProject(request.projectId);
     if (project.status === "refused") return project;
     const open = openOtherRequest(project);
+    // Claimed before the viewer loads, so a later choice on this page replaces this one.
+    const claimed = requestHost.navigation();
+    claimed.current?.abort();
+    const loading = new AbortController();
+    claimed.current = loading;
     try {
       await loadRequestThread();
     } catch {
-      return { status: "failed" };
+      if (claimed.current === loading) claimed.current = null;
+      return loading.signal.aborted ? inactive : { status: "failed" };
     }
-    return open(request);
+    return loading.signal.aborted ? inactive : open(request);
   };
   const sourceHost = {
     environmentId,

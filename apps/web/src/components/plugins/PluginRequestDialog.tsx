@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationReadScope,
   type EnvironmentId,
+  type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -10,6 +11,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { subscribeProjects, useQuietThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, useEnvironmentScope } from "~/state/session";
+import { useOtherProjectName, withProjectName } from "../chat/otherProjectName";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export const loadRequestThread = () => import("./PluginRequestThread");
@@ -17,6 +19,8 @@ const PluginRequestThread = lazy(loadRequestThread);
 
 export interface PluginRequestView {
   readonly target: ScopedThreadRef;
+  readonly projectId: ProjectId;
+  readonly pageProjectId: ProjectId;
   /** The control that opened the request, which gets focus back. */
   readonly invoker: HTMLElement | null;
   readonly isCurrent: () => boolean;
@@ -47,6 +51,7 @@ export function PluginRequestDialog({ request }: { readonly request: PluginReque
   );
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const shell = useQuietThreadShell(target);
+  const project = useOtherProjectName(environmentId, request.projectId, request.pageProjectId);
   const available = canRead && isCurrent;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retires the host dialog when its page, project or access goes away
   useLayoutEffect(() => {
@@ -70,7 +75,9 @@ export function PluginRequestDialog({ request }: { readonly request: PluginReque
       >
         <div className="px-4 py-3 pr-12">
           <DialogTitle>
-            <span className="block truncate">{shell?.title ?? gt`Loading…`}</span>
+            <span className="block truncate">
+              {withProjectName(project, shell?.title ?? gt`Loading…`)}
+            </span>
           </DialogTitle>
         </div>
         <Suspense fallback={null}>

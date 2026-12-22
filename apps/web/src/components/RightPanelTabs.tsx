@@ -128,6 +128,7 @@ import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
+import { useOtherProjectName, withProjectName } from "./chat/otherProjectName";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
@@ -897,6 +898,7 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
 const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
 const selectIsSubagentTab = (shell: EnvironmentThreadShell | null) =>
   shell !== null && shell.lineage.sideChat !== true;
+const selectProjectId = (shell: EnvironmentThreadShell | null) => shell?.projectId;
 const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null
     ? null
@@ -1132,6 +1134,7 @@ function RightPanelTab(
     previewCapturedUrl: string | null;
     theme: "light" | "dark";
     environmentId: EnvironmentId | null;
+    ownerProjectId: ProjectId | undefined;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
     subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
     renaming: boolean;
@@ -1179,7 +1182,12 @@ function RightPanelTab(
         )
       : NO_THREAD_SHELL;
   const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
-  const title = sideChatTitle ?? props.title;
+  const projectName = useOtherProjectName(
+    props.environmentId,
+    useAtomValue(sideChatShellAtom, selectProjectId),
+    props.ownerProjectId,
+  );
+  const title = withProjectName(projectName, sideChatTitle ?? props.title);
   const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
   const subagentsTabState =
     surface.kind !== "subagents" ||
@@ -1898,6 +1906,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       previewCapturedUrl={favicon.capturedUrl}
                       theme={resolvedTheme}
                       environmentId={props.environmentId}
+                      ownerProjectId={props.operatorOwnerProjectId}
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
                       subagentsStatus={props.subagentsStatus}
                       renaming={renamingDevice === surface.id}

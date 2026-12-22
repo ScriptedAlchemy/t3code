@@ -41,6 +41,8 @@ export interface PluginPageActionHost {
   readonly sourceThreadId?: ThreadId;
   /** The page's project when `projectId` is another one it may open requests from. */
   readonly sourceProjectId?: ProjectId;
+  /** The request opens over the page, so a later choice there can still replace it. */
+  readonly keepsPage?: true;
   readonly entry: Pick<RegisteredPluginPage, "pluginId" | "releaseId">;
   readonly generation: string;
   readonly view: Window;
@@ -112,7 +114,8 @@ export function createPageRequestAction(host: PluginPageActionHost): OpenRuntime
       reveal: (request, stillPending) => {
         const popout = host.popout(target);
         // Only route navigation unmounts the page. A pop-out still belongs to its live opener.
-        if (!popout && navigation.current === controller) navigation.current = null;
+        if (!popout && !host.keepsPage && navigation.current === controller)
+          navigation.current = null;
         const destination = pageRequestDestination({ popout, view: host.view });
         const focus = host.startFocus();
         return focusRuntimeRequest({

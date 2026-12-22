@@ -1,7 +1,7 @@
 import * as T3 from "@t3tools/plugin-api/ui";
 import { useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 
-import { record } from "./probe";
+import { record, recordPanel } from "./probe";
 
 const none: ReadonlyArray<T3.PluginProjectDestination> = [];
 
@@ -45,7 +45,9 @@ export function definePlugin(plugin: string, Child?: ComponentType<{ readonly pl
     );
   }
 
-  function Panel({ parts, scope }: T3.WorkspacePanelProps) {
+  function Panel(props: T3.WorkspacePanelProps) {
+    const { parts, scope } = props;
+    recordPanel(props);
     const [viewing, setViewing] = useState(false);
     return (
       <Scene>
@@ -80,6 +82,7 @@ export function definePlugin(plugin: string, Child?: ComponentType<{ readonly pl
         Component: () => <Scene />,
       },
       { kind: "workspace.panel", localId: "panel", Component: Panel },
+      { kind: "settings.page", localId: "settings", Component: () => <Scene /> },
       {
         kind: "view.contribution",
         localId: "file",

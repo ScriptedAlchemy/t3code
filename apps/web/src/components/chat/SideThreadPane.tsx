@@ -57,6 +57,8 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { BackgroundThreadContext } from "./backgroundThread";
+import { useOtherProjectName, withProjectName } from "./otherProjectName";
+import { SideThreadShown } from "./sideThreadShown";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { closeThreadFindIn } from "./threadFindStore";
 import {
@@ -331,14 +333,18 @@ export default function SideThreadPane(props: {
   const showSubagentElapsed =
     subagentTiming !== null && deriveSubagentElapsedMs(subagentTiming, 0) !== null;
 
-  const title =
+  const parentProjectId = useQuietThreadShell(parentRef)?.projectId;
+  const project = useOtherProjectName(parentRef.environmentId, thread?.projectId, parentProjectId);
+  const title = withProjectName(
+    project,
     thread === null
       ? isSideChat
         ? gt`Side chat`
         : gt`Subagent`
       : isSideChat
         ? thread.title
-        : formatSubagentDisplayTitle(thread.title);
+        : formatSubagentDisplayTitle(thread.title),
+  );
 
   return (
     <div
@@ -457,6 +463,9 @@ export default function SideThreadPane(props: {
             </>
           }
         />
+      )}
+      {thread === null && loadFailure === null && renderState !== "missing" ? null : (
+        <SideThreadShown threadRef={threadRef} />
       )}
       {renderState === "missing" ? (
         <p className="p-3 text-xs text-muted-foreground">

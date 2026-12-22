@@ -22,6 +22,7 @@ import { environmentSession, useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import { HiddenThreadContext } from "../chat/backgroundThread";
 import { FILE_LINK_REVEAL_ATTRIBUTE } from "../files/fileSurfaceChrome";
+import { useOtherProjectName, withProjectName } from "../chat/otherProjectName";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 const ReadOnlySourcePreview = lazy(() => import("../files/ReadOnlySourcePreview"));
@@ -68,6 +69,7 @@ type Destination = Source & {
   id: number;
   origin: Origin;
   settle: (outcome: Outcome) => void;
+  isPending: () => boolean;
   /** While the dialog is on screen, the way back waits until it has left the document. */
   setShown: (shown: boolean) => void;
   /** Returns to the origin if this source was closed rather than replaced; false otherwise. */
@@ -194,6 +196,7 @@ export function revealWorkspaceSource(source: Source, reveal: () => void | Promi
       id: ++nextDestinationId,
       origin,
       settle,
+      isPending: () => pending,
       setShown: (value) => {
         shown = value;
       },
@@ -211,6 +214,12 @@ export function revealWorkspaceSource(source: Source, reveal: () => void | Promi
       settle("unavailable");
     }
   });
+}
+
+/** Ends a source that has not appeared yet, for a later choice in the same window. */
+export function supersedePendingSource(view: Window) {
+  const { source } = useDestination.getState();
+  if (source?.view === view && source.isPending()) source.settle("superseded");
 }
 
 export function WorkspaceSourceDialog(
@@ -255,6 +264,11 @@ function SourceDialog({ source }: { source: Destination }) {
   const isCurrent = useSyncExternalStore(subscribeProjects, source.isCurrent);
   const readFiles = useEnvironmentScope(source.target.environmentId, AuthFilesystemReadScope);
   const readThreads = useEnvironmentScope(source.target.environmentId, AuthOrchestrationReadScope);
+  const project = useOtherProjectName(
+    source.target.environmentId,
+    source.projectId,
+    source.origin.projectId,
+  );
   const mounted = useRef<Destination | null>(null);
   const revealed = useRef<Destination | null>(null);
   const available = readFiles && readThreads && isCurrent;
@@ -326,7 +340,7 @@ function SourceDialog({ source }: { source: Destination }) {
               {gt`Read-only`} ·{" "}
               {review &&
                 `${review.host}/${review.repository}#${review.number} · ${review.side}@${review.commit.slice(0, 12)} · `}
-              {source.path}
+              {withProjectName(project, source.path)}
               {line ? `:${line}` : ""}
             </span>
           </DialogTitle>

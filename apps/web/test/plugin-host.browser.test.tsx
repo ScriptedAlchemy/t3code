@@ -26,17 +26,24 @@ import type { BrowserUiPluginSelection } from "@t3tools/plugin-api/ui-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
+import { use } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import "~/components/files/ReadOnlySourcePreview";
+import { readPluginSettingsWorld } from "~/components/plugins/openSiblingPage";
 import { pluginPageLink } from "~/components/plugins/pluginPageNavigation";
+import {
+  pluginSettingsPageLink,
+  pluginSettingsSearch,
+} from "~/components/plugins/pluginPageSettings";
 import { composeUiPlugins } from "~/federation/uiPlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentProjects } from "~/state/projects";
@@ -57,6 +64,56 @@ import type { HostReading } from "./fixtures/plugin-host/probe";
 import { installedEntry } from "./pluginHostEntries";
 import { act, render } from "./render";
 
+const gates = vi.hoisted(() => ({
+  viewer: undefined as Promise<void> | undefined,
+  filePane: undefined as Promise<void> | undefined,
+  dialogPane: undefined as Promise<void> | undefined,
+  sidePane: undefined as Promise<void> | undefined,
+}));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- holds the real viewer's chunk load, which no test can otherwise delay.
+vi.mock("~/components/plugins/PluginRequestDialog", async (original) => {
+  const module = await original<typeof import("~/components/plugins/PluginRequestDialog")>();
+  return {
+    ...module,
+    loadRequestThread: async () => {
+      await gates.viewer;
+      return module.loadRequestThread();
+    },
+  };
+});
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- holds the file viewer's first render, so a later choice can arrive before it.
+vi.mock("~/components/files/ReadOnlySourcePreview", async (original) => {
+  const module = await original<typeof import("~/components/files/ReadOnlySourcePreview")>();
+  return {
+    ...module,
+    default: (props: Parameters<typeof module.default>[0]) => {
+      if (gates.filePane) use(gates.filePane);
+      return <module.default {...props} />;
+    },
+  };
+});
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- holds the dialog's first render, so a later choice can arrive before focus.
+vi.mock("~/components/workflows/WorkflowThreadPane", async (original) => {
+  const module = await original<typeof import("~/components/workflows/WorkflowThreadPane")>();
+  return {
+    default: (props: Parameters<typeof module.default>[0]) => {
+      if (gates.dialogPane) use(gates.dialogPane);
+      return <module.default {...props} />;
+    },
+  };
+});
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- holds the side pane's first render at its header icon, as a slow one does.
+vi.mock("~/components/chat/ThreadRelationshipIcon", async (original) => {
+  const module = await original<typeof import("~/components/chat/ThreadRelationshipIcon")>();
+  return {
+    ...module,
+    ThreadRelationshipIcon: (props: Parameters<typeof module.ThreadRelationshipIcon>[0]) => {
+      if (gates.sidePane) use(gates.sidePane);
+      return <module.ThreadRelationshipIcon {...props} />;
+    },
+  };
+});
+
 const names = ["alpha", "beta"] as const;
 const selection: BrowserUiPluginSelection = {
   format: 1,
@@ -70,6 +127,13 @@ const selection: BrowserUiPluginSelection = {
       contributions: [
         { kind: "navigation.page", localId: "page", title: `${name} page`, order: 0 },
         { kind: "workspace.panel", localId: "panel", title: `${name} panel`, order: 0 },
+        {
+          kind: "settings.page",
+          localId: "settings",
+          title: `${name} settings`,
+          order: 0,
+          fields: [],
+        },
         { kind: "view.contribution", localId: "file", surface: "file.preview", order: 0 },
       ],
       artifacts: { web: { entry: installedEntry(name), expose: "./ui" } },
@@ -146,6 +210,10 @@ async function openHost(at: "page" | "thread" = "page") {
   await page.viewport(1360, 900);
   createTestFederationHost();
   globalThis.hostReadings = new Map();
+  gates.viewer = undefined;
+  gates.filePane = undefined;
+  gates.dialogPane = undefined;
+  gates.sidePane = undefined;
   const own = threadWithHistory("own", 1);
   const foreign = withApproval({ ...threadWithHistory("foreign", 1), projectId: other.id });
   const threads = [own, foreign];
@@ -323,7 +391,7 @@ it("opens another project's file over the page and returns focus to the control"
   await host.visits.click();
   const { actions } = host.reading("alpha:child");
   await expect(actions!.openSource!(host.source())).resolves.toEqual({ status: "completed" });
-  const dialog = page.getByRole("dialog", { name: /src\/main\.ts/ });
+  const dialog = page.getByRole("dialog", { name: `Read-only · ${other.title} · src/main.ts` });
   await expect.element(dialog).toBeVisible();
   expect(host.reads.map(({ input }) => input.cwd)).toEqual([`/workspace/${other.title}`]);
   await userEvent.keyboard("{Escape}");
@@ -341,7 +409,10 @@ it("opens another project's request over the page and returns focus to the contr
   await expect(actions!.openRuntimeRequest(host.request())).resolves.toEqual({
     status: "completed",
   });
-  const dialog = page.getByRole("dialog", { name: host.foreign.title });
+  const dialog = page.getByRole("dialog", {
+    name: `${other.title} · ${host.foreign.title}`,
+    exact: true,
+  });
   await expect.element(dialog).toBeVisible();
   expect(dialog.element().querySelector(approvalSelector)).toBe(document.activeElement);
   expect(host.router.history.location.href).toBe(path);
@@ -364,7 +435,7 @@ it("opens another project's file and request from a panel", async () => {
     refused("scope-mismatch"),
   );
   await expect(actions!.openSource!(host.source())).resolves.toEqual({ status: "completed" });
-  const dialog = page.getByRole("dialog", { name: /src\/main\.ts/ });
+  const dialog = page.getByRole("dialog", { name: `Read-only · ${other.title} · src/main.ts` });
   await expect.element(dialog).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(host.visits).toHaveFocus();
@@ -375,6 +446,10 @@ it("opens another project's file and request from a panel", async () => {
   });
   const pane = document.querySelector(`[data-side-chat-pane="${host.foreign.id}"]`);
   expect(pane?.querySelector(approvalSelector)).toBe(document.activeElement);
+  // Both places that name the thread say whose approval this is.
+  const title = `${other.title} · ${host.foreign.title}`;
+  expect(pane?.querySelector("h2")?.textContent).toBe(title);
+  await expect.element(host.screen.getByRole("button", { name: title, exact: true })).toBeVisible();
   expect(host.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${host.own.id}`);
 });
 
@@ -394,6 +469,133 @@ it.for(["page", "thread"] as const)(
     expect(document.querySelector(`[data-side-chat-pane="${host.foreign.id}"]`)).toBeNull();
   },
 );
+
+it("offers a panel only requests of projects listed for navigation", async () => {
+  const host = await openHost("thread");
+  await using _app = host.app;
+  const { canOpenResource } = globalThis.hostPanel!.actions;
+  await vi.waitFor(() => expect(canOpenResource!(host.request())).toBe(true));
+  expect(canOpenResource!(host.request("unlisted"))).toBe(false);
+  await act(() => archive(other.id));
+  expect(canOpenResource!(host.request())).toBe(false);
+});
+
+it("gives a settings page the scope hook and no project actions", async () => {
+  const host = await openHost();
+  await using _app = host.app;
+  const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID };
+  const search = pluginSettingsSearch(scope, readPluginSettingsWorld())!;
+  globalThis.hostReadings!.clear();
+  await act(() =>
+    host.router.navigate(pluginSettingsPageLink({ id: "example/alpha/settings" }, search)),
+  );
+  await vi.waitFor(() => expect(host.reading("alpha:child")).toBeDefined());
+  for (const name of ["alpha:nested", "alpha:child"])
+    expect(host.reading(name)).toEqual({
+      scope,
+      navigation: undefined,
+      actions: undefined,
+      presentation: undefined,
+    });
+});
+
+it("lets a later choice replace a request whose viewer is still loading", async () => {
+  const host = await openHost();
+  await using _app = host.app;
+  const viewer = Promise.withResolvers<void>();
+  gates.viewer = viewer.promise;
+  const { actions } = host.reading("alpha:child");
+  const earlier = actions!.openRuntimeRequest(host.request());
+  await expect(actions!.openSource!(host.source(PROJECT_ID))).resolves.toEqual({
+    status: "completed",
+  });
+  viewer.resolve();
+  await expect(earlier).resolves.toEqual(refused("inactive"));
+  expect(document.querySelector(approvalSelector)).toBeNull();
+  // The page's own file needs no project name.
+  await expect
+    .element(page.getByRole("dialog", { name: "Read-only · src/main.ts", exact: true }))
+    .toBeVisible();
+});
+
+it("closes a request that a later choice replaced before it took focus", async () => {
+  const host = await openHost();
+  await using _app = host.app;
+  const pane = Promise.withResolvers<void>();
+  gates.dialogPane = pane.promise;
+  const { actions } = host.reading("alpha:child");
+  const earlier = actions!.openRuntimeRequest(host.request());
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+  const later = actions!.openSource!(host.source());
+  await expect(earlier).resolves.toEqual(refused("inactive"));
+  pane.resolve();
+  await expect(later).resolves.toEqual({ status: "completed" });
+  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  expect(document.querySelector(approvalSelector)).toBeNull();
+});
+
+it("closes a file that a later request replaced before it appeared", async () => {
+  const host = await openHost();
+  await using _app = host.app;
+  const pane = Promise.withResolvers<void>();
+  gates.filePane = pane.promise;
+  const { actions } = host.reading("alpha:child");
+  const earlier = actions!.openSource!(host.source());
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+  const later = actions!.openRuntimeRequest(host.request());
+  await expect(earlier).resolves.toEqual(refused("inactive"));
+  pane.resolve();
+  await expect(later).resolves.toEqual({ status: "completed" });
+  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+});
+
+it.for(["page", "thread"] as const)(
+  "lets a request from a %s replace a file still being read, and a file replace a request lookup",
+  async (at) => {
+    const host = await openHost(at);
+    await using _app = host.app;
+    const { actions } = host.reading("alpha:child");
+    const membership = Promise.withResolvers<void>();
+    host.members.gate = membership.promise;
+    const request = actions!.openRuntimeRequest(host.request());
+    await vi.waitFor(() => expect(host.members.started).toBeGreaterThan(0));
+    await expect(actions!.openSource!(host.source())).resolves.toEqual({ status: "completed" });
+    membership.resolve();
+    await expect(request).resolves.toEqual(refused("inactive"));
+    expect(document.querySelector(approvalSelector)).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+    host.holdFiles();
+    const before = host.reads.length;
+    const file = actions!.openSource!(host.source());
+    await vi.waitFor(() => expect(host.reads).toHaveLength(before + 1));
+    const later = actions!.openRuntimeRequest(host.request());
+    host.reads[before]!.answer();
+    await expect(file).resolves.toEqual(refused("inactive"));
+    await expect(later).resolves.toEqual({ status: "completed" });
+    expect(document.querySelector(approvalSelector)).toBe(document.activeElement);
+  },
+);
+
+it("starts a panel request's focus time once its side chat is on screen", async () => {
+  const host = await openHost("thread");
+  await using _app = host.app;
+  const pane = Promise.withResolvers<void>();
+  gates.sidePane = pane.promise;
+  const opening = host.reading("alpha:child").actions!.openRuntimeRequest(host.request());
+  const ref = { environmentId: ENVIRONMENT_ID, threadId: host.own.id };
+  await vi.waitFor(() =>
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref)?.kind,
+    ).toBe("thread"),
+  );
+  const now = performance.now.bind(performance);
+  using _clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 5_000);
+  pane.resolve();
+  await expect(opening).resolves.toEqual({ status: "completed" });
+  expect(document.querySelector(approvalSelector)).toBe(document.activeElement);
+});
 
 it("refuses a project outside the current navigation snapshot without reading anything", async () => {
   const host = await openHost();

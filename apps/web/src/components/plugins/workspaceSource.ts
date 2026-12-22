@@ -117,6 +117,7 @@ export function openSourceAcrossProjects(
     if (project.status === "refused") return project;
     return createWorkspaceSourceAction({
       ...host,
+      originProjectId: host.projectId,
       projectId: project.projectId,
       allowed: () => host.allowed() && project.isCurrent(),
     }).openSource(location);
@@ -127,6 +128,8 @@ export function createWorkspaceSourceAction(
   host: {
     environmentId: EnvironmentId;
     projectId: ProjectId;
+    /** The surface's project when the source belongs to another one. */
+    originProjectId?: ProjectId;
     entry: Pick<RegisteredWorkspacePanel, "pluginId" | "releaseId">;
     hostIsCurrent: () => boolean;
     originIsCurrent: () => boolean;
@@ -237,7 +240,7 @@ export function createWorkspaceSourceAction(
     // The way back is the control and panel tab of this request, not wherever focus is later.
     const origin = io.captureOrigin({
       view: host.view,
-      projectId,
+      projectId: host.originProjectId ?? projectId,
       panel: host.surface ? null : (host.parent ?? target),
     });
     const destination = host.destination(target);

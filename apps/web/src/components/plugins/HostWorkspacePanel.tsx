@@ -61,6 +61,7 @@ import {
 import { workspaceActivityAtom } from "~/state/workspaceActivity";
 import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { whenSideThreadShown } from "../chat/sideThreadShown";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
@@ -68,7 +69,7 @@ import { usePluginPresentation } from "./pluginPresentation";
 import { useProjectNavigation } from "./useProjectNavigation";
 import { followedFile } from "./useFollowWorkspacePanel";
 import { createWorkspaceSourceAction, openSourceAcrossProjects } from "./workspaceSource";
-import { WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
+import { supersedePendingSource, WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
 import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
@@ -86,6 +87,8 @@ import {
 const isThreadId = Schema.is(ThreadId);
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 const focusPort = createRuntimeRequestFocusPort();
+/** Bounds a side chat that never loads. */
+const SIDE_THREAD_TIMEOUT_MS = 10_000;
 
 // Runtime request focus outlives the panel that started it: opening the request in the
 // panel's own thread closes that panel. One navigation per registration and thread;
@@ -248,6 +251,12 @@ function WorkspacePanelInstance(props: {
     scope,
     originIsCurrent: captures.isActive,
   });
+  const navigationKey = `${props.entry.instanceId}:${scopedThreadKey(props.threadRef)}`;
+  const claimRequestNavigation = () => {
+    navigation.current?.abort();
+    supersedePendingSource(view);
+    return startRuntimeRequestNavigation(navigationKey);
+  };
   const reportUnavailable = () => toastManager.add({ type: "error", title: gt`Unavailable` });
   const sourceHost = {
     environmentId,
@@ -255,7 +264,11 @@ function WorkspacePanelInstance(props: {
     entry: props.entry,
     hostIsCurrent,
     originIsCurrent: captures.isActive,
-    navigation: () => navigation,
+    // Read when a source claims the panel, which ends a request still being looked up.
+    navigation: () => {
+      runtimeRequestNavigations.get(navigationKey)?.abort();
+      return navigation;
+    },
     view,
   };
   const sourceActions = createWorkspaceSourceAction({
@@ -304,7 +317,6 @@ function WorkspacePanelInstance(props: {
       onUnavailable: reportUnavailable,
     }),
   });
-  const navigationKey = `${props.entry.instanceId}:${scopedThreadKey(props.threadRef)}`;
   const revealRequest = (
     target: ScopedThreadRef,
     request: LiveRuntimeRequest,
@@ -336,14 +348,27 @@ function WorkspacePanelInstance(props: {
       open: () => {
         if (ownThread) panels.close(props.threadRef);
         else if (popout) revealThreadPopout(target);
-        else if (destination.inPanel)
-          panels.openThread(props.threadRef, target.threadId, origin?.id);
-        else
-          void navigate({
+        else if (!destination.inPanel)
+          return navigate({
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(target),
           });
+        else panels.openThread(props.threadRef, target.threadId, origin?.id);
         panelRevision = panels.getUserActionRevision(props.threadRef);
+        if (!destination.inPanel) return;
+        // The time allowed for focus starts once the side chat is on screen.
+        const left = new AbortController();
+        const stops = [useRightPanelStore.subscribe, router.history.subscribe].map((subscribe) =>
+          subscribe(() => {
+            if (!ownsPanel()) left.abort();
+          }),
+        );
+        return whenSideThreadShown(
+          target,
+          AbortSignal.any([signal, left.signal, AbortSignal.timeout(SIDE_THREAD_TIMEOUT_MS)]),
+        ).finally(() => {
+          for (const stop of stops) stop();
+        });
       },
       isAvailable: () =>
         readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
@@ -378,7 +403,7 @@ function WorkspacePanelInstance(props: {
       resolveRequest({ kind: "runtime-request", ...target, requestId });
     const request = inActivity ? resolveActivityRequest() : null;
     if (request !== null) {
-      const { controller, finish } = startRuntimeRequestNavigation(navigationKey);
+      const { controller, finish } = claimRequestNavigation();
       return {
         status: "pending",
         result: revealRequest(
@@ -403,7 +428,7 @@ function WorkspacePanelInstance(props: {
     const panels = useRightPanelStore.getState();
     const location = router.history.location;
     const revision = panels.getUserActionRevision(props.threadRef);
-    const { controller, finish } = startRuntimeRequestNavigation(navigationKey);
+    const { controller, finish } = claimRequestNavigation();
     requestLookup.current = controller;
     const projectIsCurrent = () =>
       readRuntimeRequestSession(environmentId) === session &&
