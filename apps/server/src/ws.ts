@@ -54,6 +54,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -1336,8 +1337,17 @@ const layerKnowledgeRpc = WsProjectKnowledgeRpcGroup.middleware(
 );
 function toProjectCodeError(
   error: Effect.Error<ReturnType<CodeIntelligence.CodeIntelligence["Service"]["query"]>>,
-): ProjectCodeError {
+): ProjectCodeError | EnvironmentAuthorizationError {
   switch (error._tag) {
+    case "ThreadCodePermissionDenied":
+      return rpcAuthorizationError(error.requiredScope);
+    case "ThreadCodePluginFailed":
+      return {
+        _tag: "analysis-failed",
+        path: error.checkoutPath,
+        reason: "worker-failed",
+        plugin: { id: error.pluginId, failure: error.failure },
+      } as const;
     case "CodeIntelligenceProjectNotFound":
       return {
         _tag: "project-not-found",
@@ -1378,7 +1388,7 @@ function toProjectCodeError(
       return { _tag: "authority-failed", authority: "workspace-entries" } as const;
   }
 }
-const layerProjectCodeRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
+export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
   WsProjectCodeRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation).toLayer(
     Effect.gen(function* () {
       const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
@@ -2805,16 +2815,20 @@ export const layerServerConfigWsRpc = (options: {
                   )
                 )
                   continue;
-                yield* instance.refreshModels().pipe(
-                  Effect.mapError(
-                    (error) =>
-                      new ProviderSetupError({
-                        instanceId: instance.instanceId,
-                        operation: "refresh-models",
-                        detail: error.detail,
-                      }),
-                  ),
-                );
+                const result = yield* Effect.result(instance.refreshModels());
+                if (Result.isFailure(result)) {
+                  if (input.instanceId !== undefined) {
+                    return yield* new ProviderSetupError({
+                      instanceId: instance.instanceId,
+                      operation: "refresh-models",
+                      detail: result.failure.detail,
+                    });
+                  }
+                  yield* Effect.logWarning("Provider model refresh failed", {
+                    instanceId: instance.instanceId,
+                  });
+                  continue;
+                }
                 providers = yield* providerRegistry.refreshInstance(instance.instanceId);
               }
             }

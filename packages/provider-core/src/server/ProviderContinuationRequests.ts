@@ -33,6 +33,12 @@ export interface ProviderContinuationRequest {
   readonly clearIfCurrent?: () => Effect.Effect<void>;
   /** Called when the run this request dispatched ends without starting, such as a cancelled queued run. */
   readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;
+  /**
+   * Discards this wake's buffered output and nothing else, so its session can go idle. Called when
+   * no run will drain it: the wake was sent as text, or its run went to another session. Runs
+   * inside `dispatchIfCurrent`, so it must not wait on a lock that callback holds.
+   */
+  readonly dropWake?: () => Effect.Effect<void>;
 }
 
 export interface TrackedProviderContinuationRequest {
