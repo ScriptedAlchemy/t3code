@@ -746,6 +746,38 @@ it.effect.each(["account", "domain"] as const)(
   },
 );
 
+it.effect.each(["configuration", "unidentified account"] as const)(
+  "refuses consent saved before the provider's %s was replaced",
+  (changed) => {
+    let replaced = false;
+    const transport = layerTransport({
+      account: Effect.succeed(changed === "configuration" ? "fixture@example.invalid" : undefined),
+      replaced: () => replaced,
+    });
+    return Effect.gen(function* () {
+      const { generation, rows } = yield* bindTransport();
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      if (changed === "configuration") {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const { providerInstances } = yield* settings.getSettings;
+        const saved = providerInstances[modelSelection.instanceId]!;
+        yield* settings.updateSettings({
+          providerInstances: {
+            ...providerInstances,
+            [modelSelection.instanceId]: { ...saved, config: { homePath: "/other-account" } },
+          },
+        });
+      } else replaced = true;
+      const failure = yield* generation
+        .provider!.generate({ ...providerRequest, modelSelection })
+        .pipe(Effect.flip);
+      assert.strictEqual(failure.code, "stale");
+      assert.isEmpty(yield* rows);
+    }).pipe(Effect.scoped, Effect.provide(transport));
+  },
+);
+
 it.effect("an interrupted native send retains partial usage and blocks a configured retry", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
