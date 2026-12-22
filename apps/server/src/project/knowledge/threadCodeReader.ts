@@ -18,8 +18,8 @@ import * as Schema from "effect/Schema";
 
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 
-// PR Lens stops waiting for a code query after 20 seconds, the shortest wait of any caller.
-// Ending first lets it show why the query failed.
+// PR Lens stops waiting for a code query after 30 seconds.
+// Ending well before that lets it show why the query failed, even on a slow connection.
 const THREAD_CODE_DEADLINE_MS = 18_000;
 
 /** What to tell an agent or an operator about a plugin that gave no answer. */
