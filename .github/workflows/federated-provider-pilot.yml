@@ -56,12 +56,14 @@ on:
       - apps/server/src/orchestration-v2/ThreadContinuation.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyContinuationWorker.ts
       - apps/server/src/orchestration-v2/runtimeLayer.ts
+      - apps/server/scripts/check-feature-context-runtime.ts
+      - apps/server/src/mcp/toolkits/features/**
+      - evals/mcp-tool-use/**
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
       - apps/server/src/persistence/OrchestrationCommandReceipts.ts
       - apps/server/src/ws.test.ts
-      - apps/server/src/mcp/toolkits/features/**
       - apps/server/src/peer/PeerForwarding*
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
@@ -204,18 +206,32 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-tla-ts... --filter=@t3tools/plugin-tracedecay-search... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/evals... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-tla-ts... --filter=@t3tools/plugin-tracedecay-search... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
 
       - name: Check the affected packages
         run: >-
           vp exec effect-tsgo vp check --no-fmt
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
           packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context examples/plugin-browser-action packages/contracts
+          evals/mcp-tool-use
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts
 
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
+
+      - name: Verify provider context from two independent Node plugins
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:context
+          node apps/server/scripts/check-feature-context-runtime.ts
+
+      - name: Check feature tool discovery and recorded results offline
+        working-directory: evals
+        run: |
+          vp test run --config ../vite.config.ts --maxWorkers=1 mcp-tool-use
+          cases=mcp-tool-use/cases/federated-features.ndjson
+          node mcp-tool-use/run.ts --cases "$cases" --dry-run > /dev/null
+          node mcp-tool-use/run.ts --cases "$cases" --model gpt-6.3-astra --dry-run > /dev/null
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
@@ -274,6 +290,10 @@ jobs:
           src/plugins/FeatureProjectWorkers.lifecycle.test.ts
           src/persistence/OrchestrationEventStore.projectChanges.test.ts
           src/plugins/FeatureStateStore.test.ts
+          src/plugins/ContextCoordinator.test.ts
+          src/plugins/ContextDeliveryStore.test.ts
+          src/orchestration-v2/ProviderTurnStartService.test.ts
+          src/orchestration-v2/ProviderTurnControlService.test.ts
           src/plugins/nodeArtifact.test.ts
           src/ws.test.ts
           src/provider/ProviderInstanceRegistryHydration.test.ts

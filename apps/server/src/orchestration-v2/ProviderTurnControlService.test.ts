@@ -1146,6 +1146,9 @@ const pluginSteerCases = [
   "already-delivered",
   "uncertain",
   "target-moved",
+  "sender",
+  "text",
+  "payload",
   "full-turn",
   "budget-exhausted",
 ] as const;
@@ -1200,6 +1203,7 @@ it.effect.each(pluginSteerCases)(
         mode !== "uncertain";
       const thread = { ...projection.thread, policy: { ...binding } };
       let outcome: "unsent" | "uncertain" | undefined;
+      let preparing = false;
       const budgets: number[] = [];
       const deliveries: Array<ContextCoordinator.ContextDeliveryInput> = [];
       const coordinator: ContextCoordinator.ContextCoordinator["Service"] = {
@@ -1217,6 +1221,7 @@ it.effect.each(pluginSteerCases)(
         ) =>
           Effect.gen(function* () {
             deliveries.push(input);
+            preparing = true;
             if (mode === "policy-retired-during-preparation") active = false;
             if (mode === "stale" || mode === "policy-retired-during-preparation")
               return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
@@ -1258,7 +1263,25 @@ it.effect.each(pluginSteerCases)(
                   attempt: projection.attempts[0],
                   message: {
                     id: messageId,
-                    text: "Also check the linked pull request.",
+                    text:
+                      preparing && mode === "text"
+                        ? "Changed"
+                        : "Also check the linked pull request.",
+                    ...(preparing && mode === "sender"
+                      ? { senderThreadId: ThreadId.make("different-sender") }
+                      : {}),
+                    context: {
+                      version: 1,
+                      records: [
+                        {
+                          version: 1,
+                          contextId: ComposerContextId.make("future-record"),
+                          kind: "future",
+                          label: "Future",
+                          payload: { nested: [preparing && mode === "payload" ? 2 : 1] },
+                        },
+                      ],
+                    },
                     attachments: [],
                     createdBy: "user",
                     creationSource: "web",

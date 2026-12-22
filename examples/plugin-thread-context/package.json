@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./context-sources": {
+      "types": "./src/contextSources.ts",
+      "import": "./src/contextSources.ts"
+    },
     "./release": {
       "types": "./src/release.ts",
       "import": "./src/release.ts"
@@ -61,6 +65,7 @@
     "build:thread-routing": "rslib build --config rslib.thread-routing-node.config.ts",
     "build:thread-continuation": "rslib build --config rslib.thread-continuation-node.config.ts",
     "build:thread-policy-web": "rslib build --config rslib.thread-policy-web.config.ts",
+    "build:context": "rslib build --config rslib.context-notes.config.ts && rslib build --config rslib.context-policy.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

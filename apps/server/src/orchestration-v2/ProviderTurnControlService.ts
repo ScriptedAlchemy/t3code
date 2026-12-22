@@ -19,7 +19,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
-import { withInlineContext } from "./ContextHandoffDelivery.ts";
+import { sameContextMessage, withInlineContext } from "./ContextHandoffDelivery.ts";
 import {
   formatMessageWithProvenance,
   liveMessagePurpose,
@@ -30,6 +30,7 @@ import {
   MessageId,
   type ModelSelection,
   type NodeId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ProviderThread,
   ProviderSessionId,
@@ -223,10 +224,8 @@ export const layer: Layer.Layer<
           readonly providerTurn: { readonly runAttemptId: RunAttemptId | null };
         };
         readonly run: { readonly id: Parameters<typeof projections.getRun>[1] };
-        readonly messageId: MessageId;
-        readonly text: string;
+        readonly message: OrchestrationV2ConversationMessage;
         readonly providerText: string;
-        readonly attachments: Parameters<typeof handoffBudget>[0]["attachments"];
         readonly authorize: Effect.Effect<void, ProviderTurnControlError>;
         readonly send: (
           pluginContext: string,
@@ -249,11 +248,11 @@ export const layer: Layer.Layer<
           projectId: thread.projectId,
           runId: run.id,
           attemptId,
-          messageId: steer.messageId,
+          messageId: steer.message.id,
           providerThreadId: loaded.providerThread.id,
           ...(nativeThreadId === null ? {} : { nativeThreadId }),
           phase: "steer",
-          text: steer.text,
+          text: steer.message.text,
         };
         const replay = yield* coordinator.checkReplay(turn).pipe(
           Effect.as("fresh" as const),
@@ -287,7 +286,7 @@ export const layer: Layer.Layer<
             handoffBudget({
               tokenCap,
               userText: steer.providerText,
-              attachments: steer.attachments,
+              attachments: steer.message.attachments,
               providerThread: withTurnUsage(providerThread, providerTurn.tokenUsage),
               nativeContextEstimate: 0,
             }) - 32,
@@ -300,6 +299,7 @@ export const layer: Layer.Layer<
           return (
             currentThread.deletedAt === null &&
             currentThread.projectId === thread.projectId &&
+            sameContextMessage(current.message, steer.message) &&
             current.run?.id === run.id &&
             current.run.activeAttemptId === attemptId &&
             current.providerTurn?.id === input.providerTurnId &&
@@ -1099,10 +1099,8 @@ export const layer: Layer.Layer<
             input,
             loaded,
             run,
-            messageId: message.id,
-            text: message.text,
+            message,
             providerText,
-            attachments: message.attachments,
             authorize: authorizeSteer,
             send: sendSteer,
           });
