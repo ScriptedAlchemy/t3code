@@ -107,16 +107,18 @@ function matchesTaskInputs(
     current.snapshot.stateVersion !== original.snapshot.stateVersion
   )
     return false;
-  if (!allowThreadRefresh || original.snapshot.relations.length > 0) {
+  if (!allowThreadRefresh) {
     return (
       Equal.equals(current.commandScopeFence, original.commandScopeFence) &&
       Equal.equals(current.coreRevisions, original.coreRevisions)
     );
   }
+  // Only the task's own thread may move on; a related thread is evidence the task cannot reread.
+  const related = ({ coreRevisions, snapshot }: DomainCommit.TaskPreparation) =>
+    coreRevisions.filter(({ threadId }) => threadId !== snapshot.scope.threadId);
   const { threadRevision } = current.commandScopeFence;
   return (
-    current.coreRevisions.length === 1 &&
-    current.coreRevisions[0]?.revision === threadRevision &&
+    Equal.equals(related(current), related(original)) &&
     Equal.equals(current.commandScopeFence, { ...original.commandScopeFence, threadRevision })
   );
 }
@@ -182,6 +184,13 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                   (status === "current" && registered.domain.releaseId === request.releaseId),
               ),
             );
+            let generationRefused = false;
+            const endRefused = Effect.gen(function* () {
+              yield* Effect.logWarning("Plugin task ended: its model call was refused", {
+                effectId: effect.id,
+              });
+              yield* outbox.fail({ ...fence, error: "Plugin model use was refused." });
+            });
             const execution = Effect.gen(function* () {
               let closed = false;
               const active = Effect.suspend(() =>
@@ -225,7 +234,6 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 return "settled" as const;
               }
               const original = preparation.value;
-              let generationRefused = false;
               const generationPort =
                 request.policy.resourceClass === "generation" ? options?.generation : undefined;
               const generation =
@@ -275,13 +283,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               let settlement = original;
               let used = false;
               const beginThreadRevalidation = Effect.gen(function* () {
-                if (
-                  used ||
-                  closed ||
-                  !registered.isCurrent() ||
-                  original.snapshot.relations.length > 0
-                )
-                  return false;
+                if (used || closed || !registered.isCurrent()) return false;
                 used = true;
                 const current = yield* commits.prepareTask(claim);
                 if (
@@ -400,16 +402,9 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 ),
                 Effect.asSome,
                 // Plugins map the refusal to their own errors, so the failure itself cannot show it.
-                Effect.catchCause((cause) =>
-                  Effect.gen(function* () {
-                    if (!generationRefused || Cause.hasInterrupts(cause))
-                      return yield* Effect.failCause(cause);
-                    yield* Effect.logWarning("Plugin task ended: its model call was refused", {
-                      effectId: effect.id,
-                    });
-                    yield* outbox.fail({ ...fence, error: "Plugin model use was refused." });
-                    return Option.none();
-                  }),
+                Effect.catchCauseIf(
+                  (cause) => generationRefused && !Cause.hasInterrupts(cause),
+                  () => Effect.as(endRefused, Option.none()),
                 ),
               );
               if (Option.isNone(outcome)) return "settled" as const;
@@ -436,7 +431,16 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 });
               }
               return "settled" as const;
-            }).pipe(Effect.scoped, Effect.timeout(request.policy.timeoutMs));
+            }).pipe(
+              Effect.scoped,
+              Effect.timeout(request.policy.timeoutMs),
+              Effect.catchTags({
+                TimeoutError: (error) =>
+                  generationRefused
+                    ? Effect.as(endRefused, "settled" as const)
+                    : Effect.fail(error),
+              }),
+            );
             return yield* Effect.acquireUseRelease(
               Effect.forkIn(execution, registered.domain.scope),
               Fiber.join,
