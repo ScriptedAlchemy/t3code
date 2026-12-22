@@ -19,6 +19,10 @@
       "types": "./src/serviceProviderServer.ts",
       "import": "./src/serviceProviderServer.ts"
     },
+    "./policy-recovery-metadata": {
+      "types": "./src/policyRecoveryMetadata.ts",
+      "import": "./src/policyRecoveryMetadata.ts"
+    },
     "./operation": {
       "types": "./src/operation.ts",
       "import": "./src/operation.ts"
@@ -40,6 +44,7 @@
     "build:node-services": "rslib build --config rslib.node-services.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
+    "build:policy-recovery": "rslib build --config rslib.policy-recovery-node.config.ts",
     "build:preview": "rslib build --config rslib.preview-node.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },

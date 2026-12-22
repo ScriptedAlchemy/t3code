@@ -52,6 +52,7 @@
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
+        "smoke-policy-recovery.ts",
         "verify-windows-desktop-artifact.ts",
       ],
       // The `t3` npm package's files: copied into the package, never imported.
@@ -234,10 +235,10 @@
     "examples/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
-        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1}.{ts,tsx}!",
+        "src/{client,client-state-v1,policyRecoveryServer,previewServer,server,server-v2,server-state-v1}.{ts,tsx}!",
       ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1}.{ts,tsx}": [
+        "src/{client,client-state-v1,policyRecoveryServer,previewServer,server,server-v2,server-state-v1}.{ts,tsx}": [
           "exports",
         ],
       },
