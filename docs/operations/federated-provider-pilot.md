@@ -281,6 +281,8 @@ Only trusted plugins should run here. The browser checks the declared UI API and
 
 To try the plain-text editor in the staged example, set `selectedEditor` to `t3/composer-layout/plain-editor` in the UI selection. Remove that field to return to the built-in editor. Attachments, inline references and pending answers use the built-in editor. If the remote fails or unloads, the draft stays in the composer.
 
+A composer controller can also choose the model and plan mode for the draft it was given. Its snapshot has `interactionMode`, `modelSelection` and `availableModels`, which lists only the models the user could pick there. `requestInteractionMode` and `requestModelSelection` return `false` when the host refuses. It refuses without `orchestration:operate`, while the user answers a question, while a message waits to send, for a model outside `availableModels`, and after the draft changes or the plugin unloads. A started thread keeps its usual model restrictions, and a draft set to several models takes no single model choice. `requestSubmit` returns `false` until the snapshot shows the accepted choices.
+
 The synchronous `composer.intent.validate` hook checks new drafts before dispatch, including drafts submitted to the queue and dictation that finishes after navigation. A missing required validator, an exception, or an asynchronous result blocks the send and keeps the draft. Pending answers, Resume with an empty draft, and dispatch of previously queued work stay under host control.
 
 To return to the stock composer, unset `T3CODE_UI_PLUGINS` and rebuild the browser or restart the development server. The provider installer and installed release selection are independent of this build setting. Native mobile clients do not load browser UI plugins.
