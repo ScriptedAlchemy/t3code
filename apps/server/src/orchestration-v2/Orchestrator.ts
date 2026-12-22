@@ -5785,9 +5785,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
-      const blockingRequestExists = pendingRequests.some(
-        (request) => request.kind !== "user_input" || request.responseCapability.type !== "message",
-      );
+      const blockingRequestExists =
+        pendingRequests.some(
+          (request) =>
+            request.kind !== "user_input" || request.responseCapability.type !== "message",
+        ) || (yield* summaryWaitsForApproval(command));
       // Settling detaches the provider session, which ends the work running inside it. Hold for
       // the work auto-settle waits on. Delegated tasks run in their own thread and survive.
       const awaitedSessionWorkExists =
@@ -15056,6 +15058,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+  // Policy approvals are not runtime requests, so only the summary has them.
+  const summaryWaitsForApproval = (command: OrchestrationV2ServerCommand) =>
+    projectionStore.getThreadShell(commandThreadId(command)).pipe(
+      mapDispatchError(command),
+      Effect.map((shell) => {
+        const kind = shell?.pendingRuntimeRequest?.kind;
+        return kind !== undefined && kind !== "user_input";
+      }),
+    );
+
   const snoozeBlocker = Effect.fn("orchestrationV2.snoozeBlocker")(function* (
     command: OrchestrationV2ServerCommand,
     projection: Pick<OrchestrationV2ThreadProjection, "runs" | "runtimeRequests">,
@@ -15063,7 +15075,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       projection.runtimeRequests.some(
         (request) => request.status === "pending" && request.kind !== "user_input",
-      )
+      ) ||
+      (yield* summaryWaitsForApproval(command))
     ) {
       return "has a pending approval";
     }
@@ -22129,21 +22142,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             )
           )
             return current;
-          yield* eventSink.commitCommand({
-            commandId: CommandId.make(
-              DomainPlanner.stableId(
-                "thread-policy-approval-expiry",
-                request.scope.threadId,
-                DateTime.formatIso(now),
-              ),
-            ),
-            threadId: request.scope.threadId,
-            commandType: "thread.policy.approvals.expire",
-            acceptedAt: now,
-            approvalExpiryScope: request.scope,
-            events: [],
-            effects: [],
-          });
+          yield* eventSink.commitCommand(PolicyApproval.expiryCommand(request.scope, now));
           return yield* approvalStore.list(request);
         }),
       )

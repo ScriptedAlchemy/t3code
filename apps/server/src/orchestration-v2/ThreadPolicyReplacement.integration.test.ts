@@ -9,6 +9,7 @@ import {
   MessageId,
   TurnItemId,
   RunId,
+  RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
@@ -41,6 +42,9 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ThreadPolicyApprovalWorker from "./ThreadPolicyApprovalWorker.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
@@ -791,6 +795,195 @@ it.effect(
       assert.isEmpty(projection.providerTurns);
       assert.isNull(yield* domains.inspect(identity(parent.threadId)));
     }).pipe(Effect.provide(layerRuntime("replacement-expiry")), Effect.scoped),
+);
+
+it.effect.each(["approve", "decline", "stop", "expire", "stale"] as const)(
+  "marks the thread summary as waiting for approval until %s",
+  (end) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { parent, source } = makeSource("summary-" + end, "Review before starting");
+      const { threadId } = parent;
+      const principal = "summary-session";
+      const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+      yield* activate(routeReplacement, undefined, 21);
+      yield* createProject();
+      yield* orchestrator.dispatch(parent);
+      const readSummaries = Effect.gen(function* () {
+        const shell = yield* projections.getThreadShell(threadId);
+        const { threads } = yield* projections.getShellSnapshot();
+        const awareness = yield* projections.getAgentAwarenessSnapshot(undefined, {
+          completedAfter: DateTime.formatIso(yield* DateTime.now),
+        });
+        const [indexed] = yield* projections.listActiveShellIndex();
+        const pending = shell?.pendingRuntimeRequest ?? null;
+        assert.deepEqual(threads[0]?.pendingRuntimeRequest, pending);
+        return {
+          pending,
+          notified: awareness.threads.map((thread) => thread.pendingRuntimeRequest),
+          mayBeLive: indexed?.mayBeLive,
+          autoSettles: (yield* projections.getSettlementCandidates(threadId)).length === 1,
+        };
+      });
+      const idle = { pending: null, notified: [], mayBeLive: false, autoSettles: true };
+      assert.deepEqual(yield* readSummaries, idle);
+
+      yield* orchestrator
+        .dispatch(source)
+        .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, principal));
+      const [proposal] = yield* orchestrator.listThreadPolicyApprovals(
+        { scope: identity(threadId).scope },
+        scopes,
+      );
+      if (proposal === undefined) return yield* Effect.die("Expected a pending approval");
+      // The whole request, so nothing from the proposal can reach a thread list unnoticed.
+      const request = {
+        id: RuntimeRequestId.make(ProjectionStore.policyApprovalNoticeId(proposal.id)),
+        kind: "permission" as const,
+        createdAt: DateTime.makeUnsafe(proposal.requestedAt),
+        blocking: false,
+        userOnly: true,
+      };
+      assert.deepEqual(yield* readSummaries, {
+        pending: request,
+        notified: [request],
+        mayBeLive: true,
+        autoSettles: false,
+      });
+      const snooze = (id: string) =>
+        Effect.gen(function* () {
+          return yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            threadId,
+            commandId: CommandId.make(id),
+            snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+          });
+        });
+      const settle = (id: string) =>
+        orchestrator.dispatch({ type: "thread.settle", threadId, commandId: CommandId.make(id) });
+      assert.isTrue(Result.isFailure(yield* snooze("snooze-waiting").pipe(Effect.result)));
+      assert.isTrue(Result.isFailure(yield* settle("settle-waiting").pipe(Effect.result)));
+
+      if (end === "stop") {
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          threadId,
+          commandId: CommandId.make("stop-summary"),
+        });
+      } else if (end === "expire") {
+        yield* TestClock.adjust("24 hours");
+      } else {
+        if (end === "stale")
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            threadId,
+            commandId: CommandId.make("change-mode"),
+            runtimeMode: "approval-required",
+          });
+        const outcome = yield* orchestrator.respondThreadPolicyApproval(
+          {
+            scope: proposal.scope,
+            proposalId: proposal.id,
+            digest: proposal.digest,
+            decision: end === "decline" ? "decline" : "approve",
+            commandId: CommandId.make("respond-summary"),
+          },
+          scopes,
+          principal,
+        );
+        assert.strictEqual(
+          outcome.approval.status,
+          end === "approve" ? "approved" : end === "decline" ? "declined" : "stale",
+        );
+      }
+      assert.isNull((yield* readSummaries).pending);
+      if (end !== "approve") {
+        yield* snooze("snooze-after");
+        yield* settle("settle-after");
+      }
+    }).pipe(Effect.provide(layerRuntime("summary-" + end)), Effect.scoped),
+);
+
+it.effect("publishes a waiting approval once after an upgrade and expires it while offline", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-approval-summary-" });
+    const { parent, source } = makeSource("summary-restart", "Review before starting");
+    const { threadId } = parent;
+    const restarted = <A, E, R>(use: Effect.Effect<A, E, R>) =>
+      use.pipe(
+        Effect.provide(
+          Layer.merge(
+            layerRuntime("summary-restart", undefined, undefined, path.join(root, "state.sqlite")),
+            ThreadCommandExecutor.layer,
+          ),
+        ),
+        Effect.scoped,
+      );
+    const read = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const [latest] = yield* sql<{ readonly sequence: number }>`
+        SELECT MAX(sequence) AS sequence FROM orchestration_events WHERE stream_id = ${threadId}
+      `;
+      const items = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId}
+      `;
+      const shell = yield* projections.getThreadShell(threadId);
+      return { sequence: latest!.sequence, items, shell };
+    });
+
+    // A server without the worker leaves the request pending behind every client's cursor.
+    const before = yield* restarted(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* activate(routeReplacement, undefined, 21);
+        yield* createProject(root);
+        yield* orchestrator.dispatch(parent);
+        yield* orchestrator
+          .dispatch(source)
+          .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, "reviewer"));
+        return yield* read;
+      }),
+    );
+    const upgraded = yield* restarted(
+      Effect.gen(function* () {
+        const sweep = yield* ThreadPolicyApprovalWorker.makeSweep;
+        yield* sweep();
+        const first = yield* read;
+        yield* TestClock.adjust("11 minutes");
+        yield* sweep();
+        assert.deepEqual(yield* read, first);
+        return first;
+      }),
+    );
+    assert.strictEqual(upgraded.sequence, before.sequence + 1);
+    assert.deepEqual({ ...upgraded, sequence: before.sequence }, before);
+    assert.strictEqual(upgraded.shell?.pendingRuntimeRequest?.kind, "permission");
+
+    yield* restarted(
+      Effect.gen(function* () {
+        yield* (yield* ThreadPolicyApprovalWorker.makeSweep)();
+        assert.deepEqual(yield* read, upgraded);
+      }),
+    );
+    yield* TestClock.adjust("24 hours");
+    yield* restarted(
+      Effect.gen(function* () {
+        const offline = yield* read;
+        assert.strictEqual(offline.sequence, upgraded.sequence);
+        assert.isNull(offline.shell?.pendingRuntimeRequest);
+        yield* (yield* ThreadPolicyApprovalWorker.makeSweep)();
+        const expired = yield* read;
+        assert.strictEqual(expired.sequence, upgraded.sequence + 1);
+        assert.include(expired.items[0]?.payload_json, '"status":"expired"');
+        assert.isNull(expired.shell?.pendingRuntimeRequest);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("bounds database work for ordinary and routed message dispatch", () =>
