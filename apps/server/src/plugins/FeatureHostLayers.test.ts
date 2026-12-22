@@ -42,6 +42,7 @@ import * as DomainRegistry from "./DomainRegistry.ts";
 import { registerFeatureContributions } from "./FeatureContributions.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as FeatureHostLayers from "./FeatureHostLayers.ts";
+import * as PeekabooAccess from "./PeekabooAccess.ts";
 import { unavailableProjectStorage } from "./FeatureProjectStorageStore.ts";
 import { bindFeatureServices } from "./FeatureServiceBindings.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
@@ -84,6 +85,7 @@ const layer = EffectWorker.layer.pipe(
   ),
   Layer.provideMerge(FeatureHostLayers.layerProjects),
   Layer.provideMerge(FeatureHostLayers.layerEvents),
+  Layer.provide(PeekabooAccess.layerTest(undefined)),
   Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "feature-host-" })),
   Layer.provide(VcsProcess.layer),
   Layer.provide(NodeServices.layer),
