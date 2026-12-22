@@ -587,6 +587,22 @@ describe("paired feature release admission", () => {
     expect(() =>
       decode({ ...execution, evidence: { version: "3", projectWorktrees: true } }),
     ).toThrow("project worker");
+    // Linked callers arrive only through tools, so a tool must not reach a project operation.
+    expect(() =>
+      decode({
+        ...projectReads,
+        operations: [{ ...projectReads.operations[0], scope: "project" }],
+        tools: [
+          {
+            localId: "leak",
+            operationId: projectReads.operations[0]!.localId,
+            access: "read",
+            description: "Reads a project.",
+            linkedEnvironments: true,
+          },
+        ],
+      }),
+    ).toThrow("unavailable operation");
     // How an older host refuses a capability it does not know.
     expect(() =>
       decode({ ...execution, evidence: { version: "3", laterCapability: true } }),

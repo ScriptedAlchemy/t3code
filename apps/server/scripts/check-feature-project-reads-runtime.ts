@@ -351,6 +351,19 @@ const check = Effect.gen(function* () {
   yield* git(root, "worktree", "remove", "--force", linked);
   yield* git(root, "worktree", "add", linked, "feature/linked");
   const replaced = yield* read({ worktreeId: id }).pipe(Effect.flip);
+  const config = path.join(root, ".git", "config");
+  const intact = yield* fs.readFileString(config);
+  yield* fs.writeFileString(config, intact + "\n[broken\n");
+  const corrupt = yield* read({});
+  yield* fs.writeFileString(config, intact);
+  yield* assert("an unreadable repository is reported by both reads", () => {
+    NodeAssert.deepStrictEqual(corrupt.worktrees, {
+      worktrees: [],
+      truncated: false,
+      partial: true,
+    });
+    NodeAssert.deepStrictEqual(corrupt.pullRequests?.failures, ["failed"]);
+  });
   yield* projects.apply({
     ...event(2),
     type: "project.meta-updated",
@@ -368,7 +381,7 @@ const check = Effect.gen(function* () {
     ),
   );
   yield* Console.log(
-    "Emitted project reads passed: shared SDK identity, linked worktree listing and worker query, open pull requests with one host read, undeclared release, missing file access, path and replaced ids, archived project, and disable.",
+    "Emitted project reads passed: shared SDK identity, linked worktree listing and worker query, open pull requests with one host read, undeclared release, missing file access, path and replaced ids, an unreadable repository, archived project, and disable.",
   );
 });
 

@@ -84,11 +84,12 @@ const page = (
   ...fields,
 });
 
-const read = (result: PullRequestListResult) =>
+const read = (result: PullRequestListResult, unreadable = false) =>
   readOpenPullRequests(
     project,
     { get: () => Effect.succeedSome(project) },
     { list: () => Effect.succeed(result) },
+    () => Effect.succeed(unreadable),
     Effect.succeed(true),
   );
 
@@ -107,6 +108,7 @@ describe("readOpenPullRequests", () => {
               return page([entry(2, { isDraft: true }), entry(1, { author: null })]);
             }),
         },
+        () => Effect.succeed(false),
         Effect.succeed(true),
       ).pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
       expect(result).toEqual({
@@ -157,6 +159,10 @@ describe("readOpenPullRequests", () => {
         ),
       ).toMatchObject({ failures: ["unsupported"] });
 
+      // The host's list has no entry at all for a repository it could not identify.
+      expect((yield* read(page([entry(1)]), true)).failures).toEqual(["failed"]);
+      expect(yield* Effect.flip(read(page([]), true))).toMatchObject({ reason: "unavailable" });
+
       const withheld = yield* read(
         page([
           entry(1, { projectId: ProjectId.make("project:other") }),
@@ -195,6 +201,7 @@ describe("readOpenPullRequests", () => {
                 }),
               ),
           },
+          () => Effect.succeed(false),
           Effect.succeed(true),
         ),
       ];
@@ -233,6 +240,7 @@ describe("readOpenPullRequests", () => {
                 return page([entry(1)]);
               }),
           },
+          () => Effect.succeed(false),
           Effect.sync(() => current),
         );
         expect(yield* Effect.flip(attempt)).toMatchObject({ reason: "unavailable" });

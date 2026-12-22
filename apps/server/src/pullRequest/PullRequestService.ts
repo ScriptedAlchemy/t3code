@@ -160,6 +160,8 @@ const VIEWER_CACHE_TTL = Duration.minutes(10);
 const STALE_DETAIL_WINDOW = Duration.minutes(10);
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
+/** One plain list per project, so polling every project does not evict its own entries. */
+const PROJECT_LIST_CACHE_CAPACITY = 512;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
 const DIFF_CACHE_CAPACITY = 128;
@@ -434,6 +436,8 @@ interface IndexedProjectRepo {
 }
 
 interface WorkspaceProjects {
+  /** Repositories whose identity could not be read, so no other field accounts for them. */
+  readonly unresolved: ReadonlyArray<PullRequestListProjectError>;
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly supported: ReadonlyArray<SupportedProject>;
@@ -1220,13 +1224,26 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    const unresolved: Array<PullRequestListProjectError> = [];
+    const identityOf = (project: { readonly id: ProjectId; readonly title: string }, cwd: string) =>
+      repositoryIdentities.resolve(cwd).pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            unresolved.push({
+              projectId: project.id,
+              projectTitle: project.title,
+              message: error.message,
+            });
+            return null;
+          }),
+        ),
+      );
     const withIdentities = yield* Effect.forEach(
       rawShells,
       (project) =>
         project.repositoryIdentity != null
           ? Effect.succeed(project)
-          : repositoryIdentities.resolve(project.workspaceRoot).pipe(
-              Effect.orElseSucceed(() => null),
+          : identityOf(project, project.workspaceRoot).pipe(
               Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
             ),
       { concurrency: REPOSITORY_CONCURRENCY },
@@ -1239,8 +1256,7 @@ const make = Effect.gen(function* () {
         Effect.forEach(
           project.trackedFolders ?? [],
           (folder) =>
-            repositoryIdentities.resolve(folder.path).pipe(
-              Effect.orElseSucceed(() => null),
+            identityOf(project, folder.path).pipe(
               Effect.map((repositoryIdentity) =>
                 repositoryIdentity === null
                   ? []
@@ -1387,6 +1403,7 @@ const make = Effect.gen(function* () {
     }
     return {
       projects: expanded,
+      unresolved,
       supported,
       unimplemented,
       viewerRoots,
@@ -1774,10 +1791,13 @@ const make = Effect.gen(function* () {
     const continuation = yield* decodeCursors(input.cursors);
     const {
       supported: projects,
+      unresolved: unidentified,
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
     } = yield* listWorkspaceProjects(input);
+    // A continuation repeats only what it carries on, as for hosts it cannot read.
+    const unresolved = continuation === null ? unidentified : [];
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -1836,7 +1856,7 @@ const make = Effect.gen(function* () {
         viewers: viewers as PullRequestListResult["viewers"],
         providers,
         entries: [],
-        errors: unreadable,
+        errors: [...unresolved, ...unreadable],
         truncated: false,
         nextCursors: {},
       };
@@ -2107,7 +2127,7 @@ const make = Effect.gen(function* () {
       viewers: viewers as PullRequestListResult["viewers"],
       providers,
       entries,
-      errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
+      errors: [...unresolved, ...unreadable, ...batches.flatMap((batch) => batch.errors)],
       truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
       nextCursors,
     };
@@ -3796,54 +3816,58 @@ const make = Effect.gen(function* () {
           stackUncached(input, options),
         );
 
-  const listCache = yield* Cache.makeWith(
-    (key: string) => {
-      const [
-        ,
-        state,
-        involvement,
-        filters,
-        projectId,
-        projectIds,
-        host,
-        limit,
-        query,
-        cursorEntries,
-      ] = JSON.parse(key) as [
-        number,
-        string,
-        string | null,
-        ReadonlyArray<string | ReadonlyArray<string> | null> | null,
-        string | null,
-        ReadonlyArray<string> | null,
-        string | null,
-        number | null,
-        string | null,
-        ReadonlyArray<[string, string]> | null,
-      ];
-      return listUncached({
-        state,
-        ...(involvement === null ? {} : { involvement }),
-        ...(filters === null ? {} : { filters: filtersOfKey(filters) }),
-        ...(projectId === null ? {} : { projectId }),
-        ...(projectIds === null ? {} : { projectIds }),
-        ...(host === null ? {} : { host }),
-        ...(limit === null ? {} : { limit }),
-        ...(query === null ? {} : { query }),
-        ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
-      } as PullRequestListInput);
-    },
-    {
-      capacity: LIST_CACHE_CAPACITY,
-      // A continuation that failed somewhere is retried with the same cursors, so it must read again.
-      timeToLive: (exit, key) =>
-        Exit.isSuccess(exit) &&
-        (exit.value.errors.length === 0 ||
-          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
-          ? LIST_CACHE_TTL
-          : Duration.zero,
-    },
-  );
+  const makeListCache = (capacity: number) =>
+    Cache.makeWith(
+      (key: string) => {
+        const [
+          ,
+          state,
+          involvement,
+          filters,
+          projectId,
+          projectIds,
+          host,
+          limit,
+          query,
+          cursorEntries,
+        ] = JSON.parse(key) as [
+          number,
+          string,
+          string | null,
+          ReadonlyArray<string | ReadonlyArray<string> | null> | null,
+          string | null,
+          ReadonlyArray<string> | null,
+          string | null,
+          number | null,
+          string | null,
+          ReadonlyArray<[string, string]> | null,
+        ];
+        return listUncached({
+          state,
+          ...(involvement === null ? {} : { involvement }),
+          ...(filters === null ? {} : { filters: filtersOfKey(filters) }),
+          ...(projectId === null ? {} : { projectId }),
+          ...(projectIds === null ? {} : { projectIds }),
+          ...(host === null ? {} : { host }),
+          ...(limit === null ? {} : { limit }),
+          ...(query === null ? {} : { query }),
+          ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
+        } as PullRequestListInput);
+      },
+      {
+        capacity,
+        // A continuation that failed somewhere is retried with the same cursors, so it must read again.
+        timeToLive: (exit, key) =>
+          Exit.isSuccess(exit) &&
+          (exit.value.errors.length === 0 ||
+            (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+            ? LIST_CACHE_TTL
+            : Duration.zero,
+      },
+    );
+  const listCache = yield* makeListCache(LIST_CACHE_CAPACITY);
+  // Kept apart so that polling many projects cannot evict what the user is browsing, or itself.
+  const projectListCache = yield* makeListCache(PROJECT_LIST_CACHE_CAPACITY);
   const list: PullRequestService["Service"]["list"] = (input) => {
     const keyAt = (topologyRevision: number) =>
       JSON.stringify([
@@ -3871,14 +3895,19 @@ const make = Effect.gen(function* () {
           ? null
           : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
       ]);
+    const { projectId, state: _state, ...narrowing } = input;
+    const cache =
+      projectId !== undefined && Object.values(narrowing).every((value) => value === undefined)
+        ? projectListCache
+        : listCache;
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
     return projects.topologyRevision.pipe(
       Effect.map(keyAt),
       Effect.flatMap((key) =>
-        Cache.get(listCache, key).pipe(
+        Cache.get(cache, key).pipe(
           Effect.catchCauseIf(
             (cause) => Cause.hasInterruptsOnly(cause),
-            (_cause) => Cache.get(listCache, key),
+            (_cause) => Cache.get(cache, key),
           ),
         ),
       ),

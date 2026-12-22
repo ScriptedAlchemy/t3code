@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
   EventId,
@@ -32,6 +34,10 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
+import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 import { compileFeatureOperations, makeFeatureInvoker } from "./FeatureRuntime.ts";
 
 const environmentId = EnvironmentId.make("environment:project-features");
@@ -237,7 +243,86 @@ function request(patch: Partial<PluginOperationInput> = {}): PluginOperationInpu
 const failureCode = <A>(effect: Effect.Effect<A, { readonly code: string }>) =>
   Effect.flip(effect).pipe(Effect.map((error) => error.code));
 
+const layerIdentity = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+  getEnvironmentId: Effect.succeed(environmentId),
+});
+
 describe("project-scoped feature operations", () => {
+  it.effect("offers a linked caller none of the declared project reads", () =>
+    Effect.gen(function* () {
+      const offered: Array<ReadonlyArray<string>> = [];
+      const operations = compileFeatureOperations(
+        [
+          projectReader(
+            FeatureServiceInvocation.useSync((invocation) => {
+              offered.push(
+                (
+                  [
+                    "readOpenIssues",
+                    "readOpenPullRequests",
+                    "readProjectWorktrees",
+                    "queryProjectWorktree",
+                  ] as const
+                ).filter((name) => invocation[name] !== undefined),
+              );
+            }),
+          ),
+          readThread,
+        ],
+        release,
+      );
+      const context = yield* Layer.build(
+        Layer.mergeAll(
+          layerRecords,
+          layerIdentity,
+          Layer.mergeAll(
+            FeatureCheckoutIdentity.layer,
+            FeatureProjectRepositories.layer.pipe(
+              Layer.provide(TaskFolderStore.layer),
+              Layer.provide(layerRecords),
+              Layer.provide(layerIdentity),
+            ),
+          ).pipe(Layer.provide(VcsProcess.layer), Layer.provide(NodeServices.layer)),
+        ),
+      );
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const unused = () => Effect.die("The handler only looks at what it was offered.");
+      const invoke = yield* makeFeatureInvoker(
+        new Map([
+          [
+            release.pluginId,
+            {
+              releaseId: release.releaseId,
+              generation,
+              scope,
+              operations,
+              queryWorker: unused,
+              openIssues: true,
+              openPullRequests: true,
+              projectWorktrees: true,
+            },
+          ],
+        ]),
+        () => false,
+        { issues: { list: unused }, pullRequests: { list: unused } },
+      ).pipe(Effect.provide(context));
+      const reader = { ...principal, scopes: [...principal.scopes, AuthFilesystemReadScope] };
+      yield* invoke(request(), reader);
+      yield* invoke(request(), reader, {
+        name: "linked",
+        environmentId,
+        threadId,
+        requestId: "request:linked",
+        input: {},
+        peer: { mode: "incoming" },
+      });
+      expect(offered).toEqual([
+        ["readOpenIssues", "readOpenPullRequests", "readProjectWorktrees", "queryProjectWorktree"],
+        [],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("binds issue and model reads to a declared local invocation only", () =>
     Effect.gen(function* () {
       const calls: string[] = [];

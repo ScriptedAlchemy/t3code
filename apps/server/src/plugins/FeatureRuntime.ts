@@ -918,7 +918,7 @@ interface HostReads {
   readonly previews?: FeaturePreviews.FeaturePreviews["Service"] | undefined;
 }
 
-export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
+const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
   activations: ReadonlyMap<string, Activation>,
   isClosed: () => boolean,
   bindings: ReadonlyArray<FeatureToolBinding>,
@@ -1134,6 +1134,10 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
               project,
               projects,
               pullRequests,
+              Option.match(repositories, {
+                onNone: () => () => Effect.succeed(false),
+                onSome: ({ hasUnreadableRepository }) => hasUnreadableRepository,
+              }),
               invocationCurrent,
             ),
           }),
@@ -1589,17 +1593,26 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     );
   });
   return {
-    invoke: (request: PluginOperationInput, principal: FeaturePrincipal) =>
-      invoke(request, principal),
+    invoke,
     ...makeToolDispatch(tools, environmentId, projects, threads, invoke, previews),
   };
 });
+
+/** Direct calls cannot say they come from a tool, a linked environment or a delegated thread. */
+export const makeFeatureDispatch = (...input: Parameters<typeof makeHostDispatch>) =>
+  makeHostDispatch(...input).pipe(
+    Effect.map(({ invoke, ...dispatch }) => ({
+      invoke: (request: PluginOperationInput, principal: FeaturePrincipal) =>
+        invoke(request, principal),
+      ...dispatch,
+    })),
+  );
 
 export const makeFeatureInvoker = (
   activations: ReadonlyMap<string, Activation>,
   isClosed: () => boolean,
   reads?: HostReads,
-) => makeFeatureDispatch(activations, isClosed, [], reads).pipe(Effect.map(({ invoke }) => invoke));
+) => makeHostDispatch(activations, isClosed, [], reads).pipe(Effect.map(({ invoke }) => invoke));
 
 export const layerFromSelection = (
   selection: unknown,

@@ -36,6 +36,7 @@ import {
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
+import { RepositoryIdentityUnavailableError } from "../project/RepositoryIdentityResolver.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
 
 function project(input: {
@@ -322,6 +323,69 @@ it.effect(
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),
+);
+
+it.effect("names a project whose repository could not be identified in its list", () =>
+  Effect.gen(function* () {
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [{ name: "api", path: "/api" }],
+    };
+    const service = yield* makeService({
+      projects: [tracking],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.fail(new RepositoryIdentityUnavailableError({ cwd })),
+    });
+    const result = yield* service.list({ state: "open", projectId: tracking.id });
+    assert.deepStrictEqual(
+      result.entries.map(({ number }) => number),
+      [1],
+    );
+    assert.deepStrictEqual(
+      result.errors.map(({ projectId }) => projectId),
+      [tracking.id],
+    );
+  }),
+);
+
+it.effect("keeps every project's plain list cached while many projects are polled", () =>
+  Effect.gen(function* () {
+    const reads: Array<string> = [];
+    const polled = Array.from({ length: 80 }, (_, index) =>
+      project({
+        id: `p${index}`,
+        title: `p${index}`,
+        workspaceRoot: `/p${index}`,
+        repository: `acme/r${index}`,
+      }),
+    );
+    const service = yield* makeService({
+      projects: polled,
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.sync(() => {
+              reads.push(repository);
+              return { items: [], truncated: false, continues: false };
+            }),
+        }),
+      ],
+    });
+    const poll = Effect.forEach(polled, ({ id }) => service.list({ projectId: id, state: "open" }));
+    yield* poll;
+    yield* poll;
+    assert.strictEqual(reads.length, polled.length);
+  }),
 );
 
 it.effect("stops serving a repository's cached rows once the project no longer tracks it", () =>

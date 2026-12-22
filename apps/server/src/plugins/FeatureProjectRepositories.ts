@@ -1,11 +1,12 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Repository keys must use the same deterministic SHA-256 as previous bindings.
 import * as NodeCrypto from "node:crypto";
 
-import { type PluginOperationScope, VcsProcessExitError } from "@t3tools/contracts";
+import type { PluginOperationScope } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -78,6 +79,8 @@ export class FeatureProjectRepositories extends Context.Service<
       readonly repositoryId?: string;
       readonly threadCheckoutOnly: boolean;
     }) => Effect.Effect<ReadonlyArray<ThreadRepository>, FeatureProjectRepositoryError>;
+    /** Whether a folder the project works in is gone, or has a repository Git cannot read. */
+    readonly hasUnreadableRepository: (project: ProjectStore.ProjectRow) => Effect.Effect<boolean>;
     /** Linked worktrees of the project's repositories, or the one an id still selects. */
     readonly projectWorktrees: (
       project: ProjectStore.ProjectRow,
@@ -105,15 +108,11 @@ const WORKTREE_READ_TIMEOUT = "20 seconds";
 const WORKTREE_GIT_CONCURRENCY = 2;
 const hash = (value: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const isExitError = Schema.is(VcsProcessExitError);
 const asUnavailable = (cause: unknown) =>
   new FeatureProjectRepositoryError({ reason: "unavailable", cause });
 
 const isMissing = (error: FeatureProjectRepositoryError) =>
   PlatformError.isPlatformError(error.cause) && error.cause.reason._tag === "NotFound";
-/** The folder is not a Git checkout, as opposed to one that could not be read this time. */
-const isNotCheckout = (error: FeatureProjectRepositoryError) =>
-  error.cause === undefined || isMissing(error) || isExitError(error.cause);
 
 interface WorktreeCandidate {
   readonly path: string;
@@ -339,6 +338,110 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * A folder's `.git` can name any repository on disk, so it proves nothing by itself. The
+   * repository has to sit inside the folder, or name the folder back.
+   */
+  const ownsRepository = Effect.fn("FeatureProjectRepositories.ownsRepository")(function* (
+    source: Checkout,
+  ) {
+    const dotGit = path.join(source.root.path, ".git");
+    const stat = yield* fs.lstat(dotGit).pipe(Effect.mapError(asUnavailable));
+    if (stat.type === "Directory") {
+      return (yield* directory(dotGit)).identity === source.common.identity;
+    }
+    if (source.gitDirectory.identity !== source.common.identity) {
+      return (yield* resolveLinkedWorktree(source, source.root.path)) !== undefined;
+    }
+    // A submodule's repository names its folder in core.worktree. Without one Git reports its cwd.
+    const named = yield* git
+      .run({
+        operation: "FeatureProjectRepositories.ownsRepository",
+        command: "git",
+        cwd: source.common.path,
+        spawnCwd,
+        args: [
+          "--no-optional-locks",
+          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "-C",
+          source.common.path,
+          "--git-dir",
+          source.common.path,
+          "rev-parse",
+          "--show-toplevel",
+        ],
+        env: gitEnv,
+        timeoutMs: 5_000,
+        maxOutputBytes: 16_384,
+        outputMode: "error",
+      })
+      .pipe(Effect.mapError(asUnavailable));
+    return (yield* directory(named.stdout.replace(/\n$/, ""))).identity === source.root.identity;
+  });
+
+  /** The repository checked out at a project's own folder, once the folder is shown to own it. */
+  const resolveOwnCheckout = Effect.fn("FeatureProjectRepositories.resolveOwnCheckout")(function* (
+    original: string,
+  ) {
+    const source = yield* resolveCheckout(original);
+    if (!(yield* ownsRepository(source))) {
+      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+    }
+    return source;
+  });
+
+  /** After a failed read: a plain folder never had a repository to miss. */
+  const shouldHaveRepository = Effect.fn("FeatureProjectRepositories.shouldHaveRepository")(
+    function* (original: string) {
+      const folder = yield* fs.stat(original).pipe(Effect.exit);
+      if (Exit.isFailure(folder)) return true;
+      return yield* fs.lstat(path.join(original, ".git")).pipe(
+        Effect.as(true),
+        Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+      );
+    },
+  );
+
+  /**
+   * Finds which projects T3 records a folder under: the innermost registered project root or task
+   * folder containing it. Folders are compared by identity because a path has many spellings.
+   */
+  const readClaims = Effect.fn("FeatureProjectRepositories.readClaims")(function* () {
+    const claims = new Map<string, Set<string>>();
+    const claimed = [
+      ...(yield* projects.list().pipe(Effect.mapError(asUnavailable))).map((entry) => ({
+        projectId: entry.projectId,
+        root: entry.workspaceRoot,
+      })),
+      ...(yield* taskFolders.list.pipe(Effect.mapError(asUnavailable))),
+    ];
+    const identities = new Map<string, string | undefined>();
+    const identify = Effect.fnUntraced(function* (folder: string) {
+      if (!identities.has(folder)) {
+        const found = yield* directory(folder).pipe(Effect.option);
+        identities.set(folder, Option.getOrUndefined(found)?.identity);
+      }
+      return identities.get(folder);
+    });
+    for (const { projectId, root } of claimed) {
+      const identity = yield* identify(root);
+      if (identity === undefined) continue;
+      claims.set(identity, (claims.get(identity) ?? new Set()).add(projectId));
+    }
+    return Effect.fnUntraced(function* (candidate: string) {
+      let folder = yield* fs
+        .realPath(candidate)
+        .pipe(Effect.orElseSucceed(() => path.resolve(candidate)));
+      while (true) {
+        const identity = yield* identify(folder);
+        const claimants = identity === undefined ? undefined : claims.get(identity);
+        const parent = path.dirname(folder);
+        if (claimants !== undefined || parent === folder) return claimants;
+        folder = parent;
+      }
+    });
+  });
+
   const repositorySources = Effect.fn("FeatureProjectRepositories.repositorySources")(function* (
     project: ProjectStore.ProjectRow,
     includeTracked = true,
@@ -461,7 +564,7 @@ const make = Effect.gen(function* () {
           function* ({ original, name }) {
             const key = projectRepositoryKey(project, original);
             if (repositoryId !== undefined && !repositoryId.startsWith(key)) return undefined;
-            const source = yield* resolveCheckout(original);
+            const source = yield* resolveOwnCheckout(original);
             const id = checkoutId(key, source, source);
             return repositoryId === undefined || repositoryId === id
               ? { id, name, root: source.root.path }
@@ -475,6 +578,21 @@ const make = Effect.gen(function* () {
         candidates.filter((entry) => entry !== undefined),
         (entry) => entry.root,
       );
+    },
+  );
+
+  const hasUnreadableRepository = Effect.fn("FeatureProjectRepositories.hasUnreadableRepository")(
+    function* (project: ProjectStore.ProjectRow) {
+      const unreadable = yield* Effect.forEach(
+        yield* repositorySources(project),
+        ({ original }) =>
+          worktreeGit.withPermit(resolveCheckout(original)).pipe(
+            Effect.as(false),
+            Effect.catch(() => shouldHaveRepository(original)),
+          ),
+        { concurrency: 4 },
+      );
+      return unreadable.includes(true);
     },
   );
 
@@ -508,11 +626,12 @@ const make = Effect.gen(function* () {
         Effect.fnUntraced(function* ({ original }) {
           const key = projectRepositoryKey(project, original);
           if (worktreeId !== undefined && !worktreeId.startsWith(key)) return undefined;
-          const source = yield* present(
-            worktreeGit.withPermit(resolveCheckout(original)),
-            isNotCheckout,
-          );
-          return source && { key, source };
+          const source = yield* worktreeGit
+            .withPermit(resolveOwnCheckout(original))
+            .pipe(Effect.option);
+          if (Option.isSome(source)) return { key, source: source.value };
+          if (yield* shouldHaveRepository(original)) partial = true;
+          return undefined;
         }),
         { concurrency: 4 },
       );
@@ -527,14 +646,19 @@ const make = Effect.gen(function* () {
         }),
         { concurrency: 4 },
       );
+      const candidates = listed.flat();
+      const claimantsOf = candidates.length === 0 ? undefined : yield* readClaims();
       const repositoryRoots = new Set(sources.map(({ source }) => source.root.identity));
       const resolved = yield* Effect.forEach(
-        listed.flat(),
+        candidates,
         Effect.fnUntraced(function* ({ key, source, candidate }) {
           const worktreeKey = hash([key, source.common.path, candidate.path]);
           if (worktreeId !== undefined && !worktreeId.startsWith(key + "." + worktreeKey)) {
             return undefined;
           }
+          // Decided before anything that could mark the listing partial and so hint at it.
+          const claimants = yield* claimantsOf?.(candidate.path) ?? Effect.undefined;
+          if (claimants !== undefined && !claimants.has(project.projectId)) return undefined;
           // A pruned, unmounted or deleted checkout is absent, not unreadable.
           const target = yield* present(resolveLinkedWorktree(source, candidate.path), isMissing);
           if (target === undefined || repositoryRoots.has(target.root.identity)) return undefined;
@@ -544,7 +668,6 @@ const make = Effect.gen(function* () {
             // Git must agree before a worker reads here: worktree config can redirect the root.
             const checkout = yield* present(
               worktreeGit.withPermit(resolveCheckout(target.root.path)),
-              isNotCheckout,
             );
             if (checkout?.gitDirectory.identity !== target.gitDirectory.identity) return undefined;
           }
@@ -736,6 +859,7 @@ const make = Effect.gen(function* () {
 
   return FeatureProjectRepositories.of({
     projectRepositories,
+    hasUnreadableRepository,
     projectWorktrees,
     threadRepositories,
     projectInventory,

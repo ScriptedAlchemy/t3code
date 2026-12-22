@@ -20,7 +20,8 @@ import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 
 const environmentId = EnvironmentId.make("environment:project-worktrees");
-const projectId = ProjectId.make("project:project-worktrees");
+const primaryProjectId = ProjectId.make("project:project-worktrees");
+const otherProjectId = ProjectId.make("project:other");
 const at = "2026-11-01T00:00:00.000Z";
 
 const dependencies = Layer.mergeAll(
@@ -80,8 +81,10 @@ const init = Effect.fn("ProjectWorktreesTest.init")(function* (root: string) {
 const makeProject = Effect.fn("ProjectWorktreesTest.makeProject")(function* (
   workspaceRoot: string,
   tracked: ReadonlyArray<string> = [],
+  projectId = primaryProjectId,
 ) {
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const sequence = (yield* projects.list()).length + 1;
   yield* projects.apply({
     aggregateKind: "project",
     aggregateId: projectId,
@@ -90,8 +93,8 @@ const makeProject = Effect.fn("ProjectWorktreesTest.makeProject")(function* (
     causationEventId: null,
     correlationId: null,
     metadata: {},
-    sequence: 1,
-    eventId: EventId.make("event:project-worktrees:created"),
+    sequence,
+    eventId: EventId.make(`event:${projectId}:created`),
     type: "project.created",
     payload: {
       projectId,
@@ -345,4 +348,142 @@ it.live("reports a repository Git could not list as partial, and reads older Git
       partial: false,
     });
   }),
+);
+
+it.live.each(["git file", "symlink", "commondir"] as const)(
+  "refuses a repository a project folder only points at through a %s",
+  (link) =>
+    Effect.gen(function* () {
+      const { at, fs, root, repositories, names } = yield* fixture;
+      const victim = at("victim");
+      yield* init(victim);
+      yield* git(victim, "worktree", "add", "-b", "secret", at("secret"));
+      const project = yield* makeProject(root);
+      const [genuine] = yield* repositories.projectRepositories(project);
+      assert.isDefined(genuine);
+
+      const dotGit = at("primary", ".git");
+      const target = at("victim", ".git");
+      if (link === "commondir") {
+        yield* fs.writeFileString(at("primary", ".git", "commondir"), target + "\n");
+      } else {
+        yield* fs.remove(dotGit, { recursive: true });
+        yield* link === "symlink"
+          ? fs.symlink(target, dotGit)
+          : fs.writeFileString(dotGit, `gitdir: ${target}\n`);
+      }
+      expect(yield* names(project)).toMatchObject({ names: [], partial: true });
+      // The same trust decision guards queryProjectRepository.
+      expect(yield* repositories.projectRepositories(project)).toEqual([]);
+      expect(yield* repositories.projectRepositories(project, genuine.id)).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("accepts linked checkouts, submodules and separate Git directories that name it back", () =>
+  Effect.gen(function* () {
+    const { at, fs, root, repositories, names } = yield* fixture;
+    const origin = at("origin");
+    yield* init(origin);
+    yield* git(root, "-c", "protocol.file.allow=always", "submodule", "add", origin, "sub");
+    const submodule = at("primary", "sub");
+    yield* git(submodule, "worktree", "add", "-b", "from-submodule", at("from-submodule"));
+    const separate = at("separate");
+    yield* fs.makeDirectory(separate);
+    yield* git(separate, "init", "--template=", "--separate-git-dir", at("store"));
+    yield* commit(separate);
+    yield* git(separate, "worktree", "add", "-b", "from-separate", at("from-separate"));
+    const opened = at("opened");
+    yield* git(root, "worktree", "add", "-b", "opened", opened);
+    yield* git(root, "worktree", "add", "-b", "sibling", at("sibling"));
+
+    const project = yield* makeProject(opened, [submodule, separate]);
+    // Git records no folder for a separate directory, so nothing proves this one yet.
+    expect(yield* names(project)).toMatchObject({
+      names: ["from-submodule", "sibling"],
+      partial: true,
+    });
+    yield* git(separate, "config", "core.worktree", separate);
+    expect(yield* names(project)).toMatchObject({
+      names: ["from-separate", "from-submodule", "sibling"],
+      partial: false,
+    });
+    expect(yield* repositories.projectRepositories(project)).toHaveLength(3);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("withholds worktrees T3 records under another project, without a trace", () =>
+  Effect.gen(function* () {
+    const { at, fs, path, root, repositories, names } = yield* fixture;
+    const tasks = yield* TaskFolderStore.TaskFolderStore;
+    const project = yield* makeProject(root);
+    const putTask = Effect.fnUntraced(function* (name: string, projectId: ProjectId) {
+      const task = at("tasks", name);
+      const checkout = path.join(task, name);
+      yield* git(root, "worktree", "add", "-b", name, checkout);
+      yield* tasks.put({
+        root: task,
+        projectId,
+        projectRoot: root,
+        anchor: task,
+        projectPath: checkout,
+        projectIsWorktree: true,
+        repositories: [],
+      });
+    });
+    yield* putTask("own-task", primaryProjectId);
+    yield* putTask("other-task", otherProjectId);
+    // Another project's root, a folder inside one, and one inside this project that it owns.
+    yield* git(root, "worktree", "add", "-b", "opened", at("opened"));
+    yield* git(root, "worktree", "add", "-b", "inside", at("container", "inside"));
+    yield* git(root, "worktree", "add", "-b", "nested", at("primary", ".worktrees", "nested"));
+    yield* git(root, "worktree", "add", "-b", "beside", at("beside"));
+    const before = yield* repositories.projectWorktrees(project);
+    expect(before.worktrees).toHaveLength(5);
+
+    yield* makeProject(at("opened"), [], otherProjectId);
+    // Registered through a link: the folder is the same one, whatever it is called.
+    yield* fs.symlink(at("container"), at("container-link"));
+    yield* makeProject(at("container-link"), [], ProjectId.make("project:container"));
+    // Unreadable as well as withheld, which must not show as an incomplete list.
+    yield* fs.writeFileString(at("opened", ".git"), "not a link");
+    yield* fs.writeFileString(at("container", "inside", ".git"), "not a link");
+    yield* fs.writeFileString(at("tasks", "other-task", "other-task", ".git"), "not a link");
+    expect(yield* names(project)).toMatchObject({
+      names: ["beside", "nested", "own-task"],
+      truncated: false,
+      partial: false,
+    });
+    for (const { id, name } of before.worktrees) {
+      const selected = (yield* repositories.projectWorktrees(project, id)).worktrees.length;
+      expect([name, selected]).toEqual([name, name === "opened" || name === "inside" ? 0 : 1]);
+    }
+    // A project registered around this one does not take over what sits in this one's folder.
+    yield* makeProject(at(), [], ProjectId.make("project:around"));
+    expect((yield* names(project)).names).toEqual(["nested", "own-task"]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("tells an unreadable repository from a folder without one", () =>
+  Effect.gen(function* () {
+    const { at, fs, root, repositories, names } = yield* fixture;
+    const plain = at("plain");
+    yield* fs.makeDirectory(plain);
+    const read = Effect.fnUntraced(function* (project: ProjectStore.ProjectRow) {
+      return [
+        (yield* names(project)).partial,
+        yield* repositories.hasUnreadableRepository(project),
+      ];
+    });
+    const tracked = at("tracked");
+    yield* init(tracked);
+    const project = yield* makeProject(root, [tracked, plain]);
+    expect(yield* read(project)).toEqual([false, false]);
+    const config = at("tracked", ".git", "config");
+    const intact = yield* fs.readFileString(config);
+    yield* fs.writeFileString(config, intact + "\n[broken\n");
+    expect(yield* read(project)).toEqual([true, true]);
+    yield* fs.writeFileString(config, intact);
+    yield* fs.rename(tracked, at("unmounted"));
+    expect(yield* read(project)).toEqual([true, true]);
+  }).pipe(Effect.provide(testLayer)),
 );

@@ -67,6 +67,8 @@ export function readOpenPullRequests(
   admitted: Pick<ProjectRow, "projectId" | "createdAt" | "workspaceRoot">,
   projects: Pick<ProjectStoreV2["Service"], "get">,
   service: Pick<PullRequestService["Service"], "list">,
+  /** The list cannot tell a repository it could not read from one without a remote. */
+  hasUnreadableRepository: (project: ProjectRow) => Effect.Effect<boolean>,
   isCurrent: Effect.Effect<boolean>,
 ): NonNullable<FeatureServiceInvocation["Service"]["readOpenPullRequests"]> {
   const verifyProject = verifyAdmittedProject(admitted, projects, isCurrent);
@@ -87,6 +89,7 @@ export function readOpenPullRequests(
     if (failures.size === 0 && page.providers.some((provider) => !provider.configured)) {
       failures.add("unsupported");
     }
+    if (yield* hasUnreadableRepository(before)) failures.add("failed");
     const pullRequests: FeatureOpenPullRequest[] = [];
     let oldest: number | undefined;
     let truncated = page.truncated;
