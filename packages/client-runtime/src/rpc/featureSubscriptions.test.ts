@@ -192,6 +192,31 @@ describe("feature subscriptions", () => {
     }),
   );
 
+  it.effect("subscribes to a plugin that became available after the session's first config", () =>
+    Effect.gen(function* () {
+      const requests = yield* Queue.unbounded<PluginSubscriptionInput>();
+      const { generation: _generation, ...starting } = { ...plugin, available: false };
+      const { supervisor } = yield* harness({
+        ...session((input) => {
+          Queue.offerUnsafe(requests, input);
+          return Stream.never;
+        }, { ...config, featurePlugins: [starting] }),
+        subscribeServerConfig: () =>
+          Stream.succeed({ version: 1 as const, type: "snapshot" as const, config }),
+      });
+      const watcher = yield* watchFeatureSubscription(identity, subscription, {
+        scope,
+        createRequestId: () => "request-1",
+        onUpdate: () => {},
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.forkChild,
+      );
+      expect((yield* Queue.take(requests)).generation).toBe("generation-a");
+      yield* Fiber.interrupt(watcher);
+    }),
+  );
+
   it.effect("fences overlapping session replacements and resumes only the last applied batch", () =>
     Effect.gen(function* () {
       const requests = yield* Queue.unbounded<PluginSubscriptionInput>();

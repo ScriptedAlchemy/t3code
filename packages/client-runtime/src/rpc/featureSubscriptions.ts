@@ -172,8 +172,12 @@ export const watchFeatureSubscription = Effect.fn("FeatureClient.watch")(functio
             Effect.option,
             Effect.map(Option.flatten),
           );
+          const config =
+            Option.isSome(latest) && latest.value.type === "snapshot"
+              ? Option.some(latest.value.config)
+              : yield* Effect.option(session.initialConfig);
           const selected = resolveFeatureSubscription(
-            Option.isSome(latest) && latest.value.type === "snapshot" ? latest.value.config : null,
+            Option.getOrNull(config),
             identity,
             subscription,
             scope,
