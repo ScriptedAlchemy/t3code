@@ -38,6 +38,7 @@ export interface DispatchRoute {
 
 const UsageJson = Schema.fromJsonString(TurnTokenUsage);
 const encodeUsage = Schema.encodeEffect(UsageJson);
+const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const DispatchRow = Schema.Struct({
   dispatch_id: Schema.String,
   task_id: Schema.String,
@@ -76,6 +77,16 @@ const alreadyClaimed = () =>
 const refused = (code: "background-off" | "daily-limit") =>
   new FeatureGenerationError({ code, retryable: false });
 
+/** A finished row with an unknown outcome is a call T3 refused before sending. Older builds decode
+ * it and count it, which only spends less. A crash leaves `finished_at` empty and still counts. */
+const mayHaveBeenSent = (sql: SqlClient.SqlClient) =>
+  sql`NOT (outcome = 'unknown' AND finished_at IS NOT NULL)`;
+
+/** Wraps every check made before sending, so the ledger confirms the call as the last one. */
+export type DispatchGate = <E>(
+  checks: Effect.Effect<void, E>,
+) => Effect.Effect<void, E | FeatureGenerationError>;
+
 const startOfToday = DateTime.now.pipe(
   Effect.map((now) =>
     DateTime.formatIso(DateTime.startOf(DateTime.setZone(now, DateTime.zoneMakeLocal()), "day")),
@@ -89,7 +100,7 @@ export const usageToday = Effect.fn("FeatureProviderDispatches.usageToday")(
         SUM(COALESCE(json_extract(usage_json, '$.inputTokens') + json_extract(usage_json, '$.outputTokens'),
           json_extract(usage_json, '$.inputTokens'), json_extract(usage_json, '$.outputTokens'))) AS tokens
       FROM t3_feature_provider_dispatches
-      WHERE started_at >= ${yield* startOfToday}
+      WHERE started_at >= ${yield* startOfToday} AND ${mayHaveBeenSent(sql)}
       GROUP BY plugin_id`.pipe(readOnly);
     return { plugins };
   },
@@ -118,13 +129,23 @@ export const make = Effect.gen(function* () {
     return yield* decodeDispatches(rows);
   }, Effect.mapError(internal));
 
+  /** False when unsure: after a crash, or when the ledger cannot be read. */
+  const nothingSent = Effect.fn("FeatureProviderDispatches.nothingSent")(
+    function* (claim: Pick<DispatchClaim, "taskId" | "commandId">) {
+      const rows = yield* sql`SELECT 1 FROM t3_feature_provider_dispatches
+      WHERE task_id = ${claim.taskId} AND command_id = ${claim.commandId}
+        AND ${mayHaveBeenSent(sql)} LIMIT 1`.pipe(readOnly);
+      return rows.length === 0;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   // Commits the reservation on its own; an enclosing transaction could roll it back after the
   // provider ran, so it is refused.
   const reserve = Effect.fn("FeatureProviderDispatches.reserve")(function* (
-    id: string,
+    ids: ReadonlyArray<string>,
     claim: DispatchClaim,
     route: DispatchRoute,
-    step: DispatchStep | undefined,
   ) {
     if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
       return yield* internal();
@@ -133,32 +154,58 @@ export const make = Effect.gen(function* () {
     const { dailyCallLimit } = yield* admit(pluginId);
     const today = yield* startOfToday;
     const started = DateTime.formatIso(yield* DateTime.now);
-    // A step also needs a call left for the answer it precedes, or it is paid for nothing.
-    const needed = step === undefined ? 1 : 2;
+    const idList = yield* encodeIds(ids).pipe(Effect.mapError(internal));
     // Counting inside the insert keeps concurrent calls from sharing the last one allowed.
     const inserted = yield* sql`INSERT INTO t3_feature_provider_dispatches (
         dispatch_id, task_id, command_id, attempt_count, plugin_id, domain_id,
         environment_id, project_id, thread_id, instance_id, model, route_revision, started_at, outcome
-      ) SELECT ${id}, ${taskId}, ${commandId}, ${attempt}, ${pluginId}, ${domainId},
+      ) SELECT ids.value, ${taskId}, ${commandId}, ${attempt}, ${pluginId}, ${domainId},
         ${scope.environmentId}, ${scope.projectId}, ${scope.threadId}, ${route.instanceId},
         ${route.model}, ${route.revision}, ${started}, 'unknown'
-      WHERE (SELECT COUNT(*) FROM t3_feature_provider_dispatches
-        WHERE plugin_id = ${pluginId} AND started_at >= ${today}) + ${needed} <= ${dailyCallLimit}
-      ON CONFLICT (dispatch_id) DO NOTHING
+      FROM json_each(${idList}) AS ids
+      WHERE NOT EXISTS (SELECT 1 FROM t3_feature_provider_dispatches
+          WHERE dispatch_id IN ${sql.in(ids)})
+        AND (SELECT COUNT(*) FROM t3_feature_provider_dispatches
+          WHERE plugin_id = ${pluginId} AND started_at >= ${today}
+            AND ${mayHaveBeenSent(sql)}) + ${ids.length} <= ${dailyCallLimit}
       RETURNING dispatch_id`.pipe(Effect.mapError(internal));
     if (inserted.length > 0) return;
     const claimed = yield* sql`SELECT 1 FROM t3_feature_provider_dispatches
-      WHERE dispatch_id = ${id}`.pipe(Effect.mapError(internal));
+      WHERE dispatch_id IN ${sql.in(ids)}`.pipe(Effect.mapError(internal));
     return yield* claimed.length > 0 ? alreadyClaimed() : refused("daily-limit");
   });
 
+  /** Counts the call on the day it is sent, which may be after the day it was reserved. */
+  const confirm = Effect.fn("FeatureProviderDispatches.confirm")(function* (
+    ids: ReadonlyArray<string>,
+    pluginId: string,
+  ) {
+    const { dailyCallLimit } = yield* admit(pluginId);
+    const today = yield* startOfToday;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    // The date never moves back, so a clock change cannot free a call already counted.
+    const counted = yield* sql`UPDATE t3_feature_provider_dispatches
+      SET started_at = MAX(started_at, ${now})
+      WHERE dispatch_id IN ${sql.in(ids)}
+        AND (SELECT COUNT(*) FROM t3_feature_provider_dispatches
+          WHERE plugin_id = ${pluginId} AND started_at >= ${today}
+            AND ${mayHaveBeenSent(sql)}
+            AND dispatch_id NOT IN ${sql.in(ids)}) + ${ids.length} <= ${dailyCallLimit}
+      RETURNING dispatch_id`.pipe(Effect.mapError(internal));
+    if (counted.length === 0) return yield* refused("daily-limit");
+    // Last, so a pause saved during the write above still stops the call.
+    yield* admit(pluginId);
+  });
+
   const settle = Effect.fn("FeatureProviderDispatches.settle")(
-    function* (id: string, exit: Exit.Exit<unknown, unknown>) {
+    function* (id: string, exit: Exit.Exit<unknown, unknown>, notSent: boolean) {
       const outcome = Exit.isSuccess(exit)
         ? "returned"
-        : Cause.hasInterruptsOnly(exit.cause)
-          ? "interrupted"
-          : "failed";
+        : notSent
+          ? "unknown"
+          : Cause.hasInterruptsOnly(exit.cause)
+            ? "interrupted"
+            : "failed";
       const finished = DateTime.formatIso(yield* DateTime.now);
       yield* sql`UPDATE t3_feature_provider_dispatches
         SET outcome = ${outcome}, finished_at = ${finished}
@@ -185,33 +232,80 @@ export const make = Effect.gen(function* () {
       Effect.uninterruptible,
     );
 
-  /** Never deletes or reclaims a reservation: a preflight failure after reserving leaves it
-   * unknown, and every existing row refuses a second invocation. */
+  /** Opens a task command's calls. A step also reserves the call for the answer it precedes, or it
+   * could be paid for nothing; closing the scope frees that call if the answer never started.
+   * No other reservation is deleted or reclaimed: every row refuses a second invocation. */
+  const open = Effect.fn("FeatureProviderDispatches.open")(function* (
+    claim: DispatchClaim,
+    route: DispatchRoute,
+    preflight: Effect.Effect<void, FeatureGenerationError>,
+  ) {
+    const answerId = dispatchKey(claim.taskId, claim.commandId, undefined);
+    let answerHeld = false;
+    yield* Effect.addFinalizer(() =>
+      Effect.suspend(() =>
+        answerHeld
+          ? sql`DELETE FROM t3_feature_provider_dispatches WHERE dispatch_id = ${answerId}`
+          : Effect.void,
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("Could not free a held feature provider dispatch.", cause),
+        ),
+      ),
+    );
+    return <A, E, R>(
+      generate: (gate: DispatchGate) => Effect.Effect<A, E, R>,
+      step?: DispatchStep,
+    ): Effect.Effect<A, E | FeatureGenerationError, R> => {
+      const id = dispatchKey(claim.taskId, claim.commandId, step);
+      const ids = step === undefined ? [id] : [id, answerId];
+      let passed = false;
+      let notSent = true;
+      const gate: DispatchGate = (checks) =>
+        checks.pipe(
+          Effect.andThen(confirm(ids, claim.pluginId)),
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              passed ||= Exit.isSuccess(exit);
+              notSent = !passed;
+            }),
+          ),
+        );
+      return preflight.pipe(
+        Effect.andThen(
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              if (!(step === undefined && answerHeld)) yield* reserve(ids, claim, route);
+              answerHeld = step !== undefined;
+              const exit = yield* Effect.exit(
+                restore(
+                  preflight.pipe(
+                    Effect.andThen(
+                      Effect.suspend(() => {
+                        // A provider that never asks the gate may have sent the call.
+                        notSent = false;
+                        return generate(gate);
+                      }),
+                    ),
+                  ),
+                ).pipe(Effect.provideService(ReportUsage, report(id))),
+              );
+              yield* settle(id, exit, notSent);
+              return yield* exit;
+            }),
+          ),
+        ),
+        Effect.withSpan("FeatureProviderDispatches.run"),
+      );
+    };
+  });
+
   const run = <A, E, R>(
     claim: DispatchClaim,
     route: DispatchRoute,
     preflight: Effect.Effect<void, FeatureGenerationError>,
-    generate: Effect.Effect<A, E, R>,
-    step?: DispatchStep,
-  ): Effect.Effect<A, E | FeatureGenerationError, R> => {
-    const id = dispatchKey(claim.taskId, claim.commandId, step);
-    return preflight.pipe(
-      Effect.andThen(
-        Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            yield* reserve(id, claim, route, step);
-            yield* restore(preflight);
-            const exit = yield* Effect.exit(
-              restore(generate).pipe(Effect.provideService(ReportUsage, report(id))),
-            );
-            yield* settle(id, exit);
-            return yield* exit;
-          }),
-        ),
-      ),
-      Effect.withSpan("FeatureProviderDispatches.run"),
-    );
-  };
+    generate: (gate: DispatchGate) => Effect.Effect<A, E, R>,
+  ) => Effect.scoped(Effect.flatMap(open(claim, route, preflight), (send) => send(generate)));
 
-  return { admit, listForTask, run };
+  return { admit, listForTask, nothingSent, open, run };
 });

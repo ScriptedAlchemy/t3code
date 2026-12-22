@@ -201,34 +201,32 @@ export const make = Effect.gen(function* () {
       if ((yield* registry.getInstance(modelSelection.instanceId)) !== instance)
         return yield* unavailable();
     });
-    return yield* dispatches.run(
-      claim,
-      choice,
-      preflight,
-      Effect.suspend(() =>
-        generateFeature({
-          cwd,
-          modelSelection: { instanceId: choice.instanceId, model: choice.model },
-          prompt,
-          outputSchema,
-          beforeDispatch: preflight.pipe(
+    return yield* dispatches.run(claim, choice, preflight, (gate) =>
+      generateFeature({
+        cwd,
+        modelSelection: { instanceId: choice.instanceId, model: choice.model },
+        prompt,
+        outputSchema,
+        beforeDispatch: gate(
+          preflight.pipe(
             // The plugin may await storage or worker reads while the account changes.
             Effect.andThen(
               request.beforeDispatch
                 ? request.beforeDispatch.pipe(Effect.andThen(preflight))
                 : Effect.void,
             ),
-            Effect.mapError(
-              (cause) =>
-                new TextGenerationError({
-                  operation: "generateFeature",
-                  detail: "The provider or task admission changed before dispatch.",
-                  cause,
-                }),
-            ),
           ),
-        }),
-      ),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new TextGenerationError({
+                operation: "generateFeature",
+                detail: "The provider or task admission changed before dispatch.",
+                cause,
+              }),
+          ),
+        ),
+      }),
     );
   });
 
