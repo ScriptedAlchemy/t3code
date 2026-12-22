@@ -59,7 +59,7 @@ export const providerInstanceId = ProviderInstanceId.make("child-work-provider")
 const modelSelection = { instanceId: providerInstanceId, model: "child-work-model" };
 const State = Schema.Struct({ count: Schema.Int });
 export const decodeState = Schema.decodeUnknownSync(State);
-const declaration: FeatureThreadKindDeclaration = {
+const declaration = {
   localId: "review",
   contractVersion: "1",
   configVersion: 1,
@@ -71,7 +71,7 @@ const declaration: FeatureThreadKindDeclaration = {
     domainId: "review",
     maxContinuations: 2,
   },
-};
+} as const satisfies FeatureThreadKindDeclaration;
 const domain: FeatureDomainImplementation = {
   declaration: {
     localId: "review",
@@ -117,6 +117,10 @@ export function layerRuntime(
   afterDecision?: () => Effect.Effect<void>,
   adapters: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2> = providerLayer,
   databasePath?: string,
+  options?: {
+    readonly afterContinuation?: Effect.Effect<void>;
+    readonly providerInstances?: ProviderReplayHarness.ProviderReplayLayerOptions["providerInstances"];
+  },
 ) {
   const database =
     databasePath === undefined
@@ -171,7 +175,7 @@ export function layerRuntime(
             };
           }),
         ).pipe(Layer.provide(baseRouting));
-  return ProviderReplayHarness.layerWithRegistry({ name }, adapters, {
+  const runtime = ProviderReplayHarness.layerWithRegistry({ name }, adapters, {
     databaseLayer: database,
     runEffectWorker: false,
     settings: {
@@ -179,7 +183,21 @@ export function layerRuntime(
         [providerInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
       },
     },
-  }).pipe(
+    ...(options?.providerInstances === undefined
+      ? {}
+      : { providerInstances: options.providerInstances }),
+  });
+  const afterContinuation = options?.afterContinuation;
+  const instrumented =
+    afterContinuation === undefined
+      ? runtime
+      : runtime.pipe(
+          Layer.updateService(ThreadPolicyContinuation.ThreadPolicyContinuation, (service) => ({
+            ...service,
+            prepare: (input) => service.prepare(input).pipe(Effect.tap(afterContinuation)),
+          })),
+        );
+  return instrumented.pipe(
     Layer.provideMerge(
       Layer.mergeAll(features, stores, routing, continuation, commitHooks, environment, database),
     ),
@@ -257,9 +275,16 @@ export const activate = Effect.fn("ThreadPolicyChildWork.integration.activate")(
     reason: "unsupported",
   }),
   format: Exclude<FeaturePluginRelease["format"], 1 | 2 | 29> | 29 = 29,
+  maxContinuations = 2,
 ) {
+  const activeKind = {
+    ...declaration,
+    continuation: { ...declaration.continuation, maxContinuations },
+  };
   const activeRelease: FeaturePluginRelease =
-    format === 29 ? { ...release, format } : { ...release, format };
+    format === 29
+      ? { ...release, format, threadKinds: [activeKind] }
+      : { ...release, format, threadKinds: [activeKind] };
   const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
   const domains = yield* DomainRegistry.DomainRegistry;
   const continuations = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
@@ -281,7 +306,7 @@ export const activate = Effect.fn("ThreadPolicyChildWork.integration.activate")(
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       generation: "generation-1",
-      implementation: { declaration, config: Schema.Struct({}), routing, continuation },
+      implementation: { declaration: activeKind, config: Schema.Struct({}), routing, continuation },
       isCurrent: () => true,
     })
     .pipe(Scope.provide(scope));

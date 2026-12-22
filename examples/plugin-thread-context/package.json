@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./context-sources": {
+      "types": "./src/contextSources.ts",
+      "import": "./src/contextSources.ts"
+    },
+    "./index-metadata": {
+      "types": "./src/indexMetadata.ts",
+      "import": "./src/indexMetadata.ts"
+    },
     "./release": {
       "types": "./src/release.ts",
       "import": "./src/release.ts"
@@ -19,6 +27,22 @@
       "types": "./src/serviceProviderServer.ts",
       "import": "./src/serviceProviderServer.ts"
     },
+    "./thread-routing-metadata": {
+      "types": "./src/threadRoutingMetadata.ts",
+      "import": "./src/threadRoutingMetadata.ts"
+    },
+    "./thread-continuation-metadata": {
+      "types": "./src/threadContinuationMetadata.ts",
+      "import": "./src/threadContinuationMetadata.ts"
+    },
+    "./thread-policy-controls": {
+      "types": "./src/threadPolicyControlsRelease.ts",
+      "import": "./src/threadPolicyControlsRelease.ts"
+    },
+    "./transaction-metadata": {
+      "types": "./src/transactionMetadata.ts",
+      "import": "./src/transactionMetadata.ts"
+    },
     "./operation": {
       "types": "./src/operation.ts",
       "import": "./src/operation.ts"
@@ -31,16 +55,42 @@
       "types": "./src/previewMetadata.ts",
       "import": "./src/previewMetadata.ts"
     },
+    "./thread-policy-metadata": {
+      "types": "./src/threadPolicyMetadata.ts",
+      "import": "./src/threadPolicyMetadata.ts"
+    },
+    "./web-service-provider": {
+      "types": "./src/webServiceProvider.ts",
+      "import": "./src/webServiceProvider.ts"
+    },
+    "./web-service-consumer": {
+      "types": "./src/webServiceConsumer.tsx",
+      "import": "./src/webServiceConsumer.tsx"
+    },
+    "./web-service-metadata": {
+      "types": "./src/webServiceMetadata.ts",
+      "import": "./src/webServiceMetadata.ts"
+    },
     "./client": {
       "types": "./src/client.tsx",
       "import": "./src/client.tsx"
+    },
+    "./scoring-metadata": {
+      "types": "./src/scoringMetadata.ts",
+      "import": "./src/scoringMetadata.ts"
     }
   },
   "scripts": {
     "build:node-services": "rslib build --config rslib.node-services.config.ts",
+    "build:thread-policy": "rslib build --config rslib.thread-policy-node.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction.config.ts && rslib build --config rslib.scoring.config.ts",
     "build:preview": "rslib build --config rslib.preview-node.config.ts",
+    "build:thread-routing": "rslib build --config rslib.thread-routing-node.config.ts",
+    "build:thread-continuation": "rslib build --config rslib.thread-continuation-node.config.ts",
+    "build:thread-policy-web": "rslib build --config rslib.thread-policy-web.config.ts",
+    "build:context": "rslib build --config rslib.context-notes.config.ts && rslib build --config rslib.context-policy.config.ts",
+    "build:index": "rslib build --config rslib.index-node.config.ts && rslib build --config rslib.index-web.config.ts && node scripts/build-index-companion.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

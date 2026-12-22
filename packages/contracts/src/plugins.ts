@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { CommandId, EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { ThreadKindDeclaration } from "./threadPolicy.ts";
 
 const Identifier = Schema.String.check(
   Schema.isNonEmpty(),
@@ -264,6 +265,24 @@ export class PluginSubscriptionError extends Schema.TaggedError<
   retryable: Schema.Boolean,
 }) {}
 
+export const PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT = 64;
+
+const isNavigationPageId = Schema.is(
+  Schema.String.check(
+    Schema.isMaxLength(257),
+    Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*(?:\/[a-zA-Z][a-zA-Z0-9._-]*){2,}$/),
+  ),
+);
+const NavigationPageSearchTerms = Schema.Record(
+  Schema.String,
+  Schema.Array(
+    Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(24)),
+).check(
+  Schema.isMaxProperties(PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT),
+  Schema.makeFilter((pages) => Object.keys(pages).every(isNavigationPageId)),
+);
+
 export const ServerFeaturePlugin = Schema.Struct({
   pluginId: Identifier,
   releaseId: Identifier,
@@ -273,7 +292,9 @@ export const ServerFeaturePlugin = Schema.Struct({
   available: Schema.Boolean,
   generation: Schema.optionalKey(Identifier),
   operations: Schema.Array(FeatureOperationDeclaration),
+  navigationPageSearchTerms: Schema.optionalKey(NavigationPageSearchTerms),
   domains: Schema.optionalKey(Schema.Array(ServerFeatureDomain)),
   subscriptions: Schema.optionalKey(Schema.Array(PluginSubscriptionDeclaration)),
+  threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;

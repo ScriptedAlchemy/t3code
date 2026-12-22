@@ -57,6 +57,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   makeProviderEventRoutingState,
@@ -1585,6 +1586,7 @@ layer("ProviderEventIngestorV2", (it) => {
         driver: CODEX_DRIVER,
         nativeThreadId: "native-subagent-thread",
       });
+      yield* (yield* EventSink.EventSinkV2).write({ events: [rootEvent] });
       const childRootNodeId = NodeId.make("node:subagent-root");
       const childThread: OrchestrationV2AppThread = {
         ...rootEvent.payload,
@@ -1855,6 +1857,99 @@ layer("ProviderEventIngestorV2", (it) => {
         assert.equal((yield* projections.getThread(childId)).branch, branch);
         assert.equal(stored.length, 1);
         assert.equal(gitReads, 1);
+      }),
+  );
+
+  it.effect(
+    "gives a native subagent its own policy history without passing configuration to the adapter",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        const root = yield* threadCreatedEvent(now);
+        if (root.type !== "thread.created") throw new Error("Expected thread fixture");
+        const policy = {
+          kind: { pluginId: "example/review", localId: "review", contractVersion: "1" },
+          configVersion: 1,
+          revision: 2,
+        };
+        const config = { label: "Private label" };
+        yield* sink.write({
+          events: [
+            root,
+            {
+              id: yield* ids.allocate.event({ threadId: root.threadId }),
+              type: "thread.policy-summary-bound",
+              threadId: root.threadId,
+              occurredAt: now,
+              payload: { previousRevision: 1, policy, config },
+            },
+          ],
+        });
+        const parent = yield* projections.getThread(root.threadId);
+        const child = makeSubagentChildThread({
+          parentThread: parent,
+          childThreadId: ThreadId.make("native-policy-child"),
+          parentNodeId: NodeId.make("native-parent-node"),
+          activeProviderThreadId: null,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          title: "Native child",
+          now,
+          createdBy: "agent",
+          creationSource: "provider",
+        });
+        const ingest = (appThread: OrchestrationV2AppThread) =>
+          ingestor.ingestNormalized({
+            providerSessionId: ProviderSessionId.make("policy-session"),
+            providerInstanceId: modelSelection.instanceId,
+            threadId: root.threadId,
+            event: { type: "app_thread.created", driver: CODEX_DRIVER, appThread },
+          });
+        yield* ingest(child);
+        const saved = yield* projections.getThread(child.id);
+        assert.deepEqual(yield* projections.getThreadPolicyBinding(saved), {
+          ...policy,
+          revision: 1,
+          config,
+        });
+        assert.deepEqual(saved.policy, { kind: policy.kind, configVersion: 1, revision: 1 });
+        assert.deepEqual(child.policy, saved.policy);
+        yield* ingest({ ...child, title: "New title", policy });
+        const updated = yield* projections.getThread(child.id);
+        assert.equal(updated.title, "New title");
+        assert.deepEqual(updated.policy, saved.policy);
+        assert.deepEqual(yield* projections.getThreadPolicyBinding(parent), { ...policy, config });
+        const { policy: _offered, ...withoutPolicy } = child;
+        const nested = {
+          ...withoutPolicy,
+          id: ThreadId.make("nested-child"),
+          lineage: { ...child.lineage, parentThreadId: child.id },
+        };
+        yield* ingest(nested);
+        const descendant = yield* projections.getThread(nested.id);
+        assert.deepEqual(yield* projections.getThreadPolicyBinding(descendant), {
+          ...policy,
+          revision: 1,
+          config,
+        });
+        const foreign = {
+          ...child,
+          id: ThreadId.make("foreign-child"),
+          projectId: ProjectId.make("foreign-project"),
+        };
+        assert.isTrue(Exit.isFailure(yield* ingest(foreign).pipe(Effect.exit)));
+        assert.isNull(yield* projections.findThread(foreign.id));
+        const unrelated = {
+          ...child,
+          id: ThreadId.make("unrelated-child"),
+          lineage: { ...child.lineage, rootThreadId: foreign.id },
+        };
+        assert.isTrue(Exit.isFailure(yield* ingest(unrelated).pipe(Effect.exit)));
+        assert.isNull(yield* projections.findThread(unrelated.id));
       }),
   );
 

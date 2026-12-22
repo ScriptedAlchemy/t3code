@@ -829,3 +829,24 @@ describe("thread kinds and distribution policy defaults", () => {
     ).toThrow("built-in thread policy is incompatible");
   });
 });
+
+describe("web-target service admission", () => {
+  const token = (target: "node" | "web" | "native") =>
+    ({ id: "example/label", version: "1", scope: "environment", target }) as const;
+  const withServices = (target: "node" | "web" | "native", web = true) =>
+    ({
+      ...release,
+      format: 29,
+      operations: [],
+      contributions: [],
+      artifacts: web ? release.artifacts : { node: release.artifacts.node },
+      providedServices: [{ localId: "label", token: token(target) }],
+    }) satisfies FeaturePluginRelease;
+
+  it("hosts a web service with its browser artifact and refuses one without it", () => {
+    expect(isHostedFeatureRelease(withServices("node"))).toBe(true);
+    expect(isHostedFeatureRelease(withServices("web"))).toBe(true);
+    expect(isHostedFeatureRelease(withServices("web", false))).toBe(false);
+    expect(isHostedFeatureRelease(withServices("native"))).toBe(false);
+  });
+});

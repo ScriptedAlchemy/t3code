@@ -54,6 +54,7 @@ import {
   providerTurnsTotal,
   withMetrics,
 } from "../observability/Metrics.ts";
+import { isCodexComputerUseSkillName } from "../provider/CodexComputerUse.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -878,6 +879,9 @@ export const layerWithOptions = (
                   device: deviceToolsAvailable,
                   tools,
                 } = yield* agentAccessSettings(threadId);
+                const allowPeekaboo =
+                  mcpProject !== undefined &&
+                  !tools.disabledSkills.some(isCodexComputerUseSkillName);
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
@@ -915,6 +919,10 @@ export const layerWithOptions = (
                     resolved !== undefined &&
                     resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
+                    (existing.peekaboo === undefined ||
+                      allowPeekaboo ===
+                        (existing.mcpProject !== undefined &&
+                          !existing.tools?.disabledSkills.some(isCodexComputerUseSkillName))) &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     // A failed capability read cannot tell that the live credential is wrong.
@@ -964,6 +972,7 @@ export const layerWithOptions = (
                   );
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
+                  allowPeekaboo,
                   providerInstanceId,
                   browserToolsAvailable,
                   capabilities,

@@ -6,6 +6,7 @@ import {
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
   DEFAULT_SERVER_SETTINGS,
+  BUILTIN_CHAT_POLICY_BINDING,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -46,6 +47,64 @@ describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
+
+  it.effect(
+    "rejects scoped policy mutations and receipt recovery before invoking their handlers",
+    () =>
+      Effect.gen(function* () {
+        const {
+          getScopedThreadPolicy: read,
+          rebindThreadPolicy: rebind,
+          recoverThreadPolicy: recover,
+        } = ORCHESTRATION_V2_WS_METHODS;
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<
+              keyof typeof RPC_REQUIRED_SCOPES,
+              typeof read | typeof rebind | typeof recover
+            > => tag !== read && tag !== rebind && tag !== recover,
+          ),
+        );
+        const unexpected = () => Effect.die("Unauthorised policy handler invoked");
+        const handlers = group.toLayer({
+          [read]: unexpected,
+          [rebind]: unexpected,
+          [recover]: unexpected,
+        });
+        const client = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
+        );
+        const request = {
+          commandId: CommandId.make("policy:authorization"),
+          expectedBindingRevision: 1,
+          selection: BUILTIN_CHAT_POLICY_BINDING,
+          scope: {
+            environmentId: EnvironmentId.make("environment:scope"),
+            projectId: ProjectId.make("project:scope"),
+            threadId: ThreadId.make("thread:scope"),
+          },
+        };
+        for (const method of [rebind, recover]) {
+          expect(yield* client[method](request).pipe(Effect.flip)).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
+            requiredPermission: AuthOrchestrationOperateScope,
+          });
+        }
+        const operateOnly = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+          ),
+        );
+        expect(yield* Effect.flip(operateOnly[read]({ scope: request.scope }))).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationReadScope,
+        });
+      }).pipe(Effect.scoped),
+  );
 
   it.effect("requires both filesystem and orchestration reads for exact source", () =>
     Effect.gen(function* () {

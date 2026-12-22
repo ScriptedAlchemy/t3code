@@ -70,10 +70,12 @@ export function makeSubagentChildThread(input: {
     delegatedFrom: _delegatedFrom,
     handoff: _handoff,
     group: _group,
+    policy,
     ...inherited
   } = input.parentThread;
   return {
     ...inherited,
+    ...(policy && { policy: { ...policy, revision: 1 } }),
     createdBy: input.createdBy,
     creationSource: input.creationSource,
     id: input.childThreadId,
