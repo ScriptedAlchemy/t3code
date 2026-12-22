@@ -39,6 +39,7 @@ export default defineConfig(() => {
       include: [
         "test/composer-ui.browser.test.tsx",
         "test/composer-context.browser.test.tsx",
+        "test/HostWorkspacePanel.browser.test.tsx",
         "test/plugin-navigation.browser.test.tsx",
         "test/plugin-search.browser.test.tsx",
         "test/workspace-source.browser.test.tsx",
