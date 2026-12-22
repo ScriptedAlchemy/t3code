@@ -53,7 +53,9 @@ export function FeatureCompanionsDialog({
   const gt = useGT();
   const command = serverEnvironment.manageFeatureCompanions;
   const canManage = useAtomValue(command.permissionAtom(environmentId));
-  const featurePlugins = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.featurePlugins;
+  const featurePlugins = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+  )?.featurePlugins;
   const manage = useAtomCommand(command, { reportFailure: false });
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<FeatureCompanionManagementResult>();
