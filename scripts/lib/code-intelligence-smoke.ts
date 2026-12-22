@@ -19,7 +19,9 @@ export class CodeIntelligenceSmokeError extends Schema.TaggedError<CodeIntellige
 const decodeReply = Schema.decodeUnknownOption(
   Schema.Union([
     Schema.Struct({
-      result: Schema.Struct({ nodes: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+      result: Schema.Struct({
+        nodes: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String })),
+      }),
     }),
     Schema.Struct({ built: Schema.Struct({ changed: Schema.Boolean }) }),
     Schema.Struct({ error: Schema.String }),
@@ -28,6 +30,7 @@ const decodeReply = Schema.decodeUnknownOption(
 type Reply = Exclude<ReturnType<typeof decodeReply>, { readonly _tag: "None" }>["value"];
 
 const GENERATION = ".codegraph-t3-g1";
+const SOURCE_FILE = "src/a.ts";
 
 /**
  * Builds an index generation and answers one `callers` query from it through
@@ -53,8 +56,9 @@ export const smokeCodeIntelligenceProcess = Effect.fn("smokeCodeIntelligenceProc
       });
       child.once("error", (error) => resume(Effect.fail(fail(error.message))));
       child.once("close", (code, signal) => {
-        if (reply === undefined) resume(Effect.fail(fail(`exited with ${code ?? signal}`)));
-        else if ("error" in reply) resume(Effect.fail(fail(reply.error)));
+        if (reply !== undefined && "error" in reply) resume(Effect.fail(fail(reply.error)));
+        else if (code !== 0 || reply === undefined)
+          resume(Effect.fail(fail(`exited with ${code ?? signal}`)));
         else resume(Effect.succeed(reply));
       });
       child.send(message);
@@ -65,7 +69,7 @@ export const smokeCodeIntelligenceProcess = Effect.fn("smokeCodeIntelligenceProc
         orElse: () => Effect.fail(fail("no answer within 60 seconds")),
       }),
     );
-  const callers = yield* Effect.acquireUseRelease(
+  yield* Effect.acquireUseRelease(
     Effect.promise(async () => {
       const checkout = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-code-smoke-"));
       const indexRoot = await NodeFSP.mkdtemp(
@@ -73,7 +77,7 @@ export const smokeCodeIntelligenceProcess = Effect.fn("smokeCodeIntelligenceProc
       );
       await NodeFSP.mkdir(NodePath.join(checkout, "src"));
       await NodeFSP.writeFile(
-        NodePath.join(checkout, "src/a.ts"),
+        NodePath.join(checkout, SOURCE_FILE),
         "export function greet() { return 1; }\nexport function caller() { return greet(); }\n",
       );
       return { checkout, indexRoot };
@@ -83,7 +87,7 @@ export const smokeCodeIntelligenceProcess = Effect.fn("smokeCodeIntelligenceProc
         const listing = {
           checkoutPath: checkout,
           indexRoot,
-          files: ["src/a.ts"],
+          files: [SOURCE_FILE],
           filesListed: 1,
           listingTruncated: false,
         };
@@ -91,7 +95,8 @@ export const smokeCodeIntelligenceProcess = Effect.fn("smokeCodeIntelligenceProc
           type: "build",
           input: { ...listing, from: null, to: GENERATION, generation: 1 },
         });
-        if (!("built" in built)) return yield* fail("the build returned no outcome");
+        if (!("built" in built) || !built.built.changed)
+          return yield* fail("the build did not create a generation");
         const answer = yield* ask({
           type: "query",
           input: {
@@ -101,7 +106,11 @@ export const smokeCodeIntelligenceProcess = Effect.fn("smokeCodeIntelligenceProc
           },
         });
         if (!("result" in answer)) return yield* fail("the query returned no result");
-        return answer.result.nodes.map((node) => node.name);
+        const callers = answer.result.nodes;
+        if (!callers.some((node) => node.name === "caller" && node.path === SOURCE_FILE)) {
+          const returned = callers.map((node) => `${node.name} (${node.path})`).join(", ");
+          return yield* fail(`expected 'caller' in ${SOURCE_FILE} among [${returned}]`);
+        }
       }),
     ({ checkout, indexRoot }) =>
       Effect.promise(async () => {
@@ -109,7 +118,4 @@ export const smokeCodeIntelligenceProcess = Effect.fn("smokeCodeIntelligenceProc
         await NodeFSP.rm(indexRoot, { recursive: true, force: true });
       }),
   );
-  if (!callers.includes("caller")) {
-    return yield* fail(`expected 'caller' among [${callers.join(", ")}]`);
-  }
 });
