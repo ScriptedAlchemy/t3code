@@ -31,6 +31,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import type * as FeatureHostLayers from "../plugins/FeatureHostLayers.ts";
+import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -269,7 +270,13 @@ const makeProjectCliRuntimeLayer = (
 ) =>
   layerProjectService.pipe(
     // Deleting a thread also erases what plugins keep for it, as it does on a running server.
-    Layer.provide(layerFeatureEvents.pipe(Layer.provide(ServerEnvironment.layerIdentity))),
+    Layer.provide(
+      layerFeatureEvents.pipe(
+        // Removing a project never controls the Mac, so this grants no Peekaboo access.
+        Layer.provide(PeekabooAccess.layerTest(undefined)),
+        Layer.provide(ServerEnvironment.layerIdentity),
+      ),
+    ),
     Layer.provideMerge(ProjectEnrichmentService.layer),
     Layer.provideMerge(RepositoryIdentityResolver.layer),
     Layer.provideMerge(
