@@ -87,6 +87,11 @@ on:
       - apps/server/src/persistence/OrchestrationEventStore*
       - apps/server/src/persistence/Sqlite.ts
       - apps/server/src/persistence/databaseMigrationHead.ts
+      - apps/server/scripts/check-policy-composition.ts
+      - apps/server/src/orchestration-v2/EventSink.ts
+      - apps/server/src/orchestration-v2/Orchestrator.ts
+      - apps/server/src/orchestration-v2/PolicyApproval.ts
+      - apps/server/src/orchestration-v2/ThreadPolicyContinuationWorker.ts
       - apps/server/src/cloud/servicePreflight.ts
       - apps/server/src/provider/**
       - apps/server/src/pullRequest/PullRequestService.ts
@@ -537,6 +542,12 @@ jobs:
       - name: Verify 1Password release selection through T3CODE_SECRET_PROVIDER_PLUGINS
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-onepassword.ts
+
+      - name: Compose two built policy plugins and recover them after SIGKILL
+        timeout-minutes: 3
+        run: |
+          (cd examples/plugin-thread-context && vp exec rslib build --config rslib.policy-composition-node.config.ts)
+          node apps/server/scripts/check-policy-composition.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
