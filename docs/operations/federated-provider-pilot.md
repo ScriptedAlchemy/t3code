@@ -195,7 +195,9 @@ Install a format 2 release that declares provider preparations and configure its
 
 Open **Settings → Providers** and choose a profile under **Provider preparation** on one account. For CPA, use an unmanaged Codex or Claude Code account without manual routing overrides. Check the endpoint number, model count and provider status. The catalog uses the endpoint's exact IDs. A successful catalog read does not verify generation.
 
-Accounts that used the retired CLI proxy stay unavailable until you choose a profile or **Direct**. T3 does not send old credentials to the plugin. **Direct** restores the account's saved launch settings, including any manual overrides. Picker preferences follow the account across profiles for matching model IDs. Missing profiles never fall back to Direct. Restart after changing profile names. Disable and re-enable an account to refresh its startup catalog.
+Accounts that used the retired CLI proxy stay unavailable until you choose a profile or **Direct**. T3 does not send old credentials to the plugin. **Direct** restores the account's saved launch settings, including any manual overrides. Picker preferences follow the account across profiles for matching model IDs. Missing profiles never fall back to Direct. Restart after changing profile names.
+
+Refresh models to update the selected endpoint's IDs and labels without interrupting sessions. If discovery fails or returns a different endpoint, credentials or launch settings, T3 keeps the last working catalog. To deliberately pick up a route change, disable and re-enable the account after its sessions finish.
 
 ## Availability, saved accounts, and release changes
 
