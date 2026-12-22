@@ -4,6 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { expandFeatureWorkerResource } from "@t3tools/plugin-api/feature-installation";
 import type {
   FeatureProjectWorker,
   FeatureProjectWorkerDeclaration,
@@ -186,6 +187,26 @@ describe("verified project worker resources", () => {
         ]) {
           expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("integrity");
           expect(yield* fs.readDirectory(staging)).toEqual([]);
+        }
+      }),
+    ),
+  );
+
+  it.live("stops expanding an archive at its declared size", () =>
+    live(
+      Effect.gen(function* () {
+        const { sha } = yield* setup();
+        const bytes = new Uint8Array(8 * 1024 * 1024);
+        const archive = NodeZlib.gzipSync(bytes);
+        const sha256 = yield* sha(bytes);
+        const exact = yield* expandFeatureWorkerResource(archive, { size: bytes.length, sha256 });
+        expect(exact.byteLength).toBe(bytes.length);
+        for (const size of [1, 64 * 1024, bytes.length - 1]) {
+          const error = yield* expandFeatureWorkerResource(archive, { size, sha256 }).pipe(
+            Effect.flip,
+          );
+          // zlib raises this itself, so the rest of the archive is never expanded.
+          expect(error.cause).toMatchObject({ code: "ERR_BUFFER_TOO_LARGE" });
         }
       }),
     ),
