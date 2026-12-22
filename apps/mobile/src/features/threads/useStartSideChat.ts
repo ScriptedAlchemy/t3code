@@ -16,6 +16,7 @@ import {
   MessageId,
   ThreadId,
   type ModelSelection,
+  type ProviderInteractionMode,
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -46,6 +47,12 @@ export type SideChatMessage = Pick<
   "text" | "attachments" | "context"
 > & { readonly titleSeed: string };
 
+export type SideChatSettings = {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly modelSelection: ModelSelection;
+};
+
 /**
  * Forks `source` at its latest stable point into a side chat, sends `message` there, and opens
  * it like any linked thread. Resolves false when the side chat did not start. `settings` are
@@ -57,6 +64,9 @@ export function useStartSideChat() {
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, { reportFailure: false });
+  const setInteractionMode = useAtomCommand(threadEnvironment.setInteractionMode, {
+    reportFailure: false,
+  });
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const openLinkedThread = useOpenLinkedThread();
 
@@ -72,7 +82,7 @@ export function useStartSideChat() {
   const start = async (
     source: ScopedThreadRef,
     message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    settings: SideChatSettings,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const readShell = (threadId: ThreadId) =>
@@ -146,6 +156,22 @@ export function useStartSideChat() {
         return false;
       }
     }
+    // The turn runs in the side chat's own mode, which the fork copied from its parent.
+    if (settings.interactionMode !== sideChat.interactionMode) {
+      const mode = await setInteractionMode({
+        environmentId: source.environmentId,
+        input: {
+          threadId: targetThreadId,
+          interactionMode: settings.interactionMode,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      if (mode._tag === "Failure") {
+        alertFailure(mode, gt`Could not start a side chat.`);
+        discard();
+        return false;
+      }
+    }
     const { titleSeed, ...content } = message;
     const turn = await startTurn({
       environmentId: source.environmentId,
@@ -155,7 +181,7 @@ export function useStartSideChat() {
         modelSelection: settings.modelSelection,
         titleSeed,
         runtimeMode: settings.runtimeMode,
-        interactionMode: "default",
+        interactionMode: settings.interactionMode,
         createdAt: new Date().toISOString(),
         // The server confirms a resent command id from its receipt, so a lost reply cannot
         // restore a question it already accepted.
@@ -180,6 +206,6 @@ export function useStartSideChat() {
   return (
     source: ScopedThreadRef,
     message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    settings: SideChatSettings,
   ) => start(source, message, settings);
 }
