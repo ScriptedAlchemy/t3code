@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import * as NodeAssert from "node:assert/strict";
+import * as NodeURL from "node:url";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -161,12 +162,38 @@ if (mode === "hang") {
 `,
     { mode: 0o700 },
   );
+  // The command an operator runs by hand, with the fixture as the only `op` it can find.
+  const runLive = Effect.fn("OnePasswordProof.runLive")(function* (
+    account: string,
+    reference: string,
+    path = bin,
+  ) {
+    const child = yield* spawner.spawn(
+      ChildProcess.make(
+        node,
+        [
+          NodeURL.fileURLToPath(new URL("check-live-vault.ts", import.meta.url)),
+          `--account=${account}`,
+          `--reference=${reference}`,
+        ],
+        { env: { PATH: path, HOME: bin }, extendEnv: false },
+      ),
+    );
+    const [output, code] = yield* Effect.all(
+      [Stream.mkString(Stream.decodeText(child.all)), child.exitCode],
+      { concurrency: 2 },
+    );
+    return { output, code };
+  }, Effect.scoped);
   return {
+    runLive,
     spawner: isolated,
     install,
     mode: (scenario: "locked" | "unlocked" | "hang" | "canary" | "extra-newline") =>
       fs.writeFileString(mode, scenario),
     calls: fs.readFileString(calls),
+    /** Back to a machine where `op` was never installed or called. */
+    reset: fs.remove(binary).pipe(Effect.andThen(fs.writeFileString(calls, ""))),
   };
 });
 
@@ -222,6 +249,35 @@ const assertPublicCanary = Effect.fn("OnePasswordProof.publicCanary")(function* 
     expectedCalls += `${read}\n`;
     NodeAssert.ok((yield* op.calls) === expectedCalls, "Expected one designated read");
   }
+});
+
+const assertLiveCommand = Effect.fn("OnePasswordProof.liveCommand")(function* (
+  op: Effect.Success<ReturnType<typeof fixtureOp>>,
+) {
+  const pass = "PASS 1Password plugin read the public canary";
+  const target = "op://test/item/canary";
+  for (const { mode, account, reference, reads, message } of [
+    { mode: "canary", account: "proof", reference: target, reads: 1, message: pass },
+    { mode: "extra-newline", account: "proof", reference: target, reads: 1, message: "exactly" },
+    { mode: "unlocked", account: "proof", reference: target, reads: 1, message: "exactly" },
+    { mode: "locked", account: "proof", reference: target, reads: 1, message: "signed in" },
+    { mode: "canary", account: "--all", reference: target, reads: 0, message: "--account" },
+    { mode: "canary", account: "proof", reference: "op://test", reads: 0, message: "--reference" },
+  ] as const) {
+    yield* op.mode(mode);
+    const before = (yield* op.calls).split("\n").length;
+    const { code, output } = yield* op.runLive(account, reference);
+    const label = `${mode} ${account} ${reference}`;
+    NodeAssert.equal(code === 0, message === pass, `Unexpected exit code for ${label}`);
+    NodeAssert.equal(output.includes(pass), message === pass, `Unexpected result for ${label}`);
+    NodeAssert.ok(output.includes(message), `Missing reason for ${label}`);
+    NodeAssert.equal(output.includes(syntheticValue), false, `Value printed for ${label}`);
+    NodeAssert.equal((yield* op.calls).split("\n").length - before, reads, `Reads for ${label}`);
+  }
+  yield* op.mode("canary");
+  const absent = yield* op.runLive("proof", target, "/nonexistent");
+  NodeAssert.notEqual(absent.code, 0, "The live check passed without op");
+  yield* Console.log("PASS live vault command: canary, wrong value, locked, invalid input, no op");
 });
 
 const assertApprovalBinding = Effect.fn("OnePasswordProof.approval")(function* (
@@ -626,6 +682,9 @@ if (import.meta.main) {
   const command = Command.make("check-federated-onepassword", {}, () =>
     Effect.gen(function* () {
       const op = yield* fixtureOp();
+      yield* op.install;
+      yield* assertLiveCommand(op);
+      yield* op.reset;
       yield* checkFederatedOnePassword(op).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, op.spawner),
       );
