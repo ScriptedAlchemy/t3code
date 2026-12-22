@@ -39,6 +39,8 @@ export interface ClientServicePlugin {
   readonly services: ReadonlyArray<PlannedFeatureService>;
   readonly hasComposerValidator?: boolean;
   readonly implementations: ReadonlyArray<FeatureServiceImplementation>;
+  /** False once a host that can withdraw a single plugin has done so. Its consumers see `unavailable`. */
+  readonly isActive?: () => boolean;
 }
 
 interface ActivatedService {
@@ -171,7 +173,11 @@ export function createClientServiceContainer(
         return binding.required
           ? yield* unavailable()
           : Object.freeze({ status: "absent" as const });
-      const isCurrent = () => !disposed && live.get(ownerKey(current.owner))?.scoped === current;
+      const provider = planned.get(identity.pluginId);
+      const isCurrent = () =>
+        !disposed &&
+        live.get(ownerKey(current.owner))?.scoped === current &&
+        provider?.isActive?.() !== false;
       const decodeInput = Schema.decodeUnknownEffect(service.definition.input);
       const encodeOutput = Schema.encodeEffect(service.definition.output);
       const encodeError = Schema.encodeEffect(service.definition.error);
@@ -179,7 +185,7 @@ export function createClientServiceContainer(
         status: "bound" as const,
         provider: Object.freeze({
           pluginId: identity.pluginId,
-          releaseId: planned.get(identity.pluginId)?.releaseId ?? "",
+          releaseId: provider?.releaseId ?? "",
         }),
         invoke: Effect.fn("ClientServices.invoke")(function* (value: unknown) {
           if (!isCurrent()) return yield* unavailable();

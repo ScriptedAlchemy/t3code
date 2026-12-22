@@ -1,6 +1,9 @@
+import type { ClientServiceContainer } from "@t3tools/client-runtime/client-feature-services";
+import { createNativeServiceSession } from "@t3tools/client-runtime/native-feature-services";
 import type { NativePageController } from "@t3tools/plugin-api/native";
 import type { NativePageEntry, NativePluginRegistry } from "@t3tools/plugin-api/native-registry";
 import {
+  declaresNativeServices,
   decodeNativePageTarget,
   NATIVE_SERVER_READ_CAPABILITY,
   type NativeComposerToken,
@@ -18,6 +21,11 @@ export function createNativePageSession(input: {
   ) => {
     readonly read: NativePageController["readServer"];
     readonly dispose: () => void;
+  };
+  readonly services?: {
+    readonly container: () => ClientServiceContainer | undefined;
+    /** Fires when the route starts closing, before its screen unmounts. */
+    readonly subscribeClose: (listener: () => void) => () => void;
   };
   readonly isCurrent: () => boolean;
   readonly open: (entry: NativePageEntry, target: NativePageTarget) => boolean;
@@ -49,17 +57,39 @@ export function createNativePageSession(input: {
   const serverRead = entry.release.requiredCapabilities.includes(NATIVE_SERVER_READ_CAPABILITY)
     ? input.bindServerRead?.(scope, entry.release, active)
     : undefined;
-  const unsubscribe = serverRead
-    ? registry.subscribe(() => {
-        if (!active()) serverRead.dispose();
-      })
-    : undefined;
+  const services =
+    input.services && declaresNativeServices(entry.release)
+      ? createNativeServiceSession({
+          pluginId,
+          scope,
+          container: input.services.container,
+          isCurrent: active,
+        })
+      : undefined;
+  const closeBridges = () => {
+    serverRead?.dispose();
+    services?.dispose();
+  };
+  const unsubscribe =
+    serverRead || services
+      ? registry.subscribe(() => {
+          if (!active()) closeBridges();
+        })
+      : undefined;
+  const unsubscribeClose = services && input.services?.subscribeClose(services.dispose);
   const controller: NativePageController = {
     readServer: (operation, args, options) => {
       if (!active() || options?.signal?.aborted)
         return Promise.resolve({ ok: false, code: "cancelled", retryable: false });
       return serverRead
         ? serverRead.read(operation, args, options)
+        : Promise.resolve({ ok: false, code: "unavailable", retryable: false });
+    },
+    service: (localId, definition, value, options) => {
+      if (!active() || options?.signal?.aborted)
+        return Promise.resolve({ ok: false, code: "cancelled", retryable: false });
+      return services
+        ? services.service(localId, definition, value, options)
         : Promise.resolve({ ok: false, code: "unavailable", retryable: false });
     },
     scope,
@@ -97,7 +127,7 @@ export function createNativePageSession(input: {
       (input.composer?.insert(token) ?? false),
     back: () => {
       if (active()) {
-        serverRead?.dispose();
+        closeBridges();
         input.back();
       }
     },
@@ -110,7 +140,8 @@ export function createNativePageSession(input: {
       if (disposed) return;
       disposed = true;
       unsubscribe?.();
-      serverRead?.dispose();
+      unsubscribeClose?.();
+      closeBridges();
       input.composer?.dispose();
     },
   };

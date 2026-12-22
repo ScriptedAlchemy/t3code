@@ -744,6 +744,10 @@ Selected pages appear in Settings and, when declared, in the thread composer's E
 
 The `server.read.v1` capability lets a page call `useNativePage().readServer(operation, input, { signal })`. The host uses its authenticated environment connection and admits only matching read operations from the Node release with the same plugin, release and API identity. The route supplies the scope, so a Settings page without a project cannot read, and a thread page can only narrow to its own project. Closing the route cancels reads; a connection or server generation change discards outstanding replies. The fixture shows no server read by default. To exercise the bridge, build its remote with `EXPO_PUBLIC_T3_NATIVE_FIXTURE_SERVER_READ=1` and add `--server-read` to its selection command. That variant takes the Thread Context example's identity and gains a **Read server thread context** action, so run the server with that example's Node release from [Install a paired release](#install-a-paired-release). Opened from a thread's composer, the action shows the project and thread titles. Settings and project pages without a thread cannot read.
 
+A native release at format 2 can also share services with other native plugins. It declares `providedServices`, `requiredServices` and `optionalServices` with `native`-target tokens, and passes its implementations as the fourth argument of `defineNativePlugin`. A release that only provides services needs no pages. Any declaration implies the `services.scoped.v1` capability, so an installed binary without it refuses that release before fetching it and logs the missing capability. Format 1 releases cannot declare services and otherwise work as before. A binary that predates format 2 cannot read the format at all and drops the whole selection, so send it only format 1 releases.
+
+A page calls `useNativePage().service(localId, definition, input, { signal })`. The host supplies the environment, project and thread from the route; a call can narrow that scope but never widen it. Pages open on the same scope share one provider instance, which closes with the last of them. Closing the page, going Back or withdrawing the release cancels its calls. Aborting one call leaves the others running. A page whose required provider is missing, disabled or incompatible shows the unavailable view, and the host logs why. If a provider fails while starting, or an optional one is absent, the call returns `unavailable`. Services run on the device, without project storage, feature state or an authenticated server session.
+
 Build the fixture remote and a selection from the repository root:
 
 ```sh
@@ -764,7 +768,7 @@ vp run bundle:federation --platform ios \
   --assets-dest ../../artifacts/native-host/assets
 ```
 
-`expo export` rejects a selected build because the pinned adapter disables federation there. The Metro adapter is pinned to a Module Federation Core preview until a release supports Metro 0.87; keep the Metro peer pins aligned with Expo. Native scoped services (`useNativePage().service`) are not available yet.
+`expo export` rejects a selected build because the pinned adapter disables federation there. The Metro adapter is pinned to a Module Federation Core preview until a release supports Metro 0.87; keep the Metro peer pins aligned with Expo.
 
 An embedded build with OTA updates disabled reports no `runtimeVersion` to JS. The host bundle command therefore stamps the host's resolved runtime version into the JS before bundling, using Expo's own fingerprint computation, so a `fingerprint`-policy binary admits exactly the releases selected for its fingerprint on both platforms. This only happens for an explicit selection in that command: unselected builds and the plain Metro dev path do no fingerprint work, and a `fingerprint`-policy binary served by plain Metro `start` (rather than built with the host command) cannot resolve its version in JS and shows selected releases as unavailable.
 

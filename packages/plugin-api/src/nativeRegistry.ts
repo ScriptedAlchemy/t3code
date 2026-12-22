@@ -1,4 +1,8 @@
 import {
+  validateFeatureServiceImplementations,
+  type FeatureServiceImplementation,
+} from "./featureServices.ts";
+import {
   nativeApiIdentity,
   type NativePlugin,
   type NativePluginPage,
@@ -50,7 +54,11 @@ export function createNativePluginRegistry(
           ),
         );
     },
-    register(release: NativePluginRelease, module: unknown) {
+    /** Publishes the release's pages and returns the services it provides. */
+    register(
+      release: NativePluginRelease,
+      module: unknown,
+    ): ReadonlyArray<FeatureServiceImplementation> {
       if (
         disposed ||
         !selection.plugins.some((entry) => entry.enabled && entry.release === release)
@@ -88,6 +96,11 @@ export function createNativePluginRegistry(
         )
           throw new Error("Native plugin contains an invalid page.");
       }
+      const services = validateFeatureServiceImplementations(
+        candidate.services,
+        release.providedServices,
+        "native",
+      );
       loaded.set(release.pluginId, release);
       publish(
         snapshot.map((entry) =>
@@ -100,6 +113,7 @@ export function createNativePluginRegistry(
             : entry,
         ),
       );
+      return services;
     },
     dispose() {
       if (disposed) return;
