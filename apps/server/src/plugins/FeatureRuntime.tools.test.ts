@@ -1318,14 +1318,16 @@ describe("feature command retries from a T3 thread", () => {
       const owner = yield* threadAgent(registry);
       const subagent = yield* threadAgent(registry, child.id, undefined, true);
       const other = yield* threadAgent(registry, unrelated.id);
-      // A client whose session ID reads like the owner's thread identity is still another caller.
+      // Clients whose session ID reads like the owner's thread ID or identity are other callers.
       const lookalike = callerWith("full-access", `thread:${threadId}`);
+      const rawLookalike = callerWith("full-access", threadId);
       const linked = { ...lookalike, client: { ...lookalike.client!, linked: true } };
       expect(yield* call("save", { commandId: "note" }, owner)).toMatchObject({ revision: 1 });
       for (const [scope, next] of [
         [subagent, 2],
         [other, 3],
         [lookalike, 4],
+        [rawLookalike, 5],
       ] as const)
         expect(yield* call("save", { commandId: "note" }, scope)).toMatchObject({
           revision: next,
@@ -1346,10 +1348,11 @@ describe("feature command retries from a T3 thread", () => {
         `thread:${child.id}`,
         `thread:${unrelated.id}`,
         `thread:${threadId}`,
+        threadId,
         `thread:${threadId}`,
         `thread:${unrelated.id}`,
       ]);
-      expect(yield* revision).toBe(4);
+      expect(yield* revision).toBe(5);
       expect(yield* revisionOf(unrelated.id)).toBe(2);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
