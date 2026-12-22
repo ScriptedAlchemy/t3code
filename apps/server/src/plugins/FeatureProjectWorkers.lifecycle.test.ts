@@ -14,7 +14,12 @@ import {
   FeatureProjectStorage,
   FeatureProjectStorageWriter,
 } from "@t3tools/plugin-api/feature-project-storage";
-import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import {
+  defineFeatureService,
+  resolveFeatureService,
+  FeatureServiceInvocation,
+  type FeatureServiceError,
+} from "@t3tools/plugin-api/feature-services";
 import {
   FeatureProjectWorker,
   type FeatureProjectWorkerDeclaration,
@@ -32,6 +37,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -59,6 +65,7 @@ import * as Evidence from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as Storage from "./FeatureProjectStorageStore.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
+import { bindFeatureServices } from "./FeatureServiceBindings.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
 import { workerStagingRootName } from "./FeatureWorkerStaging.ts";
 
@@ -207,8 +214,15 @@ const setup = Effect.fn("FeatureProjectWorkersLifecycleTest.setup")(function* (
   const register = (
     workers: ReadonlyArray<FeatureProjectWorkerImplementation>,
     registration: Scope.Scope,
-    options: {
-      readonly resourceRoot?: string;
+    {
+      loggers,
+      ...options
+    }: Partial<
+      Pick<
+        ProjectWorkers.ProjectWorkersRegistration,
+        "resourceRoot" | "projectStorage" | "services"
+      >
+    > & {
       readonly loggers?: ReadonlySet<Logger.Logger<unknown, unknown>>;
     } = {},
   ) =>
@@ -216,15 +230,16 @@ const setup = Effect.fn("FeatureProjectWorkersLifecycleTest.setup")(function* (
       .register({
         ...identity,
         workers,
-        resourceRoot: options.resourceRoot,
+        resourceRoot: undefined,
         state,
         isCurrent: () => true,
+        ...options,
       })
       .pipe(
         Scope.provide(registration),
-        options.loggers === undefined
+        loggers === undefined
           ? (effect) => effect
-          : Effect.provideService(Logger.CurrentLoggers, options.loggers),
+          : Effect.provideService(Logger.CurrentLoggers, loggers),
       );
   return { tmp, service, register };
 });
@@ -778,6 +793,158 @@ it.live("a failing worker retries, then stays failed after its restart attempts"
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
+it.live("an attempt that failed for good can no longer write or read its project", () =>
+  Effect.gen(function* () {
+    const { service, register } = yield* setup();
+    const sql = yield* SqlClient.SqlClient;
+    const storage = yield* Storage.FeatureProjectStorageStore;
+    const projectStorage = storage.bind({
+      pluginId: identity.pluginId,
+      environmentId,
+      isCurrent: () => true,
+      collections: [
+        {
+          declaration: {
+            localId: "sync",
+            schemaVersion: 1,
+            minimumReaderVersion: 1,
+            migrations: [],
+          },
+          schema: Checkpoint,
+          migrations: [],
+        },
+      ],
+    });
+    const observe = Effect.gen(function* () {
+      const writer = yield* FeatureProjectStorageWriter;
+      const { worktrees } = yield* FeatureProjectWorker;
+      const context = yield* Effect.context<FeatureServiceInvocation>();
+      const save = (key: string, expectedRevision: number) =>
+        writer
+          .commit("sync", {
+            mutationId: key,
+            expectedRevision,
+            changes: [{ type: "put", key, value: { cursor: key } }],
+          })
+          .pipe(Effect.provide(context));
+      return { worktrees, save };
+    });
+    let ports: Effect.Success<typeof observe> | undefined;
+    const worker: FeatureProjectWorkerImplementation = {
+      declaration: { localId: "index", version: 1, restart: { attempts: 0, delayMs: 100 } },
+      run: Effect.gen(function* () {
+        ports = yield* observe;
+        yield* ports.save("live", 0);
+        return yield* new RunFailed({ run: 1 });
+      }),
+    };
+    const failed = yield* Deferred.make<void>();
+    const logger = Logger.make(({ message }) => {
+      const [text] = Array.isArray(message) ? message : [message];
+      if (text === "Feature project worker stopped") Deferred.doneUnsafe(failed, Exit.void);
+    });
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    yield* register([worker], registration, { projectStorage, loggers: new Set([logger]) });
+    yield* Deferred.await(failed);
+
+    // The project and plugin are still live, so only the attempt itself can be refused.
+    assert.strictEqual(statusesFor(service)[0]?.status, "failed");
+    if (ports === undefined) return yield* Effect.die("The worker never ran");
+    const write = yield* ports.save("late", 1).pipe(Effect.flip);
+    assert.strictEqual(write.reason, "unavailable");
+    const read = yield* ports.worktrees({}).pipe(Effect.flip);
+    assert.strictEqual(read.reason, "unavailable");
+    assert.deepEqual(yield* sql`SELECT record_key AS "key" FROM plugin_project_records`, [
+      { key: "live" },
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("a failed attempt's service call ends before its replacement starts", () =>
+  Effect.gen(function* () {
+    const { register } = yield* setup();
+    const token = { id: "test/lookup", version: "1", target: "node", scope: "project" } as const;
+    const definition = defineFeatureService({
+      ...token,
+      input: Schema.String,
+      output: Schema.String,
+      error: Schema.String,
+    });
+    const provider = { pluginId: "test/provider", localId: "lookup" };
+    const scope = yield* Effect.scope;
+    const entered = yield* Deferred.make<void>();
+    const calls: Array<unknown> = [];
+    let interrupted = false;
+    const bindings = bindFeatureServices({
+      pluginId: identity.pluginId,
+      environmentId,
+      isCurrent: () => true,
+      bindings: [{ localId: "read", token, required: true, matches: [], cyclic: false, provider }],
+      activations: new Map([
+        [
+          provider.pluginId,
+          {
+            releaseId: "one",
+            scope: yield* Scope.fork(scope),
+            closed: yield* Deferred.make<void>(),
+            services: new Map([
+              [
+                provider.localId,
+                {
+                  definition,
+                  handle: (input: unknown) =>
+                    Effect.suspend(() => {
+                      calls.push(input);
+                      return input === "wait"
+                        ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+                        : Effect.succeed("answered");
+                    }).pipe(
+                      Effect.onInterrupt(() =>
+                        Effect.sync(() => {
+                          interrupted = true;
+                        }),
+                      ),
+                    ),
+                },
+              ],
+            ]),
+          },
+        ],
+      ]),
+    });
+
+    let invokeLate: Effect.Effect<string, string | FeatureServiceError> | undefined;
+    let runs = 0;
+    const replaced = yield* Deferred.make<boolean>();
+    const worker: FeatureProjectWorkerImplementation = {
+      declaration: { localId: "index", version: 1, restart: { attempts: 1, delayMs: 100 } },
+      run: Effect.gen(function* () {
+        runs += 1;
+        if (runs === 2) {
+          yield* Deferred.succeed(replaced, interrupted);
+          return yield* Effect.never;
+        }
+        const context = yield* Effect.context<FeatureServiceInvocation | Scope.Scope>();
+        const lookup = yield* resolveFeatureService("read", definition);
+        if (lookup.status === "absent") return yield* Effect.die("Missing declared service");
+        invokeLate = lookup.invoke("late").pipe(Effect.provide(context));
+        // Detached, so only the host's ownership of the call can end it.
+        const call = yield* lookup.invoke("wait").pipe(Effect.provide(context), Effect.forkDetach);
+        yield* Effect.raceFirst(Deferred.await(entered), Fiber.join(call));
+        return yield* new RunFailed({ run: runs });
+      }),
+    };
+    const registration = yield* Scope.fork(scope, "sequential");
+    yield* register([worker], registration, { services: bindings });
+
+    assert.isTrue(yield* Deferred.await(replaced), "the first attempt's call was interrupted");
+    if (invokeLate === undefined) return yield* Effect.die("The worker never resolved its service");
+    const late = Exit.findErrorOption(yield* Effect.exit(invokeLate));
+    assert.deepInclude(Option.getOrUndefined(late), { reason: "unavailable" });
+    assert.deepEqual(calls, ["wait"]);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
 it.live("deleting the project stops its worker fiber and process and removes its cache", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -815,6 +982,30 @@ it.live("deleting the project stops its worker fiber and process and removes its
     assert.isFalse(yield* fs.exists(cacheDirectory));
     assert.isFalse(yield* fs.exists(projectDirectory));
     yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("a project deleted while the plugin was off loses its cache at the next start", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { tmp, service, register } = yield* setup();
+    const observed = yield* observedWorker(service, { localId: "project", version: 1 });
+    const scope = yield* Effect.scope;
+    const first = yield* Scope.fork(scope, "sequential");
+    yield* register([observed.worker], first);
+    const cacheDirectory = yield* observed.started(projectId);
+    yield* Scope.close(first, Exit.void);
+    assert.isTrue(yield* fs.exists(path.join(cacheDirectory, "derived.json")));
+
+    yield* publish({
+      ...eventBase(projectId, "deleted-offline", later),
+      type: "project.deleted",
+      payload: { projectId, deletedAt: later },
+    });
+    yield* register([observed.worker], yield* Scope.fork(scope, "sequential"));
+    yield* barrier(tmp, "after-offline-delete", observed.started);
+    assert.isFalse(yield* fs.exists(cacheDirectory));
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
