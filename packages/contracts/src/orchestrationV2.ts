@@ -2374,6 +2374,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("run_interrupt_request"),
       message: Schema.String,
+      /** The user's Stop, which ends the thread's work. A plain interrupt lets its queue go on. */
+      stopsThread: Schema.optionalKey(Schema.Literal(true)),
       /** Set when the provider did not confirm the stop in time; clients then offer Force stop. */
       unresponsiveAt: Schema.optionalKey(timestamp),
     }),
