@@ -271,51 +271,24 @@ function WorkspacePanelInstance(props: {
     },
     view,
   };
-  const sourceActions = createWorkspaceSourceAction({
+  // A file opens over the panel, whose thread and tabs stay as they are.
+  const surfaceHost = {
     ...sourceHost,
-    allowed: (target) => projectRootIsLive() && activitySources().includes(target.threadId),
-    parent: props.threadRef,
-    destination: (target) => {
-      if (target.threadId === props.threadRef.threadId) return;
-      const panels = useRightPanelStore.getState();
-      const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
-      const location = router.history.location;
-      const revision = panels.getUserActionRevision(props.threadRef) + 1;
-      const isCurrent = () => {
-        const active = selectActiveRightPanelSurface(
-          useRightPanelStore.getState().byThreadKey,
-          props.threadRef,
-        );
-        return (
-          router.history.location === location &&
-          panels.getUserActionRevision(props.threadRef) === revision &&
-          active?.kind === "thread" &&
-          active.threadId === target.threadId
-        );
-      };
-      return {
-        reveal: () => panels.openThread(props.threadRef, target.threadId, origin?.id),
-        isCurrent,
-        // Report the failure even after the dialog returned to the origin, but only move
-        // the panel back while it still shows the side chat this request opened.
-        onUnavailable: () => {
-          if (origin && isCurrent()) panels.activateSurface(props.threadRef, origin.id);
-          reportUnavailable();
-        },
-      };
-    },
-  });
-  // Another project's file opens over the panel, so its thread never joins this one's tabs.
-  const openSource = openSourceAcrossProjects(sourceActions.openSource, {
-    ...sourceHost,
-    allowed: () => projectRootIsLive(),
     surface: captures,
-    admitProject,
     destination: () => ({
       reveal: () => undefined,
       isCurrent: captures.isActive,
       onUnavailable: reportUnavailable,
     }),
+  };
+  const sourceActions = createWorkspaceSourceAction({
+    ...surfaceHost,
+    allowed: (target) => projectRootIsLive() && activitySources().includes(target.threadId),
+  });
+  const openSource = openSourceAcrossProjects(sourceActions.openSource, {
+    ...surfaceHost,
+    allowed: () => projectRootIsLive(),
+    admitProject,
   });
   const revealRequest = (
     target: ScopedThreadRef,
