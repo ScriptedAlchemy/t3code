@@ -61,6 +61,7 @@ export const checkPackagedPluginDefaults = Effect.fn("checkPackagedPluginDefault
   const resourcesPath = path.join(root, "resources");
   const appPath = path.join(resourcesPath, "app.asar");
   yield* fs.makeDirectory(home);
+  yield* fs.makeDirectory(producer);
   yield* fs.makeDirectory(path.join(appPath, "apps/desktop/dist-electron"), { recursive: true });
   const provider = yield* Effect.promise(() =>
     stageFixtureDistribution(path.join(producer, "provider"), "fixture-v1"),
