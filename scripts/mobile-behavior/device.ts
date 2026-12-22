@@ -571,16 +571,19 @@ function describeAndroidScreen(nodes: ReadonlyArray<AxNode>): string {
 }
 
 /**
- * Android's "<app> isn't responding" dialog takes the focused window, so accessibility reads only
- * the dialog and the status bar while the app keeps drawing beneath it.
+ * A dialog, such as "<app> isn't responding" or "<app> keeps stopping", takes the focused window, so
+ * accessibility reads only the dialog and the status bar while the app keeps drawing beneath it.
+ * One without a standard title is known by its first text, when the app itself is not in the tree.
  */
-function androidAnrDialog(nodes: ReadonlyArray<AxNode>) {
-  const title = nodes.find(
-    (node) =>
-      node.bundleId === "android" &&
-      node.identifier === "android:id/alertTitle" &&
-      node.label?.endsWith(" isn't responding") === true,
+function androidDialog(nodes: ReadonlyArray<AxNode>) {
+  const shown = nodes.filter(
+    (node) => node.label && node.visibleToUser !== false && node.systemBar === undefined,
   );
+  const title =
+    shown.find((node) => node.identifier?.endsWith(":id/alertTitle")) ??
+    (nodes.some((node) => node.bundleId === APP_ID)
+      ? undefined
+      : shown.find((node) => node.bundleId !== undefined));
   if (!title) return undefined;
   const wait = nodes.find(
     (node) =>
@@ -597,6 +600,7 @@ function androidAnrDialog(nodes: ReadonlyArray<AxNode>) {
  * the app. Only the apps seen stalling on the hosted image are listed.
  */
 const SYSTEM_APP_ANRS = ["System UI isn't responding", "Pixel Launcher isn't responding"];
+/** In total, whichever system apps stall. */
 const ANR_WAIT_PRESSES = 2;
 const ANR_CLEAR_READS = 5;
 
@@ -616,28 +620,28 @@ export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
   let anrWaits = 0;
   let nodes = yield* device.nodes;
   for (let swipes = 0; ;) {
-    const anr = androidAnrDialog(nodes);
-    if (anr) {
-      // Only system apps are waited out. Any other app's ANR, or one that returns, is reported.
-      if (!SYSTEM_APP_ANRS.includes(anr.title) || !anr.wait || anrWaits >= ANR_WAIT_PRESSES)
+    const dialog = androidDialog(nodes);
+    if (dialog) {
+      // Only system apps' ANRs are waited out. Any other dialog, or one that returns, is reported.
+      if (!SYSTEM_APP_ANRS.includes(dialog.title) || !dialog.wait || anrWaits >= ANR_WAIT_PRESSES)
         return yield* fail(
-          `the dialog "${anr.title}" covers the screen` +
+          `the dialog "${dialog.title}" covers the screen` +
             (anrWaits > 0 ? ` after ${anrWaits} Wait press(es)` : ""),
           nodes,
           swipes,
         );
       anrWaits++;
-      yield* Console.error(`Android showed "${anr.title}" over the app; pressing Wait.`);
-      yield* device.press(`@${anr.wait.ref}`);
+      yield* Console.error(`Android showed "${dialog.title}" over the app; pressing Wait.`);
+      yield* device.press(`@${dialog.wait.ref}`);
       const stayed = (current: ReadonlyArray<AxNode>) =>
-        androidAnrDialog(current)?.title === anr.title;
+        androidDialog(current)?.title === dialog.title;
       for (let read = 0; read < ANR_CLEAR_READS && stayed(nodes); read++)
         nodes = yield* device.nodes;
       if (stayed(nodes))
-        return yield* fail(`the dialog "${anr.title}" stayed after Wait`, nodes, swipes);
-      // Another app's dialog may show in this read alone, so the next pass judges it. Without one,
-      // read again: the list may still be settling.
-      if (!androidAnrDialog(nodes)) nodes = yield* device.nodes;
+        return yield* fail(`the dialog "${dialog.title}" stayed after Wait`, nodes, swipes);
+      // Another dialog may show in this read alone, so the next pass judges it. Without one, read
+      // again: the list may still be settling.
+      if (!androidDialog(nodes)) nodes = yield* device.nodes;
       // A swipe the dialog swallowed did not move the list; compare afresh.
       previous = undefined;
       continue;

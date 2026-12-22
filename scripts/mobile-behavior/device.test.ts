@@ -774,7 +774,7 @@ const androidSettingsFixture = (
       hittable: true,
       rect: fabRect,
     };
-    return [list, ...rows, fab];
+    return [list, ...rows, fab].map((node) => ({ ...node, bundleId: APP_ID }));
   });
   return {
     state,
@@ -1072,6 +1072,68 @@ it.effect.each([
     expect(error.message).toContain(reason);
     expect(error.message).toContain(`On screen: "${title}", "Close app", "Wait"`);
     expect(device.state.presses).toEqual(presses);
+  }),
+);
+
+/** One labelled node over the status bar, as a dialog leaves the accessibility tree. */
+const androidDialogNodes = (label: string, bundleId: string, identifier?: string): AxNode[] => [
+  androidAnrNodes("")[0]!,
+  { index: 11, label, bundleId, ...(identifier ? { identifier } : {}), visibleToUser: true },
+];
+
+it.effect.each([
+  { title: "T3 Code Dev keeps stopping", bundleId: "android", identifier: "android:id/alertTitle" },
+  { title: "Could not load", bundleId: APP_ID, identifier: `${APP_ID}:id/alertTitle` },
+  {
+    title: "Allow T3 Code Dev to send you notifications?",
+    bundleId: "com.google.android.permissioncontroller",
+    identifier: "com.android.permissioncontroller:id/permission_message",
+  },
+  { title: "Choose an app", bundleId: "com.android.settings", identifier: undefined },
+])(
+  "fails naming the dialog $title seen only in the read that ends a Wait",
+  ({ title, bundleId, identifier }) =>
+    Effect.gen(function* () {
+      const settings = androidSettingsFixture(["Federated notes", "Labs"]);
+      for (const waits of [["Pixel Launcher"], ["Pixel Launcher", "System UI"]]) {
+        const screens = [
+          ...waits.map((app) => androidAnrNodes(`${app} isn't responding`)),
+          androidDialogNodes(title, bundleId, identifier),
+        ];
+        const presses: string[] = [];
+        const result = yield* revealAndroidRow(
+          {
+            nodes: Effect.suspend(() => {
+              const screen = screens.shift();
+              return screen ? Effect.succeed(screen) : settings.nodes;
+            }),
+            swipe: settings.swipe,
+            press: (selector) => Effect.sync(() => (presses.push(selector), "")),
+          },
+          "Federated notes",
+        ).pipe(Effect.match({ onSuccess: () => "revealed", onFailure: (error) => error.message }));
+        expect(result).toContain(`the dialog "${title}" covers the screen`);
+        expect(presses).toEqual(waits.map(() => "@e17"));
+      }
+    }),
+);
+
+it.effect("reads again when only the status bar shows after a Wait", () =>
+  Effect.gen(function* () {
+    const settings = androidSettingsFixture(["Federated notes", "Labs"]);
+    const screens = [androidAnrNodes("System UI isn't responding"), [androidAnrNodes("")[0]!]];
+    const row = yield* revealAndroidRow(
+      {
+        nodes: Effect.suspend(() => {
+          const screen = screens.shift();
+          return screen ? Effect.succeed(screen) : settings.nodes;
+        }),
+        swipe: settings.swipe,
+        press: () => Effect.succeed(""),
+      },
+      "Federated notes",
+    );
+    expect(row.label).toBe("Federated notes");
   }),
 );
 
