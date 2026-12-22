@@ -56,6 +56,7 @@ it.live.each([
   { when: "while a steer is being sent", sentLater: false },
   // regression: the agent can have read it just before, so sending it again could repeat it.
   { when: "before the agent recorded an accepted steer", sentLater: false },
+  { when: "after the agent read a steer", sentLater: false },
 ] as const)("a server restart $when neither loses nor repeats it", ({ when, sentLater }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -66,7 +67,7 @@ it.live.each([
     const steering = yield* Deferred.make<void>();
     const provider = yield* makeControlledProvider(modelSelection.instanceId, {
       beforeStart: (input) => Effect.sync(() => void started.push(input)),
-      leavesSteersUnread: true,
+      leavesSteersUnread: when !== "after the agent read a steer",
       onSteer: (input) =>
         when === "while a steer is being sent"
           ? Deferred.succeed(steering, undefined).pipe(Effect.andThen(Effect.never))
@@ -138,7 +139,8 @@ it.live.each([
                 event.type === "turn-item.updated" &&
                 event.payload.type === "user_message" &&
                 event.payload.messageId === "message:steer" &&
-                event.payload.status === "pending",
+                event.payload.status ===
+                  (when === "after the agent read a steer" ? "completed" : "pending"),
             ),
             Stream.take(1),
             Stream.runDrain,
@@ -175,7 +177,7 @@ it.live.each([
         // The restart holds the queue, as it does for every queued message, until the next send.
         const recovered = sentLater
           ? { runs: [cut, ["message:steer", "queued"]], notices: 0 }
-          : { runs: [cut], notices: 1 };
+          : { runs: [cut], notices: when === "after the agent read a steer" ? 0 : 1 };
         assert.deepEqual(yield* read, recovered);
         // A second restart has nothing left to send or report.
         yield* recovery.recover;
