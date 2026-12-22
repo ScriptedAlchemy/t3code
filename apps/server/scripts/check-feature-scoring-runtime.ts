@@ -88,6 +88,7 @@ import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as FeatureProviders from "../src/textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
@@ -373,6 +374,7 @@ function runtimeLayer(
     ),
     Layer.provideMerge(FeatureHostLayers.layerProjects),
     Layer.provideMerge(FeatureHostLayers.layerEvents),
+    Layer.provide(PeekabooAccess.layerTest(undefined)),
   );
   const features = FeatureRuntime.layerFromSelection(selection, options.loader).pipe(
     Layer.provideMerge(host),

@@ -33,6 +33,10 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        // The Expo fixture installs outside the workspace and Metro discovers these entries by path.
+        "fixtures/expo-federation/verify.mjs",
+        "fixtures/expo-federation/{host,remote}/{index,metro.config}.js",
+        "fixtures/expo-federation/remote/{Panel,label}.js",
         // The independent SDK commands and their isolated build inputs run by path.
         "check-feature-sdk-archive.ts",
         "export-feature-sdk.ts",
@@ -68,6 +72,7 @@
         "scripts/cli.ts",
         "scripts/check-feature-preview-runtime.ts",
         "scripts/check-peekaboo-companion.ts",
+        "scripts/check-peekaboo-window.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/replay-project-memory.ts",

@@ -49,10 +49,13 @@ export const layer = Layer.effect(
     const environment = yield* HostProcess.Environment;
     const pilot = environment.T3CODE_PROVIDER_PLUGINS;
     if (pilot !== undefined) return yield* pilotSource(pilot);
-    const { stateDir, providerActivation } = yield* ServerConfig.ServerConfig;
-    const installation = yield* readProviderInstallation(stateDir, providerActivation).pipe(
-      Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })),
-    );
+    const { stateDir, providerActivation, packagedPluginDefaults } =
+      yield* ServerConfig.ServerConfig;
+    const installation = yield* readProviderInstallation(
+      stateDir,
+      providerActivation,
+      packagedPluginDefaults,
+    ).pipe(Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })));
     for (const unavailable of installation?.unavailable ?? []) {
       yield* Effect.logWarning("Selected provider plugin is unavailable.", unavailable);
     }
