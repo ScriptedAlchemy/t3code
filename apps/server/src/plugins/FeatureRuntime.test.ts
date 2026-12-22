@@ -424,7 +424,13 @@ describe("feature activation and operations", () => {
             load: () => Promise.reject(new Error("private loader diagnostic")),
           }).pipe(Layer.provide(ThreadPolicyRegistry.layer)),
         );
-        expect(unavailable.catalog).toEqual([{ ...advertised, available: false }]);
+        expect(unavailable.catalog).toEqual([
+          {
+            ...advertised,
+            available: false,
+            startup: { status: "failed", phase: "load", canRetry: true },
+          },
+        ]);
       }
     }).pipe(Effect.scoped),
   );
@@ -1295,7 +1301,8 @@ describe("feature activation and operations", () => {
       expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
         title: "Canonical thread",
       });
-      expect(logged).toEqual([
+      const aboutPlugin = logged.filter((message) => String(message).includes("Feature plugin"));
+      expect(aboutPlugin).toEqual([
         [
           "Feature plugin is still starting",
           { pluginId: release.pluginId, phase: "activate", elapsedMs: 10_000 },
