@@ -1,3 +1,4 @@
+import { PluginPreviewScreen } from "../features/previews/PluginPreviewScreen.tsx";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
@@ -201,6 +202,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadBrowserPreview"
         component={BrowserPreviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
+      />
+      <DetailStack.Screen
+        name="ThreadPluginPreview"
+        component={PluginPreviewScreen}
+        options={{ title: m(msg({ context: "screen title" })`Preview sessions`) }}
       />
       <DetailStack.Screen
         name="ThreadDevicePreview"

@@ -15020,5 +15020,34 @@
   "b43ed152123f19ae": "Switch to plan mode",
   "ecba6274d5774fc3": "Switch to default mode",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "En inloggning, en kvot: de här instanserna delar på gränsen."
+  "2a756276fa9be701": "En inloggning, en kvot: de här instanserna delar på gränsen.",
+  "12a13afce1d1dffe": "Stoppa",
+  "137f33e57951d96e": "Inga förhandsvisningssessioner i den här tråden.",
+  "15a6159cfaa28817": "Det gick inte att visa förhandsvisningen",
+  "1e0fe338f70056cc": "Sessionen avslutad",
+  "38aed8e11b52c517": "Åtkomst till förhandsvisningen nekad",
+  "8e24e6c7d9263a57": "Förhandsvisningen frånkopplad",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Visa förhandsvisning",
+        "other": ["Visa ", ["count"], " förhandsvisningar"]
+      }
+    ]
+  ],
+  "a2f37a9a5a32ee82": "Aktuell bild",
+  "a6ac50c39421b909": "Stäng förhandsvisningssessioner",
+  "bcb4cd48faa6cf1a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "En förhandsvisning delad",
+        "other": [["count"], " förhandsvisningar delade"]
+      }
+    ]
+  ],
+  "d4c04d023c4ba0cf": "Förhandsvisningssessioner"
 }

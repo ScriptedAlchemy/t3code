@@ -14,12 +14,13 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
-  port = 3103,
+const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
+  port: number,
+  rootPath: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* path.fromFileUrl(new URL("../dist/federation/node", import.meta.url));
+  const directory = yield* path.fromFileUrl(new URL(rootPath, import.meta.url));
   const root = yield* fs.realPath(directory);
   yield* fs.access(path.join(root, "mf-manifest.json"));
   const withinRoot = (file: string) => {
@@ -72,6 +73,12 @@ export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.a
     return { entry: `http://127.0.0.1:${boundPort}/mf-manifest.json` };
   }).pipe(Effect.provide(context));
 });
+
+export const acquireThreadContextArtifacts = (port = 3103) =>
+  acquireArtifacts(port, "../dist/federation/node");
+
+export const acquirePreviewArtifacts = (port: number) =>
+  acquireArtifacts(port, "../dist/federation/preview-node");
 
 /** Promise adapter for the existing packaged-app script; every server resource belongs to this scope. */
 export async function serveThreadContextArtifacts(port = 3103) {
