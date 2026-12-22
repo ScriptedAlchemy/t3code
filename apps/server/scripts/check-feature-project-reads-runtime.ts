@@ -301,7 +301,12 @@ const check = Effect.gen(function* () {
   const undeclared = yield* open(false);
   const nothing = yield* undeclared.read({});
   yield* assert("a release without the declarations", () => {
-    NodeAssert.deepStrictEqual(nothing, { worktrees: null, marker: null, pullRequests: null });
+    NodeAssert.deepStrictEqual(nothing, {
+      worktrees: null,
+      marker: null,
+      root: null,
+      pullRequests: null,
+    });
     NodeAssert.equal(hostReads, 0);
   });
   yield* undeclared.close;
@@ -364,6 +369,25 @@ const check = Effect.gen(function* () {
     });
     NodeAssert.deepStrictEqual(corrupt.pullRequests?.failures, ["failed"]);
   });
+  const proven = yield* read({ root: true });
+  const link = path.join(root, ".git");
+  const store = path.join(directory, "store");
+  yield* fs.rename(link, store);
+  yield* fs.writeFileString(link, `gitdir: ${store}\n`);
+  const unproven = yield* read({ root: true });
+  yield* git(root, "config", "core.worktree", root);
+  const repaired = yield* read({ root: true });
+  yield* assert("a folder its repository does not name is called unproven until repaired", () => {
+    NodeAssert.deepStrictEqual(
+      [proven, unproven, repaired].map((result) => result.root),
+      ["read", "unproven-checkout", "read"],
+    );
+    NodeAssert.deepStrictEqual(unproven.worktrees, {
+      worktrees: [],
+      truncated: false,
+      partial: true,
+    });
+  });
   yield* projects.apply({
     ...event(2),
     type: "project.meta-updated",
@@ -381,7 +405,7 @@ const check = Effect.gen(function* () {
     ),
   );
   yield* Console.log(
-    "Emitted project reads passed: shared SDK identity, linked worktree listing and worker query, open pull requests with one host read, undeclared release, missing file access, path and replaced ids, an unreadable repository, archived project, and disable.",
+    "Emitted project reads passed: shared SDK identity, linked worktree listing and worker query, open pull requests with one host read, undeclared release, missing file access, path and replaced ids, an unreadable repository, an unproven folder and its repair, archived project, and disable.",
   );
 });
 

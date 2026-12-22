@@ -53,7 +53,10 @@ export const readProjectWork = defineFeatureOperation({
   version: "1",
   scope: "project",
   access: "read",
-  input: Schema.Struct({ worktreeId: Schema.optionalKey(Schema.String) }),
+  input: Schema.Struct({
+    worktreeId: Schema.optionalKey(Schema.String),
+    root: Schema.optionalKey(Schema.Boolean),
+  }),
   output: Schema.Struct({
     worktrees: Schema.NullOr(
       Schema.Struct({
@@ -63,6 +66,8 @@ export const readProjectWork = defineFeatureOperation({
       }),
     ),
     marker: Schema.NullOr(Schema.String),
+    /** "read", or why the host refused the project's own folder. */
+    root: Schema.NullOr(Schema.String),
     pullRequests: Schema.NullOr(
       Schema.Struct({
         pullRequests: Schema.Array(PullRequest),

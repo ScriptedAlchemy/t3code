@@ -829,6 +829,7 @@ it.live("calls a folder unproven only when its check finished and said no", () =
     yield* makeProject(at("misnamed"), [], otherProjectId);
     yield* threadReads(primaryProjectId, root, at("moved"));
     expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([separate, at("moved")]);
+    expect(yield* repositories.refusedFolders(otherProjectId)).toEqual([]);
 
     for (const folder of [separate, at("moved"), at("misnamed")]) {
       expect([folder, yield* reason(folder)]).toEqual([folder, "unproven-checkout"]);

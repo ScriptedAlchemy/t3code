@@ -19,8 +19,15 @@ const decodeMarker = Schema.decodeUnknownEffect(Schema.Struct({ marker: Schema.S
 
 const read = Effect.fn("ProjectReads.read")(
   function* (input: typeof readProjectWork.input.Type) {
-    const { readProjectWorktrees, queryProjectWorktree, readOpenPullRequests } =
+    const { queryProjectRoot, readProjectWorktrees, queryProjectWorktree, readOpenPullRequests } =
       yield* FeatureServiceInvocation;
+    const root =
+      input.root && queryProjectRoot
+        ? yield* queryProjectRoot(markerWorker.localId, markerResource.localId, null).pipe(
+            Effect.as("read"),
+            Effect.catch(({ reason }) => Effect.succeed(reason)),
+          )
+        : null;
     const marker =
       input.worktreeId === undefined || !queryProjectWorktree
         ? null
@@ -33,6 +40,7 @@ const read = Effect.fn("ProjectReads.read")(
     return {
       worktrees: readProjectWorktrees ? yield* readProjectWorktrees : null,
       marker,
+      root,
       pullRequests: readOpenPullRequests ? yield* readOpenPullRequests : null,
     };
   },
