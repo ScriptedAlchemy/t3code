@@ -1,4 +1,8 @@
-import { enableCliCompileCache } from "./cliCompileCache.ts";
+import {
+  enableCliCompileCache,
+  enableServerCompileCache,
+  writeServerCompileCache,
+} from "./cliCompileCache.ts";
 
 // Packaged builds load this graph with require(esm): top-level await anywhere in it breaks them.
 // ACP agents spawn `acp-mcp-bridge` per session and `acp-mcp-call` per tool call, so those fast
@@ -51,6 +55,19 @@ export async function runCliCommand() {
     enableCliCompileCache();
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
+  } else if (command === "__warm-compile-cache") {
+    const { loadUndici } = await import("./outboundHttp.ts");
+    await writeServerCompileCache(import.meta.url, () =>
+      Promise.all([
+        loadUndici(),
+        import("./cli/consoleStdin.ts"),
+        import("./binCli.ts"),
+        import("./cli/serverCommand.ts"),
+        import("./server.ts"),
+      ]),
+    );
+    // Loaded modules can hold the event loop open.
+    process.exit();
   } else if (command === "__shell-open") {
     const { runWindowsShellOpenWorker } = await import("./process/windowsShellOpenWorker.ts");
     runWindowsShellOpenWorker();
@@ -74,7 +91,13 @@ export async function runCliCommand() {
     ]);
     await runCursorSdkWorker(NodeServices.layer);
   } else {
-    enableCliCompileCache();
+    const startsServer =
+      command === undefined ||
+      command.startsWith("-") ||
+      command === "serve" ||
+      command === "start";
+    if (startsServer) enableServerCompileCache(import.meta.url);
+    else enableCliCompileCache();
     // Windows desktop launches without stdin; attach before reading, except on fast paths using pipes.
     const { attachConsoleStdin } = await import("./cli/consoleStdin.ts");
     attachConsoleStdin();
