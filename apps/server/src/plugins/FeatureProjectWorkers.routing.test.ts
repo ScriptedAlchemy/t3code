@@ -1,3 +1,5 @@
+import * as NodeNet from "node:net";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -112,7 +114,8 @@ const repository = Effect.fn("FeatureProjectWorkersRoutingTest.repository")(func
  * Records every launch in `log`, then answers each request with the project its launch envelope
  * named and the checkout the request named, so a crossed route shows up in the reply.
  */
-const echoWorker = (log: string) => `
+const echoWorker = (log: string, port: number) => `
+import { connect } from "node:net";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 let envelope;
@@ -123,7 +126,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     continue;
   }
   const frame = JSON.parse(line);
-  if (frame.input === "hang") continue;
+  if (frame.input === "hang") {
+    connect(${port}, "127.0.0.1").end();
+    continue;
+  }
   const value = {
     projectId: envelope.project.projectId,
     workspaceRoot: envelope.project.workspaceRoot,
@@ -201,7 +207,19 @@ const setup = Effect.gen(function* () {
     resourceRoot,
     featureResourceDirectory(identity.pluginId, identity.releaseId),
   );
-  const source = echoWorker(log);
+  // The worker connects here once it has read a "hang" request.
+  const hanging = yield* Deferred.make<void>();
+  const server = yield* Effect.acquireRelease(
+    Effect.callback<NodeNet.Server>((resume) => {
+      const listening = NodeNet.createServer((socket) => {
+        socket.destroy();
+        Deferred.doneUnsafe(hanging, Effect.void);
+      });
+      listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
+    }),
+    (listening) => Effect.sync(() => void listening.close()),
+  );
+  const source = echoWorker(log, (server.address() as NodeNet.AddressInfo).port);
   yield* fs.makeDirectory(releaseDirectory, { recursive: true });
   yield* fs.writeFileString(path.join(releaseDirectory, "echo.mjs"), source);
   const bytes = new TextEncoder().encode(source);
@@ -268,7 +286,19 @@ const setup = Effect.gen(function* () {
     query(projectId, worktreePath, "project", "engine", input, repositoryRoot).pipe(
       Effect.flatMap(decodeReply),
     );
-  return { tmp, rootA, rootB, query, ask, registration, launches, stopped, started, exits };
+  return {
+    tmp,
+    rootA,
+    rootB,
+    query,
+    ask,
+    registration,
+    launches,
+    stopped,
+    started,
+    exits,
+    hanging,
+  };
 });
 
 it.live("each project's query reaches only that project's own worker process", () =>
@@ -344,13 +374,14 @@ it.live("interleaved concurrent queries for two projects never cross", () =>
 
 it.live("a restarted worker fails its pending query and serves the next from a new process", () =>
   Effect.gen(function* () {
-    const { ask, registration, started, exits } = yield* setup;
+    const { ask, registration, started, exits, hanging } = yield* setup;
     yield* Queue.takeN(started, 2);
     const before = yield* ask(projectA, null, "before");
     const pending = yield* ask(projectA, null, "hang").pipe(
       Effect.flip,
       Effect.forkChild({ startImmediately: true }),
     );
+    yield* Deferred.await(hanging);
     yield* Queue.offer(exits, undefined);
     const failure = yield* Fiber.join(pending);
     assert.instanceOf(failure, ProjectWorkers.ProjectWorkersError);

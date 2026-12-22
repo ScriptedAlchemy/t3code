@@ -788,8 +788,14 @@ describe("shared feature preview sessions", () => {
           scope,
           operationId: "fresh",
         });
-        const reopened = yield* fresh.open("screen", { ...target, targetId: "next" });
-        expect((yield* fresh.observe(reopened)).observation.purpose).toBe("agent");
+        const refill = (index: number) =>
+          fresh
+            .open("screen", { ...target, targetId: `refill-${index}` })
+            .pipe(Effect.flatMap(fresh.observe));
+        // Exactly the released buffers fit again, so a partly released capture fails.
+        const released = { "delivery close": 8, end: 2, stop: 16 }[release];
+        for (let index = 0; index < released; index++) yield* refill(index);
+        expect((yield* Effect.flip(refill(released))).code).toBe("limit");
       }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
