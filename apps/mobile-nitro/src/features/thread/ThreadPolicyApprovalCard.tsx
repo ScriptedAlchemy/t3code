@@ -131,7 +131,10 @@ export function ThreadPolicyApprovalCard({
           </Text>
         ) : null
       ) : (
-        <View layout={{ gap: 4, padding: 12 }} backgroundColor={theme.subtle} borderRadius={12}>
+        <View
+          layout={{ gap: 4, padding: 12 }}
+          style={{ background: theme.subtle, cornerRadius: 12 }}
+        >
           {held.text === "" ? null : (
             <Text fontSize={14} color={theme.foreground}>
               {held.text}

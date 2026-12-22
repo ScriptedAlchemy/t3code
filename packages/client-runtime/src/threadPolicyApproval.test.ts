@@ -1,10 +1,15 @@
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   pendingPolicyApproval as approval,
   policyApprovalResponseRequest as request,
 } from "./rpc/testkit/threadPolicyClient.ts";
-import { threadPolicyApprovalDisplay } from "./threadPolicyApproval.ts";
+import {
+  hasPendingPolicyApproval,
+  heldApprovalMessageDisplay,
+  threadPolicyApprovalDisplay,
+} from "./threadPolicyApproval.ts";
 
 describe("host approval presentation", () => {
   it("keeps inherited and unauthorized notices readable without response actions", () => {
@@ -94,5 +99,53 @@ describe("host approval presentation", () => {
         permitted: true,
       }).approval.status,
     ).toBe("cancelled");
+  });
+});
+
+describe("held approval message", () => {
+  const display = (
+    status: typeof approval.status,
+    access: { local?: boolean; permitted?: boolean },
+  ) =>
+    threadPolicyApprovalDisplay({
+      approval: { ...approval, status },
+      state: null,
+      local: true,
+      permitted: true,
+      ...access,
+    });
+
+  it("offers a message back only after its approval ends unsent, to someone who may send it", () => {
+    for (const status of ["declined", "expired", "cancelled", "stale"] as const) {
+      expect(display(status, {})).toMatchObject({ showsHeldMessage: true, endedUnsent: true });
+      expect(display(status, { local: false }).endedUnsent).toBe(false);
+      expect(display(status, { permitted: false }).endedUnsent).toBe(false);
+    }
+    expect(display("pending", {})).toMatchObject({ showsHeldMessage: true, endedUnsent: false });
+    expect(display("approved", {})).toMatchObject({ showsHeldMessage: false, endedUnsent: false });
+  });
+
+  it("names context chips and hides the stand-in text of an attachment-only message", () => {
+    const message = { createdBy: "user" as const, attachments: [] };
+    expect(
+      heldApprovalMessageDisplay({
+        ...message,
+        text: "Read [notes.txt](t3-context://v1/file/held-file) first",
+      }),
+    ).toEqual({ text: "Read notes.txt first", attachmentNames: [], restorable: true });
+    expect(
+      heldApprovalMessageDisplay({ ...message, text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT }).text,
+    ).toBe("");
+    expect(
+      heldApprovalMessageDisplay({ ...message, createdBy: "agent", text: "Go on" }).restorable,
+    ).toBe(false);
+  });
+
+  it("warns about a reset only while an approval is waiting", () => {
+    const notice = (status: typeof approval.status) =>
+      ({ type: "system_notice", policyApproval: { ...approval, status } }) as never;
+    expect(hasPendingPolicyApproval(undefined)).toBe(false);
+    expect(hasPendingPolicyApproval([notice("declined")])).toBe(false);
+    expect(hasPendingPolicyApproval([notice("declined"), notice("pending")])).toBe(true);
   });
 });

@@ -1,14 +1,12 @@
-import type {
-  OrchestrationV2TurnItem,
-  ThreadPolicyApproval,
-  ThreadPolicyApprovalMessage,
-} from "@t3tools/contracts";
+import type { ThreadPolicyApproval, ThreadPolicyApprovalMessage } from "@t3tools/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+import type { ThreadStructureTurnItem } from "./state/models.ts";
 
 import type { ThreadPolicyApprovalClientState } from "./rpc/threadPolicyApprovals.ts";
 
@@ -23,7 +21,7 @@ const STATUS_LABELS = {
 
 /** Whether a reset to another policy would leave an approval that can no longer be approved. */
 export function hasPendingPolicyApproval(
-  turnItems: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
+  turnItems: ReadonlyArray<ThreadStructureTurnItem> | undefined,
 ): boolean {
   return (
     turnItems?.some(

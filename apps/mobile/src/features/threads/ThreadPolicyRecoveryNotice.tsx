@@ -93,10 +93,7 @@ export function ThreadPolicyRecoveryNotice(props: {
       </AppText>
       {unavailable && props.approvalsWaiting ? (
         <AppText textRole="footnote" className="text-foreground-muted">
-          <T>
-            After the reset, messages waiting for approval can no longer be approved, but you can
-            put them back in the composer.
-          </T>
+          {gt`After the reset, messages waiting for approval can no longer be approved, but you can put them back in the composer.`}
         </AppText>
       ) : null}
       {error === null ? null : (

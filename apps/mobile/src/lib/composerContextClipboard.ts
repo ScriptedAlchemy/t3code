@@ -197,10 +197,13 @@ export async function importComposerContextClipboard(
   }
 }
 
-type ImportableAttachment = Pick<
-  Extract<ComposerContextRecord, { attachmentId: string }>,
-  "kind" | "attachmentId" | "name" | "mimeType" | "source"
->;
+interface ImportableAttachment {
+  readonly kind: "image" | "file";
+  readonly attachmentId: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly source?: Extract<ComposerContextRecord, { kind: "image" }>["source"];
+}
 
 /** Copies an attachment an environment holds into a file a draft can own. */
 export async function importAttachment(
