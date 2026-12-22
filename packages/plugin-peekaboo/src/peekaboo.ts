@@ -1,9 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Federated adapters run without host filesystem or process services.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeUtil from "node:util";
 
 import {
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
@@ -12,6 +10,7 @@ import {
   type PluginPreviewTarget,
 } from "@t3tools/contracts";
 import type { FeaturePreviewImplementation } from "@t3tools/plugin-api/feature-preview";
+import { runOwnedCommand } from "@t3tools/plugin-api/owned-command";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -20,7 +19,6 @@ import { PNG } from "pngjs";
 import { preview } from "./release.ts";
 
 type Failure = typeof NativePreviewFailure.Type;
-const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const positive = Schema.Int.check(Schema.isGreaterThan(0));
 const identity = {
   pid: positive,
@@ -208,14 +206,13 @@ export const localHost: PeekabooHost = {
     // Snapshot references belong to one long-lived producer, including across CLI invocations.
     const home = NodeOS.userInfo().homedir;
     const socket = NodePath.join(home, "Library/Application Support/Peekaboo/bridge.sock");
-    const result = await run(executable, [...args, "--bridge-socket", socket, "--json"], {
+    // The command can read the screen, so it must not outlive T3.
+    return runOwnedCommand(executable, [...args, "--bridge-socket", socket, "--json"], {
       env: { HOME: home, PATH: "/usr/bin:/bin" },
       signal,
-      timeout: 5000,
+      timeoutMs: 5000,
       maxBuffer: 1024 * 1024,
-      killSignal: "SIGKILL",
     });
-    return result.stdout;
   },
 };
 

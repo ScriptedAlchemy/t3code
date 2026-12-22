@@ -18744,9 +18744,16 @@
   "fef2638aa5e797f4": "Pokaż pełny błąd",
   "81f4297940e2e3fa": "Nie udało się odczytać rozszerzeń funkcji.",
   "ffc76c9049e315ab": "Nie udało się zmienić rozszerzeń funkcji.",
+  "3597eb24bddf2376": [
+    "Odinstalować ",
+    ["pluginId"],
+    " z ",
+    ["environmentLabel"],
+    "? Pliki zostaną usunięte, a przywrócenie poprzedniego wyboru ich nie odzyska. Zapisane dane funkcji pozostaną."
+  ],
   "73c2ae7a56f0cb77": "Rozszerzenia funkcji",
   "f035cb826ddb9cae": "Wersje na hoście",
-  "ea1f9aef834ede55": "Włącz lub wyłącz zweryfikowane rozszerzenia w tym środowisku albo przywróć poprzedni wybór.",
+  "98ce1a5adaeaf401": "Włącz, wyłącz lub odinstaluj zweryfikowane rozszerzenia w tym środowisku albo przywróć poprzedni wybór.",
   "de0d06f057459f58": "Zarządzaj rozszerzeniami",
   "ea92a5fc43bd4333": "Rozszerzenia funkcji",
   "701aa1b1d2d4a0d4": [
@@ -18760,6 +18767,7 @@
   "df0b13d74a5eae90": "Włącz",
   "298ff7a5cf4e2568": "Niedostępne",
   "1c1ddbbd4567f2ab": "Wyłączone",
+  "cc0e82d6578ff61e": "Odinstaluj",
   "ee01c9f48207db74": "Host zastępuje zapisany wybór funkcji.",
   "a4ada5b9652d6b6c": [
     "Zapisano. Uruchom ponownie T3 Code na hoście ",

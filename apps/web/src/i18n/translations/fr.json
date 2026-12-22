@@ -17381,9 +17381,16 @@
   "fef2638aa5e797f4": "Afficher l’erreur complète",
   "81f4297940e2e3fa": "Impossible de consulter les modules complémentaires.",
   "ffc76c9049e315ab": "Impossible de modifier les modules complémentaires.",
+  "3597eb24bddf2376": [
+    "Désinstaller ",
+    ["pluginId"],
+    " de ",
+    ["environmentLabel"],
+    " ? Ses fichiers seront supprimés et le rétablissement de la sélection précédente ne le restaurera pas. Les données enregistrées de la fonctionnalité sont conservées."
+  ],
   "73c2ae7a56f0cb77": "Modules complémentaires",
   "f035cb826ddb9cae": "Versions sur l’hôte",
-  "ea1f9aef834ede55": "Activez ou désactivez les modules vérifiés sur cet environnement, ou rétablissez la sélection précédente.",
+  "98ce1a5adaeaf401": "Activez, désactivez ou désinstallez les modules vérifiés sur cet environnement, ou rétablissez la sélection précédente.",
   "de0d06f057459f58": "Gérer les modules",
   "ea92a5fc43bd4333": "Modules complémentaires",
   "701aa1b1d2d4a0d4": [
@@ -17397,6 +17404,7 @@
   "df0b13d74a5eae90": "Activer",
   "298ff7a5cf4e2568": "Indisponible",
   "1c1ddbbd4567f2ab": "Désactivé",
+  "cc0e82d6578ff61e": "Désinstaller",
   "ee01c9f48207db74": "L’hôte remplace la sélection de fonctionnalités enregistrée.",
   "a4ada5b9652d6b6c": [
     "Enregistré. Redémarrez T3 Code sur ",

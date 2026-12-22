@@ -909,11 +909,13 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
     let remainingBytes = MAX_INSTALLATION_BYTES;
     let remainingCompanionBytes = MAX_COMPANION_SELECTION_BYTES;
     const damagedInventories = new Map<string, string>();
+    const inventories: string[] = [];
     for (const entry of entries) {
       const source = staged?.lockSha256 === entry.lockSha256 ? staged.root : root;
       const local = yield* entry.format === 2
         ? verifyCompanionInstallation(source, entry)
         : verifyLocalFeatureInstallation(source, entry, "installed", remainingBytes);
+      inventories.push(local.inventorySha256);
       if (local.installation.unavailable.length > 0) {
         damagedInventories.set(local.inventorySha256, entry.lockSha256);
       }
@@ -956,7 +958,7 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
       nodeFiles,
       resourceRoots,
     };
-    return { pointer, entries, installation, requestedSelection, damagedInventories };
+    return { pointer, entries, installation, requestedSelection, damagedInventories, inventories };
   },
   Effect.mapError((cause) =>
     isProviderInstallationError(cause)

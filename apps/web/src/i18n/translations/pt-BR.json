@@ -17332,9 +17332,16 @@
   "fef2638aa5e797f4": "Mostrar erro completo",
   "81f4297940e2e3fa": "Não foi possível consultar os complementos de recursos.",
   "ffc76c9049e315ab": "Não foi possível alterar os complementos de recursos.",
+  "3597eb24bddf2376": [
+    "Desinstalar ",
+    ["pluginId"],
+    " de ",
+    ["environmentLabel"],
+    "? Os arquivos serão excluídos e restaurar a seleção anterior não o trará de volta. Os dados salvos do recurso são mantidos."
+  ],
   "73c2ae7a56f0cb77": "Complementos de recursos",
   "f035cb826ddb9cae": "Versões no host",
-  "ea1f9aef834ede55": "Ative ou desative complementos verificados neste ambiente ou restaure a seleção anterior.",
+  "98ce1a5adaeaf401": "Ative, desative ou desinstale complementos verificados neste ambiente ou restaure a seleção anterior.",
   "de0d06f057459f58": "Gerenciar complementos",
   "ea92a5fc43bd4333": "Complementos de recursos",
   "701aa1b1d2d4a0d4": [
@@ -17348,6 +17355,7 @@
   "df0b13d74a5eae90": "Ativar",
   "298ff7a5cf4e2568": "Indisponível",
   "1c1ddbbd4567f2ab": "Desativado",
+  "cc0e82d6578ff61e": "Desinstalar",
   "ee01c9f48207db74": "O host substitui a seleção de recursos salva.",
   "a4ada5b9652d6b6c": [
     "Salvo. Reinicie o T3 Code em ",
