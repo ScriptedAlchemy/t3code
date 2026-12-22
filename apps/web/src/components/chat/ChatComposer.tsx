@@ -5556,30 +5556,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-footer="true"
                   className={cn(
                     "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                    extensionSnapshot && "items-end",
                     pendingUserInputs.length > 0 && "pt-2",
                     showMobilePendingAnswerActions &&
                       speechInput.state.phase === "idle" &&
                       "hidden sm:flex",
                   )}
                 >
-                  {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                  {composerAttachButton ? (
+                    <div className="me-2 flex min-h-9 items-center sm:min-h-8">
+                      {composerAttachButton}
+                    </div>
+                  ) : null}
                   <div
                     data-chat-composer-actions="right"
                     data-chat-composer-transition-actions="true"
                     data-chat-composer-primary-actions-compact={
                       isComposerPrimaryActionsCompact ? "true" : "false"
                     }
-                    className="relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                    className={cn(
+                      "relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2",
+                      extensionSnapshot && "items-end",
+                    )}
                   >
-                    <div
-                      ref={attachExpandedComposerControls}
-                      data-chat-composer-controls="footer"
-                      data-chat-composer-footer-controls="true"
-                      className="relative flex min-w-0 flex-auto items-center justify-end gap-0.5"
-                    >
-                      {composerControls}
+                    <div className="flex min-w-0 flex-1 flex-wrap-reverse items-center justify-end gap-2 *:max-w-full">
+                      <div
+                        ref={attachExpandedComposerControls}
+                        data-chat-composer-controls="footer"
+                        data-chat-composer-footer-controls="true"
+                        className="relative flex min-h-9 min-w-0 flex-auto items-center justify-end gap-0.5 sm:min-h-8"
+                      >
+                        {composerControls}
+                      </div>
+                      {extensionSnapshot ? composerAuxiliaryControls : null}
                     </div>
-                    {renderComposerPrimaryActions(composerAuxiliaryControls)}
+                    {renderComposerPrimaryActions(
+                      extensionSnapshot ? null : composerAuxiliaryControls,
+                    )}
                   </div>
                 </div>
               )}

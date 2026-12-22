@@ -28,6 +28,7 @@ export const stageFeatureFederation = Effect.fn("stageFeatureFederation")(functi
     : [
         ["federation/web", "thread-context"],
         ["transaction/web", "transaction-fixture"],
+        ["scoring/web", "result-scoring-fixture"],
         ...(index ? [["index/web", "index-progress"] as const] : []),
       ];
   for (const [directory, name] of artifacts) {

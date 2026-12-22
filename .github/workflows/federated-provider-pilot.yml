@@ -35,6 +35,10 @@ on:
       - apps/server/src/http.ts
       - apps/server/src/http.test.ts
       - apps/server/scripts/check-feature-federation.ts
+      - apps/server/scripts/check-feature-scoring-runtime.ts
+      - apps/server/scripts/seed-feature-scoring-smoke.ts
+      - apps/server/src/textGeneration/TextGenerators.ts
+      - apps/server/src/textGeneration/textGeneratorDrivers.ts
       - apps/server/scripts/check-feature-preview-runtime.ts
       - apps/server/scripts/check-thread-policy-runtime.ts
       - apps/server/src/orchestration-v2/ThreadPolicy*
@@ -463,6 +467,7 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
 
       - name: Verify the transaction release, command replay, and durable task recovery
         timeout-minutes: 3
@@ -485,6 +490,10 @@ jobs:
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
+
+      - name: Score a checkpoint through the emitted plugin and a configured model API
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-scoring-runtime.ts
 
       - name: Match emitted plugin MCP observations to authorized viewer frames
         timeout-minutes: 3
@@ -666,7 +675,7 @@ jobs:
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
           ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
-          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction)"
+          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction --scoring)"
           {
             printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection"
             printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection"
@@ -728,7 +737,12 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke \
+              --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --federated-grok --composer-plugins --feature-plugins --feature-scoring-smoke \
+              --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/scoring"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --federated-grok --grok-server-unavailable --feature-plugins --feature-server-unavailable \

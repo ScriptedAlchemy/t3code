@@ -238,6 +238,16 @@ export class FeatureResourceRoots extends Context.Reference<ReadonlyMap<string, 
   { defaultValue: () => new Map() },
 ) {}
 
+/**
+ * Installed plugins selected on whose verified code is unavailable. Their persisted, unchanged
+ * finalizations keep scheduling. Their tasks wait for a live registration.
+ * @public
+ */
+export class CodeUnavailableFeatures extends Context.Reference<ReadonlySet<string>>(
+  "t3/plugins/FeatureRuntime/CodeUnavailableFeatures",
+  { defaultValue: () => new Set() },
+) {}
+
 const make = Effect.fn("FeatureRuntime.make")(function* (
   input: unknown,
   remoteLoader: FeatureRemoteLoader,
@@ -265,6 +275,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const taskResources = Option.getOrUndefined(
     yield* Effect.serviceOption(FeatureTaskResources.FeatureTaskResources),
   );
+  const codeUnavailable = yield* CodeUnavailableFeatures;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const unavailableCapability = (release: FeaturePluginRelease) => {
@@ -341,7 +352,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   }
   if (Option.isSome(finalizations)) {
     yield* finalizations.value
-      .reconcile(admitted)
+      .reconcile({
+        ...admitted,
+        plugins: admitted.plugins.map((plugin) =>
+          codeUnavailable.has(plugin.release.pluginId) ? { ...plugin, enabled: true } : plugin,
+        ),
+      })
       .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
   }
   const random = yield* SecureRandom.SecureRandom;
@@ -1662,6 +1678,12 @@ export const layer = Layer.unwrap(
           configured
             ? new Map<string, string>()
             : (installation?.resourceRoots ?? new Map<string, string>()),
+        ),
+      ),
+      Layer.provide(
+        Layer.succeed(
+          CodeUnavailableFeatures,
+          new Set(configured ? [] : installation?.unavailable.map(({ pluginId }) => pluginId)),
         ),
       ),
     );

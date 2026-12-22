@@ -376,7 +376,7 @@ Restart the server and reload the browser after changes. On desktop, fully quit 
 
 Use the environment-based pilot to develop against a running artifact server. An explicit server selection overrides the installed one. An explicit web selection takes effect at build time. Unset `T3CODE_FEATURE_PLUGINS` for both processes to return to the installed selection.
 
-Build the paired releases and stage the browser files from the repository root.
+Build the feature containers and stage the browser files from the repository root.
 
 ```sh
 vp run --filter @t3tools/plugin-thread-context build:federation
@@ -518,7 +518,7 @@ export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts 
 
 In an existing thread, type a draft, attach an image, and choose **Post notice**. Look for **Transaction 1 committed** and **Transaction 1 completed**. The draft and attachment stay in place. If the result is uncertain, choose **Retry notice**. The client reuses the command ID with a fresh request ID. It keeps that ID across thread navigation until confirmation. Reloading the page clears the in-memory ID. To turn off the example, omit `--transaction` and restart both processes with the new selection.
 
-The packaged Linux job uses the same selection at build time. Its matching launch adds `--feature-transaction-smoke` to `--federated-grok --composer-plugins --feature-plugins`. In the `available` artifact directory, inspect `transaction-before.png`, `transaction-after.png`, `feature-transaction.json`, and `feature-transaction-trace.json`. Expect two attributed notices, two journal events, two receipts, revision 2, and one successful task on attempt 1. The missing and mismatched server checks run without the transaction flag.
+The packaged Linux job builds with both `--transaction` and `--scoring`. Its transaction launch adds `--feature-transaction-smoke` to `--federated-grok --composer-plugins --feature-plugins`. In the `available` artifact directory, inspect `transaction-before.png`, `transaction-after.png`, `feature-transaction.json`, and `feature-transaction-trace.json`. Expect two attributed notices, two journal events, two receipts, revision 2, and one successful task on attempt 1. The missing and mismatched server checks run without the transaction flag.
 
 ### Run the index progress example
 
@@ -537,6 +537,26 @@ The build prints a SHA-256 pin for `examples/plugin-thread-context/dist/index-co
 Leaving the thread closes the observer. **Cancel index** commits cancellation. A host Stop interrupts work and preserves the last committed count. Confirm an uncertain command with the same receipt ID before starting again.
 
 Helpers are trusted plugin code. A format 29 companion declares Node scripts in its release inventory. The host runs a private copy with bounded JSON input, output and a deadline. A feature selection supplied through the environment has no verified resource directory. The Linux smoke build copies the companion outside ASAR with `T3CODE_DESKTOP_INDEX_FIXTURE=true`. The packaged CLI still requires the original manifest pin.
+
+### Score completed results
+
+The same example builds a second paired release, `t3/result-scoring-fixture`. When a run completes and its checkpoint commits, a generation task sends the committed final answer to one configured model API with no tools, thread history or workspace files. The task stores the score in the plugin's domain. **Read result score** in the composer and the plugin's read-only MCP tool return the same stored result. The release's `clear` command empties the score and cancels a pending task, so a reply that arrives after Clear never lands.
+
+The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. The task never falls back to a provider session.
+
+To run both features in the explicit pilot, generate the selection with `node scripts/feature-plugin-smoke-selection.ts --scoring`. Omit `--scoring` to return to Thread Context alone. Each plugin needs its own compiled containers. On port 3103, Thread Context uses `/mf-manifest.json` and scoring uses `/scoring/mf-manifest.json`. The browser loads scoring from `/federation/result-scoring-fixture/mf-manifest.json`.
+
+The Node check loads both releases in one host and recovers a ready checkpoint from a temporary copy of the desktop fixture. It checks the loopback request, receipts, event, notice and both plugin reads. It also covers duplicate capture, edits after capture, missing code, matching UI and MCP reads, disable and Clear during generation. The browser check loads both actions in a narrow composer.
+
+The packaged Linux pilot builds with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring` and checks scoring in its own launch with `--feature-scoring-smoke`. The transaction check runs in a separate launch because each one expects a single settled task. The smoke runner seeds a pending checkpoint task in a disposable copy of the launch database and configures a loopback text generator with a fixture key. The packaged worker must send one request with the committed answer, save 87/100 with trigger and completion receipts, and publish a scoring notice. The composer must read the saved score while keeping the draft, attachment and submit control. Look for `scoring/feature-scoring.json` and the before and after screenshots in the `federated-provider-packaged-linux` artifact.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:federation
+node scripts/stage-feature-federation.ts
+node apps/server/scripts/check-feature-scoring-runtime.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
+```
 
 ### Feature state and recovery
 

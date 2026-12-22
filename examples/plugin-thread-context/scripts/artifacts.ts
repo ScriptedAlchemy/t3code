@@ -96,7 +96,7 @@ export const acquireThreadContextArtifacts = (
   acquireArtifacts(
     port,
     artifactDirectories[target],
-    target === "node" ? { transaction: "transaction/node" } : {},
+    target === "node" ? { transaction: "transaction/node", scoring: "scoring/node" } : {},
   );
 
 export const acquirePreviewArtifacts = (port: number) =>
