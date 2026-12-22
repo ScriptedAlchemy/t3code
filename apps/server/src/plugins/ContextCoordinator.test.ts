@@ -1230,6 +1230,26 @@ describe("session transition admission", () => {
     ),
   );
 
+  it.effect("a run added to the live range invalidates the prepared handoff", () =>
+    isolated(
+      Effect.gen(function* () {
+        yield* seedTransitionHistory;
+        const { coordinator } = yield* boot([{ pluginId: "example/context", transition: restart }]);
+        let throughRunOrdinal = 1;
+        const selected = Option.getOrThrow(
+          yield* coordinator.prepareSessionTransition({
+            ...transitionInput,
+            coverage: Effect.sync(() => ({ fromRunOrdinal: 1, throughRunOrdinal })),
+          }),
+        );
+        expect(yield* selected.isCurrent()).toBe(true);
+        // Nothing is written, so the evidence revision cannot catch this instead.
+        throughRunOrdinal = 2;
+        expect(yield* selected.isCurrent()).toBe(false);
+      }),
+    ),
+  );
+
   it.effect("never calls a contributor for missing, partial or replayed history", () =>
     isolated(
       Effect.gen(function* () {
