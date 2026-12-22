@@ -930,6 +930,50 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(mockedExecute).toHaveBeenCalledTimes(2);
       }),
   );
+
+  it.effect.each([
+    { name: "stays put", moved: false, second: "next2", truncated: false },
+    { name: "moves and then moves back", moved: true, second: "next2", truncated: false },
+    {
+      name: "moves on a page that repeats its cursor",
+      moved: true,
+      second: "next",
+      truncated: true,
+    },
+  ])("pins a detail's paged checks to a base only if it holds ($name)", (scenario) =>
+    Effect.gen(function* () {
+      const head = "a".repeat(40);
+      const baseRefOid = "b".repeat(40);
+      const contexts = (name: string, endCursor: string | null) => ({
+        nodes: [checkRun({ name })],
+        pageInfo: { hasNextPage: endCursor !== null, endCursor },
+      });
+      const page = (name: string, cursor: string | null, base = baseRefOid) =>
+        Effect.succeed(output(checkContextsPage([checkRun({ name })], cursor, head, head, base)));
+      const core = coreResponse({
+        headRefOid: head,
+        baseRefOid,
+        commits: {
+          nodes: [
+            { commit: { oid: head, statusCheckRollup: { contexts: contexts("first", "next") } } },
+          ],
+        },
+      });
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(core))));
+      mockedExecute.mockReturnValueOnce(
+        page("second", scenario.second, scenario.moved ? "c".repeat(40) : baseRefOid),
+      );
+      if (!scenario.truncated) mockedExecute.mockReturnValueOnce(page("third", null));
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* api.getPullRequestDetail(pullRequestInput);
+      expect(detail.checksRevisions).toEqual({
+        targetSha: head,
+        ...(!scenario.moved && { baseSha: baseRefOid }),
+      });
+      expect(detail.checksTruncated).toBe(scenario.truncated);
+    }),
+  );
+
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {
       const runOf: Record<string, number> = {

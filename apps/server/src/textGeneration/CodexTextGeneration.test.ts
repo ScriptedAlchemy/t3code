@@ -518,6 +518,11 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       usage: { usageStatus: "unavailable" },
     },
     {
+      name: "a zero placeholder as missing usage",
+      events: [{ type: "turn.completed", usage: { input_tokens: 0, output_tokens: 0 } }],
+      usage: { usageStatus: "unavailable" },
+    },
+    {
       name: "a dropped response, without letting Codex resend it",
       events: [
         { type: "error", message: "Reconnecting... 1/5" },
