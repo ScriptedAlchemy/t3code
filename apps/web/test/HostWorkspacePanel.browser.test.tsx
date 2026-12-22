@@ -410,9 +410,9 @@ it("shows source a panel opens from its own worktree or a child agent's checkout
     result.mockClear();
     const opener = screen.getByRole("button", { name: button });
     await opener.click();
-    await vi.waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith({ status: "completed" }));
     const dialog = page.getByRole("dialog", { name: `Read-only · ${path}:2` });
     await expect.element(dialog.getByText(cwd)).toBeVisible();
+    await vi.waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith({ status: "completed" }));
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(opener).toHaveFocus();
