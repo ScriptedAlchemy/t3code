@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { CommandId, EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { ThreadKindDeclaration } from "./threadPolicy.ts";
 
 const Identifier = Schema.String.check(
   Schema.isNonEmpty(),
@@ -273,5 +274,6 @@ export const ServerFeaturePlugin = Schema.Struct({
   operations: Schema.Array(FeatureOperationDeclaration),
   domains: Schema.optionalKey(Schema.Array(ServerFeatureDomain)),
   subscriptions: Schema.optionalKey(Schema.Array(PluginSubscriptionDeclaration)),
+  threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;

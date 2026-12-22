@@ -126,9 +126,6 @@ export interface OrchestrationEffectExecutorV2Shape {
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
-// Only a new run starts under a policy; steers, restarts and continuations belong to an admitted run.
-const POLICY_GATED_EFFECTS: ReadonlySet<EffectOutbox.OrchestrationEffectV2["request"]["type"]> =
-  new Set(["provider-turn.start"]);
 const POLICY_WAIT_MS = 30_000;
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
@@ -177,60 +174,47 @@ export const layerExecutor: Layer.Layer<
       willRetry: boolean,
       launchSlot?: LaunchSlot,
     ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, launchSlot }).pipe(
-        Effect.catchCauseIf(
-          (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.logWarning(
-              "Last run start attempt failed",
-              { effectId: effect.id, effectType: effect.request.type, runId },
-              cause,
-            ).pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-                  // A failed read cannot identify the attempt. Keep retry ownership
-                  // rather than settling whichever attempt happens to be current.
-                  if (
-                    !ProviderTurnStartService.isProviderTurnStartError(failure) ||
-                    failure.attemptId === undefined ||
-                    failure.rootNodeId === undefined
-                  ) {
-                    return Effect.failCause(cause);
-                  }
-                  return providerTurnStart.failStartingRun({
-                    threadId: effect.threadId,
-                    runId,
-                    attemptId: failure.attemptId,
-                    rootNodeId: failure.rootNodeId,
-                  });
-                }),
+      providerTurnStart
+        .start({
+          threadId: effect.threadId,
+          runId,
+          willRetry,
+          launchSlot,
+          alreadyAdmitted: effect.request.type === "provider-turn.restart",
+        })
+        .pipe(
+          Effect.catchCauseIf(
+            (cause) =>
+              !willRetry && !Cause.hasInterruptsOnly(cause) && !hasThreadPolicyFailure(cause),
+            (cause) =>
+              Effect.logWarning(
+                "Last run start attempt failed",
+                { effectId: effect.id, effectType: effect.request.type, runId },
+                cause,
+              ).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+                    // A failed read cannot identify the attempt. Keep retry ownership
+                    // rather than settling whichever attempt happens to be current.
+                    if (
+                      !ProviderTurnStartService.isProviderTurnStartError(failure) ||
+                      failure.attemptId === undefined ||
+                      failure.rootNodeId === undefined
+                    ) {
+                      return Effect.failCause(cause);
+                    }
+                    return providerTurnStart.failStartingRun({
+                      threadId: effect.threadId,
+                      runId,
+                      attemptId: failure.attemptId,
+                      rootNodeId: failure.rootNodeId,
+                    });
+                  }),
+                ),
               ),
-            ),
-        ),
-      );
-    const threadPolicies = yield* ThreadPolicyRegistry.optionalThreadPolicyRegistry;
-    // Work for a thread whose selected policy is unavailable waits; the worker defers it.
-    const admitThreadPolicy = (effect: EffectOutbox.OrchestrationEffectV2) =>
-      threadPolicies === undefined || !POLICY_GATED_EFFECTS.has(effect.request.type)
-        ? Effect.void
-        : projectionStore.findThread(effect.threadId).pipe(
-            Effect.flatMap((thread) =>
-              thread === null
-                ? Effect.void
-                : projectionStore
-                    .getThreadPolicyBinding(thread)
-                    .pipe(Effect.flatMap((binding) => threadPolicies.resolve(binding))),
-            ),
-            Effect.mapError(
-              (cause) =>
-                new OrchestrationEffectExecutionError({
-                  effectId: effect.id,
-                  effectType: effect.request.type,
-                  cause,
-                }),
-            ),
-          );
+          ),
+        );
     const executeRequest: OrchestrationEffectExecutorV2Shape["execute"] = (effect, options) => {
       const willRetry = options?.willRetry ?? false;
       switch (effect.request.type) {
@@ -933,9 +917,7 @@ export const layerExecutor: Layer.Layer<
       }
     };
     return OrchestrationEffectExecutorV2.of({
-      execute: Effect.fn("OrchestrationEffectExecutorV2.execute")((effect, options) =>
-        admitThreadPolicy(effect).pipe(Effect.andThen(executeRequest(effect, options))),
-      ),
+      execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(executeRequest),
     });
   }),
 );

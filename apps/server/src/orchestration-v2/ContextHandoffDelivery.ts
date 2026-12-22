@@ -305,6 +305,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     /** Ephemeral replacement for this run's sole recovery handoff. Persist canonical history for recovery. */
     readonly transitionSummary?: string;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
+    readonly authorizeInject?: Effect.Effect<void, InjectError>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
     ) => Effect.Effect<boolean, InjectError>;
@@ -665,6 +666,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       }
       yield* persist("pending");
       yield* revalidate();
+      if (input.authorizeInject !== undefined) {
+        yield* input.authorizeInject.pipe(
+          Effect.tapError(() => Effect.forEach(durable, input.persist, { discard: true })),
+        );
+      }
       const injected = yield* input.inject({
         messages: selected.messages,
         context,

@@ -427,6 +427,19 @@ Linked PR detail, activity and checks are separate observations from the host’
 
 The Node check above loads the emitted Thread Context container, binds the scoped host service over temporary SQLite, reads a canonical message across chunks, and resumes from the original cursor after a committed edit. The federation workflow also runs the host evidence, linked-PR race, worker lifecycle and project-change suites. Those tests use controlled provider responses.
 
+### Thread policy recovery
+
+Run the format 29 Node example from the repository root. It serves the emitted artifact on loopback and uses a temporary SQLite database. It needs no provider credentials.
+
+The example builds into `examples/plugin-thread-context/dist/thread-policy/node`. The [paired release](#install-a-paired-release) requires exactly `node` and `web` under `dist/federation`. If you built the policy example there with an older checkout, start with a clean build directory before rebuilding the paired release.
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:thread-policy
+node apps/server/scripts/check-thread-policy-runtime.ts
+```
+
+The check binds the review kind, changes its configuration and forks a thread with independent history. It checks page limits and verifies that shell and projection reads omit configuration. On the first reopen, the loader simulates an unavailable plugin. History stays readable, the accepted command replays and a new send fails. On the next reopen, a new activation accepts a revision-checked change. Look for `Thread policy passed` on success.
+
 ### Feature state and recovery
 
 Use release format 2 for a stateful feature and format 1 for a stateless feature. The selection itself stays at format 1. Each enabled stateful feature reserves a namespace for its plugin ID on the connected environment. The host stores one JSON document of up to 256 KiB per namespace. The thread-context example saves its project label in version 1 and adds a thread label in version 2.

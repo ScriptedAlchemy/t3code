@@ -31,6 +31,10 @@
       "types": "./src/previewMetadata.ts",
       "import": "./src/previewMetadata.ts"
     },
+    "./thread-policy-metadata": {
+      "types": "./src/threadPolicyMetadata.ts",
+      "import": "./src/threadPolicyMetadata.ts"
+    },
     "./client": {
       "types": "./src/client.tsx",
       "import": "./src/client.tsx"
@@ -38,6 +42,7 @@
   },
   "scripts": {
     "build:node-services": "rslib build --config rslib.node-services.config.ts",
+    "build:thread-policy": "rslib build --config rslib.thread-policy-node.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
     "build:preview": "rslib build --config rslib.preview-node.config.ts",

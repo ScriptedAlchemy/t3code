@@ -1,6 +1,13 @@
-import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
+import {
+  PROVIDER_DISPLAY_NAMES,
+  ThreadPolicyRefusal,
+  type ProviderDriverKind,
+} from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
+
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",
@@ -120,6 +127,7 @@ function collectErrorMessages(value: unknown, seen: Set<unknown>): ReadonlyArray
     return value.flatMap((item) => collectErrorMessages(item, seen));
   }
 
+  if (isThreadPolicyRefusal(value)) return [value.message];
   const databaseMessage = databaseErrorMessage(value);
   if (databaseMessage !== undefined) return [databaseMessage];
 

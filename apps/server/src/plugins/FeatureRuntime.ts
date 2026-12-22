@@ -84,7 +84,7 @@ import { DomainCommit } from "./DomainCommit.ts";
 import { TaskRegistry } from "./TaskRegistry.ts";
 import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyRouting from "./ThreadPolicyRouting.ts";
-import { ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
+import { copyThreadKindDeclaration, ThreadPolicyRegistry } from "./ThreadPolicyRegistry.ts";
 import { registerFeatureContributions, type ReadDomain } from "./FeatureContributions.ts";
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
@@ -441,6 +441,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     }
     const advertised = {
       ...releaseIdentity,
+      ...(release.threadKinds && {
+        threadKinds: Object.freeze(release.threadKinds.map(copyThreadKindDeclaration)),
+      }),
       operations: Object.freeze(
         release.operations.map((operation) => Object.freeze({ ...operation })),
       ),

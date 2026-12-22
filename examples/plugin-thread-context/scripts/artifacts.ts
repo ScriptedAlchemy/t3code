@@ -14,6 +14,11 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
+const artifactDirectories = {
+  node: "../dist/federation/node",
+  "thread-policy-node": "../dist/thread-policy/node",
+};
+
 const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
   port: number,
   rootPath: string,
@@ -74,8 +79,10 @@ const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
   }).pipe(Effect.provide(context));
 });
 
-export const acquireThreadContextArtifacts = (port = 3103) =>
-  acquireArtifacts(port, "../dist/federation/node");
+export const acquireThreadContextArtifacts = (
+  port = 3103,
+  target: keyof typeof artifactDirectories = "node",
+) => acquireArtifacts(port, artifactDirectories[target]);
 
 export const acquirePreviewArtifacts = (port: number) =>
   acquireArtifacts(port, "../dist/federation/preview-node");
