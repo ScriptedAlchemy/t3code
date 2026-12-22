@@ -1,17 +1,13 @@
-import * as NodeUtil from "node:util";
-
-import { type ProjectSettingsOverrides } from "@t3tools/contracts";
+import { ProjectSettingsOverrides } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Settings from "../serverSettings.ts";
 
-export function deletedProjectOverridePatch(entry: ProjectSettingsOverrides | undefined) {
-  // Keep cleanup policy for deleted threads; omitting providerInstances would preserve obsolete references in the merge.
-  return entry?.worktreeCleanup !== undefined
-    ? { worktreeCleanup: entry.worktreeCleanup, providerInstances: {} }
-    : null;
-}
+/** Everything a deleted project's overrides lose; its worktrees still follow its cleanup policy. */
+export const deletedProjectOverrideKeys = (
+  Object.keys(ProjectSettingsOverrides.fields) as Array<keyof ProjectSettingsOverrides>
+).filter((key) => key !== "worktreeCleanup");
 
 export const sweep = Effect.gen(function* () {
   const serverSettings = yield* Settings.ServerSettingsService;
@@ -23,19 +19,23 @@ export const sweep = Effect.gen(function* () {
     projects.map((project) => [project.projectId, project]),
   );
 
-  const overrides = Object.entries(settings.projectSettingsOverrides).flatMap(
-    ([projectId, entry]) => {
-      const project = projectsById.get(projectId);
-      if (project?.deletedAt === null) return [];
-      const patch = project ? deletedProjectOverridePatch(entry) : null;
-      if (NodeUtil.isDeepStrictEqual(entry, patch)) return [];
-      return [[projectId, patch] as const];
-    },
-  );
-  if (overrides.length === 0) return;
+  const stale = Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, entry]) => {
+    const project = projectsById.get(projectId);
+    if (project === undefined) return [{ projectId, deleted: false }];
+    return project.deletedAt !== null &&
+      deletedProjectOverrideKeys.some((key) => Object.hasOwn(entry, key))
+      ? [{ projectId, deleted: true }]
+      : [];
+  });
+  if (stale.length === 0) return;
 
   yield* serverSettings.updateSettings({
-    projectSettingsOverrides: Object.fromEntries(overrides),
+    projectSettingsOverrides: Object.fromEntries(stale.map(({ projectId }) => [projectId, null])),
+    projectSettingsOverrideKeys: Object.fromEntries(
+      stale.flatMap(({ projectId, deleted }) =>
+        deleted ? [[projectId, deletedProjectOverrideKeys]] : [],
+      ),
+    ),
   });
 }).pipe(
   Effect.asVoid,

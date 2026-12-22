@@ -673,6 +673,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           kept.projectSettingsOverrides[project]?.defaultThreadPolicySelection,
           "distribution",
         );
+        // An entry built before the policy changed is judged only by the keys it names.
+        const stale = { [project]: { defaultThreadPolicySelection: null, defaultAutoPull: true } };
+        const saved = yield* service.updateSettings(
+          {
+            projectSettingsOverrides: stale,
+            projectSettingsOverrideKeys: { [project]: ["defaultAutoPull"] },
+          },
+          settingsOnly,
+        );
+        assert.deepEqual(saved.projectSettingsOverrides[project], {
+          defaultThreadPolicySelection: "distribution",
+          defaultAutoPull: true,
+        });
+        for (const entry of [stale[project]!, null]) {
+          const refused = yield* service
+            .updateSettings(
+              {
+                projectSettingsOverrides: { [project]: entry },
+                projectSettingsOverrideKeys: { [project]: ["defaultThreadPolicySelection"] },
+              },
+              settingsOnly,
+            )
+            .pipe(Effect.flip);
+          assert.strictEqual(refused.operation, "write-thread-policy-default");
+        }
+        assert.deepEqual(
+          (yield* service.getSettings).projectSettingsOverrides,
+          saved.projectSettingsOverrides,
+        );
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );

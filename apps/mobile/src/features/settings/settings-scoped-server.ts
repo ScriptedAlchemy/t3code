@@ -5,11 +5,13 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ProjectScopedServerSettingKey,
+  type ProjectSettingsOverrides,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import {
   clearProjectSettingsOverrides,
+  projectOverridesPatch,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
 
@@ -82,7 +84,7 @@ export function planMobileScopedSettingsPatch(
     )
   )
     return [];
-  const writes = new Map<EnvironmentId, Record<string, unknown>>();
+  const writes = new Map<EnvironmentId, Record<ProjectId, ProjectSettingsOverrides | null>>();
   for (const target of targets) {
     if (target.projectId === null) continue;
     const current =
@@ -99,12 +101,15 @@ export function planMobileScopedSettingsPatch(
       }
     }
     const overrides = writes.get(target.environment.environmentId) ?? {};
-    overrides[target.projectId] = next;
+    overrides[target.projectId] = next as ProjectSettingsOverrides;
     writes.set(target.environment.environmentId, overrides);
   }
   return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
     environmentId,
-    patch: { projectSettingsOverrides } as ServerSettingsPatch,
+    patch: projectOverridesPatch(
+      projectSettingsOverrides,
+      keys as ProjectScopedServerSettingKey[],
+    ) as ServerSettingsPatch,
   }));
 }
 
@@ -122,7 +127,7 @@ export function planMobileScopedSettingsClear(
   targets: readonly ScopedMobileSettingsTarget[],
   keys: readonly ProjectScopedServerSettingKey[],
 ) {
-  const writes = new Map<EnvironmentId, Record<string, unknown>>();
+  const writes = new Map<EnvironmentId, Record<ProjectId, ProjectSettingsOverrides | null>>();
   for (const target of targets) {
     if (target.projectId === null) continue;
     const overrides = writes.get(target.environment.environmentId) ?? {};
@@ -135,6 +140,6 @@ export function planMobileScopedSettingsClear(
   }
   return [...writes].map(([environmentId, projectSettingsOverrides]) => ({
     environmentId,
-    patch: { projectSettingsOverrides } as ServerSettingsPatch,
+    patch: projectOverridesPatch(projectSettingsOverrides, keys) as ServerSettingsPatch,
   }));
 }
