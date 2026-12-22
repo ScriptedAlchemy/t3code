@@ -8,7 +8,7 @@ import {
   RunId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -133,6 +133,19 @@ export const FeatureContextDeliveryQuery = Schema.Struct({
 });
 export type FeatureContextDeliveryQuery = typeof FeatureContextDeliveryQuery.Type;
 
+/**
+ * Why the native session changed. "unknown" is a reason this build cannot name, stored by a newer
+ * one: treat what was told before the boundary as no longer known to the agent.
+ */
+export const FeatureContextBoundaryReason = Schema.Literals([
+  "identified",
+  "replaced",
+  "compacted",
+  "closed",
+  "rolled-back",
+  "unknown",
+]).pipe(Schema.catchDecoding(() => Effect.succeedSome("unknown" as const)));
+
 export const FeatureContextDeliveryObservation = Schema.Struct({
   sequence: Schema.Int.check(Schema.isGreaterThan(0)),
   kind: Schema.Literals(["delivery", "native-boundary", "erasure"]),
@@ -142,7 +155,7 @@ export const FeatureContextDeliveryObservation = Schema.Struct({
   nativeBoundary: Schema.optionalKey(
     Schema.Struct({
       session: FeatureContextNativeSession,
-      reason: Schema.Literals(["identified", "replaced", "compacted", "closed", "rolled-back"]),
+      reason: FeatureContextBoundaryReason,
     }),
   ),
 });
