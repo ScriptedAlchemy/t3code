@@ -4,7 +4,6 @@ import {
   PeekabooAccessError,
   PeekabooAccessLevel,
   PeekabooExecutionHostId,
-  type FeatureCompanionManagementInput,
   type FeatureCompanionManagementResult,
   type PeekabooAccessInput,
   type PeekabooAccessStatus,
@@ -426,7 +425,7 @@ const peekabooEnabled = (result: FeatureCompanionManagementResult) =>
 
 /** Selection changes take effect on restart, but the old native runtime must stop now. */
 export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(function* (
-  input: FeatureCompanionManagementInput,
+  input: FeaturePluginInstaller.FeatureSelectionInput,
   services: {
     readonly installer: Pick<
       FeaturePluginInstaller.FeaturePluginInstaller["Service"],

@@ -39,8 +39,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -58,7 +60,9 @@ import { ContextRegistry, layer as layerContextRegistry } from "./ContextRegistr
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
+  FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
+  FeatureSelectionCheck,
   FeatureRuntime,
   layerFromSelection,
   type FeatureRemoteLoader,
@@ -115,6 +119,24 @@ const release: FeaturePluginRelease = {
     web: { entry: "/federation/context/v1/web/mf-manifest.json", expose: "./feature" },
   },
 };
+
+const captureLogs = () => {
+  const logged: unknown[] = [];
+  const logger = Logger.make(({ message }) => {
+    logged.push(message);
+  });
+  return { logged, layer: Logger.layer([logger]) };
+};
+
+/** Waits for the catalog the runtime publishes once a plugin settles. */
+const catalogWhere = (
+  runtime: FeatureRuntime["Service"],
+  matches: (plugin: FeatureRuntime["Service"]["catalog"][number]) => boolean,
+) =>
+  runtime.catalogChanges.pipe(
+    Stream.filter(([plugin]) => plugin !== undefined && matches(plugin)),
+    Stream.runHead,
+  );
 
 const layerRecords = (missingProject: boolean, deletedThread: boolean) =>
   Layer.merge(ProjectStore.layer, ProjectionStore.layer).pipe(
@@ -1239,22 +1261,168 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("times out activation, finalizes its resources, and never advertises it", () =>
+  it.effect("a slow plugin starts once in the background and becomes available", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
-      let finalized = 0;
-      const activation = Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          finalized++;
-        }),
-      ).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Effect.never));
-      const fiber = yield* Effect.forkChild(build(fixture({ activate: activation })));
+      const resume = yield* Deferred.make<void>();
+      let activated = 0;
+      const activation = Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(resume)),
+        Effect.andThen(
+          Effect.sync(() => {
+            activated++;
+            return [readContext];
+          }),
+        ),
+      );
+      const { logged, layer } = captureLogs();
+      const fiber = yield* Effect.forkChild(
+        build(fixture({ activate: activation })).pipe(Effect.provide(layer)),
+      );
       yield* Deferred.await(started);
       yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
       const runtime = yield* Fiber.join(fiber);
-      expect(finalized).toBe(1);
-      expect(runtime.catalog[0]?.available).toBe(false);
+      expect(runtime.catalog[0]).toMatchObject({
+        available: false,
+        startup: { status: "starting", phase: "activate", canRetry: false },
+      });
+      expect(yield* runtime.retry(release.pluginId)).toBe("started");
+      yield* TestClock.adjust(5_000);
+      yield* Deferred.succeed(resume, undefined);
+      yield* catalogWhere(runtime, ({ available }) => available);
+      expect(activated).toBe(1);
+      expect(runtime.catalog[0]?.startup).toBeUndefined();
+      expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
+        title: "Canonical thread",
+      });
+      expect(logged).toEqual([
+        [
+          "Feature plugin is still starting",
+          { pluginId: release.pluginId, phase: "activate", elapsedMs: 10_000 },
+        ],
+        [
+          "Feature plugin became available after startup",
+          { pluginId: release.pluginId, durationMs: 15_000 },
+        ],
+      ]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("stops a stuck plugin at the limit and starts it again only when asked", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      let activated = 0;
+      let finalized = 0;
+      const activation = Effect.suspend(() => {
+        activated++;
+        if (activated > 1) return Effect.succeed([readContext]);
+        return Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            finalized++;
+          }),
+        ).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Effect.never));
+      });
+      const { logged, layer } = captureLogs();
+      const fiber = yield* Effect.forkChild(
+        build(fixture({ activate: activation })).pipe(Effect.provide(layer)),
+      );
+      yield* Deferred.await(started);
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      const runtime = yield* Fiber.join(fiber);
+      expect(finalized).toBe(0);
+      yield* TestClock.adjust(FEATURE_PLUGIN_START_LIMIT_MS);
+      yield* catalogWhere(runtime, ({ startup }) => startup?.canRetry === true);
+      expect(runtime.catalog[0]).toMatchObject({ available: false, startup: { status: "failed" } });
+      expect(logged).toContainEqual([
+        "Feature plugin is unavailable",
+        {
+          pluginId: release.pluginId,
+          phase: "activate",
+          reason: "startup-timeout",
+          durationMs: FEATURE_PLUGIN_START_LIMIT_MS,
+        },
+      ]);
+      yield* TestClock.adjust("1 hour");
+      expect({ activated, finalized }).toEqual({ activated: 1, finalized: 1 });
+      yield* Effect.all([runtime.retry(release.pluginId), runtime.retry(release.pluginId)], {
+        concurrency: "unbounded",
+      });
+      yield* catalogWhere(runtime, ({ available }) => available);
+      expect(activated).toBe(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("names a failed activation without logging the plugin's own error", () =>
+    Effect.gen(function* () {
+      const { logged, layer } = captureLogs();
+      const runtime = yield* build(
+        fixture({ activate: Effect.die({ privateDetail: "secret" }) }),
+      ).pipe(Effect.provide(layer));
+      expect(runtime.catalog[0]?.startup?.status).toBe("failed");
+      expect(logged).toContainEqual([
+        "Feature plugin is unavailable",
+        expect.objectContaining({ phase: "activate", reason: "activation-failed" }),
+      ]);
+      expect(JSON.stringify(logged)).not.toContain("secret");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["load", "activate", "retry"] as const)(
+    "never publishes a plugin whose saved release changed during its %s",
+    (during) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        let saved = true;
+        let activated = 0;
+        let finalized = 0;
+        const hold = Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(resume)),
+        );
+        const activation = Effect.gen(function* () {
+          activated++;
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              finalized++;
+            }),
+          );
+          if (during === "retry") return yield* Effect.die("Activation failed");
+          yield* hold;
+          return [readContext];
+        });
+        const featurePlugin = {
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          hostApiVersion: release.hostApiVersion,
+          target: "node",
+          activate: activation,
+        };
+        const fiber = yield* Effect.forkChild(
+          build(
+            fixture({
+              load: () =>
+                Effect.runPromise(
+                  (during === "load" ? hold : Effect.void).pipe(Effect.as({ featurePlugin })),
+                ),
+            }),
+          ).pipe(Effect.provideService(FeatureSelectionCheck, () => Effect.sync(() => saved))),
+        );
+        if (during !== "retry") yield* Deferred.await(started);
+        if (during !== "retry") yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+        const runtime = yield* Fiber.join(fiber);
+        saved = false;
+        if (during === "retry") {
+          yield* catalogWhere(runtime, ({ startup }) => startup?.canRetry === true);
+          expect(yield* runtime.retry(release.pluginId)).toBe("changed");
+        }
+        yield* Deferred.succeed(resume, undefined);
+        yield* catalogWhere(runtime, ({ startup }) => startup?.status === "changed");
+        expect(runtime.catalog[0]?.available).toBe(false);
+        expect(activated).toBe(during === "load" ? 0 : 1);
+        expect(yield* runtime.retry(release.pluginId)).toBe("changed");
+        yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+        expect(finalized).toBe(activated);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("does not activate after the host closes during a state migration", () =>
@@ -1396,6 +1564,7 @@ describe("feature activation and operations", () => {
         if (kind === "deadline") {
           yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
           yield* Fiber.join(fiber);
+          yield* TestClock.adjust(FEATURE_PLUGIN_START_LIMIT_MS);
         } else {
           yield* Scope.close(host, Exit.void);
         }

@@ -167,9 +167,13 @@ export const watchFeatureSubscription = Effect.fn("FeatureClient.watch")(functio
         WS_METHODS.pluginsSubscribe,
         Effect.fn("FeatureClient.prepareSubscription")(function* (session) {
           yield* cancel();
-          const config = yield* Effect.option(session.initialConfig);
+          // The shared session replays its current config, so a plugin that started late is found.
+          const latest = yield* Stream.runHead(session.subscribeServerConfig()).pipe(
+            Effect.option,
+            Effect.map(Option.flatten),
+          );
           const selected = resolveFeatureSubscription(
-            Option.getOrNull(config),
+            Option.isSome(latest) && latest.value.type === "snapshot" ? latest.value.config : null,
             identity,
             subscription,
             scope,

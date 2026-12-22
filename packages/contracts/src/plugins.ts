@@ -290,6 +290,15 @@ export const ServerFeaturePlugin = Schema.Struct({
   /** An active project worker can supply canonical owners of pending requests. */
   projectExecutionEvidence: Schema.optionalKey(Schema.Struct({ includeArchived: Schema.Boolean })),
   available: Schema.Boolean,
+  /** Why an enabled plugin is not available yet. Absent once it is, or when it is off. */
+  startup: Schema.optionalKey(
+    Schema.Struct({
+      /** `changed`: the saved selection no longer holds this release, so a restart decides. */
+      status: Schema.Literals(["starting", "waiting", "failed", "changed"]),
+      phase: Schema.Literals(["load", "activate"]),
+      canRetry: Schema.Boolean,
+    }),
+  ),
   generation: Schema.optionalKey(Identifier),
   operations: Schema.Array(FeatureOperationDeclaration),
   navigationPageSearchTerms: Schema.optionalKey(NavigationPageSearchTerms),

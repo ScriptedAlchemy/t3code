@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type FeatureCompanionManagementInput,
   type FeatureCompanionManagementResult,
+  type ServerFeaturePlugin,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
@@ -27,6 +28,21 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const isManagementError = Schema.is(FeatureCompanionManagementError);
 
+type Startup = NonNullable<ServerFeaturePlugin["startup"]>;
+
+function StartupDescription({ status }: Pick<Startup, "status">) {
+  switch (status) {
+    case "starting":
+      return <T>Still starting. It becomes available here when it is ready.</T>;
+    case "waiting":
+      return <T>Waiting for another plugin it depends on.</T>;
+    case "failed":
+      return <T>Did not start. The server log has the reason.</T>;
+    case "changed":
+      return <T>Changed while it was starting. Restart T3 Code to apply the change.</T>;
+  }
+}
+
 export function FeatureCompanionsDialog({
   environmentId,
   environmentLabel,
@@ -37,6 +53,7 @@ export function FeatureCompanionsDialog({
   const gt = useGT();
   const command = serverEnvironment.manageFeatureCompanions;
   const canManage = useAtomValue(command.permissionAtom(environmentId));
+  const unsettled = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.featurePlugins;
   const manage = useAtomCommand(command, { reportFailure: false });
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<FeatureCompanionManagementResult>();
@@ -57,12 +74,14 @@ export function FeatureCompanionsDialog({
       const fallback =
         input.action === "status"
           ? gt`Could not read feature companions.`
-          : gt`Could not change feature companions.`;
+          : input.action === "retry"
+            ? gt`Could not start the plugin.`
+            : gt`Could not change feature companions.`;
       setError(isManagementError(cause) ? cause.message : fallback);
       return;
     }
     setSaved(result.value);
-    if (input.action !== "status") setChanged(true);
+    if (input.action !== "status" && input.action !== "retry") setChanged(true);
   };
 
   const busy = pending !== undefined;
@@ -86,6 +105,32 @@ export function FeatureCompanionsDialog({
           <T>Manage companions</T>
         </Button>
       </SettingsRow>
+      {unsettled?.map(
+        ({ pluginId, startup }) =>
+          startup && (
+            <SettingsRow
+              key={pluginId}
+              title={pluginId}
+              description={<StartupDescription status={startup.status} />}
+            >
+              {startup.canRetry && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void run({ action: "retry", pluginId })}
+                >
+                  <T>Try again</T>
+                </Button>
+              )}
+            </SettingsRow>
+          ),
+      )}
+      {error && !open && (
+        <p role="alert" className="px-4 py-3 text-sm text-destructive">
+          {error}
+        </p>
+      )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup className="max-w-lg">
           <DialogHeader>

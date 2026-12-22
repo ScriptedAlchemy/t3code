@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
@@ -37,6 +38,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
@@ -57,7 +59,11 @@ import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import { FeatureProjectWorkers } from "./FeatureProjectWorkers.ts";
-import { FeatureRuntime, layerFromSelection } from "./FeatureRuntime.ts";
+import {
+  FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
+  FeatureRuntime,
+  layerFromSelection,
+} from "./FeatureRuntime.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import {
@@ -469,6 +475,41 @@ describe("declared feature services through the real runtime, worker and SQLite"
         yield* Scope.close(scope, Exit.void);
         expect(events.slice(-2)).toEqual(["consumer:closed", "provider:closed"]);
       }).pipe(Effect.provide(host(openRegistries)), Effect.scoped),
+  );
+
+  it.effect("starts a consumer once, after its slow provider finally starts", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const { events, load } = fixture();
+      const held = Promise.withResolvers<void>();
+      const loading = yield* Deferred.make<void>();
+      const slowProvider = (pluginId: string) => {
+        if (pluginId !== providerId) return load(pluginId);
+        Deferred.doneUnsafe(loading, Effect.void);
+        return held.promise.then(() => load(pluginId));
+      };
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const fiber = yield* Effect.forkChild(activate(scope, slowProvider, "provider-first"));
+      yield* Deferred.await(loading);
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      const runtime = yield* Fiber.join(fiber);
+      expect(runtime.catalog.map(({ startup }) => startup?.status)).toEqual([
+        "starting",
+        "waiting",
+      ]);
+      held.resolve();
+      yield* runtime.catalogChanges.pipe(
+        Stream.filter((catalog) => catalog.every(({ available }) => available)),
+        Stream.runHead,
+      );
+      const { taskId } = yield* enqueue("late");
+      expect(yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce()).toBe(true);
+      expect(yield* statusOf(taskId)).toBe("succeeded");
+      expect(events.filter((event) => !event.startsWith("load:"))).toEqual([
+        "provider:acquired",
+        "consumer:activated",
+      ]);
+    }).pipe(Effect.provide(host(openRegistries)), Effect.scoped),
   );
 
   it.effect.each(["contexts", "threadPolicies"] as const)(

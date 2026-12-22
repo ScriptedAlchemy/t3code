@@ -50,6 +50,12 @@ import * as Schema from "effect/Schema";
 import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
 import { readRemoteCompanionFile } from "./remoteFeatureCompanion.ts";
 
+/** Starting a plugin again belongs to the running host, not to its saved selection. */
+export type FeatureSelectionInput = Exclude<
+  FeatureCompanionManagementInput,
+  { readonly action: "retry" }
+>;
+
 const isFeatureSha256 = Schema.is(FeatureSha256);
 
 const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(InstalledFeatureSelection));
@@ -177,7 +183,7 @@ export class FeaturePluginInstaller extends Context.Service<
     readonly add: (source: string, pin: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
     readonly manageCompanions: (
-      input: FeatureCompanionManagementInput,
+      input: FeatureSelectionInput,
     ) => Effect.Effect<FeatureCompanionManagementResult, ProviderInstallationError>;
     readonly selectEditor: (
       id: string | undefined,
@@ -601,7 +607,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   }, Effect.provide(context));
 
   const manageCompanions = Effect.fn("FeaturePluginInstaller.manageCompanions")(function* (
-    input: FeatureCompanionManagementInput,
+    input: FeatureSelectionInput,
   ) {
     if (overridden && input.action !== "status") {
       return yield* new ProviderInstallationError({

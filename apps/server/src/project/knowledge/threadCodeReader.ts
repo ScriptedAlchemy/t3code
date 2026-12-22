@@ -25,14 +25,16 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
   if (!pluginId) return undefined;
 
   const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime));
-  const tool = runtime?.tools.find(
-    (entry) =>
-      entry.pluginId === pluginId &&
-      entry.declaration.localId === "code-query" &&
-      entry.declaration.access === "read" &&
-      entry.declaration.operationId === "code-query" &&
-      entry.version === "1",
-  );
+  // Looked up per read: the plugin may finish starting after this reader is made.
+  const findTool = () =>
+    runtime?.tools.find(
+      (entry) =>
+        entry.pluginId === pluginId &&
+        entry.declaration.localId === "code-query" &&
+        entry.declaration.access === "read" &&
+        entry.declaration.operationId === "code-query" &&
+        entry.version === "1",
+    );
 
   return (
     environmentId: EnvironmentId,
@@ -40,6 +42,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
     isSessionCurrent?: Effect.Effect<boolean>,
   ): ThreadCodeReader =>
     Effect.fn("CodeIntelligence.readThreadCode")(function* (input) {
+      const tool = findTool();
       const requestId = SecureRandom.uuidV4Unsafe();
       const unavailable = new PluginOperationError({
         requestId,
