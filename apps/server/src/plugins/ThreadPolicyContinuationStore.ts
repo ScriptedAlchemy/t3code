@@ -180,6 +180,11 @@ export class ThreadPolicyContinuationStore extends Context.Service<
       threadId: ThreadId,
       reason: "stopped" | "deleted",
     ) => Effect.Effect<void, ContinuationStoreError>;
+    /** Lets a run that Stop reached before it started do policy work again. */
+    readonly reopenRun: (
+      threadId: ThreadId,
+      runId: RunId,
+    ) => Effect.Effect<void, ContinuationStoreError>;
     readonly reconcile: Effect.Effect<void, ContinuationStoreError>;
     readonly notifyAvailable: Effect.Effect<void>;
     readonly awaitAvailable: Effect.Effect<void>;
@@ -835,6 +840,17 @@ const make = Effect.gen(function* () {
         yield* sql.afterCommit(notifyAvailable);
       },
       Effect.mapError(storageError("cancel-thread")),
+    ),
+    reopenRun: Effect.fn("ThreadPolicyContinuationStore.reopenRun")(
+      function* (threadId, runId) {
+        yield* sql`
+          UPDATE plugin_thread_policy_stop_fences AS fence
+          SET stopped_run_ordinal = MIN(fence.stopped_run_ordinal, run.ordinal - 1)
+          FROM orchestration_v2_projection_runs AS run
+          WHERE fence.thread_id = ${threadId} AND run.thread_id = ${threadId} AND run.run_id = ${runId}
+        `;
+      },
+      Effect.mapError(storageError("reopen-run")),
     ),
     notifyAvailable,
     awaitAvailable: Queue.take(available),

@@ -2525,6 +2525,11 @@ const layerBase: Layer.Layer<
               input.threadId,
               input.commandType === "thread.delete" ? "deleted" : "stopped",
             );
+          // Retry reuses the stopped run and its ordinal, so the earlier Stop must not fence it.
+          if (continuations !== undefined && input.commandType === "prepared-run.retry")
+            for (const { event } of storedEvents)
+              if (event.type === "run.updated" && event.payload.status === "preparing")
+                yield* continuations.reopenRun(input.threadId, event.payload.id);
           const domainCancelled =
             domainPlan === undefined || featureDomains === undefined
               ? []
