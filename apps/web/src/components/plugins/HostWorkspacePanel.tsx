@@ -64,6 +64,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
+import { usePluginPresentation } from "./pluginPresentation";
 import { useProjectNavigation } from "./useProjectNavigation";
 import { followedFile } from "./useFollowWorkspacePanel";
 import { createWorkspaceSourceAction } from "./workspaceSource";
@@ -123,6 +124,11 @@ function WorkspacePanelInstance(props: {
 }) {
   const gt = useGT();
   const view = useOwnerWindow();
+  // A renderer cannot follow its canvas into another window's document.
+  const presentation = usePluginPresentation(
+    view === window ? props.entry : undefined,
+    props.scope.environmentId,
+  );
   const navigate = useNavigate();
   const activityKey = JSON.stringify([
     props.scope,
@@ -693,6 +699,7 @@ function WorkspacePanelInstance(props: {
   const panelProps: WorkspacePanelProps = {
     scope,
     ...(projectNavigation && { projectNavigation }),
+    ...(presentation && { presentation }),
     ...(props.entry.followActiveThread &&
       props.followSession && { followSession: props.followSession }),
     activity: owner.controller,

@@ -145,6 +145,8 @@ export interface WorkspacePanelProps {
   readonly projectNavigation?: PluginProjectNavigation;
   /** Opaque identity for visual continuity within one chat view. Grants no access to another scope. */
   readonly followSession?: object;
+  /** The same identity as `PluginPageProps.presentation`. Absent in a thread pop-out window. */
+  readonly presentation?: object | undefined;
   /** Visible destination file displaced by the following panel, when authorized. */
   readonly followFile?: string | undefined;
   /** Local focus in this thread. Composing means recent editor input. Absent when inactive or unavailable. */
@@ -323,8 +325,14 @@ export function scopeWorkspacePanelProps(
     }),
   };
   const scopedKeys = entry.followActiveThread
-    ? (["followFile", "followSession", "operatorPresence", "operatorActivity"] as const)
-    : (["operatorPresence", "operatorActivity"] as const);
+    ? ([
+        "followFile",
+        "followSession",
+        "presentation",
+        "operatorPresence",
+        "operatorActivity",
+      ] as const)
+    : (["presentation", "operatorPresence", "operatorActivity"] as const);
   for (const key of scopedKeys) {
     if (!(key in props)) continue;
     Object.defineProperty(scoped, key, {
