@@ -25,8 +25,10 @@ const message: ThreadPolicyApprovalMessage = {
 };
 
 it("adds nothing to a draft that still holds the message, and only what is gone otherwise", () => {
-  const content = (id: string, draft: Parameters<typeof heldMessageDraftContent>[2]) =>
-    heldMessageDraftContent(message, [{ ...file, id }], draft);
+  const content = (
+    id: string,
+    draft: { text: string; attachments: ReadonlyArray<typeof file & { id: string }> },
+  ) => heldMessageDraftContent(message, [{ ...file, id }], draft);
 
   const first = content("first", { text: "Typed since", attachments: [] })!;
   expect(first).toEqual({
