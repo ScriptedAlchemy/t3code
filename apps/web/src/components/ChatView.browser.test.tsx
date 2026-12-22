@@ -5,9 +5,12 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
+  PlanId,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
   type RuntimeMode,
@@ -17,6 +20,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -27,10 +31,13 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useOperatorPresenceSnapshot } from "~/components/plugins/useOperatorPresence";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
+import { environmentThreadDetails } from "~/state/threads";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   ENVIRONMENT_ID,
@@ -41,6 +48,7 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
 
@@ -490,12 +498,18 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
-it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
+it("a rejected send leaves the timeline and tells panels nothing, unlike an accepted one", async () => {
   const thread = threadWithHistory("rejected-send", 1);
+  let hold = true;
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    holdCommand: (command) => command.type === "message.dispatch",
+    holdCommand: (command) => hold && command.type === "message.dispatch",
   });
+  const actions = vi.fn((event: Event) => "detail" in event && event.detail);
+  document.addEventListener("t3:operator-action", actions);
+  using _actions = {
+    [Symbol.dispose]: () => document.removeEventListener("t3:operator-action", actions),
+  };
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -524,6 +538,18 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
   expect(editor.element().textContent).toContain("Next draft");
+
+  expect(actions).not.toHaveBeenCalled();
+  hold = false;
+  // A script pressing the button sends, and tells panels nothing.
+  document
+    .querySelector<HTMLButtonElement>('[data-chat-composer-form] button[type="submit"]')!
+    .click();
+  await expect.poll(() => editor.element().textContent).toBe("");
+  await userEvent.click(editor);
+  await userEvent.keyboard("Typed by hand{Enter}");
+  await vi.waitFor(() => expect(actions).toHaveReturnedWith({ kind: "sent" }));
+  expect(actions).toHaveBeenCalledOnce();
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
@@ -1208,6 +1234,123 @@ it("opening the right panel keeps the chat on screen", async () => {
     expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
   );
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+});
+
+function ObservedActivity({ threadId }: { threadId: ThreadId }) {
+  const { activity } = useOperatorPresenceSnapshot(
+    window,
+    scopeThreadRef(ENVIRONMENT_ID, threadId),
+    PROJECT_ID,
+    "observer",
+  );
+  return <output aria-label={`${threadId} activity`}>{JSON.stringify(activity ?? null)}</output>;
+}
+
+it("reports what the user views to its own thread only", async () => {
+  const history = threadWithHistory("viewed", 1);
+  const { threadId, runId, startedAt, completedAt, updatedAt } = history.items[0]!;
+  const thread: FakeThread = {
+    ...history,
+    items: [
+      ...history.items,
+      {
+        id: TurnItemId.make("viewed-plan"),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: null,
+        startedAt,
+        completedAt,
+        updatedAt,
+        type: "proposed_plan",
+        planId: PlanId.make("viewed-plan"),
+        markdown: "# Fixture plan\n\nKeep the layout.",
+        streaming: false,
+      },
+    ],
+  };
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread, threadWithHistory("elsewhere", 1)]);
+  using _linkedThread = answerRpc(WS_METHODS.peerLinksSubscribeThread, () => {
+    const { data } = appAtomRegistry.get(environmentThreadDetails.stateAtom(ref));
+    const projection = Option.getOrThrow(data);
+    return Stream.concat(
+      Stream.make(
+        {
+          kind: "snapshot",
+          snapshotSequence: 1,
+          projection: {
+            ...projection,
+            thread: { ...projection.thread, id: ThreadId.make("linked"), title: "Linked thread" },
+          },
+        },
+        { kind: "synchronized" },
+      ),
+      Stream.never,
+    );
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("viewed: question 0")).toBeVisible();
+  await using observers = await render(
+    <>
+      <ObservedActivity threadId={thread.id} />
+      <ObservedActivity threadId={ThreadId.make("elsewhere")} />
+    </>,
+    // Observes the app's document from outside its router.
+    { router: false },
+  );
+  await userEvent.click(page.getByTestId("composer-editor"));
+
+  const panel = useRightPanelStore.getState();
+  const surface = "[data-right-panel-surface-content]";
+  const views = [
+    // The press also focuses the timeline around the plan, which must not replace it.
+    { target: "[data-timeline-row-kind='proposed-plan'] h3", activity: { kind: "plan" } },
+    { target: "[data-message-role='user']", activity: { kind: "history" } },
+    {
+      open: () =>
+        panel.openLinkedThread(ref, {
+          viaEnvironmentId: ENVIRONMENT_ID,
+          environmentId: EnvironmentId.make("linked-environment"),
+          threadId: ThreadId.make("linked"),
+          label: "Linked",
+          title: "Linked thread",
+        }),
+      target: `${surface} [data-message-role='user']`,
+      activity: null,
+    },
+    { target: `${surface} [data-timeline-row-kind='proposed-plan'] h3`, activity: null },
+  ];
+  for (const { open, target, activity } of views) {
+    if (open) await act(open);
+    const element = await vi.waitFor(() => {
+      const found = document.querySelector(target);
+      expect(found).toBeVisible();
+      return found!;
+    });
+    await userEvent.click(element);
+    await act(() => {});
+    expect(observers.getByLabelText("viewed activity")).toHaveTextContent(JSON.stringify(activity));
+    expect(observers.getByLabelText("elsewhere activity")).toHaveTextContent("null");
+  }
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {

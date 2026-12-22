@@ -521,6 +521,7 @@ export function useComposerSend(input: ComposerSendInput) {
       readonly preparation: ComposerPreparation;
     },
     routedPreparation?: ComposerPreparation,
+    confirmOperatorSend?: () => void,
   ) => {
     e?.preventDefault();
     const preparation = detachedOverride ? detachedOverride.preparation : routedPreparation;
@@ -1022,7 +1023,7 @@ export function useComposerSend(input: ComposerSendInput) {
           replyTo,
         },
         setThreadError,
-        { dispatchMode, submissionIntent },
+        { dispatchMode, submissionIntent, confirmOperatorSend },
       );
       return;
     }
@@ -1274,6 +1275,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
         interactionMode: followUp.interactionMode,
       });
+      if (followUpSent) confirmOperatorSend?.();
       if (!followUpSent) {
         restorePlanFollowUpComposer({
           snapshot: {
@@ -2145,6 +2147,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        confirmOperatorSend?.();
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
@@ -2436,6 +2439,7 @@ export function useComposerSend(input: ComposerSendInput) {
     mode?: ComposerDispatchMode,
     intent?: ComposerSubmissionIntent,
     annotation?: Parameters<typeof onSend>[3],
+    confirmOperatorSend?: () => void,
   ) => {
     const args = [
       event,
@@ -2444,6 +2448,7 @@ export function useComposerSend(input: ComposerSendInput) {
       annotation,
       undefined,
       captureComposerPreparation(environmentId, composerTargetKey(composerDraftTarget)),
+      confirmOperatorSend,
     ] as const;
     event?.preventDefault();
     const workspaceDefault =

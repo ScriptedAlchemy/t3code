@@ -224,7 +224,9 @@ const startLocalBackend = Effect.gen(function* () {
     environment.isDevelopment || pilot !== undefined
       ? undefined
       : yield* environment.providerActivation.pipe(
-          Effect.flatMap((pin) => readProviderInstallation(environment.stateDir, pin)),
+          Effect.flatMap((pin) =>
+            readProviderInstallation(environment.stateDir, pin, environment.packagedPluginDefaults),
+          ),
           Effect.map(
             (installed) =>
               installed && {
@@ -232,17 +234,19 @@ const startLocalBackend = Effect.gen(function* () {
                 webFiles: installed.webFiles,
               },
           ),
-          Effect.catch(() =>
-            logBootstrapWarning(
-              "Cannot read installed provider plugins. Run t3 plugins status.",
-            ).pipe(Effect.as(undefined)),
+          Effect.catch((error) =>
+            logBootstrapWarning("Cannot read the provider plugin selection.", {
+              problem: error.message,
+            }).pipe(Effect.as(undefined)),
           ),
         );
   const features =
     environment.isDevelopment || featurePilot !== undefined
       ? undefined
       : yield* environment.featureActivation.pipe(
-          Effect.flatMap((pin) => readFeatureInstallation(environment.stateDir, pin)),
+          Effect.flatMap((pin) =>
+            readFeatureInstallation(environment.stateDir, pin, environment.packagedPluginDefaults),
+          ),
           Effect.map(
             (installed) =>
               installed && {
@@ -250,10 +254,10 @@ const startLocalBackend = Effect.gen(function* () {
                 webFiles: installed.webFiles,
               },
           ),
-          Effect.catch(() =>
-            logBootstrapWarning(
-              "Cannot read installed features. Run t3 plugins feature status.",
-            ).pipe(Effect.as(undefined)),
+          Effect.catch((error) =>
+            logBootstrapWarning("Cannot read the feature plugin selection.", {
+              problem: error.message,
+            }).pipe(Effect.as(undefined)),
           ),
         );
   yield* electronProtocol.registerDesktopProtocol({

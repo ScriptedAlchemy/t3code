@@ -7,12 +7,14 @@ import {
 } from "@t3tools/contracts";
 import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-requests";
 import { msg, useGT, useMessages } from "gt-react";
-import { memo } from "react";
+import { AsyncResult } from "effect/reactivity";
+import { memo, use, useRef } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { OperatorActionContext } from "./useOperatorAction";
 import type { Unresolved } from "~/i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
 
@@ -56,6 +58,20 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
 }: ComposerPendingApprovalActionsProps) {
   const gt = useGT();
   const m = useMessages();
+  const captureOperatorAction = use(OperatorActionContext);
+  const menuInputRef = useRef<{ readonly isTrusted: boolean } | null>(null);
+  const respond = async (
+    decision: ProviderApprovalDecision,
+    event: { readonly isTrusted: boolean },
+  ) => {
+    if (disabled || isResponding || !canRespond) return;
+    const confirmApproval =
+      decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways"
+        ? captureOperatorAction("approved", event)
+        : undefined;
+    const result = await onRespondToApproval(requestId, decision);
+    if (AsyncResult.isAsyncResult(result) && AsyncResult.isSuccess(result)) confirmApproval?.();
+  };
   const canRememberApproval = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   // Provider options carry server-authored labels; only the built-in defaults are translated.
   const options: ReadonlyArray<ProviderApprovalOption> =
@@ -77,11 +93,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         const buttonProps = {
           disabled: disabled || isResponding || !canRespond,
           "aria-description": option.warning,
-          onClick: () => {
-            if (!disabled && !isResponding && canRespond) {
-              void onRespondToApproval(requestId, option.decision);
-            }
-          },
+          onClick: (event: React.MouseEvent) => void respond(option.decision, event),
         };
         const content = (
           <>
@@ -122,9 +134,19 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                   key={option.decision}
                   disabled={disabled || isResponding || !canRespond}
                   aria-description={option.warning}
-                  onClick={() => {
-                    if (!disabled && !isResponding && canRespond)
-                      void onRespondToApproval(requestId, option.decision);
+                  // The menu turns a key press, or a drag released on an item, into a scripted
+                  // click, so trust that input instead.
+                  onKeyDown={(event) => {
+                    menuInputRef.current =
+                      event.key === "Enter" || event.key === " " ? event : null;
+                  }}
+                  onPointerUp={(event) => {
+                    menuInputRef.current = event;
+                  }}
+                  onClick={(event) => {
+                    const input = event.isTrusted ? event : (menuInputRef.current ?? event);
+                    menuInputRef.current = null;
+                    void respond(option.decision, input);
                   }}
                 >
                   {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}

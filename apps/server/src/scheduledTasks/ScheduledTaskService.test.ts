@@ -13,6 +13,7 @@ import {
   type ScheduledTaskUpsertInput,
   SecretRef,
   ThreadId,
+  ThreadPolicyRefusal,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -41,6 +42,7 @@ import {
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
@@ -1318,11 +1320,30 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a launch that fails because the project is gone records that reason", () =>
+it.effect("a launch that fails because the project is gone or its policy refuses says so", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    let refuse = false;
     const layer = makeScheduledTaskServiceLayer({
       sql,
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (input) =>
+          refuse
+            ? Effect.fail(
+                new ThreadLaunchService.ThreadLaunchError({
+                  operation: "create-thread",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  cause: new ThreadPolicyRefusal({
+                    threadId: ThreadId.make("thread:refused"),
+                    reason: "unavailable",
+                    detail: "settings.json was rejected.",
+                  }),
+                }),
+              )
+            : real.launch(input),
+      }),
       scheduler: { register: () => Effect.void },
     });
     yield* Effect.gen(function* () {
@@ -1345,6 +1366,9 @@ it.effect("a launch that fails because the project is gone records that reason",
 
       assert.equal(task.lastRunStatus, "failed");
       assert.equal(task.lastRunError, "Project not found.");
+      refuse = true;
+      const refused = yield* service.runNow({ id });
+      assert.equal(refused.task.lastRunError, "settings.json was rejected.");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

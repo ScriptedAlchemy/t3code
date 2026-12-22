@@ -73,6 +73,7 @@ on:
       - apps/server/src/mcp/McpSessionRegistry.ts
       - apps/server/src/orchestration-v2/ProviderSessionManager.ts
       - apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
+      - apps/server/scripts/paired-preview-proof.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
@@ -143,6 +144,8 @@ on:
       - packages/client-runtime/src/registry/**
       - packages/client-runtime/src/state/server.ts
       - packages/client-runtime/src/state/orchestrationV2Projection*
+      - packages/client-runtime/src/state/pluginPreviews.ts
+      - packages/client-runtime/scripts/check-remote-preview.ts
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/rpc/threadPolicies*
@@ -181,6 +184,8 @@ on:
       - scripts/build-desktop-artifact.ts
       - scripts/smoke-desktop-app.ts
       - scripts/release-smoke.ts
+      - scripts/pack-feature-plugin.ts
+      - scripts/pack-provider-plugin.ts
       - scripts/provider-plugin-smoke-selection.ts
       - scripts/composer-plugin-smoke-selection.ts
       - scripts/stage-composer-federation.ts
@@ -239,6 +244,7 @@ jobs:
           evals/mcp-tool-use
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts scripts/lib/featureTransactionSmokeEvidence.ts
+          scripts/lib/pack-plugin.ts scripts/pack-feature-plugin.ts scripts/pack-provider-plugin.ts scripts/provider-plugin-smoke-selection.ts
 
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-memory-plan --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-peekaboo --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
@@ -503,6 +509,9 @@ jobs:
         run: |
           vp run --filter @t3tools/plugin-thread-context build:preview
           node apps/server/scripts/check-feature-preview-runtime.ts
+          # The opt-in exact-window path, against a disposable fake CLI: no Mac, display or permission.
+          T3_PEEKABOO_PROOF_FAKE_CLI=1 node apps/server/scripts/check-feature-preview-runtime.ts
+          T3_PEEKABOO_PROOF_FAKE_CLI=1 T3_PEEKABOO_PROOF_CLICK_AT=12,16 node apps/server/scripts/check-feature-preview-runtime.ts
 
       - name: Verify the emitted Node thread policy across SQLite reopens
         timeout-minutes: 3

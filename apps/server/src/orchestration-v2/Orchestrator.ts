@@ -236,7 +236,6 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../mcp/delegatedTaskModes.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
@@ -309,7 +308,7 @@ import {
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
-import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { planThreadDeletion, threadOwnedAttachmentIds } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { assistedLearningEffects } from "../project/knowledge/assistedLearningSchedule.ts";
@@ -2208,19 +2207,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.workflowRun !== undefined
     )
       return resolveThreadPolicy(command.threadId, BUILTIN_CHAT_POLICY_BINDING);
-    return serverSettings.getSettings.pipe(
-      Effect.tapError((cause) =>
-        Effect.logWarning("Cannot read the thread policy default", { cause }),
-      ),
+    return serverSettings.getThreadPolicyDefault(command.projectId).pipe(
       Effect.mapError(
-        () =>
-          new ThreadPolicyRefusal({ threadId: commandThreadId(command), reason: "unavailable" }),
+        ({ message }) =>
+          new ThreadPolicyRefusal({
+            threadId: command.threadId,
+            reason: "unavailable",
+            detail: message,
+          }),
       ),
-      Effect.flatMap((settings) =>
-        ThreadPolicyRegistry.resolveThreadPolicyDefault(
-          resolveProjectSettings(settings, command.projectId).settings.defaultThreadPolicySelection,
-          threadPolicies,
-        ).pipe(toPolicyRefusal(command.threadId)),
+      Effect.flatMap((selection) =>
+        ThreadPolicyRegistry.resolveThreadPolicyDefault(selection, threadPolicies).pipe(
+          toPolicyRefusal(command.threadId),
+        ),
       ),
     );
   };
@@ -19722,30 +19721,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: deletion.threadId, cause }),
               ),
             );
-          const attachmentIds = new Set(
-            yield* projectionStore
-              .getThreadAttachmentIds(deletion.threadId)
-              .pipe(mapDispatchError(command)),
-          );
-          const capturedAttachments =
-            approvalStore === undefined
-              ? []
-              : yield* approvalStore
-                  .getThreadAttachmentIds(deletion.threadId)
-                  .pipe(mapDispatchError(command));
-          if (capturedAttachments.length > 0) {
-            const projectedAttachments = yield* projectionStore
-              .getThreadAttachmentIds(deletion.threadId, { includeShownByLiveFork: true })
-              .pipe(mapDispatchError(command));
-            // Proposals can reuse historical files that a live fork still displays.
-            const retained = new Set(projectedAttachments.filter((id) => !attachmentIds.has(id)));
-            for (const id of capturedAttachments) if (!retained.has(id)) attachmentIds.add(id);
-          }
+          const attachmentIds = yield* threadOwnedAttachmentIds({
+            threadId: deletion.threadId,
+            projections: projectionStore,
+            approvals: approvalStore,
+          }).pipe(mapDispatchError(command));
           return yield* mapDispatchError(command)(
             planThreadDeletion({
               command: deletion,
               projection,
-              attachmentIds: Array.from(attachmentIds),
+              attachmentIds,
               now,
               idAllocator,
             }),
@@ -19760,7 +19745,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
               ),
             );
-          if (usage.runs.length > 0 || usage.messages.length > 0) {
+          // A message awaiting approval has neither until the user answers.
+          const awaitingApproval =
+            approvalStore !== undefined &&
+            (yield* approvalStore
+              .hasPending(command.threadId, DateTime.formatIso(now))
+              .pipe(mapDispatchError(command)));
+          if (usage.runs.length > 0 || usage.messages.length > 0 || awaitingApproval) {
             return { events: [], effects: [] };
           }
         }
@@ -22592,17 +22583,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request,
         );
       }
-      return yield* ThreadPolicyRegistry.admitThreadPolicyDelegation(
-        serverSettings.getSettings.pipe(
-          Effect.flatMap((settings) =>
-            ThreadPolicyRegistry.resolveThreadPolicyDefault(
-              resolveProjectSettings(settings, policy.projectId).settings
-                .defaultThreadPolicySelection,
-              threadPolicies,
-            ),
-          ),
+      const label = `for project ${policy.projectId}`;
+      const selection = yield* serverSettings.getThreadPolicyDefault(policy.projectId).pipe(
+        Effect.mapError(
+          ({ message }) =>
+            new ThreadPolicyRegistry.ThreadPolicyDelegationRefusal({
+              policy: label,
+              reason: "unavailable",
+              detail: message,
+            }),
         ),
-        `for project ${policy.projectId}`,
+      );
+      return yield* ThreadPolicyRegistry.admitThreadPolicyDelegation(
+        ThreadPolicyRegistry.resolveThreadPolicyDefault(selection, threadPolicies),
+        label,
         request,
       );
     }),

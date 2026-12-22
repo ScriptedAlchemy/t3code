@@ -8500,9 +8500,9 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "does not offer a wake again when cancelled before its first root frame, but offers the next",
-    () =>
+  it.effect.each(["onRunEndedWithoutStarting", "dropWake"] as const)(
+    "does not offer a wake again after %s before its first root frame, but offers the next",
+    (release) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Start an agent in the background.");
@@ -8519,11 +8519,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
 
         yield* h.claude.emitAndWait(wakeNotification);
         const first = yield* h.awaitContinuation(1);
-        yield* first.onRunEndedWithoutStarting!();
+        yield* first[release]!();
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.claude.emitAndWait(wakeAssistant);
         yield* h.claude.emitAndWait(wakeResult);
         assert.lengthOf(h.continuationRequests, 1);
+        assert.isFalse(yield* h.runtime.hasPendingBackgroundWork!);
 
         yield* h.claude.emitAndWait(F.init());
         yield* h.awaitContinuation(2);
