@@ -56,6 +56,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
+import { RpcClientError } from "effect/rpc";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -629,6 +630,15 @@ describe("waitForRevertedMessage", () => {
       styleChanges: [],
     };
     const draft = () => useComposerDraftStore.getState().getComposerDraft(threadRef);
+    const otherFiles = (length: number) =>
+      Array.from({ length }, (_, index) => ({
+        type: "file" as const,
+        id: `file-${index}`,
+        name: `${index}.txt`,
+        mimeType: "text/plain",
+        sizeBytes: 1,
+        file: new File(["x"], `${index}.txt`),
+      }));
 
     function setup() {
       const { state, projection } = projectionAtom();
@@ -657,7 +667,11 @@ describe("waitForRevertedMessage", () => {
       const rewind = (
         text: string,
         records: ReadonlyArray<ComposerContextRecord> = [],
-        options: { readonly withFile?: boolean; readonly pending?: boolean } = {},
+        options: {
+          readonly withFile?: boolean;
+          readonly withScreenshot?: boolean;
+          readonly pending?: boolean;
+        } = {},
       ) =>
         rewindToMessage({
           message: {
@@ -669,17 +683,30 @@ describe("waitForRevertedMessage", () => {
             updatedAt: "2026-03-29T00:00:10.000Z",
             text,
             context: { version: 1, records },
-            attachments: options.withFile
-              ? [
-                  {
-                    type: "file",
-                    id: ChatAttachmentId.make("sent-file"),
-                    name: "notes.txt",
-                    mimeType: "text/plain",
-                    sizeBytes: 5,
-                  },
-                ]
-              : [],
+            attachments: [
+              ...(options.withFile
+                ? [
+                    {
+                      type: "file" as const,
+                      id: ChatAttachmentId.make("sent-file"),
+                      name: "notes.txt",
+                      mimeType: "text/plain",
+                      sizeBytes: 5,
+                    },
+                  ]
+                : []),
+              ...(options.withScreenshot
+                ? [
+                    {
+                      type: "image" as const,
+                      id: ChatAttachmentId.make("sent-screenshot"),
+                      name: "button.png",
+                      mimeType: "image/png",
+                      sizeBytes: 5,
+                    },
+                  ]
+                : []),
+            ],
           },
           environmentId: threadRef.environmentId,
           routeThreadRef: threadRef,
@@ -693,7 +720,7 @@ describe("waitForRevertedMessage", () => {
             AsyncResult.success({ relativeUrl: "data:text/plain,notes", expiresAt: 0 }) as never,
           revertThreadCheckpoint: revert,
         });
-      return { rewind, revert, toast };
+      return { rewind, revert, confirm, toast };
     }
 
     it("a request to implement a plan, in full", async () => {
@@ -705,9 +732,24 @@ describe("waitForRevertedMessage", () => {
 
     it("a message that is only a page annotation", async () => {
       const { rewind, toast } = setup();
-      const result = await rewind(chip(annotation), [annotation]);
+      const screenshot = {
+        version: 1 as const,
+        kind: "image" as const,
+        contextId: ComposerContextId.make("image_button"),
+        label: "button.png",
+        attachmentId: "sent-screenshot",
+        name: "button.png",
+        mimeType: "image/png",
+        sizeBytes: 5,
+      };
+      const result = await rewind(
+        chip(annotation),
+        [{ ...annotation, screenshotContextId: screenshot.contextId }, screenshot],
+        { withScreenshot: true },
+      );
       expect(result.prompt).toContain("t3-context://v1/preview-annotation/");
       expect(draft()?.previewAnnotations).toMatchObject([{ comment: "Make this blue" }]);
+      expect(draft()?.images.map(({ id }) => id)).toEqual([draft()?.previewAnnotations[0]?.id]);
       expect(toast).not.toHaveBeenCalled();
     });
 
@@ -766,22 +808,80 @@ describe("waitForRevertedMessage", () => {
       }
     });
 
+    const lostConnection = AsyncResult.failure(
+      Cause.fail(
+        new RpcClientError.RpcClientError({
+          reason: new RpcClientError.RpcClientDefect({ message: "Socket closed", cause: null }),
+        }),
+      ),
+    ) as never;
+
+    it("the message when the connection drops before the server answers", async () => {
+      const { rewind, revert } = setup();
+      revert.mockResolvedValue(lostConnection);
+      const { error, prompt } = await rewind("Check the build");
+      expect(error).toContain("Socket closed");
+      expect(prompt).toBe("Check the build");
+      expect(draft()?.prompt).toBe("Check the build");
+    });
+
+    it("one copy when the user rewinds again after no answer", async () => {
+      const { rewind, revert, confirm } = setup();
+      revert.mockResolvedValue(lostConnection);
+      const again = () => rewind("Check the build", [], { withFile: true });
+      await again();
+      await again();
+      expect(draft()?.prompt).toBe("Check the build");
+      const [copy] = draft()!.files;
+      expect(draft()?.files).toEqual([copy]);
+
+      // Marked, so no approval can be taken for it.
+      expect(draft()?.restoredMessages?.map(({ approvalId }) => approvalId)).toEqual([
+        `rewind:${messageId}`,
+      ]);
+
+      // A full draft that already holds the file has room for it.
+      useComposerDraftStore
+        .getState()
+        .addFiles(threadRef, otherFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1));
+      revert.mockImplementation(confirm);
+      expect(await again()).toEqual({ error: null, prompt: "Check the build" });
+      expect(draft()?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+    });
+
+    it("one copy when the user rewinds again after a timeout, or a second once it was edited", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const { rewind, revert } = setup();
+        revert.mockResolvedValue(AsyncResult.success(undefined));
+        const timedOut = async () => {
+          const result = rewind("Check the build", [], { withFile: true });
+          await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+          await vi.advanceTimersByTimeAsync(120_000);
+          return result;
+        };
+        await timedOut();
+        await timedOut();
+        expect(draft()?.prompt).toBe("Check the build");
+        expect(draft()?.files).toHaveLength(1);
+
+        useComposerDraftStore.getState().setPrompt(threadRef, "Check the build twice");
+        await timedOut();
+        expect(draft()?.prompt).toBe("Check the build twice\n\nCheck the build");
+        expect(draft()?.files).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("nothing when the rewind does not start or is refused", async () => {
       const { rewind, revert } = setup();
       expect(await rewind("Check the build", [], { pending: true })).toEqual({
         error: "Wait for attachments to finish preparing before rewinding.",
       });
-      useComposerDraftStore.getState().addFiles(
-        threadRef,
-        Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
-          type: "file" as const,
-          id: `file-${index}`,
-          name: `${index}.txt`,
-          mimeType: "text/plain",
-          sizeBytes: 1,
-          file: new File(["x"], `${index}.txt`),
-        })),
-      );
+      useComposerDraftStore
+        .getState()
+        .addFiles(threadRef, otherFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS));
       const before = draft();
       expect(await rewind("Check the build", [], { withFile: true })).toEqual({
         error: "Make room for this message's attachments in the composer before rewinding.",

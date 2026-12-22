@@ -52,6 +52,7 @@ export type RestorableHeldMessage = ThreadPolicyApprovalMessage & {
 
 /** What restoring one held message put in a draft. Saved with the draft and cleared with it. */
 export const RestoredHeldMessage = Schema.Struct({
+  /** The approval it came from, or `rewind:` and the message's id for one put back by a rewind. */
   approvalId: Schema.String,
   /** Its text as the draft received it, or null when saved after the user deleted it. */
   text: Schema.NullOr(Schema.String),
