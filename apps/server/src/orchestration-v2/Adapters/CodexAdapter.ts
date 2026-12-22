@@ -10367,6 +10367,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       ? emitProviderEvent({ ...pendingSteer, status: "completed" })
                       : Effect.void,
                   ),
+                  Effect.mapError((cause) =>
+                    // Only an answer from Codex proves it did not take the steer.
+                    cause._tag === "CodexAppServerRequestError"
+                      ? cause
+                      : new ProviderAdapter.ProviderAdapterSteerRunError({
+                          driver: CODEX_PROVIDER,
+                          providerThreadId: turnInput.providerThread.id,
+                          providerTurnId: turnInput.providerTurnId,
+                          deliveryUnknown: true,
+                          cause,
+                        }),
+                  ),
                 );
               if (unsentNotes.length > 0) {
                 yield* Ref.update(additionalContextByThread, (current) => {
@@ -10386,14 +10398,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             },
             (effect, turnInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterSteerRunError({
-                      driver: CODEX_PROVIDER,
-                      providerThreadId: turnInput.providerThread.id,
-                      providerTurnId: turnInput.providerTurnId,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterSteerRunError"
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterSteerRunError({
+                        driver: CODEX_PROVIDER,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: turnInput.providerTurnId,
+                        cause,
+                      }),
                 ),
               ),
           ),

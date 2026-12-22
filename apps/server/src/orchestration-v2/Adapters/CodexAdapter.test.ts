@@ -1475,6 +1475,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
+    {
+      codex: "never answers",
+      recorded: false,
+      rejected: true,
+      unanswered: true,
+      end: "completed" as const,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
@@ -1518,7 +1525,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               Effect.andThen(Deferred.succeed(release, undefined)),
               Effect.andThen(
                 scenario.rejected
-                  ? Effect.fail(codexRpcError(method, -32600, "no active turn to steer"))
+                  ? Effect.fail(
+                      scenario.unanswered
+                        ? new CodexError.CodexAppServerInputStreamEndedError()
+                        : codexRpcError(method, -32600, "no active turn to steer"),
+                    )
                   : fallback(),
               ),
             );
@@ -1531,6 +1542,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         .steer("Use the smaller change.", { messageId: steerMessageId })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
+      if (Exit.isFailure(steered)) {
+        // Only an answered refusal may be sent again.
+        const error = Cause.squash(steered.cause);
+        assert.equal(
+          Predicate.hasProperty(error, "deliveryUnknown") && error.deliveryUnknown === true,
+          scenario.unanswered === true,
+        );
+      }
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
       assert.deepEqual(
         harness.eventsOf("steer.updated").map((event) => ({

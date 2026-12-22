@@ -18,8 +18,12 @@ import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapte
 export const makeControlledProvider = Effect.fn("ControlledProvider.make")(function* (
   providerInstanceId: ProviderInstanceId,
   options: {
-    readonly beforeStart?: (input: ProviderAdapter.ProviderAdapterTurnInput) => Effect.Effect<void>;
-    readonly onSteer?: (input: ProviderAdapter.ProviderAdapterSteerInput) => Effect.Effect<void>;
+    readonly beforeStart?: (
+      input: ProviderAdapter.ProviderAdapterTurnInput,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+    readonly onSteer?: (
+      input: ProviderAdapter.ProviderAdapterSteerInput,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
     readonly beforeExact?: Effect.Effect<void>;
     readonly beforeGeneric?: Effect.Effect<void>;
     readonly failExact?: boolean;
