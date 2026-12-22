@@ -608,6 +608,8 @@ const isOrchestratorV2Error = Schema.is(OrchestratorV2Error);
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
+  /** Closes a settled run to late tool calls when it has no provider turn left to interrupt. */
+  readonly markSettled?: true;
 };
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
@@ -16891,6 +16893,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (providerTurn === undefined) {
+      if (command.markSettled === true && !isActiveRun(run) && run.status !== "queued") {
+        yield* markStoppedRun({
+          command,
+          events,
+          thread: projection.thread,
+          run,
+          now,
+          cleanup: true,
+        });
+        return;
+      }
       // Force stop picked this run before it settled; one that ended meanwhile has nothing to stop.
       if (
         command.allowAlreadySettled === true &&
@@ -21620,26 +21633,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: input.threadId,
             ...(input.reason === undefined ? {} : { reason: input.reason }),
           };
-          const capturedAttempt = (run: OrchestrationV2Run) =>
-            captured.runs.some(
-              (entry) => entry.runId === run.id && entry.attemptId === run.activeAttemptId,
-            );
-          // A thread-wide Stop would hold a later user run, so interrupt only the captured one.
+          // A thread-wide Stop would hold a later user run, so stop only the captured ones.
           if (
-            child.runs.some((run) => run.ordinal > captured.lastRunOrdinal || !capturedAttempt(run))
-          ) {
-            const source = child.runs.find(
+            child.runs.some(
               (run) =>
-                isActiveRun(run) &&
-                capturedAttempt(run) &&
-                scope?.pendingChildSources?.includes(run.id),
+                run.ordinal > captured.lastRunOrdinal ||
+                !captured.runs.some(
+                  (entry) => entry.runId === run.id && entry.attemptId === run.activeAttemptId,
+                ),
+            )
+          ) {
+            const { runs: sources } = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["runs"],
+              { runIds: scope?.pendingChildSources ?? [] },
             );
-            if (source !== undefined)
+            for (const source of sources) {
+              if (
+                latestExecutedRun([source]) === null ||
+                source.rootNodeId === null ||
+                source.providerThreadId === null ||
+                captured.runs.some(
+                  (entry) =>
+                    entry.runId === source.id && entry.attemptId !== source.activeAttemptId,
+                )
+              )
+                continue;
+              // A settled source can delegate again once the later run is held, so it is marked
+              // even when it owns no background work yet.
               yield* dispatchWithReceiptEffect({
                 ...command,
+                commandId: CommandId.make(`${command.commandId}:${source.id}`),
                 type: "run.interrupt",
                 runId: source.id,
+                allowAlreadySettled: true,
+                markSettled: true,
               });
+            }
             return;
           }
           yield* dispatchWithReceiptEffect({

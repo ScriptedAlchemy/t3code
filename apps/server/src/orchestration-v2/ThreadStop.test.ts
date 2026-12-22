@@ -1,3 +1,4 @@
+import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
@@ -33,6 +34,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
@@ -1026,6 +1028,46 @@ it.effect("a completed descendant stays closed to remote follow-ups after cleanu
     });
     const resumedTasks = (yield* orchestrator.getThreadProjection(childThreadId)).subagents;
     assert.equal(resumedTasks.find((task) => task.prompt.includes("new run"))?.runId, resumed.id);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a child's delegation planned before its parent's Stop is refused at commit", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const planned = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    const parentThreadId = ThreadId.make("thread:stop-planned-delegation");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "ordinary child");
+    const source = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+
+    const commit = sink.commitCommand;
+    using _pauseDelegation = vi
+      .spyOn(sink, "commitCommand")
+      .mockImplementation((input) =>
+        input.commandType === "delegated_task.request"
+          ? Deferred.succeed(planned, undefined).pipe(
+              Effect.andThen(Deferred.await(stopped)),
+              Effect.andThen(commit(input)),
+            )
+          : commit(input),
+      );
+    const delegating = yield* delegateFrom(source, "planned before Stop").pipe(
+      Effect.exit,
+      Effect.forkChild,
+    );
+    yield* Deferred.await(planned);
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      threadId: parentThreadId,
+      commandId: CommandId.make("stop:planned-delegation"),
+    });
+    yield* Deferred.succeed(stopped, undefined);
+
+    assert.isTrue(Exit.isFailure(yield* Fiber.join(delegating)));
+    assert.isEmpty((yield* orchestrator.getThreadProjection(childThreadId)).subagents);
   }).pipe(Effect.provide(layerTest)),
 );
 
