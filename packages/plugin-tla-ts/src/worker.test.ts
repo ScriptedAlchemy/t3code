@@ -105,6 +105,42 @@ const guards = [
     steps: ["commitStop", "sendLaterWork", "runCleanup"],
   },
   {
+    model: "delegated-stop.tla.ts",
+    off: ["INTERRUPT_SPARES_LATER_STEERS"],
+    property: "laterSteerIsKept",
+    steps: ["commitStop", "completeSource", "sendLaterWork", "parkSteerForLaterWork", "runCleanup"],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["STOP_MARKS_CHILD"],
+    property: "stoppedChildStaysStopped",
+    steps: ["commitStop", "restartServer", "resumeSource"],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["STOP_HOLDS_QUEUE"],
+    property: "stoppedChildStaysStopped",
+    steps: ["commitStop", "completeSource", "startQueued"],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["STOP_CLOSES_WAKES"],
+    property: "stoppedChildStaysStopped",
+    steps: ["commitStop", "completeSource", "finishGrandchild"],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["CLEANUP_SPARES_LATER_WORK"],
+    property: "laterWorkIsUntouched",
+    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["RETRY_REOPENS"],
+    property: "retriedRunCanDelegate",
+    steps: ["commitStop", "deliverInterrupt", "retrySource"],
+  },
+  {
     model: "summary-opt-out.tla.ts",
     off: ["CHECKS_BEFORE_CALL"],
     property: "callsOnlyWhileOn",

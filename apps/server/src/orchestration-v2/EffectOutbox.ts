@@ -503,6 +503,8 @@ export interface EffectOutboxV2Shape {
           readonly threadIds?: ReadonlyArray<ThreadId>;
           /** Cancel pending backoffs until due and policy waits until reclaimed. */
           readonly deferredOnly?: true;
+          /** Leave steers sent to the thread's other runs. */
+          readonly steerRunId?: RunId;
         }
       | { readonly providerStartRunId: RunId }
     ),
@@ -1112,7 +1114,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               ? sql`effect_type = 'provider-turn.start'
                   AND json_extract(${effectPayload}, '$.runId') = ${input.providerStartRunId}`
               : sql`effect_type IN ${sql.in(input.effectTypes)}
-                  AND ${input.preservePolicyAdmission ? sql`(${policyAdmissionState(true)}) IS NULL` : sql`1 = 1`}`;
+                  AND ${input.preservePolicyAdmission ? sql`(${policyAdmissionState(true)}) IS NULL` : sql`1 = 1`}
+                  AND ${
+                    input.steerRunId === undefined
+                      ? sql`1 = 1`
+                      : sql`(effect_type <> 'provider-turn.steer'
+                          OR json_extract(${effectPayload}, '$.providerTurnId') IN (
+                            SELECT turn.provider_turn_id
+                            FROM orchestration_v2_projection_run_attempts AS attempt
+                            JOIN orchestration_v2_projection_provider_turns AS turn
+                              ON turn.run_attempt_id = attempt.attempt_id
+                            WHERE attempt.run_id = ${input.steerRunId}
+                          ))`
+                  }`;
           const now = DateTime.formatIso(yield* DateTime.now);
           const deferredOnly = "deferredOnly" in input && input.deferredOnly === true;
           const rows = yield* sql<{ readonly effect_id: string }>`

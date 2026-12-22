@@ -264,6 +264,34 @@ it.effect("a Stop marker blocks its run's continuation until Retry cancels it", 
   }).pipe(Effect.provide(testLayer())),
 );
 
+it.effect.each([true, false])(
+  "a thread Stop blocks a run's continuation unless the user retries that run (retried %s)",
+  (retried) =>
+    Effect.gen(function* () {
+      yield* seed;
+      const store = yield* Store.ThreadPolicyContinuationStore;
+      const sink = yield* EventSink.EventSinkV2;
+      const commit = (
+        commandType: "thread.stop" | "prepared-run.retry",
+        events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      ) =>
+        sink.commitCommand({
+          commandId: CommandId.make(`command:continuation-store:${commandType}`),
+          threadId,
+          commandType,
+          acceptedAt: now,
+          events,
+          effects: [],
+        });
+      yield* commitEvents([runEvent(), runEvent(2, "running")]);
+      yield* commit("thread.stop", [runEvent(2, "interrupted")]);
+      if (retried) yield* commit("prepared-run.retry", [runEvent(2, "preparing")]);
+      yield* commitEvents([runEvent(2, "completed")]);
+      const ready = yield* store.listReady();
+      expect(ready.map(({ observation }) => observation.runId)).toEqual(retried ? [run(2).id] : []);
+    }).pipe(Effect.provide(testLayer())),
+);
+
 it.effect("fences expired claims and refunds an attempt when activation disappears", () =>
   Effect.gen(function* () {
     yield* seed;
