@@ -173,7 +173,13 @@ const placeholder = Schema.optionalKey(Schema.String.check(Schema.isMaxLength(10
 const required = Schema.optionalKey(Schema.Boolean);
 
 export const PluginSettingsScalarField = Schema.Union([
-  Schema.Struct({ ...settingsFieldBase, type: Schema.Literal("text"), placeholder, required }),
+  Schema.Struct({
+    ...settingsFieldBase,
+    type: Schema.Literal("text"),
+    placeholder,
+    required,
+    multiline: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({
     ...settingsFieldBase,
     type: Schema.Literal("number"),
