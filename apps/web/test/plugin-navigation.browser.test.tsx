@@ -645,8 +645,10 @@ it.for([
   // The session outlives this test's environment.
   app.defer(() => grant(AuthStandardClientScopes));
   // The route has moved and the page is loading, but the travel has not been confirmed.
-  const stop = router.subscribe("onBeforeLoad", () => {
+  let reached: string | undefined;
+  const stop = router.subscribe("onBeforeLoad", ({ toLocation }) => {
     stop();
+    reached = toLocation.pathname;
     if (row.change === "removes the destination")
       appAtomRegistry
         .ensureNode(environmentProjects.projectAtom({ ...scope, projectId: quietProject.id }))
@@ -659,6 +661,7 @@ it.for([
     status: "refused",
     reason: "inactive",
   });
+  expect(reached).toBe(`/extensions/${pageId}`);
   if (row.change === "removes the destination") expect(router.history.location.href).toBe(origin);
   else if (row.change === "revokes access")
     expect(router.history.location.pathname).not.toBe(`/extensions/${pageId}`);
