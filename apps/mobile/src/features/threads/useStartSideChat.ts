@@ -203,9 +203,6 @@ export function useStartSideChat() {
     openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
     return true;
   };
-  return (
-    source: ScopedThreadRef,
-    message: SideChatMessage,
-    settings: SideChatSettings,
-  ) => start(source, message, settings);
+  return (source: ScopedThreadRef, message: SideChatMessage, settings: SideChatSettings) =>
+    start(source, message, settings);
 }
