@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
-import { assertTargetWithinLimits, readThread } from "./threadAccess.ts";
+import { assertTargetWithinLimits, dispatchFailure, readThread } from "./threadAccess.ts";
 
 const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
 const claudeCode: McpInvocationContext.McpClientCaller = {
@@ -140,3 +141,19 @@ it.effect("tells callers when an environmentId was passed as threadId", () =>
     expect(error.message).not.toContain("t3_environment_links");
   }),
 );
+
+it("tells an agent why a thread cannot take its message", () => {
+  const send = { commandId: CommandId.make("command:send"), threadId: bareId };
+  for (const error of [
+    new Orchestrator.OrchestratorSteerBlockedByQuestionError({
+      ...send,
+      requestIds: [RuntimeRequestId.make("request:question")],
+    }),
+    new Orchestrator.OrchestratorSubagentThreadReadOnlyError(send),
+  ]) {
+    expect(dispatchFailure(error)).toMatchObject({
+      code: "thread_not_sendable",
+      message: error.message,
+    });
+  }
+});
