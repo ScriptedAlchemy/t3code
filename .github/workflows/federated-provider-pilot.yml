@@ -49,6 +49,9 @@ on:
       - apps/server/src/orchestration-v2/RunExecutionService*
       - apps/server/src/orchestration-v2/UserFacingErrors*
       - apps/server/src/mcp/threadAccess*
+      - apps/server/scripts/check-thread-routing-runtime.ts
+      - apps/server/src/orchestration-v2/ThreadRouting.integration.test.ts
+      - apps/server/src/orchestration-v2/EventSink.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -373,6 +376,14 @@ jobs:
         run: |
           vp run --filter @t3tools/plugin-thread-context build:thread-policy
           node apps/server/scripts/check-thread-policy-runtime.ts
+
+      - name: Verify policy routing and atomic delegated work
+        timeout-minutes: 5
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:thread-routing
+          node apps/server/scripts/check-thread-routing-runtime.ts
+          cd apps/server
+          vp test run --maxWorkers=1 src/orchestration-v2/ThreadRouting.integration.test.ts
 
       - name: Verify the emitted vault, settings, and real credential consumer
         timeout-minutes: 3

@@ -17,6 +17,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 const artifactDirectories = {
   node: "../dist/federation/node",
   "thread-policy-node": "../dist/thread-policy/node",
+  "thread-routing-node": "../dist/federation/thread-routing-node",
 };
 
 const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (

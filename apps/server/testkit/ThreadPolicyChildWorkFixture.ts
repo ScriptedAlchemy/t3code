@@ -117,6 +117,9 @@ export function layerRuntime(
   afterDecision?: () => Effect.Effect<void>,
   adapters: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2> = providerLayer,
   databasePath?: string,
+  options?: {
+    readonly providerInstances?: ProviderReplayHarness.ProviderReplayLayerOptions["providerInstances"];
+  },
 ) {
   const database =
     databasePath === undefined
@@ -174,6 +177,9 @@ export function layerRuntime(
   return ProviderReplayHarness.layerWithRegistry({ name }, adapters, {
     databaseLayer: database,
     runEffectWorker: false,
+    ...(options?.providerInstances === undefined
+      ? {}
+      : { providerInstances: options.providerInstances }),
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(features, stores, routing, continuation, commitHooks, environment, database),

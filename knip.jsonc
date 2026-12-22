@@ -236,12 +236,14 @@
       "entry": [
         "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1}.{ts,tsx}!",
         "src/threadPolicyServer.ts!",
+        "src/threadRoutingServer*.ts!",
       ],
       "ignoreIssues": {
         "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1}.{ts,tsx}": [
           "exports",
         ],
         "src/threadPolicyServer.ts": ["exports"],
+        "src/threadRoutingServer*.ts": ["exports"],
       },
     },
     "packages/plugin-follow": {

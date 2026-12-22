@@ -233,6 +233,8 @@ import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { providerOptionDescriptors, refuseAgentModePick } from "../mcp/delegatedTaskModes.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
@@ -2165,6 +2167,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const providerInstances = yield* ProviderInstanceRegistry;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const policyTurnControl = yield* Effect.serviceOption(
@@ -19348,6 +19351,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason: "invalid-decision",
         });
       yield* refuseAboveDispatchModeLimit(command, command.threadId, modes);
+      const requested = work.intent.modelSelection;
+      if (requested?.options?.length) {
+        const instance = yield* providerInstances.getInstance(requested.instanceId);
+        const snapshot = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
+        yield* refuseAgentModePick({
+          callerRuntimeMode: projection.thread.runtimeMode,
+          picked: requested.options,
+          descriptors: providerOptionDescriptors(snapshot),
+          held:
+            requested.instanceId === parentRun.modelSelection.instanceId
+              ? parentRun.modelSelection.options
+              : undefined,
+        }).pipe(
+          Effect.tapError(({ code }) => Effect.logDebug("Thread routing mode rejected", { code })),
+          Effect.mapError(
+            () =>
+              new ThreadPolicyRefusal({ threadId: command.threadId, reason: "invalid-decision" }),
+          ),
+        );
+      }
       const parentProjection = yield* getProjectionWithPendingEvents(command.threadId, events, {
         keepRunIds: [parentRun.id],
         keepMessageId: command.messageId,
@@ -19361,7 +19384,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           parentNodeId: parentRun.rootNodeId!,
           task: work.intent.task,
           ...(work.intent.title === undefined ? {} : { title: work.intent.title }),
-          modelSelection: work.intent.modelSelection ?? parentRun.modelSelection,
+          modelSelection: requested ?? parentRun.modelSelection,
           ...modes,
           completionWake: "always",
           createdBy: command.createdBy,
@@ -22921,6 +22944,7 @@ export const layer: Layer.Layer<
   | IdAllocator.IdAllocatorV2
   | ProjectStore.ProjectStoreV2
   | ProviderAdapterRegistryV2
+  | ProviderInstanceRegistry
   | ProviderSessionManagerV2
   | ProviderSwitchServiceV2
   | ProjectionStoreV2
