@@ -123,15 +123,13 @@ export const companionHostTarget = Effect.gen(function* () {
   return { platform, architecture, libc } as const;
 }).pipe(Effect.mapError(invalid("Unsupported companion host platform or architecture.")));
 
-export const selectCompanionVariant = Effect.fn("FeatureInstallation.selectVariant")(function* (
+export const decodeCompanionManifest = Effect.fn("FeatureInstallation.decodeManifest")(function* (
   bytes: Uint8Array,
 ) {
   const manifest = yield* Effect.try({
     try: () => decodeManifest(parseJson(bytes), strict),
     catch: invalid("Invalid companion manifest."),
   });
-  const { platform, architecture, libc } = yield* companionHostTarget;
-  const napi = yield* NodeApiVersion;
   const targets = new Set<string>();
   for (const variant of manifest.variants) {
     const target = `${variant.platform}/${variant.architecture}/${"libc" in variant ? variant.libc : ""}`;
@@ -167,6 +165,15 @@ export const selectCompanionVariant = Effect.fn("FeatureInstallation.selectVaria
     });
     targets.add(target);
   }
+  return manifest;
+});
+
+export const selectCompanionVariant = Effect.fn("FeatureInstallation.selectVariant")(function* (
+  bytes: Uint8Array,
+) {
+  const manifest = yield* decodeCompanionManifest(bytes);
+  const { platform, architecture, libc } = yield* companionHostTarget;
+  const napi = yield* NodeApiVersion;
   const variant = manifest.variants.find(
     (candidate) =>
       candidate.platform === platform &&
