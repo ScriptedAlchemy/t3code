@@ -315,88 +315,101 @@ it.effect("never repeats a consumed prompt whose start acknowledgement was lost"
 
 it.effect.each([
   ["lost as the turn completes", true],
+  ["unread as the turn completes", true],
   ["lost while the turn runs", false],
   ["declined", true],
-] as const)("sends a %s steer again only when the provider refused it", ([scenario, hasPlugin]) =>
-  Effect.gen(function* () {
-    const filename = yield* temporaryDatabase;
-    const started: Array<string> = [];
-    const steered: Array<string> = [];
-    let completeTurn: Effect.Effect<void> = Effect.void;
-    const provider = yield* makeControlledProvider(modelSelection.instanceId, {
-      beforeStart: ({ message }) => Effect.sync(() => void started.push(message.messageId)),
-      onSteer: (input) =>
-        Effect.gen(function* () {
-          steered.push(input.message.messageId);
-          const target = {
-            driver: input.providerThread.driver,
-            providerThreadId: input.providerThread.id,
-            providerTurnId: input.providerTurnId,
-          };
-          if (scenario === "declined")
-            return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
-          if (scenario === "lost as the turn completes") yield* completeTurn;
-          return yield* new ProviderAdapter.ProviderAdapterSteerRunError({
-            ...target,
-            deliveryUnknown: true,
-          });
-        }),
-    });
-    yield* Effect.gen(function* () {
-      const api = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      yield* createThread;
-      const first = send("first", "Start here.");
-      yield* api.dispatch(first);
-      yield* drain;
-      const run = (yield* api.getThreadProjection(threadId)).runs[0]!;
-      yield* awaitProviderTurn(threadId, run.id);
-      completeTurn = provider.finish(run.id, "completed").pipe(
-        Effect.andThen(
-          sink.stream({ threadId, afterSequence: 0, eventType: "provider-turn.updated" }).pipe(
-            Stream.filter(
-              ({ event }) =>
-                event.type === "provider-turn.updated" && event.payload.status === "completed",
-            ),
-            Stream.runHead,
-          ),
-        ),
-        Effect.orDie,
-        Effect.asVoid,
-      );
-      const steer = send("steer", "Also check the tests.", {
-        dispatchMode: { type: "steer_active", targetRunId: run.id },
+] as const)(
+  "sends a %s steer again only when the provider did not take it",
+  ([scenario, hasPlugin]) =>
+    Effect.gen(function* () {
+      const filename = yield* temporaryDatabase;
+      const started: Array<string> = [];
+      const steered: Array<string> = [];
+      let completeTurn: Effect.Effect<void> = Effect.void;
+      const provider: Provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: ({ message }) => Effect.sync(() => void started.push(message.messageId)),
+        onSteer: (input) =>
+          Effect.gen(function* () {
+            steered.push(input.message.messageId);
+            const target = {
+              driver: input.providerThread.driver,
+              providerThreadId: input.providerThread.id,
+              providerTurnId: input.providerTurnId,
+            };
+            if (scenario === "declined") {
+              yield* provider.settleSteer(input);
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
+            }
+            if (scenario === "unread as the turn completes") {
+              yield* completeTurn;
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
+            }
+            yield* provider.settleSteer(input);
+            if (scenario === "lost as the turn completes") yield* completeTurn;
+            return yield* new ProviderAdapter.ProviderAdapterSteerRunError({
+              ...target,
+              deliveryUnknown: true,
+            });
+          }),
       });
-      yield* api.dispatch(steer);
-      if (scenario === "lost as the turn completes") yield* drain;
-      else {
+      yield* Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* createThread;
+        const first = send("first", "Start here.");
+        yield* api.dispatch(first);
+        yield* drain;
+        const run = (yield* api.getThreadProjection(threadId)).runs[0]!;
+        yield* awaitProviderTurn(threadId, run.id);
+        completeTurn = provider.finish(run.id, "completed").pipe(
+          Effect.andThen(
+            sink.stream({ threadId, afterSequence: 0, eventType: "provider-turn.updated" }).pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "provider-turn.updated" && event.payload.status === "completed",
+              ),
+              Stream.runHead,
+            ),
+          ),
+          Effect.orDie,
+          Effect.asVoid,
+        );
+        const steer = send("steer", "Also check the tests.", {
+          dispatchMode: { type: "steer_active", targetRunId: run.id },
+        });
+        yield* api.dispatch(steer);
+        if (scenario.endsWith("as the turn completes")) yield* drain;
+        else {
+          yield* settle;
+          yield* completeTurn;
+        }
+        yield* awaitRunStatus(threadId, run.id, "completed", 0);
         yield* settle;
-        yield* completeTurn;
-      }
-      yield* awaitRunStatus(threadId, run.id, "completed", 0);
-      yield* settle;
-      yield* api.resumeQueuedRuns;
-      yield* settle;
-      assert.deepEqual(steered, [steer.messageId]);
-      if (scenario === "declined") {
-        assert.deepEqual(started, [first.messageId, steer.messageId]);
-        return;
-      }
-      assert.deepEqual(started, [first.messageId]);
-      const projection = yield* api.getThreadProjection(threadId);
-      assert.lengthOf(projection.runs, 1);
-      assert.deepEqual(
-        projection.visibleTurnItems.flatMap(({ item }) =>
-          item.type === "user_message"
-            ? [item.text]
-            : item.type === "system_notice"
-              ? [item.title]
-              : [],
-        ),
-        [first.text, steer.text, "Steer delivery not confirmed"],
-      );
-      const statuses = new Map(yield* receiptStatuses);
-      assert.equal(statuses.get(steer.messageId), hasPlugin ? "uncertain" : undefined);
-    }).pipe(Effect.provide(layerHost(filename, provider.layer, hasPlugin)), Effect.scoped);
-  }).pipe(Effect.scoped),
+        yield* api.resumeQueuedRuns;
+        yield* settle;
+        assert.deepEqual(steered, [steer.messageId]);
+        const projection = yield* api.getThreadProjection(threadId);
+        if (scenario === "declined" || scenario === "unread as the turn completes") {
+          assert.deepEqual(started, [first.messageId, steer.messageId]);
+          assert.isFalse(
+            projection.visibleTurnItems.some(({ item }) => item.type === "system_notice"),
+          );
+          return;
+        }
+        assert.deepEqual(started, [first.messageId]);
+        assert.lengthOf(projection.runs, 1);
+        assert.deepEqual(
+          projection.visibleTurnItems.flatMap(({ item }) =>
+            item.type === "user_message"
+              ? [item.text]
+              : item.type === "system_notice"
+                ? [item.title]
+                : [],
+          ),
+          [first.text, steer.text, "Steer delivery not confirmed"],
+        );
+        const statuses = new Map(yield* receiptStatuses);
+        assert.equal(statuses.get(steer.messageId), hasPlugin ? "uncertain" : undefined);
+      }).pipe(Effect.provide(layerHost(filename, provider.layer, hasPlugin)), Effect.scoped);
+    }).pipe(Effect.scoped),
 );
