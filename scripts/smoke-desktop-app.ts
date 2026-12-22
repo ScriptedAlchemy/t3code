@@ -44,6 +44,7 @@ const { values } = NodeUtil.parseArgs({
     "artifacts-dir": { type: "string" },
     "federated-grok": { type: "boolean", default: false },
     "grok-server-unavailable": { type: "boolean", default: false },
+    "index-companion-sha256": { type: "string" },
     "installed-provider-fixture": { type: "boolean", default: false },
     "remote-provider-fixture": { type: "boolean", default: false },
     "federated-provider-fixture": { type: "boolean", default: false },
@@ -58,9 +59,13 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-server-unavailable | --feature-release-mismatch]]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-server-unavailable | --feature-release-mismatch]]",
   );
 const installedFixture = values["installed-provider-fixture"];
+const indexPin = values["index-companion-sha256"];
+if (indexPin !== undefined && (!installedFixture || !/^[a-f0-9]{64}$/.test(indexPin))) {
+  throw new Error("The index companion requires --installed-provider-fixture and a SHA-256 pin.");
+}
 const remoteFixture = values["remote-provider-fixture"];
 const stockFixture = installedFixture || remoteFixture;
 const checksFixture = stockFixture || values["federated-provider-fixture"];
@@ -210,22 +215,36 @@ try {
         NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
         "app.asar/apps/server/dist/bin.mjs",
       );
-    await NodeUtil.promisify(NodeChildProcess.execFile)(
-      NodePath.resolve(executable),
-      [NodePath.resolve(serverEntry), "plugins", ...args, "--base-dir", t3Home],
-      {
-        cwd: home,
-        timeout: STEP_TIMEOUT_MS,
-        env: {
-          ...process.env,
-          ...isolatedHome.env,
-          ELECTRON_RUN_AS_NODE: "1",
-          T3CODE_HOME: t3Home,
-          T3CODE_PROVIDER_PLUGINS: undefined,
-          T3CODE_TELEMETRY_ENABLED: "false",
+    const install = (command: string[]) =>
+      NodeUtil.promisify(NodeChildProcess.execFile)(
+        NodePath.resolve(executable),
+        [NodePath.resolve(serverEntry), "plugins", ...command, "--base-dir", t3Home],
+        {
+          cwd: home,
+          timeout: STEP_TIMEOUT_MS,
+          env: {
+            ...process.env,
+            ...isolatedHome.env,
+            ELECTRON_RUN_AS_NODE: "1",
+            T3CODE_HOME: t3Home,
+            T3CODE_PROVIDER_PLUGINS: undefined,
+            T3CODE_FEATURE_PLUGINS: undefined,
+            T3CODE_TELEMETRY_ENABLED: "false",
+          },
         },
-      },
-    );
+      );
+    await install(args);
+    if (indexPin) {
+      step = "installing the packaged index companion";
+      const source = NodePath.join(executableDir, "resources", "feature-companion");
+      const enable = (pin: string) =>
+        install(["feature", "enable", source, "--manifest-sha256", pin]);
+      await NodeAssert.rejects(
+        enable("0".repeat(64)),
+        /manifest SHA-256 differs from the trusted pin/,
+      );
+      await enable(indexPin);
+    }
   } else if (checksFederation) {
     fixtureArtifacts = await serveFixtureArtifacts(3102);
   }
@@ -311,6 +330,20 @@ try {
     step = "opening the thread";
     await thread.click();
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+
+    if (indexPin) {
+      step = "running the packaged index helper";
+      const status = page.getByTestId("federated-index-status");
+      const editor = page.getByTestId("composer-editor");
+      const draft = await editor.textContent();
+      await status.filter({ hasText: "Fixture index ready" }).waitFor();
+      NodeFS.mkdirSync(artifactsDir, { recursive: true });
+      await page.screenshot({ path: NodePath.join(artifactsDir, "index-ready.png") });
+      await page.getByTestId("federated-index").click();
+      await status.filter({ hasText: "Indexed 3/3 files · 7 symbols" }).waitFor();
+      NodeAssert.equal(await editor.textContent(), draft);
+      await page.screenshot({ path: NodePath.join(artifactsDir, "index-complete.png") });
+    }
 
     if (checksFederation) {
       const providerName = checksFixture ? "fixture" : "grok";

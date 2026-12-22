@@ -7,6 +7,10 @@
       "types": "./src/contextSources.ts",
       "import": "./src/contextSources.ts"
     },
+    "./index-metadata": {
+      "types": "./src/indexMetadata.ts",
+      "import": "./src/indexMetadata.ts"
+    },
     "./release": {
       "types": "./src/release.ts",
       "import": "./src/release.ts"
@@ -82,6 +86,7 @@
     "build:thread-continuation": "rslib build --config rslib.thread-continuation-node.config.ts",
     "build:thread-policy-web": "rslib build --config rslib.thread-policy-web.config.ts",
     "build:context": "rslib build --config rslib.context-notes.config.ts && rslib build --config rslib.context-policy.config.ts",
+    "build:index": "rslib build --config rslib.index-node.config.ts && rslib build --config rslib.index-web.config.ts && node scripts/build-index-companion.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

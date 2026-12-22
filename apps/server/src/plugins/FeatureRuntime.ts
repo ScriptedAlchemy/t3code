@@ -67,6 +67,7 @@ import * as Stream from "effect/Stream";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import * as ServerConfig from "../config.ts";
+import * as FeatureTaskResources from "./FeatureTaskResources.ts";
 import { serveInstalledNode } from "./installedNodeArtifacts.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { IssueService } from "../issue/IssueService.ts";
@@ -258,6 +259,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const domainCommit = yield* Effect.serviceOption(DomainCommit);
   const tasks = yield* Effect.serviceOption(TaskRegistry);
   const resourceRoots = yield* FeatureResourceRoots;
+  const taskResources = Option.getOrUndefined(
+    yield* Effect.serviceOption(FeatureTaskResources.FeatureTaskResources),
+  );
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const unavailableCapability = (release: FeaturePluginRelease) => {
@@ -280,6 +284,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       Option.isNone(evidence)
     )
       return "Feature evidence is unavailable.";
+    if (release.resources && (!taskResources || !resourceRoots.has(release.pluginId)))
+      return "Verified task resources are unavailable.";
     if (release.projectWorkers) {
       if (Option.isNone(projectWorkers)) return "Project workers are unavailable.";
       for (const worker of release.projectWorkers) {
@@ -366,7 +372,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   // Plan only from definitions that loaded and match their release. A provider that cannot
   // load is not a candidate, so it neither satisfies nor makes a dependency ambiguous.
   const notifications: Array<Effect.Effect<void>> = [];
-  const definitions = new Map<string, ReturnType<typeof validateServerFeaturePluginIdentity>>();
+  const definitions = new Map<
+    string,
+    {
+      readonly plugin: ReturnType<typeof validateServerFeaturePluginIdentity>;
+      readonly resources: FeatureTaskResources.BoundTaskResources | undefined;
+    }
+  >();
   for (const { enabled, release } of admitted.plugins) {
     if (!enabled || conflicts(release) || closed) continue;
     const loaded = yield* Effect.exit(
@@ -390,14 +402,20 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             });
           }
         }
+        const resources = release.resources
+          ? yield* taskResources!
+              .bind(release, release.resources, resourceRoots.get(release.pluginId)!)
+              .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })))
+          : undefined;
         const module = yield* Effect.tryPromise({
           try: () => remoteLoader(release),
           catch: (cause) => new FeatureActivationError({ cause }),
         });
-        return yield* Effect.try({
+        const plugin = yield* Effect.try({
           try: () => validateServerFeaturePluginIdentity(module, release),
           catch: (cause) => new FeatureActivationError({ cause }),
         });
+        return { plugin, resources };
       }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS)),
     );
     if (Exit.isSuccess(loaded)) definitions.set(release.pluginId, loaded.value);
@@ -458,12 +476,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       }
       continue;
     }
-    const plugin = definitions.get(release.pluginId);
-    if (plugin === undefined) {
+    const definition = definitions.get(release.pluginId);
+    if (definition === undefined) {
       catalog.push(Object.freeze({ ...advertised, available: false }));
       yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
       continue;
     }
+    const { plugin, resources } = definition;
     const planned = plan.plugins.find((entry) => entry.pluginId === release.pluginId);
     if (
       !planned ||
@@ -595,6 +614,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
       }
       const contributions = yield* registerFeatureContributions({
+        ...(resources && { resources }),
         release,
         plugin,
         generation,
@@ -716,6 +736,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       return yield* failure("unavailable");
     // Admission and every delivery recheck scope: the journal can outlive its thread.
     const authorize = Effect.fnUntraced(function* () {
+      if (!principal.scopes.includes(AuthOrchestrationReadScope))
+        return yield* failure("forbidden");
       if (closed || !registration.isCurrent()) return yield* failure("unavailable");
       if (request.scope.environmentId !== environmentId) return yield* failure("invalid-scope");
       const project = yield* projects
@@ -1575,6 +1597,7 @@ export const layer = Layer.unwrap(
       providerCatalog.providerPlugins ?? [],
     ).pipe(
       Layer.provide(FeatureStateStore.layer),
+      Layer.provide(FeatureTaskResources.layer),
       Layer.provide(
         Layer.succeed(
           FeatureResourceRoots,

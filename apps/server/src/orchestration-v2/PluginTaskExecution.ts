@@ -360,7 +360,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     if (!(yield* current) || closed || !registered.isCurrent()) {
                       return yield* new FeatureResourceError({ code: "stale" });
                     }
-                    const result = yield* resources.run(resourceId, input);
+                    const result = yield* resources.run(resourceId, input, active);
                     if (!(yield* current) || closed || !registered.isCurrent()) {
                       return yield* new FeatureResourceError({ code: "stale" });
                     }
