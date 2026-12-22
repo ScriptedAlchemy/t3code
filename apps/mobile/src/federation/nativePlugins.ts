@@ -1,4 +1,3 @@
-import type { ClientServiceContainer } from "@t3tools/client-runtime/client-feature-services";
 import { getInstance } from "@module-federation/runtime";
 import {
   createNativePluginRegistry,
@@ -22,20 +21,23 @@ import { initializeNativePluginRuntime } from "./nativeLoader";
 import { resolveNativeRuntimeVersion } from "./runtimeVersion";
 
 const identity = { react: createElement, reactNative: View, effect: Effect.succeed };
-let registry = createNativePluginRegistry({ format: 1, plugins: [] }, identity);
-let services: () => ClientServiceContainer | undefined = () => undefined;
+// Held together, so an install cannot replace the registry and leave its services behind.
+let installed: Pick<ReturnType<typeof initializeNativePluginRuntime>, "registry" | "services"> = {
+  registry: createNativePluginRegistry({ format: 1, plugins: [] }, identity),
+  services: () => undefined,
+};
 const listeners = new Set<() => void>();
 const notify = () => {
   for (const listener of listeners) listener();
 };
-let observe = registry.subscribe(notify);
+let observe = installed.registry.subscribe(notify);
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 };
-const getSnapshot = () => registry.getSnapshot();
+const getSnapshot = () => installed.registry.getSnapshot();
 
 export const nativePluginRuntimeVersion = resolveNativeRuntimeVersion({
   reported: Updates.runtimeVersion,
@@ -45,8 +47,8 @@ export const nativePluginRuntimeVersion = resolveNativeRuntimeVersion({
   embedded: process.env.EXPO_PUBLIC_T3CODE_NATIVE_RUNTIME_VERSION,
 });
 
-export const currentNativePluginRegistry = () => registry;
-export const currentNativePluginServices = () => services();
+export const currentNativePluginRegistry = () => installed.registry;
+export const currentNativePluginServices = () => installed.services();
 export const useNativePluginPages = (): readonly NativePageEntry[] =>
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
@@ -76,10 +78,9 @@ export function installNativePlugins(): () => void {
       loadNativePlugin,
     );
     observe();
-    registry.dispose();
-    registry = runtime.registry;
-    services = runtime.services;
-    observe = registry.subscribe(notify);
+    installed.registry.dispose();
+    installed = runtime;
+    observe = installed.registry.subscribe(notify);
     notify();
     return () => {
       runtime.dispose();
