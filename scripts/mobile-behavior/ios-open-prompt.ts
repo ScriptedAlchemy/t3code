@@ -148,3 +148,15 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
     observations,
   };
 });
+
+/**
+ * Gives a link one more window when no screen was read and nothing was pressed in the first. The
+ * link itself is not reopened.
+ */
+export const acceptIosLinkPrompt = (...input: Parameters<typeof acceptIosOpenPrompt>) =>
+  acceptIosOpenPrompt(...input).pipe(
+    Effect.retry({
+      times: 1,
+      while: (error) => error.nativeCode === IOS_LAUNCH_READ_TIMEOUT,
+    }),
+  );

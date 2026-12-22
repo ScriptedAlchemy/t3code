@@ -13,7 +13,11 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import { APP_ID, SCHEME, DeviceError, makeDevice, type AxNode } from "./device.ts";
-import { acceptIosOpenPrompt, IOS_LAUNCH_READ_TIMEOUT } from "./ios-open-prompt.ts";
+import {
+  acceptIosLinkPrompt,
+  acceptIosOpenPrompt,
+  IOS_LAUNCH_READ_TIMEOUT,
+} from "./ios-open-prompt.ts";
 import { openNativeClient } from "./session.ts";
 
 const launch = {
@@ -529,6 +533,113 @@ it.effect("is never ready when every read after Open stalls, and does not press 
       expect(device.state.openPresses).toBe(1);
     }),
   ),
+);
+
+/** Follows one link: each read may stall for its whole limit, and Open may be pressed. */
+const followLink = Effect.fn(function* (
+  read: (count: number, openPresses: number) => "stall" | "prompt" | "page",
+  pressFailure?: DeviceError,
+) {
+  const device = yield* fixture(undefined, false, pressFailure);
+  let reads = 0;
+  const following = yield* acceptIosLinkPrompt(
+    {
+      ...device,
+      snapshotOnce: (timeoutMs) => {
+        const screen = read(++reads, device.state.openPresses);
+        device.state.alertVisible = screen === "prompt";
+        return screen === "stall"
+          ? Effect.sleep(timeoutMs).pipe(Effect.andThen(Effect.fail(stalledRead("snapshot"))))
+          : device.nodes;
+      },
+    },
+    launch,
+    { label: "Federated notes", enabled: true },
+  ).pipe(
+    Effect.match({ onSuccess: ({ decision }) => decision, onFailure: (error) => error }),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  return { device, following, reads: () => reads };
+});
+
+it.effect("gives a link one more window when the first read nothing and pressed nothing", () =>
+  Effect.gen(function* () {
+    const link = yield* followLink((count, presses) =>
+      count <= 3 ? "stall" : presses === 0 ? "prompt" : "page",
+    );
+    yield* TestClock.adjust("59 seconds");
+    expect(link.following.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("2 seconds");
+    expect(yield* Fiber.join(link.following)).toBe("accepted");
+    expect(link.device.state.openPresses).toBe(1);
+  }),
+);
+
+it.effect("fails a link after a second window that reads nothing", () =>
+  Effect.gen(function* () {
+    const link = yield* followLink(() => "stall");
+    yield* TestClock.adjust("119 seconds");
+    expect(link.following.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(link.following)).toMatchObject({
+      nativeCode: IOS_LAUNCH_READ_TIMEOUT,
+    });
+    const reads = link.reads();
+    yield* TestClock.adjust("2 minutes");
+    expect(link.reads()).toBe(reads);
+    expect(link.device.state.openPresses).toBe(0);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "a screen was read",
+    read: (count: number) => (count === 1 ? "prompt-hidden" : "stall"),
+    presses: 0,
+  },
+  {
+    name: "Open was pressed",
+    read: (count: number) => (count === 1 ? "prompt" : "stall"),
+    presses: 1,
+  },
+])("does not give a link a second window once $name", ({ read, presses }) =>
+  Effect.gen(function* () {
+    let windowEnded = false;
+    const device = yield* fixture(
+      presses === 0
+        ? (nodes) =>
+            nodes.map((node) => (node.label === "Open" ? { ...node, hittable: false } : node))
+        : undefined,
+    );
+    let reads = 0;
+    const following = yield* acceptIosLinkPrompt(
+      {
+        ...device,
+        snapshotOnce: (timeoutMs) => {
+          expect(windowEnded).toBe(false);
+          return read(++reads) === "stall"
+            ? Effect.sleep(timeoutMs).pipe(Effect.andThen(Effect.fail(stalledRead("snapshot"))))
+            : device.nodes;
+        },
+      },
+      launch,
+    ).pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+    yield* TestClock.adjust("60 seconds");
+    windowEnded = true;
+    const error = yield* Fiber.join(following);
+    expect(error.message).toContain("was not ready within 60 seconds");
+    expect(error.nativeCode).toBeUndefined();
+    expect(device.state.openPresses).toBe(presses);
+  }),
+);
+
+it.effect("does not repeat a link whose Open press has an unknown result", () =>
+  Effect.gen(function* () {
+    const failure = new DeviceError({ message: "Open dispatched; native response unavailable." });
+    const link = yield* followLink(() => "prompt", failure);
+    expect(yield* Fiber.join(link.following)).toBe(failure);
+    expect(link.device.state.openPresses).toBe(1);
+  }),
 );
 
 it.layer(NodeServices.layer)("native client launch", (it) => {

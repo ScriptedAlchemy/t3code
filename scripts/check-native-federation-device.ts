@@ -39,7 +39,7 @@ import {
   type ProbeState,
 } from "./mobile-behavior/device.ts";
 import { observeNativeFixtureStartup } from "./mobile-behavior/native-fixture.ts";
-import { acceptIosOpenPrompt } from "./mobile-behavior/ios-open-prompt.ts";
+import { acceptIosLinkPrompt } from "./mobile-behavior/ios-open-prompt.ts";
 import { waitForAndroidProcessExit } from "./mobile-behavior/android-process.ts";
 import { reconcileNativeDraft, waitForNativeEditor } from "./mobile-behavior/native-editor.ts";
 import { waitForPersistedDrafts, waitPersistedDraft } from "./mobile-behavior/persisted-draft.ts";
@@ -512,7 +512,7 @@ const main = Command.make(
               ]),
         );
         if (flags.platform === "ios") {
-          const observation = yield* acceptIosOpenPrompt(
+          const observation = yield* acceptIosLinkPrompt(
             device,
             { appId: APP_ID, url },
             nativeTarget,
