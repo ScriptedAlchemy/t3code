@@ -1,5 +1,8 @@
+import { projectFeatureUiRelease } from "./featureReleaseUi.ts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { projectBrowserFeatures } from "./browserSelection.ts";
+import { featureHostCompatibility } from "./featureSharing.ts";
 import { createComposerController, type ComposerIntent, type UiPlugin } from "./ui.ts";
 import { createComposerUiRegistry } from "./uiRegistry.ts";
 import type { BrowserUiPluginRelease, UiPluginRelease, UiPluginSelection } from "./uiRelease.ts";
@@ -24,7 +27,7 @@ const selection = (
   ...(selectedReplacement === undefined ? {} : { selectedReplacement }),
 });
 
-const moduleFor = (selected: UiPluginRelease, overrides: Partial<UiPlugin> = {}) => ({
+const moduleFor = (selected: BrowserUiPluginRelease, overrides: Partial<UiPlugin> = {}) => ({
   uiPlugin: {
     pluginId: selected.pluginId,
     releaseId: selected.releaseId,
@@ -92,6 +95,88 @@ describe("composer UI composition registry", () => {
     });
     expect(disabled.getSnapshot().editor).toBeNull();
   });
+
+  it.each(["first", "last"])(
+    "preserves the editor, PR layout and settings after unloading a browser panel registered %s",
+    (position) => {
+      const ui = { ...release(), ...featureHostCompatibility };
+      const feature = {
+        ...ui,
+        format: 29,
+        operations: [],
+        artifacts: {
+          ...ui.artifacts,
+          node: { entry: "file:///plugins/node/mf-manifest.json", expose: "./feature" },
+        },
+      } as const;
+      const view = { localId: "view", order: 0 };
+      const releases = [
+        {
+          ...ui,
+          pluginId: "example/editor",
+          contributions: [{ ...view, kind: "composer.editor" }],
+        },
+        {
+          ...ui,
+          pluginId: "example/review",
+          contributions: [{ ...view, kind: "pull-request.code-view", label: "Diff" }],
+        },
+        {
+          ...feature,
+          pluginId: "example/settings",
+          contributions: [{ ...view, kind: "settings.page", title: "Options" }],
+        },
+        {
+          ...feature,
+          pluginId: "example/browser",
+          contributions: [{ ...view, kind: "browser.panel" }],
+        },
+      ] as const;
+      const projected = projectBrowserFeatures({
+        format: 1,
+        selectedEditor: "example/editor/view",
+        plugins: releases.map((item) => ({ enabled: true, release: item })),
+      });
+      const registry = createComposerUiRegistry(projected);
+      const cleaned: string[] = [];
+      const order = position === "first" ? projected.plugins.toReversed() : projected.plugins;
+      const unregister = new Map<string, () => void>();
+      for (const { release: item } of order) {
+        const module = moduleFor(item, {
+          activate: (onCleanup) => onCleanup(() => cleaned.push(item.pluginId)),
+        });
+        unregister.set(item.pluginId, registry.register(item, module));
+      }
+      const before = registry.getSnapshot();
+      const Component = expect.any(Function);
+      expect(before).toMatchObject({
+        editor: { id: "example/editor/view", Component },
+        pullRequestCodeViews: [{ id: "example/review/view", label: "Diff", Component }],
+        settingsPages: [{ id: "example/settings/view", title: "Options", Component }],
+        browserPanels: [{ id: "example/browser/view", Component }],
+        diagnostics: [],
+      });
+
+      unregister.get("example/browser")!();
+      expect(cleaned).toEqual(["example/browser"]);
+      const after = registry.getSnapshot();
+      expect(after.browserPanels).toEqual([]);
+      expect(after.editor).toEqual(before.editor);
+      expect(after.pullRequestCodeViews).toEqual(before.pullRequestCodeViews);
+      expect(after.settingsPages).toEqual(before.settingsPages);
+      expect(after.diagnostics).toEqual([]);
+
+      registry.dispose();
+      expect(cleaned.sort()).toEqual(releases.map((item) => item.pluginId).sort());
+      expect(registry.getSnapshot()).toMatchObject({
+        disposed: true,
+        editor: null,
+        pullRequestCodeViews: [],
+        settingsPages: [],
+        browserPanels: [],
+      });
+    },
+  );
 
   it("resolves constraints before activation and keeps ordering independent of load completion", () => {
     const first = release({
@@ -616,4 +701,87 @@ describe("feature browser contribution registration", () => {
     ]);
     registry.dispose();
   });
+});
+
+it("restricts composer preparation to admitted, ordered, field-owned implementations", () => {
+  const candidate = release();
+  const selected = projectFeatureUiRelease({
+    ...candidate,
+    contributions: [
+      {
+        kind: "composer.intent.prepare",
+        localId: "mode",
+        fields: ["dispatchMode"],
+        order: 0,
+        after: ["example/action/text"],
+      },
+      {
+        kind: "composer.intent.prepare",
+        localId: "text",
+        fields: ["text"],
+        order: 1,
+        required: true,
+      },
+    ],
+  });
+  if (!selected) throw new Error("Missing composer release");
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release: selected }],
+  });
+  const source = intent();
+  expect(registry.prepare(source)).toMatchObject({
+    decision: "reject",
+    contributionId: "example/action/text",
+  });
+  expect(registry.prepare(source, () => false)).toMatchObject({
+    decision: "allow",
+    intent: source,
+  });
+  const start = (prepare: (value: ComposerIntent) => unknown) =>
+    registry.register(selected, {
+      uiPlugin: {
+        ...selected,
+        target: "web",
+        contributions: [
+          {
+            kind: "composer.intent.prepare",
+            localId: "text",
+            prepare: () => ({ text: "Changed" }),
+          },
+          { kind: "composer.intent.prepare", localId: "mode", prepare },
+        ],
+      },
+    });
+  const remove = start((value) => {
+    expect(value.snapshot.text).toBe("Changed");
+    expect(Object.isFrozen(value.snapshot)).toBe(true);
+    return { dispatchMode: "steer" };
+  });
+  const prepared = registry.prepare(source);
+  expect(prepared).toMatchObject({
+    decision: "allow",
+    intent: { snapshot: { text: "Changed", attachmentCount: 1 }, dispatchMode: "steer" },
+  });
+  expect(source.snapshot.text).toBe("Draft text");
+  remove();
+  if (prepared.decision !== "allow") throw new Error(prepared.message);
+  expect(prepared.isCurrent()).toBe(false);
+
+  const removeUndeclared = start(() => ({ text: "undeclared" }));
+  expect(registry.prepare(source)).toMatchObject({
+    decision: "reject",
+    contributionId: "example/action/mode",
+  });
+  const pending = { ...source, submissionTarget: "pending-user-input" as const };
+  expect(registry.prepare(pending)).toMatchObject({ decision: "allow", intent: pending });
+  removeUndeclared();
+
+  const removeAsync = start(() => Promise.reject(new Error("asynchronous patch")));
+  expect(registry.prepare(source)).toMatchObject({
+    decision: "reject",
+    contributionId: "example/action/mode",
+  });
+  removeAsync();
+  registry.dispose();
 });

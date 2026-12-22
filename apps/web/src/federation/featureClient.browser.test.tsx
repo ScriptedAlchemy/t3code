@@ -27,6 +27,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { HostFeatureClientProvider } from "./featureClient";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the socket is the only fake layer; a retained client needs a connected session to reach the server.
@@ -164,13 +165,15 @@ it("revokes a withdrawn browser contribution's retained feature client before Re
   registry.register(sibling, module(sibling, "Sibling"));
   await using screen = await render(
     <StrictMode>
-      <BrowserExtensionSurface
-        registry={registry}
-        controller={owner.controller}
-        ActionButton={ActionButton}
-        clientScope={scope}
-        Provider={HostFeatureClientProvider}
-      />
+      <AppAtomRegistryProvider>
+        <BrowserExtensionSurface
+          registry={registry}
+          controller={owner.controller}
+          ActionButton={ActionButton}
+          clientScope={scope}
+          Provider={HostFeatureClientProvider}
+        />
+      </AppAtomRegistryProvider>
     </StrictMode>,
     { router: false },
   );
