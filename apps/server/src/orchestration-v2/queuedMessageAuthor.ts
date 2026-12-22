@@ -6,8 +6,8 @@ import type {
 type QueuedEdit = Extract<OrchestrationV2Command, { readonly type: "queued-run.edit" }>;
 
 /**
- * An agent's edit makes the message that agent's, so nothing downstream takes its text for a
- * person's. The next edit by a person replaces that text and gives the message back its author.
+ * Whoever last saved the text is its author. An agent's edit makes the message that agent's, so
+ * nothing downstream takes its text for a person's, and a person's edit makes it theirs.
  */
 export function withQueuedEditAuthor(
   message: OrchestrationV2ConversationMessage,
@@ -32,9 +32,14 @@ export function withQueuedEditAuthor(
       ...(original === undefined ? {} : { authorBeforeAgentEdit: original }),
     };
   }
-  return editor.createdBy === "user" && authorBeforeAgentEdit !== undefined
-    ? { ...authorless, ...authorBeforeAgentEdit }
-    : message;
+  if (editor.createdBy !== "user" || message.createdBy === "user") return message;
+  return {
+    ...authorless,
+    ...(authorBeforeAgentEdit ?? {
+      createdBy: "user",
+      creationSource: editor.creationSource ?? "web",
+    }),
+  };
 }
 
 /** Whose message this is to hold, keep or drop, which an agent's edit of its text does not change. */

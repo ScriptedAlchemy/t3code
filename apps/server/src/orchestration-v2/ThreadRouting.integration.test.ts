@@ -182,16 +182,19 @@ it.effect("routes a queued edit by who wrote the text it leaves", () =>
     const taken = yield* editPersons("/goal agent edits person's", agent);
     const returned = yield* editPersons("person edits again", person);
     const agents = yield* editAgents("agent edits agent's", agent);
+    const adopted = yield* editAgents("person edits agent's", person);
     assert.deepEqual(routed, [
       ["person edits own", person],
       ["/goal agent edits person's", agent],
       ["person edits again", person],
       ["agent edits agent's", agent],
+      ["person edits agent's", person],
     ]);
     assert.strictEqual(taken.senderThreadId, editor);
     assert.isFalse(isNativeSlashCommand(taken));
     assert.isUndefined(returned.senderThreadId);
     assert.strictEqual(agents.senderThreadId, editor);
+    assert.isUndefined(adopted.senderThreadId);
   }).pipe(Effect.provide(layerRuntime("edit-author")), Effect.scoped),
 );
 
