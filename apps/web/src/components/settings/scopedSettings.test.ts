@@ -67,6 +67,7 @@ function environment(
     projectOverrides?: boolean;
     assistedLearning?: boolean | undefined;
     memoryCuration?: boolean | undefined;
+    modelPlugin?: string;
   } = {},
 ) {
   return {
@@ -80,8 +81,21 @@ function environment(
         ? null
         : {
             settings: { ...DEFAULT_SERVER_SETTINGS, ...options.settings },
+            ...(options.modelPlugin !== undefined && {
+              featurePlugins: [
+                {
+                  pluginId: options.modelPlugin,
+                  releaseId: "1",
+                  hostApiVersion: "1",
+                  available: true,
+                  operations: [],
+                  usesModels: true,
+                },
+              ],
+            }),
             environment: {
               capabilities: {
+                ...(options.modelPlugin !== undefined && { pluginGenerationControls: true }),
                 projectSettingsOverrides: options.projectOverrides !== false,
                 projectKnowledge: true,
                 projectKnowledgeAssistedLearning: options.assistedLearning,
@@ -186,6 +200,26 @@ describe("scoped settings targets", () => {
 });
 
 describe("scoped settings writes", () => {
+  it("stores plugin model consent only where the plugin is installed", () => {
+    const targets = [
+      environment("Laptop", { modelPlugin: "example/installed" }),
+      environment("Server", { modelPlugin: "example/other" }),
+      environment("Older"),
+    ];
+    const writes = (patch: ServerSettingsPatch) =>
+      planScopedSettingsPatch(
+        resolveSettingsScope({}, [], targets),
+        targets,
+        patch,
+      ).serverWrites.map((write) => [write.label, write.patch]);
+    const consent = { pluginGeneration: { "example/installed": { enabled: true } } };
+    expect(writes(consent)).toEqual([["Laptop", consent]]);
+    const pause = { pausePluginGeneration: true };
+    expect(writes(pause)).toEqual([
+      ["Laptop", pause],
+      ["Server", pause],
+    ]);
+  });
   it("scopes curation overrides to the chosen checkout and refuses unsupported targets", () => {
     const older = environment("Laptop");
     const supported = environment("Server", { memoryCuration: true });

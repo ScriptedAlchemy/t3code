@@ -1061,6 +1061,14 @@ describe("scope-bound canonical feature evidence", () => {
             .reason,
         ).toBe("invalid-input");
       }
+      // Pruning up to a caught-up cursor hides no events but still makes the worker rebuild once.
+      yield* setCoverageFloor(OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH, changes.watermark);
+      expect((yield* worker.awaitChange(changes.cursor).pipe(Effect.flip)).reason).toBe("stale");
+      const pruned = yield* worker.readChanges({ cursor: changes.cursor, limit: 10 });
+      expect(pruned.completeness).toBe("resync-required");
+      expect((yield* worker.readChanges({ cursor: pruned.cursor, limit: 10 })).completeness).toBe(
+        "complete",
+      );
     }).pipe(Effect.provide(layer)),
   );
 });

@@ -30,6 +30,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.projectCodeFileHistory]: "projectCode",
   [WS_METHODS.projectCodeSubscribeIndex]: "projectCode",
   [WS_METHODS.pluginsInvoke]: "plugins",
+  [WS_METHODS.pluginsGenerationUsage]: "plugins",
   [WS_METHODS.pluginsCommand]: "plugins",
   [WS_METHODS.pluginsSubscribe]: "plugins",
   [WS_METHODS.pluginsPreviewWatch]: "plugins",

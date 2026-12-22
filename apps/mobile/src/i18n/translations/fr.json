@@ -7529,6 +7529,38 @@
   "52e0f2acd8eefc92": "Image jointe",
   "a9406cb603a18154": "Images jointes",
   "d18a37db2d462005": ["Fichier : ", ["name"]],
+  "7e964d0182e4a227": "Connectez un environnement pour voir ses extensions.",
+  "2c67898d16ecc40a": [
+    "Ces réglages ne limitent pas les extensions sur ",
+    ["environments"],
+    ". Mettez T3 Code à jour à cet endroit pour les utiliser."
+  ],
+  "b1ed4d4af0ef8fc9": "Aucune extension de vos environnements connectés n’appelle de modèle en arrière-plan.",
+  "178859c4efb64c1b": "Suspendue par l’interrupteur ci-dessus.",
+  "fcf3cfbe481eecd2": ["Suspendue sur ", ["environments"], "."],
+  "ea2b33276d923e40": [
+    ["calls"],
+    " appels sur ",
+    ["limit"],
+    " aujourd’hui. Arrêté jusqu’à minuit."
+  ],
+  "4f2e365adce4d421": [
+    ["calls"],
+    " appels sur ",
+    ["limit"],
+    " aujourd’hui, ",
+    ["tokens"],
+    " tokens. Arrêté jusqu’à minuit."
+  ],
+  "3df8676828a75095": [["calls"], " appels sur ", ["limit"], " aujourd’hui"],
+  "4e0ca1147e8feddc": [
+    ["calls"],
+    " appels sur ",
+    ["limit"],
+    " aujourd’hui, ",
+    ["tokens"],
+    " tokens"
+  ],
   "9de35f14a75f98a8": "Vous avez le contrôle",
   "643c9b87c32198a6": "L’agent a le contrôle",
   "d7e20b83b8345d80": "Un autre spectateur a le contrôle",
@@ -12157,6 +12189,12 @@
   ],
   "97dc8d17b7903d75": "Mettre à jour",
   "29ae57a173db626e": "Aucune version plus récente n’est encore disponible.",
+  "9deae3f5c9da2159": "Utilisation des modèles par les extensions",
+  "9c2d7fd66238aff3": "Les extensions n’appellent des modèles d’elles-mêmes que si vous les activez ici. Les exécutions d’agents qu’elles lancent dans des conversations ne sont ni suspendues, ni limitées, ni comptées.",
+  "c1f16e44f347c24e": "Suspendre l’utilisation des modèles par les extensions",
+  "be39c667fb67ae87": "Arrête les appels de modèle effectués par les extensions elles-mêmes. Les titres de conversations, les messages de commit et les autres générations de texte de T3 Code continuent.",
+  "53d8068d70f65a9a": "Appeler un modèle en arrière-plan",
+  "cf9c7762c7a980e2": "Limite quotidienne d’appels",
   "4e75e24839ff0af8": ["Retirer ", ["name"], " du projet"],
   "37e80263a4e725ab": "Retirer",
   "592a06e022fdeaaa": "Choisissez une préparation disponible ou revenez à Direct.",

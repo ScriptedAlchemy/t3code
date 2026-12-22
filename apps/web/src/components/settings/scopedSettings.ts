@@ -16,6 +16,10 @@ import {
   type T3ProjectFile,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
+import {
+  pluginGenerationPatchFor,
+  type PluginGenerationConfig,
+} from "@t3tools/client-runtime/pluginGeneration";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
@@ -42,12 +46,14 @@ interface ScopedSettingsEnvironment {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly settings: ServerSettings;
+    readonly featurePlugins?: PluginGenerationConfig["featurePlugins"];
     readonly environment?: {
       readonly serverVersion?: string;
       readonly capabilities?: {
         readonly projectSettingsOverrides?: boolean | undefined;
         readonly projectKnowledgeAssistedLearning?: boolean | undefined;
         readonly projectKnowledgeCuration?: boolean | undefined;
+        readonly pluginGenerationControls?: boolean;
       };
     };
   } | null;
@@ -484,6 +490,8 @@ export function planScopedSettingsPatch(
           ? connectedEnvironments.flatMap((environment) => {
               const previous = environment.serverConfig?.settings;
               if (!previous) return [];
+              const accepted = pluginGenerationPatchFor(environment.serverConfig, serverPatch);
+              if (Object.keys(accepted).length === 0) return [];
               return [
                 {
                   environmentId: environment.environmentId,
@@ -498,7 +506,7 @@ export function planScopedSettingsPatch(
                         key.startsWith("worktree"),
                       )
                       ? {
-                          ...serverPatch,
+                          ...accepted,
                           worktreeCleanup: {
                             mode: "custom",
                             rules: {
@@ -511,7 +519,7 @@ export function planScopedSettingsPatch(
                             },
                           },
                         }
-                      : serverPatch,
+                      : accepted,
                   ),
                 },
               ];

@@ -8227,6 +8227,40 @@
   "52e0f2acd8eefc92": "Załączony obraz",
   "a9406cb603a18154": "Załączone obrazy",
   "d18a37db2d462005": ["Plik: ", ["name"]],
+  "7e964d0182e4a227": "Połącz środowisko, aby zobaczyć jego wtyczki.",
+  "2c67898d16ecc40a": [
+    "Te ustawienia nie ograniczają wtyczek w środowiskach: ",
+    ["environments"],
+    ". Zaktualizuj tam T3 Code, aby z nich korzystać."
+  ],
+  "b1ed4d4af0ef8fc9": "Żadna wtyczka w połączonych środowiskach nie wywołuje modelu w tle.",
+  "178859c4efb64c1b": "Wstrzymano przełącznikiem powyżej.",
+  "fcf3cfbe481eecd2": ["Wstrzymano w środowiskach: ", ["environments"], "."],
+  "ea2b33276d923e40": [
+    "Dzisiejsze wywołania: ",
+    ["calls"],
+    " z ",
+    ["limit"],
+    ". Wstrzymane do północy."
+  ],
+  "4f2e365adce4d421": [
+    "Dzisiejsze wywołania: ",
+    ["calls"],
+    " z ",
+    ["limit"],
+    ", tokeny: ",
+    ["tokens"],
+    ". Wstrzymane do północy."
+  ],
+  "3df8676828a75095": ["Dzisiejsze wywołania: ", ["calls"], " z ", ["limit"]],
+  "4e0ca1147e8feddc": [
+    "Dzisiejsze wywołania: ",
+    ["calls"],
+    " z ",
+    ["limit"],
+    ", tokeny: ",
+    ["tokens"]
+  ],
   "9de35f14a75f98a8": "Masz kontrolę",
   "643c9b87c32198a6": "Agent ma kontrolę",
   "d7e20b83b8345d80": "Inny widz ma kontrolę",
@@ -13119,6 +13153,12 @@
   ],
   "97dc8d17b7903d75": "Aktualizuj",
   "29ae57a173db626e": "Nowsza wersja nie jest jeszcze dostępna.",
+  "9deae3f5c9da2159": "Użycie modeli przez wtyczki",
+  "9c2d7fd66238aff3": "Wtyczki samodzielnie wywołują modele tylko wtedy, gdy włączysz je tutaj. Uruchomienia agentów, które rozpoczynają w wątkach, nie są wstrzymywane, ograniczane ani liczone.",
+  "c1f16e44f347c24e": "Wstrzymaj użycie modeli przez wtyczki",
+  "be39c667fb67ae87": "Zatrzymuje własne wywołania modeli przez wszystkie wtyczki. Tytuły wątków, opisy commitów i pozostałe generowanie tekstu w T3 Code działają dalej.",
+  "53d8068d70f65a9a": "Wywołuj model w tle",
+  "cf9c7762c7a980e2": "Dzienny limit wywołań",
   "4e75e24839ff0af8": ["Usuń ", ["name"], " z projektu"],
   "37e80263a4e725ab": "Usuń",
   "592a06e022fdeaaa": "Wybierz dostępne przygotowanie lub wróć do połączenia bezpośredniego.",

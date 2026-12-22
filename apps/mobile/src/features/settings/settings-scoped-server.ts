@@ -9,6 +9,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
+import { pluginGenerationPatchFor } from "@t3tools/client-runtime/pluginGeneration";
 import {
   clearProjectSettingsOverrides,
   projectOverridesPatch,
@@ -75,7 +76,10 @@ export function planMobileScopedSettingsPatch(
   patch: ServerSettingsPatch,
 ) {
   if (!projectSelected) {
-    return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
+    return targets.flatMap(({ environment: { environmentId, serverConfig } }) => {
+      const accepted = pluginGenerationPatchFor(serverConfig, patch);
+      return Object.keys(accepted).length > 0 ? [{ environmentId, patch: accepted }] : [];
+    });
   }
   const keys = Object.keys(patch);
   if (

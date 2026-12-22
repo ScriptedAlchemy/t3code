@@ -244,6 +244,10 @@ vp test run --config test/federation.vite.config.ts
 
 Ordinary web tests do not require a federation build. The explicit configuration checks both real producers after staging their artifacts.
 
+### Delegated Stop and recovery
+
+The federation workflow exercises the server's Stop and recovery suites with controlled providers. The Stop cases verify that cleanup preserves later child work, that a legacy Stop without a saved scope cannot interrupt the current child, and that a captured source run that cleanup stops or marks cannot delegate locally or start a remote follow-up afterwards. They also verify that a workspace preparation the user retries after the Stop is neither interrupted nor kept from delegating once cleanup finishes. A finished child with no later work and nothing left to stop is skipped by cleanup and gets no marker, so the suite makes no claim about it. The replacement cases exercise exact child interruption after the routing plugin unloads and owned execution recovery after SQLite reopens. These cases run inside the host test harness and use no live provider calls.
+
 ### Packaged desktop evidence
 
 The packaged workflow builds both the pilot and stock Linux app. The pilot selects both provider releases and the composer UI fixtures at build time. It uses the actual application archive and native dependencies, and runs four isolated launches:
@@ -624,11 +628,11 @@ Helpers are trusted plugin code. A format 29 companion declares Node scripts in 
 
 The same example builds a second paired release, `t3/result-scoring-fixture`. When a run completes and its checkpoint commits, a generation task sends the committed final answer to one configured model API with no tools, thread history or workspace files. The task stores the score in the plugin's domain. **Read result score** in the composer and the plugin's read-only MCP tool return the same stored result. The release's `clear` command empties the score and cancels a pending task, so a reply that arrives after Clear never lands.
 
-The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. The task never falls back to a provider session.
+The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. Then turn on `t3/result-scoring-fixture` under **Settings → Labs → Zack → Plugin model use**. While it is off, paused or at its daily limit, each task ends without a model request and is not retried later. The task never falls back to a provider session.
 
 To run both features in the explicit pilot, generate the selection with `node scripts/feature-plugin-smoke-selection.ts --scoring`. Omit `--scoring` to return to Thread Context alone. Each plugin needs its own compiled containers. On port 3103, Thread Context uses `/mf-manifest.json` and scoring uses `/scoring/mf-manifest.json`. The browser loads scoring from `/federation/result-scoring-fixture/mf-manifest.json`.
 
-The Node check loads both releases in one host and recovers a ready checkpoint from a temporary copy of the desktop fixture. It checks the loopback request, receipts, event, notice and both plugin reads. It also covers duplicate capture, edits after capture, missing code, matching UI and MCP reads, disable and Clear during generation. The browser check loads both actions in a narrow composer.
+The Node check loads both releases in one host and recovers a ready checkpoint from a temporary copy of the desktop fixture. It checks the loopback request, receipts, event, notice and both plugin reads. It also covers duplicate capture, edits after capture, missing code, matching UI and MCP reads, disable, a refused model call and Clear during generation. The browser check loads both actions in a narrow composer.
 
 The packaged Linux pilot builds with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring` and checks scoring in its own launch with `--feature-scoring-smoke`. The transaction check runs in a separate launch because each one expects a single settled task. The smoke runner seeds a pending checkpoint task in a disposable copy of the launch database and configures a loopback text generator with a fixture key. The packaged worker must send one request with the committed answer, save 87/100 with trigger and completion receipts, and publish a scoring notice. The composer must read the saved score while keeping the draft, attachment and submit control. Look for `scoring/feature-scoring.json` and the before and after screenshots in the `federated-provider-packaged-linux` artifact.
 

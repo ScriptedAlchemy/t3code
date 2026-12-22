@@ -53,6 +53,7 @@ vi.mock("../../state/preferences", () => ({
   saveMobilePreferences: {},
 }));
 vi.mock("./ModelEvaluationSettings", () => ({ ModelEvaluationSettings: () => null }));
+vi.mock("./PluginGenerationSettings", () => ({ PluginGenerationSettings: () => null }));
 vi.mock("./SkillsLibrarySettings", () => ({ SkillsLibrarySettings: () => null }));
 vi.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));
 vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));

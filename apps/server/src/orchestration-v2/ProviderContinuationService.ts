@@ -63,7 +63,10 @@ function runsOnAnotherSession(
     instanceId === active.providerInstanceId
       ? active
       : providerThreads
-          .filter((candidate) => candidate.providerInstanceId === instanceId)
+          .filter(
+            (candidate) =>
+              candidate.providerInstanceId === instanceId && candidate.ownerNodeId === null,
+          )
           .toSorted((left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0))[0];
   return destination?.id !== request.providerThreadId;
 }

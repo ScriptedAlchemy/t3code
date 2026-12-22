@@ -51,6 +51,7 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
+import { PluginGenerationSettings } from "./PluginGenerationSettings";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
@@ -747,6 +748,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       <SkillsLibrarySettings environment={target} />
                     </SettingsSection>
                   ))}
+                <PluginGenerationSettings
+                  targets={displayTargets}
+                  projectSelected={projectSelected}
+                  disabled={disabledFor("pluginGeneration")}
+                  pauseDisabled={disabledFor("pausePluginGeneration")}
+                  write={write}
+                />
                 <ModelEvaluationSettings />
               </>
             ) : null}
