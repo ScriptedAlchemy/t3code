@@ -377,7 +377,11 @@ const childEnvironment = () => ({
 
 // Settles only after the command is gone, so an aborted or timed-out run never outlives the
 // caller's cleanup.
-const run = (window: PeekabooWindow, args: ReadonlyArray<string>, signal: AbortSignal | undefined) =>
+const run = (
+  window: PeekabooWindow,
+  args: ReadonlyArray<string>,
+  signal: AbortSignal | undefined,
+) =>
   runOwnedCommand(window.executable, [...args, "--json"], {
     env: childEnvironment(),
     timeoutMs: 15_000,

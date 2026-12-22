@@ -6,10 +6,13 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
 
 import { runOwnedCommand } from "./ownedCommand.ts";
 
+const windows = Effect.runSync(HostProcess.isWindows);
 const options = { env: { PATH: "/usr/bin:/bin" }, timeoutMs: 30_000, maxBuffer: 1024 };
 
 /** The command holds a socket open, so its close event is the moment the command is gone. */
@@ -17,9 +20,9 @@ async function hangingCommand(body: (socketPath: string, args: string[]) => Prom
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-owned-"));
   const socketPath = NodePath.join(directory, "alive.sock");
   const server = NodeNet.createServer();
-  const connected = NodeEvents.once(server, "connection") as Promise<[NodeNet.Socket]>;
+  const connected = NodeEvents.EventEmitter.once(server, "connection") as Promise<[NodeNet.Socket]>;
   server.listen(socketPath);
-  await NodeEvents.once(server, "listening");
+  await NodeEvents.EventEmitter.once(server, "listening");
   const hang =
     'process.on("SIGTERM", () => {}); require("node:net").connect(process.argv[1]); setTimeout(() => process.exit(70), 60_000);';
   try {
@@ -27,48 +30,42 @@ async function hangingCommand(body: (socketPath: string, args: string[]) => Prom
     const [socket] = await connected;
     socket.on("error", () => {});
     socket.resume();
-    return { running, gone: NodeEvents.once(socket, "close"), directory };
+    return { running, gone: NodeEvents.EventEmitter.once(socket, "close"), directory };
   } finally {
     server.close();
   }
 }
 
-it.skipIf(process.platform === "win32")(
-  "kills the command when the process that owns it is killed",
-  async () => {
-    let owner: NodeChildProcess.ChildProcess | undefined;
-    const { gone, directory } = await hangingCommand(async (_socket, args) => {
-      const program = `import { runOwnedCommand } from ${JSON.stringify(import.meta.resolve("./ownedCommand.ts"))};
+it.skipIf(windows)("kills the command when the process that owns it is killed", async () => {
+  let owner: NodeChildProcess.ChildProcess | undefined;
+  const { gone, directory } = await hangingCommand(async (_socket, args) => {
+    const program = `import { runOwnedCommand } from ${JSON.stringify(import.meta.resolve("./ownedCommand.ts"))};
         await runOwnedCommand(process.execPath, ${JSON.stringify(args)}, ${JSON.stringify(options)});`;
-      owner = NodeChildProcess.spawn(process.execPath, ["--input-type=module", "-e", program]);
-    });
-    owner!.kill("SIGKILL");
-    await gone;
-    await NodeFSP.rm(directory, { recursive: true });
-  },
-);
+    owner = NodeChildProcess.spawn(process.execPath, ["--input-type=module", "-e", program]);
+  });
+  owner!.kill("SIGKILL");
+  await gone;
+  await NodeFSP.rm(directory, { recursive: true });
+});
 
-it.skipIf(process.platform === "win32")(
-  "rejects an abort and a timeout only after the command is gone",
-  async () => {
-    const abort = new AbortController();
-    const first = await hangingCommand((_socket, args) =>
-      runOwnedCommand(process.execPath, args, { ...options, signal: abort.signal }),
-    );
-    abort.abort();
-    await expect(first.running).rejects.toThrow("aborted");
-    await first.gone;
+it.skipIf(windows)("rejects an abort and a timeout only after the command is gone", async () => {
+  const abort = new AbortController();
+  const first = await hangingCommand((_socket, args) =>
+    runOwnedCommand(process.execPath, args, { ...options, signal: abort.signal }),
+  );
+  abort.abort();
+  await expect(first.running).rejects.toThrow("aborted");
+  await first.gone;
 
-    const second = await hangingCommand((_socket, args) =>
-      runOwnedCommand(process.execPath, args, { ...options, timeoutMs: 1_500 }),
-    );
-    await expect(second.running).rejects.toThrow("timed out");
-    await second.gone;
-    for (const { directory } of [first, second]) await NodeFSP.rm(directory, { recursive: true });
-  },
-);
+  const second = await hangingCommand((_socket, args) =>
+    runOwnedCommand(process.execPath, args, { ...options, timeoutMs: 1_500 }),
+  );
+  await expect(second.running).rejects.toThrow("timed out");
+  await second.gone;
+  for (const { directory } of [first, second]) await NodeFSP.rm(directory, { recursive: true });
+});
 
-it.skipIf(process.platform === "win32")(
+it.skipIf(windows)(
   "passes arguments and results through and names a missing executable",
   async () => {
     const args = ["a b", "$HOME", "'quoted'", ""];

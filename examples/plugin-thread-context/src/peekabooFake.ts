@@ -117,7 +117,7 @@ export async function createFakePeekaboo(directory: string) {
   };
 }
 
-export const fakeSnapshotId = `ps1_${"0123456789abcdef".repeat(2)}`;
+const fakeSnapshotId = `ps1_${"0123456789abcdef".repeat(2)}`;
 
 const pngChunk = (type: string, body: Uint8Array) => {
   const chunk = Buffer.alloc(12 + body.length);
