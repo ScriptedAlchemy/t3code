@@ -12,7 +12,7 @@ import * as Scope from "effect/Scope";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
-import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { CodexSettings, ProviderInstanceId, type TurnTokenUsage } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
@@ -20,6 +20,7 @@ import type {
   ProviderTextGeneration,
   ProviderTextGenerationRuntime,
 } from "@t3tools/provider-core/server/textGeneration";
+import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
@@ -493,30 +494,74 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     );
   });
 
-  it.effect("stops a Codex feature call from retrying through a custom provider", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ answer: "ok" }),
-        configToml: `model_provider = "private"\n[model_providers.private]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\n`,
-        requireIsolatedHome: true,
-        disabledFeatures: ["unbounded_connection_retries"],
-        isolatedConfigMustContain: ["request_max_retries = 0", "stream_max_retries = 0"],
-        events: [{ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }],
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const generate = (textGeneration as ProviderTextGenerationRuntime).generateFeature;
-          if (generate === undefined) return yield* Effect.die("feature generation missing");
-          const result = yield* generate({
-            cwd: process.cwd(),
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-            prompt: "Answer.",
-            outputSchema: Schema.Struct({ answer: Schema.String }),
-            beforeDispatch: Effect.void,
-          });
-          expect(result).toEqual({ answer: "ok" });
-        }),
-    ),
+  it.effect.each([
+    {
+      name: "a completed turn",
+      events: [
+        {
+          type: "turn.completed",
+          usage: { input_tokens: 9, cached_input_tokens: 0, output_tokens: 4 },
+        },
+      ],
+      usage: { usageStatus: "complete", inputTokens: 9, cachedInputTokens: 0, outputTokens: 4 },
+    },
+    {
+      name: "a failed turn with partial usage",
+      exitCode: 1,
+      events: [{ type: "turn.failed", usage: { input_tokens: 9 } }],
+      usage: { usageStatus: "partial", inputTokens: 9 },
+      failure: "Codex CLI command failed",
+    },
+    {
+      name: "a turn without usage",
+      events: [{ type: "turn.completed" }],
+      usage: { usageStatus: "unavailable" },
+    },
+    {
+      name: "a dropped response, without letting Codex resend it",
+      events: [
+        { type: "error", message: "Reconnecting... 1/5" },
+        { type: "turn.completed", usage: { input_tokens: 9, output_tokens: 4 } },
+      ],
+      failure: "Stopped before reconnecting",
+    },
+  ])("bills one feature attempt on a custom Codex route and records $name", (scenario) =>
+    Effect.gen(function* () {
+      const reported: TurnTokenUsage[] = [];
+      const exit = yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ answer: "ok" }),
+          configToml: `model_provider = "private"\n[model_providers.private]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\n`,
+          launchArgs: "-c model_providers.private.stream_max_retries=5",
+          requireIsolatedHome: true,
+          disabledFeatures: ["unbounded_connection_retries"],
+          isolatedConfigMustContain: ["request_max_retries = 0", "stream_max_retries = 0"],
+          events: scenario.events,
+          ...(scenario.exitCode !== undefined && { exitCode: scenario.exitCode }),
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const generate = (textGeneration as ProviderTextGenerationRuntime).generateFeature;
+            if (generate === undefined) return yield* Effect.die("feature generation missing");
+            return yield* generate({
+              cwd: process.cwd(),
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+              prompt: "Answer.",
+              outputSchema: Schema.Struct({ answer: Schema.String }),
+              beforeDispatch: Effect.void,
+            }).pipe(Effect.exit);
+          }),
+      ).pipe(
+        Effect.provideService(ReportUsage, (usage) => Effect.sync(() => reported.push(usage))),
+      );
+      if (scenario.failure === undefined) expect(exit).toEqual(Exit.succeed({ answer: "ok" }));
+      else expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain(scenario.failure);
+      expect(reported).toEqual(
+        scenario.usage === undefined
+          ? []
+          : [{ usageScope: "main_agent", hasSubagents: false, ...scenario.usage }],
+      );
+    }),
   );
 
   it.effect("preserves a service tier when an existing runtime resolves its executable", () =>

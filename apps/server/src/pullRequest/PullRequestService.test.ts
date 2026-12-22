@@ -2547,6 +2547,7 @@ it.effect("shares an in-flight GitHub detail with concurrent checks readers", ()
     const release = yield* Deferred.make<void>();
     let detailReads = 0;
     let checkReads = 0;
+    const checksRevisions = { targetSha: "a".repeat(40), baseSha: "b".repeat(40) };
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
     const service = yield* makeService({
       projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
@@ -2557,7 +2558,11 @@ it.effect("shares an in-flight GitHub detail with concurrent checks readers", ()
               detailReads += 1;
               yield* Deferred.succeed(started, undefined);
               yield* Deferred.await(release);
-              return { ...hostedChangeRequest("Description"), headSha: "abc123" };
+              return {
+                ...hostedChangeRequest("Description"),
+                headSha: "abc123",
+                checksRevisions,
+              };
             }),
           getChangeRequestChecks: () =>
             Effect.sync(() => {
@@ -2583,6 +2588,7 @@ it.effect("shares an in-flight GitHub detail with concurrent checks readers", ()
         state: detail.state,
         headSha: detail.headSha,
         checks: detail.checks,
+        revisions: checksRevisions,
         observedAt: detail.observedAt,
       })),
     );

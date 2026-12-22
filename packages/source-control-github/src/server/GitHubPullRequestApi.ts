@@ -1882,7 +1882,8 @@ export const make = Effect.gen(function* () {
   /**
    * Every check context of the head commit, a page at a time, for a rollup the detail read cut at
    * its first hundred. Each page names the head and rollup commit it read, so a push mid-walk fails
-   * rather than mixing two revisions' checks.
+   * rather than mixing two revisions' checks. The checks stay valid if only the base moves, but no
+   * single base describes them.
    */
   const readAllCheckContexts = Effect.fn("GitHubPullRequestApi.readAllCheckContexts")(function* (
     input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestDetail"]>[0],
@@ -1893,6 +1894,7 @@ export const make = Effect.gen(function* () {
     const { owner, name } = parseRepositorySelector(input.repository);
     const target = { ...input, operation, allowReserve };
     const contexts = [...first.contexts];
+    let sameBase = true;
     let after = first.nextCursor;
     for (let page = 1; after !== null && page < CHECK_CONTEXT_PAGES; page++) {
       const result = yield* client
@@ -1916,11 +1918,20 @@ export const make = Effect.gen(function* () {
           new Error("Pull request head changed while reading checks."),
         );
       }
-      if (next.nextCursor === after) return { ...first, contexts, truncated: true };
+      sameBase &&= next.checksRevisions?.baseSha === first.checksRevisions?.baseSha;
+      if (next.nextCursor === after) break;
       contexts.push(...next.contexts);
       after = next.nextCursor;
     }
-    return { ...first, contexts, truncated: first.nextCursor === null || after !== null };
+    return {
+      ...first,
+      ...(!sameBase &&
+        first.checksRevisions && {
+          checksRevisions: { targetSha: first.checksRevisions.targetSha },
+        }),
+      contexts,
+      truncated: first.nextCursor === null || after !== null,
+    };
   });
 
   const getPullRequestChecks: GitHubPullRequestApi["Service"]["getPullRequestChecks"] = Effect.fn(
@@ -2083,6 +2094,7 @@ export const make = Effect.gen(function* () {
                     Effect.map((all) => ({
                       ...core,
                       ...pullRequestChecksFromContexts(all.contexts),
+                      ...(all.checksRevisions && { checksRevisions: all.checksRevisions }),
                       checksTruncated: all.truncated,
                     })),
                   ),

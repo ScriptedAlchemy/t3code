@@ -584,13 +584,14 @@ const checkContextsPage = (
   endCursor: string | null,
   headRefOid = "abc123",
   rollupOid = headRefOid,
+  baseRefOid = "b".repeat(40),
 ) =>
   encodeJson({
     data: {
       repository: {
         pullRequest: {
           headRefOid,
-          baseRefOid: "b".repeat(40),
+          baseRefOid,
           headRefName: "feat/page",
           headRepositoryOwner: { __typename: "User", login: "octocat" },
           isCrossRepository: true,
@@ -865,7 +866,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect.each(["stable", "head changed", "rollup changed"])(
+  it.effect.each(["stable", "base changed", "head changed", "rollup changed"])(
     "reads checks across pages without mixing revisions (%s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -890,12 +891,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
                 null,
                 scenario === "head changed" ? moved : head,
                 scenario === "rollup changed" ? moved : head,
+                scenario === "base changed" ? moved : "b".repeat(40),
               ),
             ),
           ),
         );
         const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-        if (scenario !== "stable") {
+        if (scenario === "head changed" || scenario === "rollup changed") {
           expect(yield* api.getPullRequestChecks(pullRequestInput).pipe(Effect.flip)).toMatchObject(
             {
               _tag: "GitHubPullRequestReadError",
@@ -907,10 +909,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
           expect(result).toMatchObject({
             state: "open",
             headSha: head,
-            checksRevisions: { targetSha: head, baseSha: "b".repeat(40) },
             headBranch: "feat/page",
             headRepositoryOwner: "octocat",
             isCrossRepository: true,
+          });
+          expect(result.checksRevisions).toEqual({
+            targetSha: head,
+            ...(scenario === "stable" && { baseSha: "b".repeat(40) }),
           });
           expect(result.checks.map(({ name, status }) => ({ name, status }))).toEqual([
             { name: "tests", status: "failure" },
