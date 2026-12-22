@@ -6,7 +6,7 @@ import {
   type PullRequestRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
+import { FeatureClientProvider, useFeatureClient } from "@t3tools/plugin-api/feature-client";
 import type {
   PullRequestCodePathOptions,
   PullRequestCodePosition,
@@ -24,6 +24,7 @@ import { AtomRegistry } from "effect/reactivity";
 import { useContext, useInsertionEffect, useRef } from "react";
 
 import { HostFeatureClientProvider } from "~/federation/featureClient";
+import { unavailableFeatureClient } from "~/federation/unavailableFeatureClient";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveFileDiffPath } from "~/lib/diffRendering";
 import { useThreadShell } from "~/state/entities";
@@ -166,7 +167,13 @@ export function ActiveReviewLayout({
     revealLocation,
     queryProjectCode: canQuery ? queryProjectCode : undefined,
   };
-  if (scope === null) return <layout.Component {...view} />;
+  if (scope === null) {
+    return (
+      <FeatureClientProvider client={unavailableFeatureClient}>
+        <layout.Component {...view} />
+      </FeatureClientProvider>
+    );
+  }
   return (
     <HostFeatureClientProvider key={JSON.stringify(scope)} scope={scope}>
       <LinkedReviewLayout {...view} layout={layout} scope={scope} />
