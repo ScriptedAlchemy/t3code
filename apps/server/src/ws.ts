@@ -1337,8 +1337,17 @@ const layerKnowledgeRpc = WsProjectKnowledgeRpcGroup.middleware(
 );
 function toProjectCodeError(
   error: Effect.Error<ReturnType<CodeIntelligence.CodeIntelligence["Service"]["query"]>>,
-): ProjectCodeError {
+): ProjectCodeError | EnvironmentAuthorizationError {
   switch (error._tag) {
+    case "ThreadCodePermissionDenied":
+      return rpcAuthorizationError(error.requiredScope);
+    case "ThreadCodePluginFailed":
+      return {
+        _tag: "analysis-failed",
+        path: error.checkoutPath,
+        reason: "worker-failed",
+        plugin: { id: error.pluginId, failure: error.failure },
+      } as const;
     case "CodeIntelligenceProjectNotFound":
       return {
         _tag: "project-not-found",
@@ -1379,7 +1388,7 @@ function toProjectCodeError(
       return { _tag: "authority-failed", authority: "workspace-entries" } as const;
   }
 }
-const layerProjectCodeRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
+export const layerProjectCodeRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
   WsProjectCodeRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation).toLayer(
     Effect.gen(function* () {
       const codeIntelligence = yield* CodeIntelligence.CodeIntelligence;
