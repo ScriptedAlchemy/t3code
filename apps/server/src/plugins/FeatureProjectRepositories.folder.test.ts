@@ -563,7 +563,9 @@ it.live.each(["root", "task folder", "followed folder"] as const)(
         }
         // The code host failing for it must not show either.
         expect(yield* readPullRequests(built, project, ["acme/beta"])).toEqual(onlyAlpha);
-        // Nor its folder being broken.
+        // Nor its folder being broken, whether or not T3 still finds a repository there.
+        yield* fs.writeFileString(path.join(beta, ".git", "config"), "[broken");
+        expect(yield* readPullRequests(built, project)).toEqual(onlyAlpha);
         yield* fs.remove(path.join(beta, ".git"), { recursive: true });
         yield* fs.writeFileString(path.join(beta, ".git"), "not a link");
         expect(yield* readPullRequests(built, project)).toEqual(onlyAlpha);
