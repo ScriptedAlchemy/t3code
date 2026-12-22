@@ -118,7 +118,12 @@ function scheduleSave() {
                       ...(draft.records.length > 0
                         ? { context: { version: 1 as const, records: draft.records } }
                         : {}),
-                      ...(draft.restoredMessages && { restoredMessages: draft.restoredMessages }),
+                      ...(draft.restoredMessages && {
+                        restoredMessages: withoutDeletedMessages(
+                          draft.restoredMessages,
+                          draft.text,
+                        ),
+                      }),
                     },
                   ] as const,
                 ],
@@ -158,10 +163,7 @@ export function useComposerDraftsReady(): boolean {
 
 export function setComposerDraftText(key: string, text: string): void {
   if (readComposerDraft(key).text === text) return;
-  update(key, (draft) => {
-    const restoredMessages = withoutDeletedMessages(draft.restoredMessages, text);
-    return { ...draft, text, ...(restoredMessages && { restoredMessages }) };
-  });
+  update(key, (draft) => ({ ...draft, text }));
 }
 
 /**

@@ -6,6 +6,9 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+import { heldMessageDraftContent } from "../features/thread/heldMessageDraft.ts";
+
+const saved = vi.hoisted(() => ({ document: "" }));
 vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () =>
@@ -20,7 +23,9 @@ vi.mock("../platform/native.ts", () => ({
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
       }),
-    writeCacheFile: async () => {},
+    writeCacheFile: async (_path: string, text: string) => {
+      saved.document = text;
+    },
   }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
@@ -89,9 +94,34 @@ it("puts a held message ahead of the same words, and remembers it until the draf
 
   setComposerDraftText("held", "continue\n\nTyped after");
   expect(readComposerDraft("held").restoredMessages).toEqual([restored]);
-  setComposerDraftText("held", "Never mind");
-  expect(readComposerDraft("held").restoredMessages).toEqual([]);
-  addHeldMessageToComposerDraft("held", "continue", [], restored);
   clearComposerDraft("held");
   expect(readComposerDraft("held").restoredMessages).toBeUndefined();
+});
+
+it("recognises a held message after an edit is undone, and never saves its deleted words", async () => {
+  const message = {
+    approvalId: "key",
+    createdBy: "user" as const,
+    text: "Rotate the key",
+    attachments: [],
+  };
+  const missing = () =>
+    heldMessageDraftContent(
+      message,
+      [],
+      { ...readComposerDraft("undo"), attachments: [] },
+      () => "id",
+    );
+  const added = missing()!;
+  addHeldMessageToComposerDraft("undo", added.text, added.records, added.restored);
+  for (const edited of ["Rotate the key!", "Rotate the", ""]) {
+    setComposerDraftText("undo", edited);
+    setComposerDraftText("undo", "Rotate the key");
+    expect(missing()).toBeNull();
+  }
+
+  await vi.waitFor(() => expect(saved.document).toContain("Rotate the key"));
+  setComposerDraftText("undo", "Never mind");
+  await vi.waitFor(() => expect(saved.document).toContain("Never mind"));
+  expect(saved.document).not.toContain("Rotate the key");
 });

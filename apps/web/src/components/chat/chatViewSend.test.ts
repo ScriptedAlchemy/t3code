@@ -179,7 +179,39 @@ it("gives a restored file its contents back when a reload lost them, in the row 
   expect(await Promise.all(draft()!.files.map((entry) => entry.file?.text()))).toEqual(["notes"]);
 });
 
-it("does not keep restored words the user deleted, and puts them back when asked", () => {
+it("loads a file again when only its empty row survived a reload", async () => {
+  const message = withFile("a", "held-notes");
+  const restoreFromCard = () =>
+    restoreHeldMessage({
+      message,
+      environmentId: draftTarget.environmentId,
+      draftTarget,
+      composerHasPendingAttachments: false,
+      createAssetUrl: undefined as never,
+    });
+  restore(message);
+  expect((await restoreFromCard()).error).toBeNull();
+  reload();
+  // Nothing is connected here, so asking for the file is what fails.
+  expect((await restoreFromCard()).error).toBe("The environment is not connected.");
+});
+
+it("recognises restored text after an edit is undone", () => {
+  const message = held("a", "Rotate the key");
+  restore(message);
+  for (const edited of ["Rotate the key!", "Rotate the", ""]) {
+    store().setPrompt(draftTarget, edited);
+    store().setPrompt(draftTarget, "Rotate the key");
+    expect(restore(message)).toBe("Rotate the key");
+  }
+  // An emptied draft is still not saved.
+  store().setPrompt(draftTarget, "");
+  expect(saved()).not.toContain("Rotate the key");
+  store().clearComposerContent(draftTarget);
+  expect(draft()).toBeNull();
+});
+
+it("does not save restored words the user deleted, and puts them back when asked", () => {
   // A chosen setting keeps the draft itself alive once its text is gone.
   store().setRuntimeMode(draftTarget, "full-access");
   restore(held("a", "Rotate the key"));

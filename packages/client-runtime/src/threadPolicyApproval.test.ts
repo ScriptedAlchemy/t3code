@@ -214,7 +214,7 @@ describe("held approval message", () => {
       });
     });
 
-    it("forgets restored words once they are deleted, but not the files that stay", () => {
+    it("saves no restored words that were deleted, but still knows the files that stay", () => {
       const words = { approvalId: "words", text: "yes", attachmentIds: [] };
       const both = [...restoredMessages, words];
       expect(withoutDeletedMessages(both, `${placed.text}\n\nyes`)).toBe(both);

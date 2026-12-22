@@ -1197,6 +1197,8 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
     draft.replyTo === null &&
+    // Undoing a deletion brings restored text back, so its record outlives an emptied prompt.
+    !draft.restoredMessages?.length &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
     draft.runtimeMode === null &&
@@ -2680,6 +2682,7 @@ export function partializeComposerDraftStoreState(
     ) {
       continue;
     }
+    const restoredMessages = withoutDeletedMessages(draft.restoredMessages, draft.prompt) ?? [];
     const persistedDraft: DeepMutable<PersistedComposerThreadDraftState> = {
       prompt: draft.prompt,
       attachments,
@@ -2748,9 +2751,9 @@ export function partializeComposerDraftStoreState(
       ...(draft.replyTo
         ? { replyTo: { ...draft.replyTo } as DeepMutable<ResponseContextRecord> }
         : {}),
-      ...(draft.restoredMessages?.length
+      ...(restoredMessages.length > 0
         ? {
-            restoredMessages: draft.restoredMessages.map((restored) => ({
+            restoredMessages: restoredMessages.map((restored) => ({
               ...restored,
               attachmentIds: [...restored.attachmentIds],
             })),
@@ -3696,7 +3699,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...existing,
               prompt,
-              restoredMessages: withoutDeletedMessages(existing.restoredMessages, prompt),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

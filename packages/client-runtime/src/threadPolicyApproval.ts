@@ -53,7 +53,7 @@ export type RestorableHeldMessage = ThreadPolicyApprovalMessage & {
 /** What restoring one held message put in a draft. Saved with the draft and cleared with it. */
 export const RestoredHeldMessage = Schema.Struct({
   approvalId: Schema.String,
-  /** Its text as the draft received it, or null once the user has deleted it. */
+  /** Its text as the draft received it, or null when saved after the user deleted it. */
   text: Schema.NullOr(Schema.String),
   /** The draft's copies of its attachments, in the message's order. */
   attachmentIds: Schema.Array(Schema.String),
@@ -82,7 +82,10 @@ const holdsLines = (draftLines: string, text: string) => {
   return lines === "" || `\n${draftLines}\n`.includes(`\n${lines}\n`);
 };
 
-/** Drops restored text the draft's new `text` no longer holds, so deleted words are not saved. */
+/**
+ * The records to save with a draft holding `text`, without restored words the user has deleted.
+ * Only for saving: an open draft keeps its records whole, because an undo can bring the words back.
+ */
 export function withoutDeletedMessages(
   restored: ReadonlyArray<RestoredHeldMessage> | undefined,
   text: string,

@@ -800,7 +800,8 @@ function withComposerDraft(
   draftKey: string,
   draft: ComposerDraft,
 ): Record<string, ComposerDraft> {
-  if (isEmptyDraft(draft) && draft.project === undefined) {
+  // Undoing a deletion brings restored text back, so its record outlives an emptied draft.
+  if (isEmptyDraft(draft) && draft.project === undefined && !draft.restoredMessages?.length) {
     const next = { ...current };
     delete next[draftKey];
     return next;
@@ -924,6 +925,19 @@ async function loadPersistedComposerState(): Promise<
   }
 }
 
+const draftsToSave = (drafts: Record<string, ComposerDraft>) =>
+  Object.fromEntries(
+    Object.entries(drafts).map(([key, draft]) => [
+      key,
+      draft.restoredMessages
+        ? {
+            ...draft,
+            restoredMessages: withoutDeletedMessages(draft.restoredMessages, draft.text),
+          }
+        : draft,
+    ]),
+  );
+
 async function writePersistedComposerState(
   drafts: Record<string, ComposerDraft>,
   stickyModelSelection: ModelSelection | null,
@@ -938,7 +952,7 @@ async function writePersistedComposerState(
     );
     const document = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
-      drafts: nonEmptyDrafts,
+      drafts: draftsToSave(nonEmptyDrafts),
       ...(stickyModelSelection ? { stickyModelSelection } : {}),
       ...(Object.keys(appAtomRegistry.get(modelOptionMemoryAtom)).length > 0
         ? { modelOptionMemory: appAtomRegistry.get(modelOptionMemoryAtom) }
@@ -950,7 +964,7 @@ async function writePersistedComposerState(
               Object.entries(cloudDrafts.signedOut).map(([id, saved]) => [
                 id,
                 {
-                  drafts: saved.drafts,
+                  drafts: draftsToSave(saved.drafts),
                   queuedMessages: saved.queuedMessages.map(encodeQueuedThreadMessage),
                 },
               ]),
@@ -1486,12 +1500,7 @@ export function setComposerDraftText(draftKey: string, value: string): void {
     const context = referencedComposerContext(value, existing.context);
     const draft = withReferencedContextFiles(existing, value, context);
     removed = existing.attachments.filter((attachment) => !draft.attachments.includes(attachment));
-    const restoredMessages = withoutDeletedMessages(existing.restoredMessages, value);
-    return withComposerDraft(
-      current,
-      draftKey,
-      restoredMessages === undefined ? draft : { ...draft, restoredMessages },
-    );
+    return withComposerDraft(current, draftKey, draft);
   });
   scheduleUnusedComposerAttachmentCleanup(removed);
 }

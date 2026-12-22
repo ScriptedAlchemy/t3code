@@ -2018,7 +2018,7 @@ describe("putting a held approval message back", () => {
     },
   });
 
-  it("forgets it when the draft is cleared or its words are deleted, even if settings stay", () => {
+  it("forgets it when the draft is cleared, and never saves words that were deleted", async () => {
     const settings: ComposerDraft = { text: "", attachments: [], runtimeMode: "full-access" };
     const once = restore({ [key]: settings }, held("a", "Rotate the key"));
     expect(once[key]?.restoredMessages).toHaveLength(1);
@@ -2027,8 +2027,23 @@ describe("putting a held approval message back", () => {
     appAtomRegistry.set(composerDraftsAtom, once);
     setComposerDraftText(key, "Rotate the key\n\nTyped after");
     expect(getComposerDraftSnapshot(key).restoredMessages).toHaveLength(1);
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getDocument()).toContain("Rotate the key");
     setComposerDraftText(key, "Never mind");
-    expect(JSON.stringify(getComposerDraftSnapshot(key))).not.toContain("Rotate the key");
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getDocument()).toContain("Never mind");
+    expect(composerDraftFileMocks.getDocument()).not.toContain("Rotate the key");
+  });
+
+  it("recognises its text after an edit is undone", () => {
+    const message = held("a", "Rotate the key");
+    appAtomRegistry.set(composerDraftsAtom, restore({}, message));
+    for (const edited of ["Rotate the key!", "Rotate the", ""]) {
+      setComposerDraftText(key, edited);
+      setComposerDraftText(key, "Rotate the key");
+      const drafts = appAtomRegistry.get(composerDraftsAtom);
+      expect(restore(drafts, message)).toBe(drafts);
+    }
   });
 
   it("keeps the project knowledge of each message", () => {
