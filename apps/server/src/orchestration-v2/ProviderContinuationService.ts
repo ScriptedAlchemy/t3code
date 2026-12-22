@@ -50,6 +50,24 @@ function currentDelegatedCompletionDelivery(
   return delivery;
 }
 
+/** Whether a wake's run will reach a session other than the one that buffered it. */
+function runsOnAnotherSession(
+  { thread, providerThreads }: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads">,
+  request: ProviderContinuationRequests.ProviderContinuationRequest,
+): boolean {
+  const active = providerThreads.find(({ id }) => id === thread.activeProviderThreadId);
+  if (active === undefined) return false;
+  // The picker can already name another instance; that run resumes its latest session.
+  const { instanceId } = thread.modelSelection;
+  const destination =
+    instanceId === active.providerInstanceId
+      ? active
+      : providerThreads
+          .filter((candidate) => candidate.providerInstanceId === instanceId)
+          .toSorted((left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0))[0];
+  return destination?.id !== request.providerThreadId;
+}
+
 function delegatedCompletionRetryKey(
   request: ProviderContinuationRequests.ProviderContinuationRequest,
   completion: NonNullable<
@@ -83,21 +101,25 @@ export const layer = Layer.effectDiscard(
         return [Math.min(100 * 2 ** Math.min(attempt, 6), 5_000), updated] as const;
       });
 
-    // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
-    const releaseIfNeverStarted = Effect.fn("ProviderContinuationService.releaseIfNeverStarted")(
+    // A run on another session never drains this wake. Cancelling or stopping a queued continuation
+    // ends it unstarted. Only the request can release the adapter's wake latch in either case.
+    const releaseIfUndrained = Effect.fn("ProviderContinuationService.releaseIfUndrained")(
       function* (
         request: ProviderContinuationRequests.ProviderContinuationRequest,
         messageId: MessageId,
         dispatched: Orchestrator.OrchestratorV2DispatchResult,
       ) {
-        const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
-        if (onRunEndedWithoutStarting === undefined) return;
-        const runId = dispatched.storedEvents.flatMap(({ event }) =>
+        const run = dispatched.storedEvents.flatMap(({ event }) =>
           event.type === "run.created" && event.payload.userMessageId === messageId
-            ? [event.payload.id]
+            ? [event.payload]
             : [],
         )[0];
-        if (runId === undefined) return;
+        if (run === undefined) return;
+        if (request.dropWake !== undefined && run.providerThreadId !== request.providerThreadId) {
+          return yield* request.dropWake();
+        }
+        const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
+        if (onRunEndedWithoutStarting === undefined) return;
         yield* threads
           .streamStoredEventsFrom({
             threadId: request.threadId,
@@ -108,7 +130,7 @@ export const layer = Layer.effectDiscard(
             Stream.filter(
               ({ event }) =>
                 event.type === "run.updated" &&
-                event.payload.id === runId &&
+                event.payload.id === run.id &&
                 ThreadManagementService.isTerminalRunStatus(event.payload.status),
             ),
             Stream.runHead,
@@ -135,7 +157,7 @@ export const layer = Layer.effectDiscard(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
         const projection = yield* threads.getThreadRecords(
           request.threadId,
-          ["messages", "runs", "providerTurns"],
+          ["messages", "runs", "providerTurns", "providerThreads"],
           {
             messageIds:
               request.delegatedCompletion === undefined
@@ -244,6 +266,8 @@ export const layer = Layer.effectDiscard(
             ordinal: projection.messages.length + 1,
           }));
         const commandId = CommandId.make(`provider-continuation:${messageId}`);
+        const { dropWake } = request;
+        const sendsText = dropWake !== undefined && runsOnAnotherSession(projection, request);
         const dispatch = threads
           .dispatch({
             type: "message.dispatch",
@@ -260,9 +284,15 @@ export const layer = Layer.effectDiscard(
             dispatchMode: { type: "queue_after_active" },
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
-            creationSource: request.delivery === "message_text" ? "server" : "provider",
+            creationSource:
+              request.delivery === "message_text" || sendsText ? "server" : "provider",
           })
-          .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
+          .pipe(
+            Effect.tap((dispatched) =>
+              // Text never drains the buffer, even steered into a run or sent back to its session.
+              sendsText ? dropWake() : releaseIfUndrained(request, messageId, dispatched),
+            ),
+          );
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,

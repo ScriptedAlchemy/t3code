@@ -250,6 +250,11 @@ import {
   ReviewDiffPreviewResult,
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
+import {
+  PeekabooAccessError,
+  PeekabooAccessInput,
+  PeekabooAccessStatus,
+} from "./peekabooAccess.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -775,6 +780,7 @@ export const WS_METHODS = {
   serverUpdateSettings: "server.updateSettings",
   serverManageProviderPlugins: "server.manageProviderPlugins",
   serverManageFeatureCompanions: "server.manageFeatureCompanions",
+  serverManagePeekabooAccess: "server.managePeekabooAccess",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1303,6 +1309,12 @@ const WsServerManageFeatureCompanionsRpc = Rpc.make(WS_METHODS.serverManageFeatu
   payload: FeatureCompanionManagementInput,
   success: FeatureCompanionManagementResult,
   error: Schema.Union([FeatureCompanionManagementError, EnvironmentAuthorizationError]),
+});
+
+const WsServerManagePeekabooAccessRpc = Rpc.make(WS_METHODS.serverManagePeekabooAccess, {
+  payload: PeekabooAccessInput,
+  success: PeekabooAccessStatus,
+  error: Schema.Union([PeekabooAccessError, EnvironmentAuthorizationError]),
 });
 
 const WsServerManageProviderPluginsRpc = Rpc.make(WS_METHODS.serverManageProviderPlugins, {
@@ -3164,6 +3176,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateSettingsRpc,
   WsServerManageProviderPluginsRpc,
   WsServerManageFeatureCompanionsRpc,
+  WsServerManagePeekabooAccessRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,

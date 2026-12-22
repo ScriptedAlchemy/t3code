@@ -18005,6 +18005,7 @@
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
+  "058d0992a755c7d4": "Peekaboo-Zugriff konnte nicht aktualisiert werden.",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {
@@ -18201,6 +18202,47 @@
     " dieses Projekts richtet Worktree-Threads mit eigenen Befehlen ein. Sie laufen auf dem Rechner dieser Umgebung mit deinen Berechtigungen und nur so, wie sie hier genehmigt wurden: Ändert sich der Text eines Befehls, muss er erneut genehmigt werden."
   ],
   "8e73b883d41d4102": "Aus",
+  "f5a54f21f4947d73": "Diese Verbindung hat die Berechtigung „Umgebungseinstellungen ändern“ (settings:write). Für Vollzugriff ist zusätzlich „Native Vorschauen steuern“ (native:input) erforderlich. Die macOS-Berechtigungen sind davon unabhängig.",
+  "1a9d3c6271ed7d83": "Fenster beobachten und darin klicken.",
+  "f6b65f2108be5341": "Fenster erfassen, ohne zu klicken.",
+  "a4f847d60080d0a0": "Peekaboo-Zugriff deaktivieren",
+  "b0544cdc136fcdbd": [
+    "Vollzugriff erlaubt Agents, auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", Apps und Fenster aufzulisten, das gewählte Fenster zu erfassen und darin zu klicken."
+  ],
+  "bdf69edbe1e8cdba": "Er gilt für alle Threads auf diesem Mac für Ihren macOS-Benutzer, bis Sie ihn hier ändern. T3 Code fragt nicht erneut.",
+  "6f19d3d943104ae8": "Thread-Berechtigungsmodi, Host-Richtlinien und macOS-Datenschutzeinstellungen gelten weiterhin. Verknüpfte Umgebungen und andere Macs erhalten keinen Zugriff.",
+  "a7d8ea32c31db2c5": [
+    "Vollzugriff für ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aktivieren"
+  ],
+  "38a1e3c26121346b": "Aktiviere die Peekaboo-Begleitkomponente und starte diese Umgebung neu, um sie wieder zu verwenden.",
+  "82dd58b0011a4f96": "Installiere und aktiviere Peekaboo unter „Funktionserweiterungen“ und starte diese Umgebung neu.",
+  "6de04c202611851f": "Die Peekaboo-Erweiterung konnte nicht geladen werden. Prüfe die Installation und starte diese Umgebung neu.",
+  "076351dc26d6c490": "macOS-Berechtigungen",
+  "4f0b69908bd4d2a5": "Erneut prüfen",
+  "02241e8f7740186a": "Die Einschränkung ist aktiv, konnte aber nicht gespeichert werden. Versuche es vor dem Neustart von T3 Code erneut.",
+  "17b0142941b6fd5d": "Erneut speichern",
+  "e7746e184245437f": "Peekaboo hat die benötigten macOS-Berechtigungen.",
+  "a2a0d72a207764af": [
+    "Öffnen Sie auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " die Systemeinstellungen, dann „Datenschutz & Sicherheit“, und erlauben Sie Peekaboo unter:"
+  ],
+  "2caf7660d5f07f77": "Bildschirmaufnahme (ab macOS 15 „Aufnahme von Bildschirm und Systemaudio“)",
+  "7a3c102c0ec3286e": "Bedienungshilfen (ab macOS 27 „Gerätesteuerung und Datenzugriff“)",
+  "b69e7e4c5f38394b": "T3 Code ändert diese Einstellungen nie. Prüfen Sie erneut, nachdem Sie sie erlaubt haben.",
   "f6a91589456cca50": "Genehmigt",
   "c92657bb7f2293ff": "Genehmigung nötig",
   "f1e5c1be1ac92361": "Genehmigen",
@@ -19880,6 +19922,33 @@
   "031f46152ebac07b": ["Snapshots für ", ["desktop"], " einrichten"],
   "ac7de7ef2de8a7ff": "Snapshots einrichten",
   "69a369f4b19909de": "Bildschirmaufnahme",
+  "06b4122b0a506c71": "Peekaboo läuft nur unter macOS.",
+  "311be5da13f5dbd9": "Installiere die Peekaboo-CLI auf diesem Mac und prüfe die Berechtigungen erneut.",
+  "756b4d53ffdf261a": "Öffne Peekaboo.app auf diesem Mac, starte die Bridge und prüfe die Berechtigungen erneut.",
+  "00a62bcb330fe7b9": "Diese Peekaboo-Version wird nicht unterstützt.",
+  "60399bbe1402ad85": "T3 Code konnte die macOS-Berechtigungen nicht lesen.",
+  "e21a97854d3690bc": "Computer-Use-Zugriff",
+  "a13bd1739af363d6": "Agents erlauben, Mac-App-Fenster in dieser Umgebung zu beobachten und darin zu klicken.",
+  "e8148f0170dba7ec": "Peekaboo-Zugriffsstufe",
+  "98e813cfbd42963c": "Zugriff verwalten",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo auf ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Agents nutzen Peekaboo über T3 Code auf dem Mac, auf dem ihre Threads laufen. Sie legen den Zugriff einmal für diesen Mac und Ihren macOS-Benutzer fest.",
+  "cd3d5bf5ff721ea0": "Peekaboo benötigt eine Umgebung, die auf einem Mac mit angemeldetem Benutzer läuft.",
+  "bfa8f0eeacf43196": [
+    "Zugriff auf ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5574c20e473ddb5b": "Vollzugriff",
+  "599e33741a7214f1": "Nur beobachten",
   "aa1b8a90a7b8453e": "Das Fenster aufnehmen, das du gerade verwendest.",
   "ee651b1d47da38e8": "Text und Bedienelemente der aufgenommenen App einbeziehen.",
   "29f56c2d422b090a": "Optional. Text und Bedienelemente der aufgenommenen App einbeziehen.",
@@ -20868,6 +20937,7 @@
   "101fae6e491fcc9e": "Wird an den Prompt für neue und neu generierte Thread-Titel angehängt.",
   "c8d5543577ecec87": "Anweisungen für Thread-Titel auf Standard zurücksetzen",
   "4a1a459e284d0d3e": "Titel auf wenige Wörter beschränken. Mit dem Hauptthema beginnen.",
+  "4721b2266154e6e8": "Wähle eine Umgebung mit Zugriff auf diese Werkzeuge.",
   "66029954dc3532cb": "MCP-Server",
   "1ed037385c0ab77b": "Server dieses Projekts",
   "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
@@ -21482,6 +21552,8 @@
   "4789486105d5b4aa": "modell api api-schlüssel openai openrouter anthropic ollama lm studio eigener endpunkt basis-url thread-titel commit-nachrichten",
   "ba742ef27be1950e": "Intervall der Zustandsprüfung",
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
+  "89afc1f641c1d9c9": "Plugins installieren aktivieren deaktivieren zurücksetzen Host Versionen",
+  "f66824287d59f629": "Computer bedienen Vollzugriff beobachten Fenster klicken Bildschirmaufnahme Bedienungshilfen",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
   "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration",
   "9218dce2812c9f0d": "erlauben deaktivieren aktivieren öffnen steuern vorschau tools sitzungen projekt überschreiben",
@@ -24221,6 +24293,37 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "Die Code-Analyse für diesen Arbeitsbereich ist fehlgeschlagen.",
   "496fc9e4772e4714": "Die Codesuche ist auf diesem Server nicht verfügbar.",
+  "3e1749a1f67076a5": [
+    "Die Codesuche mit ",
+    ["plugin"],
+    " hat zu lange gedauert. Versuche eine engere Suche."
+  ],
+  "5b0c76b51989d46e": [
+    "Die Codesuche mit ",
+    ["plugin"],
+    " hat zu viele Ergebnisse für eine Antwort gefunden. Versuche eine engere Suche."
+  ],
+  "52877b48fe2ae5ff": [
+    "Dieser Server soll Code mit ",
+    ["plugin"],
+    " durchsuchen, aber das Plugin ist nicht installiert."
+  ],
+  "c07746aecd121e8b": [
+    "Dieser Server soll Code mit ",
+    ["plugin"],
+    " durchsuchen, aber das Plugin läuft nicht. Möglicherweise ist es deaktiviert."
+  ],
+  "c1942b196a7371d2": [
+    "Dieser Server soll Code mit ",
+    ["plugin"],
+    " durchsuchen, aber das Plugin unterstützt keine Codesuche."
+  ],
+  "394cfc05f613bb47": [
+    "Die Codesuche mit ",
+    ["plugin"],
+    " kann diesen Thread nicht lesen. Möglicherweise ist er archiviert."
+  ],
+  "6125e4b7ccabf199": ["Die Codesuche mit ", ["plugin"], " ist fehlgeschlagen."],
   "73f1387f3b44fd6c": "Diese Verbindung kann keine Projektdateien lesen.",
   "0d63e08e57084f71": "Der Code-Index für dieses Projekt ist noch nicht bereit.",
   "05553073ce882da5": ["Explore ", ["name"]],

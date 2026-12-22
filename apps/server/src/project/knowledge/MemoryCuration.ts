@@ -5,6 +5,7 @@ import {
   type ProjectFactId,
   ProjectId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatMessageWithProvenance } from "@t3tools/provider-core/server/messageProvenance";
 import { validateProjectMemoryCuration } from "@t3tools/provider-core/server/textGeneration";
@@ -24,6 +25,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
 import * as ProjectKnowledge from "./ProjectKnowledge.ts";
 import { projectMemorySearchTokens } from "./holographicScoring.ts";
+import { makeMemoryPlan } from "./recallPlan.ts";
 import { makeStore } from "./persistence.ts";
 
 const PAGE_SIZE = 16;
@@ -77,6 +79,9 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
+  const plan = yield* makeMemoryPlan(
+    (yield* HostProcess.Environment).T3CODE_PROJECT_MEMORY_CURATION_PLAN,
+  );
   const lock = yield* Semaphore.make(1);
   const automaticSql = sql`f.status = 'saved'
     AND (f.verdict_by IS NULL OR f.verdict_by != 'person')
@@ -310,7 +315,7 @@ const make = Effect.gen(function* () {
       const candidateIds = new Set(candidates.map((fact) => fact.id));
       let packetSourceBudget = MAX_SOURCE_CHARS;
       const reviewedSources = new Map<string, KnowledgeMessageRef>();
-      const packet: Array<TextGeneration.ProjectMemoryCurationFact> = facts.map((fact) => ({
+      const rows = facts.map((fact) => ({
         id: fact.id,
         revision: fact.revision,
         kind: fact.kind,
@@ -326,6 +331,30 @@ const make = Effect.gen(function* () {
           return [evidence.excerpt];
         }),
       }));
+      let packet = rows;
+      if (plan) {
+        const statistics = rows.map((row, index) => ({
+          protected: row.protected,
+          verifiedSources: row.sources.length,
+          citedSources: facts[index]!.sources.length,
+          ...row.feedback,
+        }));
+        const decisions = yield* plan(
+          { operation: "curation", candidates: statistics },
+          (index) => !rows[index]!.protected,
+        ).pipe(Effect.timeout("5 seconds"));
+        packet = decisions.map(({ index, eligible }) => ({
+          ...rows[index]!,
+          protected: !eligible,
+        }));
+        if (packet.every((row) => row.protected))
+          return yield* finish({
+            status: "skipped",
+            reason: "nothing_to_review",
+            cursor: nextCursor,
+            sweepComplete: nextCursor === null,
+          });
+      }
       const beforeCall = resolveProjectSettings(yield* settings.getSettings, projectId).settings;
       if (!beforeCall.enableMemoryCuration)
         return yield* finish({ status: "skipped", reason: "disabled" });
@@ -360,10 +389,10 @@ const make = Effect.gen(function* () {
               });
             const result = yield* knowledge.applyCuration({
               projectId,
-              facts: facts.map(({ id, revision }) => ({
+              facts: packet.map(({ id, revision, protected: isProtected }) => ({
                 id,
                 revision,
-                protected: !candidateIds.has(id),
+                protected: isProtected,
               })),
               decisions: output.decisions,
               reviewedSources: [...reviewedSources.values()],

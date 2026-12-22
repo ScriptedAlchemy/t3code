@@ -17825,6 +17825,7 @@
   "dfabc4c20ab78d41": "Inga licenser matchar sökningen.",
   "a6f0345697704afa": "Läser in meddelanden om öppen källkod…",
   "b52370a0dcac31a2": "Spela upp förhandsvisningen av panelanimeringen igen",
+  "058d0992a755c7d4": "Det gick inte att uppdatera Peekaboo-åtkomsten.",
   "1ecf552066a9867c": ["Skicka ", ["signal"]],
   "7048eb1a797cac72": [
     "Skicka ",
@@ -18021,6 +18022,46 @@
     " förbereder worktree-trådar med egna kommandon. De körs på den här miljöns dator med dina behörigheter, och bara så som de godkänts här: ett kommando vars text ändras behöver godkännas igen."
   ],
   "8e73b883d41d4102": "Av",
+  "f5a54f21f4947d73": "Anslutningen har behörigheten Ändra miljöinställningar (settings:write). Full åtkomst kräver även Styra inbyggda förhandsvisningar (native:input). Behörigheterna i macOS är separata.",
+  "1a9d3c6271ed7d83": "Observera fönster och klicka i dem.",
+  "f6b65f2108be5341": "Fånga fönster utan att klicka.",
+  "a4f847d60080d0a0": "Stäng av Peekaboo-åtkomst",
+  "b0544cdc136fcdbd": [
+    "Full åtkomst låter agenter lista appar och fönster på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", fånga fönstret de väljer och klicka i det."
+  ],
+  "bdf69edbe1e8cdba": "Den gäller alla trådar på den här Macen för din macOS-användare tills du ändrar den här. T3 Code frågar inte igen.",
+  "6f19d3d943104ae8": "Trådarnas behörighetslägen, värdens policy och macOS integritetsinställningar gäller fortfarande. Länkade miljöer och andra Mac-datorer får ingen åtkomst.",
+  "a7d8ea32c31db2c5": [
+    "Slå på full åtkomst för ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "38a1e3c26121346b": "Aktivera Peekaboo-komponenten och starta om den här miljön för att använda den igen.",
+  "82dd58b0011a4f96": "Installera och aktivera Peekaboo under Funktionstillägg och starta sedan om miljön.",
+  "6de04c202611851f": "Det gick inte att läsa in Peekaboo-tillägget. Kontrollera installationen och starta om miljön.",
+  "076351dc26d6c490": "macOS-behörigheter",
+  "4f0b69908bd4d2a5": "Kontrollera igen",
+  "02241e8f7740186a": "Begränsningen gäller men kunde inte sparas. Försök igen innan du startar om T3 Code.",
+  "17b0142941b6fd5d": "Försök spara igen",
+  "e7746e184245437f": "Peekaboo har de macOS-behörigheter som behövs.",
+  "a2a0d72a207764af": [
+    "Öppna Systeminställningar på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", sedan Integritet och säkerhet, och tillåt Peekaboo under:"
+  ],
+  "2caf7660d5f07f77": "Skärminspelning (Inspelning av skärm och systemljud i macOS 15 eller senare)",
+  "7a3c102c0ec3286e": "Hjälpmedel (Enhetsstyrning och dataåtkomst i macOS 27 eller senare)",
+  "b69e7e4c5f38394b": "T3 Code ändrar aldrig de här inställningarna. Kontrollera igen när du har tillåtit dem.",
   "f6a91589456cca50": "Godkänt",
   "c92657bb7f2293ff": "Behöver godkännande",
   "f1e5c1be1ac92361": "Godkänn",
@@ -19709,6 +19750,33 @@
   "031f46152ebac07b": ["Konfigurera ögonblicksbilder för ", ["desktop"]],
   "ac7de7ef2de8a7ff": "Konfigurera ögonblicksbilder",
   "69a369f4b19909de": "Skärminspelning",
+  "06b4122b0a506c71": "Peekaboo körs bara på macOS.",
+  "311be5da13f5dbd9": "Installera kommandoradsverktyget för Peekaboo på den här datorn och kontrollera igen.",
+  "756b4d53ffdf261a": "Öppna Peekaboo.app på den här datorn och starta Bridge. Kontrollera sedan igen.",
+  "00a62bcb330fe7b9": "Den här versionen av Peekaboo stöds inte.",
+  "60399bbe1402ad85": "T3 Code kunde inte läsa macOS-behörigheterna.",
+  "e21a97854d3690bc": "Computer Use-åtkomst",
+  "a13bd1739af363d6": "Låt agenter observera Mac-appfönster och klicka i dem i den här miljön.",
+  "e8148f0170dba7ec": "Åtkomstnivå för Peekaboo",
+  "98e813cfbd42963c": "Hantera åtkomst",
+  "d1c9aa8b6d517e1d": [
+    "Peekaboo på ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66881324576af3d4": "Agenter använder Peekaboo via T3 Code på den Mac som kör deras trådar. Du väljer åtkomst en gång för den Macen och din macOS-användare.",
+  "cd3d5bf5ff721ea0": "Peekaboo kräver att den här miljön körs på en Mac med en inloggad användare.",
+  "bfa8f0eeacf43196": [
+    "Åtkomst på ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "5574c20e473ddb5b": "Full åtkomst",
+  "599e33741a7214f1": "Endast observera",
   "aa1b8a90a7b8453e": "Fånga fönstret du använder.",
   "ee651b1d47da38e8": "Ta med text och kontroller från den fångade appen.",
   "29f56c2d422b090a": "Valfritt. Ta med text och kontroller från den fångade appen.",
@@ -20697,6 +20765,7 @@
   "101fae6e491fcc9e": "Läggs till i prompten för nya och omgenererade trådtitlar.",
   "c8d5543577ecec87": "Återställ instruktioner för trådtitlar till standard",
   "4a1a459e284d0d3e": "Håll titlarna till några ord. Börja med huvudämnet.",
+  "4721b2266154e6e8": "Välj en miljö med åtkomst till de här verktygen.",
   "66029954dc3532cb": "MCP-servrar",
   "1ed037385c0ab77b": "Det här projektets servrar",
   "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
@@ -21302,6 +21371,8 @@
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
+  "89afc1f641c1d9c9": "insticksprogram installera aktivera inaktivera återställa värd versioner",
+  "f66824287d59f629": "datoranvändning full åtkomst observera fönster klicka skärminspelning hjälpmedel",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",
   "152ac21fae301582": "importera mcp servrar claude codex grok cursor kiro antigravity konfiguration",
   "9218dce2812c9f0d": "tillåt inaktivera aktivera öppna styr förhandsvisning verktyg sessioner projekt åsidosätt",
@@ -23995,6 +24066,37 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "Kodanalysen för den här arbetsytan misslyckades.",
   "496fc9e4772e4714": "Kodsökning är inte tillgänglig på den här servern.",
+  "3e1749a1f67076a5": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " tog för lång tid. Prova en snävare sökning."
+  ],
+  "5b0c76b51989d46e": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " hittade för mycket för ett enda svar. Prova en snävare sökning."
+  ],
+  "52877b48fe2ae5ff": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte är installerat."
+  ],
+  "c07746aecd121e8b": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte körs. Det kan vara inaktiverat."
+  ],
+  "c1942b196a7371d2": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte stöder kodsökning."
+  ],
+  "394cfc05f613bb47": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " kan inte läsa den här tråden. Den kan vara arkiverad."
+  ],
+  "6125e4b7ccabf199": ["Kodsökningen med ", ["plugin"], " misslyckades."],
   "73f1387f3b44fd6c": "Den här anslutningen kan inte läsa projektfiler.",
   "0d63e08e57084f71": "Kodindexet för det här projektet är inte klart än.",
   "05553073ce882da5": ["Explore ", ["name"]],

@@ -113,6 +113,19 @@ it.each(["resume", "draft", "question"] as const)(
   },
 );
 
+it.each([
+  ["Refine", true],
+  ["Implement", false],
+] as const)(
+  "hands the %s click to the composer, which tells panels who sent it",
+  async (name, promptHasText) => {
+    const props = { ...setup(), showPlanFollowUpPrompt: true, promptHasText };
+    await using screen = await render(<ComposerPrimaryActions {...props} />);
+    await screen.getByRole("button", { name, exact: true }).click();
+    expect(props.onSubmitMessage).toHaveBeenCalledOnce();
+  },
+);
+
 it("shows a shortcut stop as Stopping without guarding the action that replaces Stop", async () => {
   const props = setup();
   const stopRef = createRef<ComposerStopHandle>();

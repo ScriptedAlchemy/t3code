@@ -38,6 +38,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
+import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import {
+  applyThreadStreamItem,
+  initialThreadStreamState,
+} from "../../../../packages/client-runtime/src/state/threadStream.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -45,6 +50,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
+import { buildBoundedThreadProjection, THREAD_HISTORY_PAGE_POLICY } from "./threadHistoryPaging.ts";
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   activate,
@@ -583,6 +589,134 @@ it.effect(
       const after = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
       assert.isUndefined(after.pendingPolicyApprovalItems);
     }).pipe(Effect.provide(layerRuntime("reconnect-approval")), Effect.scoped),
+);
+
+it.effect("shows each later approval after the history an open client already holds", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const continuations = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const { initialMessage: _message, ...parent } = create("later-approval");
+    const { threadId } = parent;
+    const { scope } = identity(threadId);
+    yield* activate(
+      ({ command, snapshot }) => {
+        const next = plan(decodeState(snapshot.state).count + 1, []);
+        return command.text === "review"
+          ? { type: "needs-approval", summary: "Review the request", plan: next }
+          : { type: "augment", plan: next };
+      },
+      ({ snapshot }) => ({
+        type: "needs-approval",
+        summary: "Review the follow-up",
+        decision: { type: "complete", plan: plan(decodeState(snapshot.state).count + 1, []) },
+      }),
+    );
+    yield* createProject();
+    yield* orchestrator.dispatch(parent);
+    const settle = Effect.fn("LaterApproval.settle")(function* (threadId: ThreadId, id: string) {
+      yield* orchestrator.dispatch(send(threadId, id, id));
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            type: "run.updated",
+            id: EventId.make(`${id}:settled`),
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      return run.id;
+    });
+    const { initialMessage: _otherMessage, ...other } = create("busier-thread");
+    yield* orchestrator.dispatch(other);
+    for (const id of ["other-1", "other-2", "other-3"]) yield* settle(other.threadId, id);
+    yield* settle(threadId, "first");
+    const latestRunId = yield* settle(threadId, "second");
+
+    const window = yield* orchestrator.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
+    const bounded = buildBoundedThreadProjection({
+      ...window,
+      policy: { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: 1 },
+    });
+    assert.isTrue(bounded.hasMoreHistory);
+    let client = applyThreadStreamItem(initialThreadStreamState, {
+      kind: "snapshot",
+      snapshotSequence: window.snapshotSequence,
+      ...bounded,
+    });
+    const receive = Effect.gen(function* () {
+      const latest = yield* sink.latestSequence({ threadId });
+      if (latest <= client.sequence) return;
+      const events = yield* sink.stream({ threadId, afterSequence: client.sequence }).pipe(
+        Stream.takeUntil(({ sequence }) => sequence >= latest),
+        Stream.runCollect,
+      );
+      for (const { sequence, event } of events)
+        client = applyThreadStreamItem(client, { kind: "event", sequence, event });
+    });
+    const rows = () =>
+      client.projection!.visibleTurnItems.map(({ sourceItemId, item }) =>
+        item.type === "system_notice" && item.policyApproval
+          ? [sourceItemId, item.ordinal, item.policyApproval.status]
+          : [sourceItemId, item.ordinal],
+      );
+    const expectCard = Effect.fn("LaterApproval.expectCard")(function* (summary: string) {
+      const before = rows();
+      yield* receive;
+      const after = rows();
+      const item = client.projection!.visibleTurnItems.at(-1)?.item;
+      assert(item?.type === "system_notice" && item.policyApproval !== undefined);
+      assert.strictEqual(item.message, summary);
+      assert.deepEqual(after.slice(0, -1), before);
+      assert.strictEqual(item.ordinal, Number(before.at(-1)?.[1]) + 1);
+      assert.strictEqual(after.at(-1)?.[2], "pending");
+      return { approval: item.policyApproval, row: [item.id, item.ordinal], before };
+    });
+
+    const { observation } = (yield* continuations.findByRun(threadId, latestRunId))!;
+    const claim = yield* continuations.claim({
+      observationId: observation.observationId,
+      workerId: "later-approval",
+    });
+    yield* orchestrator.processThreadContinuation(claim!);
+    const continued = yield* expectCard("Review the follow-up");
+    yield* orchestrator.dispatch(send(threadId, "later-approval:review", "review"));
+    const routed = yield* expectCard("Review the request");
+    const decline = {
+      scope,
+      proposalId: continued.approval.id,
+      digest: continued.approval.digest,
+      decision: "decline" as const,
+      commandId: CommandId.make("later-approval:decline"),
+    };
+    for (let answer = 0; answer < 2; answer++) {
+      yield* orchestrator.respondThreadPolicyApproval(decline, scopes, "reviewer");
+      yield* receive;
+      assert.deepEqual(rows(), [
+        ...continued.before,
+        [...continued.row, "declined"],
+        [...routed.row, "pending"],
+      ]);
+    }
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      threadId,
+      commandId: CommandId.make("later-approval:stop"),
+    });
+    yield* receive;
+    // Stop adds its own marker after the card.
+    assert.deepEqual(rows().slice(0, -1), [
+      ...continued.before,
+      [...continued.row, "declined"],
+      [...routed.row, "cancelled"],
+    ]);
+  }).pipe(Effect.provide(layerRuntime("later-approval")), Effect.scoped),
 );
 
 it.effect.each(["parent", "child"] as const)(

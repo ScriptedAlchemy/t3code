@@ -42,6 +42,7 @@ import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
+import { OperatorActionContext, useOperatorAction } from "./chat/useOperatorAction";
 import { useComposerResume } from "./chat/useComposerResume";
 import { useImplementPlanInNewThread } from "./chat/useProposedPlanSend";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
@@ -632,6 +633,7 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
+  const { chatColumnRef, captureOperatorAction } = useOperatorAction(routeThreadKey);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -2389,8 +2391,9 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
-  const steerNextQueuedMessage = (repeat = false) =>
-    routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
+  const steerNextQueuedMessage = (repeat = false, confirmOperatorSend?: () => void) =>
+    routeKind !== "draft" &&
+    queuedRunsControlRef.current?.steerNext(repeat, confirmOperatorSend) === true;
   const steerNextQueuedMessageStable = useStableCallback(steerNextQueuedMessage);
 
   const {
@@ -3471,7 +3474,7 @@ export default function ChatView(props: ChatViewProps) {
         ) {
           return false;
         }
-        return steerNextQueuedMessage(event.repeat);
+        return steerNextQueuedMessage(event.repeat, captureOperatorAction("sent", event));
       },
       "thread.editQueuedMessage": ({ event }) =>
         routeKind !== "draft" &&
@@ -4202,6 +4205,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
+        ref={chatColumnRef}
         data-chat-thread-key={routeThreadKey}
         data-chat-project-id={activeProject?.id}
         style={
@@ -5048,7 +5052,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <OperatorActionContext value={captureOperatorAction}>{content}</OperatorActionContext>
     </FileMetadataThreadProvider>
   );
 }

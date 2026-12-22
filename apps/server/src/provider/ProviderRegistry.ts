@@ -445,6 +445,8 @@ export const mergeProviderSnapshot = (
     ? previousProvider.workspaceSnapshots
     : previousProvider.workspaceSnapshots?.map((snapshot) => ({
         ...snapshot,
+        // A pending folder must not override the prepared endpoint's new list.
+        ...(nextProvider.preparationCatalog === undefined ? {} : { models: undefined }),
         modelsPending: true,
       }));
   const nextWorkspaceSnapshots = nextProvider.workspaceSnapshots;

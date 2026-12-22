@@ -7476,6 +7476,37 @@
   "92e9afbfdc86045e": "Der Host dieses Servers blockiert die Sandbox, in der sein Browser läuft. Führe dies einmal auf dem Host aus und versuche es dann erneut:",
   "edb75d060a9d1e01": "Auf dem Host dieses Servers fehlen Bibliotheken, die sein Browser braucht. Führe dies einmal auf dem Host aus und versuche es dann erneut:",
   "496fc9e4772e4714": "Die Codesuche ist auf diesem Server nicht verfügbar.",
+  "3e1749a1f67076a5": [
+    "Die Codesuche mit ",
+    ["plugin"],
+    " hat zu lange gedauert. Versuche eine engere Suche."
+  ],
+  "5b0c76b51989d46e": [
+    "Die Codesuche mit ",
+    ["plugin"],
+    " hat zu viele Ergebnisse für eine Antwort gefunden. Versuche eine engere Suche."
+  ],
+  "52877b48fe2ae5ff": [
+    "Dieser Server soll Code mit ",
+    ["plugin"],
+    " durchsuchen, aber das Plugin ist nicht installiert."
+  ],
+  "c07746aecd121e8b": [
+    "Dieser Server soll Code mit ",
+    ["plugin"],
+    " durchsuchen, aber das Plugin läuft nicht. Möglicherweise ist es deaktiviert."
+  ],
+  "c1942b196a7371d2": [
+    "Dieser Server soll Code mit ",
+    ["plugin"],
+    " durchsuchen, aber das Plugin unterstützt keine Codesuche."
+  ],
+  "394cfc05f613bb47": [
+    "Die Codesuche mit ",
+    ["plugin"],
+    " kann diesen Thread nicht lesen. Möglicherweise ist er archiviert."
+  ],
+  "6125e4b7ccabf199": ["Die Codesuche mit ", ["plugin"], " ist fehlgeschlagen."],
   "ced6b5dc74e91b82": "Das Relay hat den Status einer anderen Umgebung zurückgegeben.",
   "283d4534fc9560c4": "Das Relay hat den Status eines anderen Umgebungsendpunkts zurückgegeben.",
   "5363258747067212": "Das Relay hat einen Deskriptor für eine andere Umgebung zurückgegeben.",
