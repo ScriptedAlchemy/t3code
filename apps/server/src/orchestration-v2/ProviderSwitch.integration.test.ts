@@ -57,11 +57,15 @@ import { canReuseCodexContextUsage } from "./Adapters/CodexAdapter.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ServerSettings from "../serverSettings.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
@@ -131,6 +135,8 @@ function makeTestAdapter(input: {
   readonly promptDroppedRunOrdinals?: ReadonlySet<number>;
   readonly nativeTurnKept?: (nativeTurnId: string) => boolean;
   readonly brokenRunOrdinals?: ReadonlySet<number>;
+  /** Like OpenCode after a lost connection: the native session outlives the broken turn. */
+  readonly resumesBrokenThreads?: true;
   readonly interruptedRunOrdinals?: ReadonlySet<number>;
   readonly cancelledRunOrdinals?: ReadonlySet<number>;
   readonly holdRunOrdinal?: number;
@@ -283,7 +289,9 @@ function makeTestAdapter(input: {
           resumeThread: ({ providerThread }) =>
             Effect.gen(function* () {
               if (
-                (input.brokenRunOrdinals !== undefined && providerThread.status === "error") ||
+                (input.brokenRunOrdinals !== undefined &&
+                  !input.resumesBrokenThreads &&
+                  providerThread.status === "error") ||
                 input.failResume ||
                 (input.failResumeOnce !== undefined &&
                   (yield* Ref.getAndSet(input.failResumeOnce, false)))
@@ -2568,6 +2576,165 @@ describe("orchestration v2 provider switching", () => {
             }),
         );
       }),
+  );
+
+  // A restart holds the other provider's unstarted first message, and deleting it leaves that
+  // provider active without a run. The switch back then summarizes the returning thread to itself,
+  // which must not read as that thread having been abandoned for a replacement.
+  it.live.each([
+    ["broke before the switch", true],
+    ["could not be resumed or replaced on the first try", false],
+  ] as const)("returns with a merge-back to a native session that %s", ([, breaks]) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const name = `returning-merge-back-${breaks ? "broken" : "retried"}`;
+        const cwd = yield* checkpointWorkspace(name);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const failResumeOnce = yield* Ref.make(false);
+        const failForcedNativeThreadOnce = yield* Ref.make(false);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilities,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            failResumeOnce,
+            failForcedNativeThreadOnce,
+            nativeThreadGeneration: yield* Ref.make(0),
+            ...(breaks
+              ? {
+                  failedRunOrdinals: new Set([1]),
+                  brokenRunOrdinals: new Set([1]),
+                  resumesBrokenThreads: true as const,
+                }
+              : {}),
+          }),
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilities,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sideThreadId = ThreadId.make(`${name}:side`);
+          const send = (id: string, target: ThreadId, modelSelection: ModelSelection) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${name}:${id}`),
+              threadId: target,
+              messageId: MessageId.make(`${name}:${id}`),
+              createdBy: "user",
+              creationSource: "web",
+              text: `Request ${id}`,
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: "start_immediately" },
+            });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`${name}:create`),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: name,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* send("first", threadId, CLAUDE_MODEL_SELECTION);
+          yield* worker.drain();
+          const original = (yield* waitForIdle(threadId)).providerThreads[0]!;
+          yield* worker.drain();
+          assert.equal(original.status, breaks ? "error" : "idle");
+
+          // No worker is running, so the restart finds the other provider unstarted.
+          yield* send("other provider", threadId, CODEX_MODEL_SELECTION);
+          yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService.use(
+            (recovery) => recovery.recover,
+          );
+          const held = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+          assert.equal(held.status, "queued");
+          yield* orchestrator.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`${name}:delete-held`),
+            threadId,
+            runId: held.id,
+          });
+
+          yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+
+          const beforeFork = yield* orchestrator.getThreadProjection(threadId);
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`${name}:fork`),
+            sourceThreadId: threadId,
+            targetThreadId: sideThreadId,
+            sourcePoint: { type: "run", runId: beforeFork.runs[0]!.id },
+            sideChat: true,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* send("side chat", sideThreadId, CODEX_MODEL_SELECTION);
+          const side = yield* waitForIdle(sideThreadId);
+          yield* orchestrator.dispatch({
+            type: "thread.merge_back",
+            commandId: CommandId.make(`${name}:merge`),
+            sourceThreadId: sideThreadId,
+            targetThreadId: threadId,
+            sourcePoint: { type: "run", runId: side.runs.at(-1)!.id },
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          if (!breaks) {
+            yield* Ref.set(failResumeOnce, true);
+            yield* Ref.set(failForcedNativeThreadOnce, true);
+          }
+          yield* send("return", threadId, CLAUDE_MODEL_SELECTION);
+          const returned = yield* waitForIdle(threadId);
+          const turn = (yield* Ref.get(capturedTurns)).at(-1)!;
+          assert.equal(returned.runs.at(-1)!.status, "completed");
+          assert.equal(turn.driver, CLAUDE_DRIVER);
+          assert.include(turn.text, "Request side chat");
+          assert.equal(
+            turn.nativeThreadId,
+            original.nativeThreadRef!.nativeId,
+            "the thread was never abandoned, so its native session must be resumed",
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderRuntimeRecoveryService.layer.pipe(
+              Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+              Layer.provide(SecureRandom.layerWebCrypto),
+              Layer.provideMerge(
+                ProviderReplayHarness.layerWithRegistry(
+                  {
+                    name,
+                    runtimePolicyOverride: {
+                      cwd,
+                      approvalPolicy: "never",
+                      sandboxPolicy: { type: "readOnly" },
+                    },
+                  },
+                  layerRegistry,
+                  { runEffectWorker: false },
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
+    ),
   );
 
   // regression: #46045 the agent's stdout broke during session/load at turn start.
