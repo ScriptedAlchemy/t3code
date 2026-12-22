@@ -4350,10 +4350,28 @@ effectIt.effect(
           targetRunId: abandoningRunId,
         })),
       });
+      // That summary ends before the failed run's own message, so this run needs its own summary.
+      const build = harness.prepareProviderHandoff.getMockImplementation()!;
+      harness.prepareProviderHandoff.mockImplementation((request) =>
+        build(request).pipe(
+          Effect.map((handoff) => {
+            const { messages, ...history } = handoff.history!;
+            const unanswered = {
+              ...messages[0]!,
+              itemId: TurnItemId.make("unanswered-message"),
+              text: "UNANSWERED_USER_TEXT",
+            };
+            return { ...handoff, history: { ...history, messages: [...messages, unanswered] } };
+          }),
+        ),
+      );
 
       yield* harness.start;
       const handoffs = yield* expectCanonicalReplacementStart(harness);
       expect(handoffs.map((handoff) => handoff.id)).toContain(abandoned.contextHandoffs[0]!.id);
+      expect(
+        harness.nativeStart.mock.calls[0]![0].message.text.split("UNANSWERED_USER_TEXT"),
+      ).toHaveLength(2);
     }),
 );
 
@@ -4384,13 +4402,26 @@ effectIt.effect.each([
   "a healthy session whose summary still waits",
   "a broken session that already received its summary",
   "a broken session summarized from another thread",
+  // Switching back with a merge-back pending summarizes every provider's runs.
+  "a broken session summarized together with another thread",
+  // A refused prompt leaves its catch-up on missed messages unsent.
+  "a broken session still owed missed messages",
+  // Steering the run to another provider and back can leave the first switch's summary unsent.
+  "a broken session whose summary was for another thread",
 ] as const)("resumes %s", (reason) =>
   Effect.gen(function* () {
     const harness = transitionHarness(false, { ensureThreadFailure: "initialize timed out" });
     canonicalRecoveryHistory(harness);
     const abandoned = yield* abandonWithoutReplacement(harness);
+    const otherThreadId = ProviderThreadId.make("another-provider-thread");
+    const missedRunId = RunId.make("previous-failed-run");
     harness.setProjection({
       ...abandoned,
+      runs: abandoned.runs.map((source) =>
+        reason === "a broken session still owed missed messages" && source.id === missedRunId
+          ? { ...source, status: "failed" as const }
+          : source,
+      ),
       providerThreads: abandoned.providerThreads.map((thread) =>
         reason === "a healthy session whose summary still waits"
           ? { ...thread, status: "idle" as const }
@@ -4408,7 +4439,20 @@ effectIt.effect.each([
             }
           : {}),
         ...(reason === "a broken session summarized from another thread"
-          ? { fromProviderThreadIds: [ProviderThreadId.make("another-provider-thread")] }
+          ? { fromProviderThreadIds: [otherThreadId] }
+          : {}),
+        ...(reason === "a broken session summarized together with another thread"
+          ? { fromProviderThreadIds: [...handoff.fromProviderThreadIds, otherThreadId] }
+          : {}),
+        ...(reason === "a broken session still owed missed messages"
+          ? {
+              strategy: "delta_since_target_last_seen" as const,
+              transferId: null,
+              targetRunId: missedRunId,
+            }
+          : {}),
+        ...(reason === "a broken session whose summary was for another thread"
+          ? { toProviderThreadId: otherThreadId }
           : {}),
       })),
     });
