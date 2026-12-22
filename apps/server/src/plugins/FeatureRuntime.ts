@@ -1,6 +1,7 @@
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
+  PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginCommandError,
   PluginOperationError,
@@ -656,11 +657,34 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       tools.push(...result.value.bindingsForTools);
       yield* Deferred.succeed(ready, undefined);
       notifications.push(result.value.notify);
+      const navigationPageSearchTerms: Record<string, readonly string[]> = {};
+      let pageCount = 0;
+      for (const page of release.contributions) {
+        if (
+          page.kind !== "navigation.page" ||
+          !("searchTerms" in page) ||
+          !page.searchTerms?.length
+        )
+          continue;
+        if (pageCount === PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT) {
+          yield* Effect.logWarning("Feature exceeds the navigation search page limit", {
+            pluginId: release.pluginId,
+          });
+          break;
+        }
+        navigationPageSearchTerms[`${release.pluginId}/${page.localId}`] = Object.freeze([
+          ...page.searchTerms,
+        ]);
+        pageCount++;
+      }
       catalog.push(
         Object.freeze({
           ...advertised,
           available: true,
           generation: result.value.generation,
+          ...(pageCount > 0 && {
+            navigationPageSearchTerms: Object.freeze(navigationPageSearchTerms),
+          }),
           ...(result.value.domains && { domains: result.value.domains }),
           ...(release.subscriptions && {
             subscriptions: Object.freeze(
