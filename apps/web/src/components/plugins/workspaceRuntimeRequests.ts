@@ -1,7 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -18,6 +17,7 @@ import type {
   WorkspaceResource,
 } from "@t3tools/plugin-api/ui";
 import type { RegisteredWorkspacePanel } from "@t3tools/plugin-api/ui-registry";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -29,6 +29,7 @@ import { selectPendingUserInput } from "~/questionAttachments";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
+import { decideRequest } from "./requestDecision";
 
 export type RuntimeRequestResource = Extract<WorkspaceResource, { kind: "runtime-request" }>;
 
@@ -200,17 +201,43 @@ const readThreadMembership = createEnvironmentRpcCommand(connectionAtomRuntime, 
   tag: ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
 });
 
-/** An answered request never becomes pending again, so even a retained copy settles this. */
-export function isRequestAnswered(
-  owner: Pick<ThreadStructure, "runtimeRequests"> | null,
+/** The request in the thread's details, and what those details allow. */
+export function readThreadRequest(
+  state: EnvironmentThreadState,
+  target: ScopedThreadRef,
   requestId: RuntimeRequestResource["requestId"],
+  options: {
+    readonly opened: boolean;
+    /** Leave out for a child that activity follows into another project. */
+    readonly projectId?: ProjectId;
+  },
 ) {
-  const request = owner?.runtimeRequests.find(({ id }) => id === requestId);
-  return request !== undefined && request.status !== "pending";
+  const owner = Option.getOrNull(state.data);
+  const request =
+    owner &&
+    resolveWorkspaceRuntimeRequest({
+      scope: { ...target, projectId: options.projectId ?? owner.thread.projectId },
+      resource: { kind: "runtime-request", ...target, requestId },
+      sourceThreadIds: [target.threadId],
+      root: owner,
+      rootStatus: "live",
+      owner,
+      ownerStatus: "live",
+    });
+  const known = owner?.runtimeRequests.find(({ id }) => id === requestId);
+  const decision = decideRequest({
+    thread: owner?.thread.deletedAt ? "deleted" : state.status,
+    failed: Option.isSome(state.error),
+    request: request ? "pending" : known && known.status !== "pending" ? "answered" : "missing",
+    opened: options.opened,
+  });
+  return { request, decision };
 }
 
 /** The server reads and live thread detail a project-wide request lookup uses. */
 const appProjectRequestIo = {
+  /** How long a lookup may wait for the thread's details. */
+  limit: "5 seconds" as Duration.Input,
   membership: (
     environmentId: EnvironmentId,
     threadIds: ReadonlyArray<ThreadId>,
@@ -259,8 +286,6 @@ export function revealProjectRuntimeRequest(
   io: ProjectRuntimeRequestIo = appProjectRequestIo,
 ) {
   const { projectId, target, signal } = input;
-  const scope = { ...target, projectId };
-  const resource = { kind: "runtime-request", ...target, requestId: input.requestId } as const;
   const source = input.sourceThreadId ?? target.threadId;
   const threadIds = source === target.threadId ? [source] : [source, target.threadId];
   const belongsToProject = Effect.map(io.membership(target.environmentId, threadIds), (rows) =>
@@ -274,59 +299,47 @@ export function revealProjectRuntimeRequest(
     Effect.sync(() => io.holdOwner(target)),
     (release) => Effect.sync(release),
   );
-  const readRequest = (current = io.owner(target)) => {
-    const owner = Option.getOrNull(current.data);
-    if (owner?.thread.projectId !== projectId || Option.isSome(current.error)) return null;
-    return resolveWorkspaceRuntimeRequest({
-      scope,
-      resource,
-      root: owner,
-      rootStatus: current.status,
-      sourceThreadIds: [target.threadId],
-      owner,
-      ownerStatus: current.status,
-    });
-  };
+  const read = (state: EnvironmentThreadState, opened = false) =>
+    readThreadRequest(state, target, input.requestId, { projectId, opened });
   const current = Effect.sync(() => !signal.aborted && input.isCurrent());
   const resolve = Effect.gen(function* () {
     const host = yield* input.session.initialConfig;
     if (
-      workspaceRuntimeRequestGeneration(host, scope, input.entry) !== input.generation ||
+      workspaceRuntimeRequestGeneration(host, target, input.entry) !== input.generation ||
       !(yield* current) ||
       !(yield* belongsToProject) ||
       !(yield* current)
     )
       return null;
     yield* holdLiveDetail;
-    // A thread viewed recently starts from a retained copy that is marked live before it has
-    // caught up, so a request it does not know may still arrive.
-    const loaded = yield* io.ownerChanges(target).pipe(
-      Stream.filter(
-        (state) =>
-          state.status === "deleted" ||
-          Option.isSome(state.error) ||
-          (state.status === "live" &&
-            (readRequest(state) !== null ||
-              isRequestAnswered(Option.getOrNull(state.data), input.requestId))),
-      ),
+    const known = io.ownerChanges(target).pipe(
+      Stream.filter((state) => read(state).decision !== "wait"),
       Stream.runHead,
     );
-    // Membership is read again: the owner may have moved while its detail loaded.
-    if (
-      Option.getOrUndefined(loaded)?.status !== "live" ||
-      !(yield* current) ||
-      !(yield* belongsToProject) ||
-      !(yield* current)
-    )
-      return null;
-    return readRequest();
+    while (true) {
+      const loaded = yield* known;
+      // Membership is read again: the owner may have moved while its detail loaded.
+      if (
+        Option.isNone(loaded) ||
+        read(loaded.value).decision === "refuse" ||
+        !(yield* current) ||
+        !(yield* belongsToProject) ||
+        !(yield* current)
+      )
+        return null;
+      // Missed updates may have started to arrive during that read; then wait for them too.
+      const { request, decision } = read(io.owner(target));
+      if (decision !== "wait") return decision === "show" ? request : null;
+    }
   });
   return Effect.runPromiseExit(
     Effect.scoped(
       Effect.gen(function* () {
-        const request = yield* resolve.pipe(Effect.timeout("5 seconds"));
+        const request = yield* resolve.pipe(Effect.timeout(io.limit));
         if (request === null || !(yield* current)) return null;
-        return yield* Effect.promise(() => input.reveal(request, () => readRequest() !== null));
+        return yield* Effect.promise(() =>
+          input.reveal(request, () => read(io.owner(target), true).decision !== "refuse"),
+        );
       }),
     ),
     { signal },

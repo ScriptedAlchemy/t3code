@@ -73,12 +73,13 @@ import { createWorkspaceSourceAction, openSourceAcrossProjects } from "./workspa
 import { supersedePendingSource, WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
+import { isThreadConnected } from "./requestDecision";
 import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
 import {
   focusRuntimeRequest,
-  isRequestAnswered,
   readRuntimeRequestSession,
+  readThreadRequest,
   requestDestination,
   revealProjectRuntimeRequest,
   workspaceRuntimeRequestGeneration,
@@ -235,13 +236,24 @@ function WorkspacePanelInstance(props: {
       ownerStatus: readThreadStatus(source),
     });
   };
-  const projectRootIsLive = (includeArchived = false) => {
+  const requestDecision = (
+    target: ScopedThreadRef,
+    requestId: RuntimeRequestResource["requestId"],
+    opened = false,
+  ) =>
+    readThreadRequest(
+      appAtomRegistry.get(environmentThreadDetails.stateAtom(target)),
+      target,
+      requestId,
+      { opened },
+    ).decision;
+  const projectRootIsCurrent = (includeArchived = false) => {
     const root = readThread(props.threadRef)?.thread;
     const project = readProject(scopeProjectRef(environmentId, props.projectId));
     return (
       project !== null &&
       (project.archivedAt == null || includeArchived) &&
-      readThreadStatus(props.threadRef) === "live" &&
+      isThreadConnected(readThreadStatus(props.threadRef)) &&
       root?.id === scope.threadId &&
       root.projectId === scope.projectId &&
       root.deletedAt === null
@@ -284,7 +296,7 @@ function WorkspacePanelInstance(props: {
   };
   const sourceActions = createWorkspaceSourceAction({
     ...sourceHost,
-    allowed: (target) => projectRootIsLive() && activitySources().includes(target.threadId),
+    allowed: (target) => projectRootIsCurrent() && activitySources().includes(target.threadId),
     parent: props.threadRef,
     destination: (target) => {
       if (target.threadId === props.threadRef.threadId) return;
@@ -319,7 +331,7 @@ function WorkspacePanelInstance(props: {
   // Another project's file opens over the panel, so its thread never joins this one's tabs.
   const openSource = openSourceAcrossProjects(sourceActions.openSource, {
     ...sourceHost,
-    allowed: () => projectRootIsLive(),
+    allowed: () => projectRootIsCurrent(),
     surface: captures,
     admitProject,
     destination: () => ({
@@ -427,19 +439,18 @@ function WorkspacePanelInstance(props: {
           request,
           controller.signal,
           isTyping,
-          () => resolveActivityRequest() !== null,
+          () => projectRootIsCurrent(true) && requestDecision(target, requestId, true) !== "refuse",
         ).finally(finish),
       };
     }
     const evidence = projectEvidence(appAtomRegistry.get(configAtom));
     if (!evidence)
       return { status: "refused", reason: inActivity ? "unavailable" : "scope-mismatch" };
-    const status = readThreadStatus(target);
-    if (status === "deleted" || isRequestAnswered(readThread(target), requestId))
+    if (requestDecision(target, requestId) === "refuse")
       return { status: "refused", reason: "unavailable" };
     const generation = readFeatureGeneration();
     const session = readRuntimeRequestSession(environmentId);
-    if (generation === null || session === null || !projectRootIsLive(evidence.includeArchived))
+    if (generation === null || session === null || !projectRootIsCurrent(evidence.includeArchived))
       return { status: "refused", reason: "unavailable" };
 
     const panels = useRightPanelStore.getState();
@@ -452,7 +463,7 @@ function WorkspacePanelInstance(props: {
       readFeatureGeneration() === generation &&
       projectEvidence(appAtomRegistry.get(configAtom))?.includeArchived ===
         evidence.includeArchived &&
-      projectRootIsLive(evidence.includeArchived) &&
+      projectRootIsCurrent(evidence.includeArchived) &&
       (other?.isCurrent() ?? true);
     const lookupIsCurrent = () =>
       isCurrent() &&
@@ -598,13 +609,10 @@ function WorkspacePanelInstance(props: {
       if (
         featureGeneration === null ||
         !projectRequestEvidence ||
-        !projectRootIsLive(projectRequestEvidence.includeArchived)
+        !projectRootIsCurrent(projectRequestEvidence.includeArchived)
       )
         return false;
-      const target = scopeThreadRef(environmentId, threadId);
-      return (
-        readThreadStatus(target) !== "deleted" && !isRequestAnswered(readThread(target), requestId)
-      );
+      return requestDecision(scopeThreadRef(environmentId, threadId), requestId) !== "refuse";
     }
     if (!connection || !resourceAllowed(resource)) return false;
     switch (resource.kind) {

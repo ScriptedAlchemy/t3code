@@ -49,12 +49,14 @@ import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentProjects } from "~/state/projects";
 import { environmentSession } from "~/state/session";
+import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
   dropConnection,
+  holdCatchUp,
   installFakeEnvironment,
   publishFakeThread,
   publishFakeThreads,
@@ -250,7 +252,7 @@ async function openHost(
   stack.use(
     installFakeEnvironment(threads, { featurePlugins: advertised, extraProjects: [other] }),
   );
-  const members = { gate: Promise.resolve(), started: 0 };
+  const members = { gate: Promise.resolve(), started: 0, answered: 0 };
   const projectOf = (id: ThreadId) =>
     threads.find((thread) => thread.id === id)?.projectId ?? PROJECT_ID;
   stack.use(
@@ -259,6 +261,7 @@ async function openHost(
       ({ threadIds }: { threadIds: ReadonlyArray<ThreadId> }) => {
         members.started += 1;
         return Effect.promise(() => members.gate).pipe(
+          Effect.tap(() => Effect.sync(() => (members.answered += 1))),
           Effect.as(
             Object.fromEntries(
               threadIds.map((id) => [id, { title: id, projectId: projectOf(id) }]),
@@ -398,6 +401,11 @@ async function openHost(
   };
 }
 
+const threadStatus = (threadId: ThreadId) =>
+  appAtomRegistry.get(
+    environmentThreadDetails.statusAtom({ environmentId: ENVIRONMENT_ID, threadId }),
+  );
+
 const requestSelector = '[data-runtime-request-id^="foreign-"]';
 
 it("gives nested components and a nested remote the hooks of the surface that contains them", async () => {
@@ -513,6 +521,66 @@ it.for([
     await open(next);
   },
 );
+
+it.for(["page", "thread"] as const)(
+  "waits while the thread of a pending request from a %s catches up",
+  async (at) => {
+    const host = await openHost(at);
+    await using _app = host.app;
+    const { actions } = host.reading("alpha:child");
+    await expect(actions!.openRuntimeRequest(host.request())).resolves.toEqual({
+      status: "completed",
+    });
+    if (at === "page") await userEvent.keyboard("{Escape}");
+    else {
+      const ref = { environmentId: ENVIRONMENT_ID, threadId: host.own.id };
+      await act(() =>
+        useRightPanelStore.getState().openPluginPanel(ref, "example/alpha/panel", "alpha panel"),
+      );
+    }
+    await vi.waitFor(() => expect(document.querySelector(requestSelector)).toBeNull());
+    await vi.waitFor(() => expect(host.reading("alpha:child").actions).toBeDefined());
+
+    using catchUp = holdCatchUp(host.foreign.id);
+    // The last project check returns only after the first missed updates.
+    const firstCheck = Promise.withResolvers<void>();
+    const lastCheck = Promise.withResolvers<void>();
+    host.members.gate = firstCheck.promise;
+    const before = host.members.started;
+    const opening = host.reading("alpha:child").actions!.openRuntimeRequest(host.request());
+    await vi.waitFor(() => expect(host.members.started).toBe(before + 1));
+    host.members.gate = lastCheck.promise;
+    firstCheck.resolve();
+    await vi.waitFor(() => expect(host.members.started).toBe(before + 2));
+    await vi.waitFor(() => expect(threadStatus(host.foreign.id)).toBe("synchronizing"));
+    lastCheck.resolve();
+    await vi.waitFor(() => expect(host.members.answered).toBe(host.members.started));
+    await act(async () => {});
+    catchUp.finish();
+    await expect(opening).resolves.toEqual({ status: "completed" });
+    expect(document.activeElement?.getAttribute("data-runtime-request-id")).toBe(
+      host.foreign.runtimeRequests![0]!.id,
+    );
+  },
+);
+
+it("keeps a panel's projects and requests while its own thread catches up", async () => {
+  const host = await openHost("thread");
+  await using _app = host.app;
+  await act(() => host.router.navigate(host.link(PROJECT_ID)));
+  await vi.waitFor(() => expect(host.visits.element()).toBeVisible());
+  using _catchUp = holdCatchUp(host.own.id);
+  globalThis.hostReadings!.clear();
+  await act(() => host.router.history.back());
+  await vi.waitFor(() => expect(threadStatus(host.own.id)).toBe("synchronizing"));
+  await vi.waitFor(() => expect(host.reading("alpha:child").actions).toBeDefined());
+  const { actions, navigation } = host.reading("alpha:child");
+  expect(navigation!.getSnapshot()).toHaveLength(2);
+  expect(globalThis.hostPanel!.actions.canOpenResource!(host.request())).toBe(true);
+  await expect(actions!.openRuntimeRequest(host.request())).resolves.toEqual({
+    status: "completed",
+  });
+});
 
 it("waits for a new request in the panel's own live thread", async () => {
   const host = await openHost("thread");

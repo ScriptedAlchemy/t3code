@@ -48,6 +48,7 @@ import {
   projectNavigationDestinations,
   type ProjectNavigationProject,
 } from "./pluginPageNavigation";
+import { isThreadConnected } from "./requestDecision";
 import {
   readRuntimeRequestSession,
   workspaceRuntimeRequestGeneration,
@@ -310,7 +311,7 @@ function bindNavigationOwner(
     return (
       source?.projectId === projectId &&
       source.deletedAt === null &&
-      appAtomRegistry.get(environmentThreadDetails.statusAtom(thread)) === "live"
+      isThreadConnected(appAtomRegistry.get(environmentThreadDetails.statusAtom(thread)))
     );
   };
   const originProjectIsCurrent = () => {

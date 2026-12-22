@@ -100,6 +100,7 @@ function setup() {
   let ownerLoad: Promise<void> | undefined;
   const ownerUpdate = Promise.withResolvers<EnvironmentThreadState>();
   const io: ProjectRuntimeRequestIo = {
+    limit: "300 millis",
     membership: (_environmentId, threadIds) =>
       Effect.sync(() => {
         membershipReads.push([...threadIds]);
@@ -351,6 +352,41 @@ describe("project page request travel", () => {
     await settled();
     fixture.updateOwner(liveThread(owner, [pending(earlier), pending(wanted)]));
     await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    fixture.lifecycle().onSettled("focused");
+    await expect(result).resolves.toEqual({ status: "completed" });
+  });
+
+  it("opens a pending request whose thread starts catching up during the last project check", async () => {
+    using fixture = setup();
+    const read = fixture.membership.get.bind(fixture.membership);
+    using _reads = vi.spyOn(fixture.membership, "get").mockImplementation((threadId) => {
+      // The second check runs after the retained copy has shown the pending request.
+      if (fixture.membershipReads.length === 2)
+        fixture.states.set(owner, {
+          ...liveThread(owner, [pending(wanted)]),
+          status: "synchronizing",
+        });
+      return read(threadId);
+    });
+    const result = fixture.request();
+    await vi.waitFor(() => expect(fixture.membershipReads).toHaveLength(2));
+    await settled();
+    expect(fixture.routes).toEqual([]);
+    fixture.updateOwner(liveThread(owner, [pending(wanted)]));
+    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    fixture.lifecycle().onSettled("focused");
+    await expect(result).resolves.toEqual({ status: "completed" });
+  });
+
+  it("keeps a pending request available while its thread catches up", async () => {
+    using fixture = setup();
+    const result = fixture.request();
+    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    fixture.states.set(owner, {
+      ...liveThread(owner, [pending(wanted)]),
+      status: "synchronizing",
+    });
+    expect(fixture.lifecycle().isAvailable()).toBe(true);
     fixture.lifecycle().onSettled("focused");
     await expect(result).resolves.toEqual({ status: "completed" });
   });
