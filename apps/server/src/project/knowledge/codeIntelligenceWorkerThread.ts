@@ -1,5 +1,6 @@
 import * as NodeWorkerThreads from "node:worker_threads";
 
+import { hasLegacyIndexFiles, removeLegacyIndexFromCheckout } from "./codeIndexLocks.ts";
 import {
   buildIndexInWorker,
   inspectCodeInWorker,
@@ -8,12 +9,31 @@ import {
 } from "./codeIntelligenceWorker.ts";
 
 export type CodeIntelligenceCommand =
+  | { readonly type: "legacy"; readonly paths: ReadonlyArray<string> }
   | { readonly type: "query"; readonly input: CodeIntelligenceWorkerInput }
   | { readonly type: "build"; readonly input: CodeIndexBuildInput };
 
 const port = NodeWorkerThreads.parentPort;
 if (port !== null) {
   port.once("message", (command: CodeIntelligenceCommand) => {
+    if (command.type === "legacy") {
+      let found = false;
+      const remaining: string[] = [];
+      for (const path of command.paths) {
+        try {
+          if (!hasLegacyIndexFiles(path)) continue;
+          found = true;
+          removeLegacyIndexFromCheckout(path);
+          if (hasLegacyIndexFiles(path)) remaining.push(path);
+        } catch {
+          // Leave unreadable checkouts for a later attempt and continue the sweep.
+          remaining.push(path);
+        }
+      }
+      port.postMessage({ legacy: { found, remaining } });
+      port.close();
+      return;
+    }
     const run =
       command.type === "query"
         ? inspectCodeInWorker(command.input).then((result) => ({ result }))
