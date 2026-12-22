@@ -747,6 +747,19 @@ The federation workflow runs `node apps/server/scripts/check-federated-onepasswo
 emitted artifact using a temporary `op` executable at an absolute path. Build the secret provider fixture too to exercise
 release mismatch.
 
+To check a real vault, make a test item with a field that holds exactly
+`t3-federated-vault-canary-v1`. On a computer where `op` is signed in, build the plugin and read that
+one field:
+
+```sh
+vp run --filter @t3tools/secret-provider-onepassword build:federation
+node apps/server/scripts/check-live-vault.ts --account my.1password.com --reference 'op://Private/T3 canary/credential'
+```
+
+The command prints `PASS` or a reason, never the value. It reads nothing else and uses temporary T3
+data. To check the unlock prompt too, lock the 1Password app first and note whether it asks you to
+approve. A pass alone does not show that a prompt appeared.
+
 The fixture and 1Password checks cover read-only vault drivers. The approved-delivery broker
 currently supports MCP servers, scheduled tasks, and private files. Keep writable credentials in
 the current store. External vault writes and rotation would require an explicit provider
