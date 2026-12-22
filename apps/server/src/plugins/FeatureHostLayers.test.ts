@@ -2,6 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -9,9 +12,15 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type PluginCommandInput,
 } from "@t3tools/contracts";
 import { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
-import { defineFeatureTask } from "@t3tools/plugin-api/feature-domain";
+import {
+  defineFeatureDomainCommand,
+  defineFeatureTask,
+  type FeatureDomainImplementation,
+  type FeatureDomainPlan,
+} from "@t3tools/plugin-api/feature-domain";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { FeatureFinalizationInput } from "@t3tools/plugin-api/feature-finalization";
@@ -20,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -36,13 +46,15 @@ import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ContextCoordinator from "./ContextCoordinator.ts";
+import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import { projectContextTurn } from "./testing/ContextDelivery.fixture.ts";
 import { ContextRegistry } from "./ContextRegistry.ts";
+import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import { registerFeatureContributions } from "./FeatureContributions.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as FeatureHostLayers from "./FeatureHostLayers.ts";
-import { unavailableProjectStorage } from "./FeatureProjectStorageStore.ts";
+import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
 import { bindFeatureServices } from "./FeatureServiceBindings.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
@@ -54,47 +66,52 @@ import {
   seed,
 } from "./testing/FinalizationDuplicateEvents.fixture.ts";
 
-const layer = EffectWorker.layer.pipe(
-  Layer.provideMerge(
-    Layer.mergeAll(
-      EffectOutbox.layer,
-      ContextCoordinator.layer,
-      Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
-        execute: () => Effect.die("Unexpected core effect"),
-      }),
-      FeatureHostLayers.layerTasks.pipe(
-        Layer.provideMerge(RuntimeLayer.layerEventSink),
-        Layer.provide(
-          Layer.merge(
-            Layer.succeed(FeatureProviders.FeatureProviders, {
-              models: () => Effect.succeed([]),
-              generate: () =>
-                Effect.fail(new FeatureGenerationError({ code: "unavailable", retryable: false })),
-              listDispatches: () => Effect.succeed([]),
-            }),
-            Layer.succeed(TextGenerators.TextGenerators, {
-              runner: () => Effect.undefined,
-              featureRunner: () => Effect.undefined,
-              listModels: () => Effect.succeed({ models: [] }),
-            }),
+const makeLayer = (events: typeof FeatureHostLayers.layerEvents) =>
+  EffectWorker.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        EffectOutbox.layer,
+        ContextCoordinator.layer,
+        Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+          execute: () => Effect.die("Unexpected core effect"),
+        }),
+        FeatureHostLayers.layerTasks.pipe(
+          Layer.provideMerge(RuntimeLayer.layerEventSink),
+          Layer.provide(
+            Layer.merge(
+              Layer.succeed(FeatureProviders.FeatureProviders, {
+                models: () => Effect.succeed([]),
+                generate: () =>
+                  Effect.fail(
+                    new FeatureGenerationError({ code: "unavailable", retryable: false }),
+                  ),
+                listDispatches: () => Effect.succeed([]),
+              }),
+              Layer.succeed(TextGenerators.TextGenerators, {
+                runner: () => Effect.undefined,
+                featureRunner: () => Effect.undefined,
+                listModels: () => Effect.succeed({ models: [] }),
+              }),
+            ),
           ),
         ),
       ),
     ),
-  ),
-  Layer.provideMerge(FeatureHostLayers.layerProjects),
-  Layer.provideMerge(FeatureHostLayers.layerEvents),
-  Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "feature-host-" })),
-  Layer.provide(VcsProcess.layer),
-  Layer.provide(NodeServices.layer),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-  Layer.provide(NodeCrypto.layer),
-  Layer.provide(
-    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:finalizations")),
-    }),
-  ),
-);
+    Layer.provideMerge(FeatureHostLayers.layerProjects),
+    Layer.provideMerge(events),
+    Layer.provide(ServerConfig.layerTest("/fixture", { prefix: "feature-host-" })),
+    Layer.provide(VcsProcess.layer),
+    Layer.provide(NodeServices.layer),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:finalizations")),
+      }),
+    ),
+  );
+
+const layer = makeLayer(FeatureHostLayers.layerEvents);
 
 if (!release.domains) throw new Error("Expected the finalization fixture");
 const task = { ...release.domains[0]!.tasks[0]!, resourceClass: "generation" as const };
@@ -125,6 +142,7 @@ const request = {
 const prepare = Effect.fn("test.prepareFinalization")(function* (
   revokeDuringTask = false,
   duringRevalidation = Effect.void,
+  taskIntents: FeatureDomainPlan["intents"] = [],
 ) {
   const domains = yield* DomainRegistry.DomainRegistry;
   const tasks = yield* TaskRegistry.TaskRegistry;
@@ -152,7 +170,7 @@ const prepare = Effect.fn("test.prepareFinalization")(function* (
       activations: new Map(),
       isCurrent,
     }),
-    projectStorage: unavailableProjectStorage,
+    projectStorage: FeatureProjectStorageStore.unavailableProjectStorage,
     queryWorker: undefined,
     bindEvidence: (operationScope, current) =>
       evidence.bind({ scope: operationScope, isCurrent: current }),
@@ -220,7 +238,7 @@ const prepare = Effect.fn("test.prepareFinalization")(function* (
                   return {
                     state: 1,
                     events: [{ localId: "scored", version: 1, payload: 1 }],
-                    intents: [],
+                    intents: taskIntents,
                     jobs: [],
                     result: 1,
                   };
@@ -357,4 +375,200 @@ it.effect("denies generation and domain settlement when revoked inside a claimed
     assert.isEmpty(yield* sql`SELECT * FROM plugin_domain_events`);
     assert.isEmpty(yield* sql`SELECT * FROM t3_feature_provider_dispatches`);
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("refuses an erasure planned by a background task", () =>
+  Effect.gen(function* () {
+    const { calls } = yield* prepare(false, Effect.void, [
+      { type: "context-source.erase", sourceId: "scores" },
+    ]);
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    assert.isTrue(yield* worker.runOnce({ lane: "housekeeping" }));
+    assert.deepEqual(calls, ["terminal"]);
+    assert.notEqual((yield* receipts)[0]?.status, "succeeded");
+    const sql = yield* SqlClient.SqlClient;
+    assert.isEmpty(yield* sql`SELECT * FROM plugin_context_source_tombstones`);
+    assert.isEmpty(yield* sql`SELECT * FROM plugin_domain_commands`);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+const erasable: FeatureDomainImplementation = {
+  declaration: {
+    localId: "facts",
+    stateVersion: 1,
+    events: [],
+    tasks: [],
+    commands: [
+      { localId: "save", version: "1" },
+      { localId: "erase", version: "1" },
+    ],
+  },
+  state: Schema.Struct({}),
+  initialState: {},
+  events: [],
+  tasks: [],
+  commands: [
+    defineFeatureDomainCommand({
+      localId: "save",
+      version: "1",
+      input: Schema.Struct({ text: Schema.String }),
+      output: Schema.Struct({ text: Schema.String }),
+      error: Schema.Never,
+      decide: ({ command }) =>
+        Result.succeed({
+          state: {},
+          events: [],
+          intents: [],
+          jobs: [],
+          result: command,
+          projectWrites: [
+            {
+              collectionId: "facts",
+              mutationId: "save",
+              expectedRevision: 0,
+              changes: [{ type: "put", key: "fact", value: command }],
+            },
+          ],
+        }),
+    }),
+    defineFeatureDomainCommand({
+      localId: "erase",
+      version: "1",
+      input: Schema.Struct({}),
+      output: Schema.Null,
+      error: Schema.Never,
+      decide: () =>
+        Result.succeed({
+          state: {},
+          events: [],
+          intents: [
+            { type: "receipt.erase", collectionId: "facts", revision: 1, retainResultFor: [] },
+            { type: "context-source.erase", sourceId: "facts/1" },
+          ],
+          jobs: [],
+          result: null,
+          projectWrites: [
+            {
+              collectionId: "facts",
+              mutationId: "erase",
+              expectedRevision: 1,
+              changes: [{ type: "delete", key: "fact" }],
+            },
+          ],
+        }),
+    }),
+  ],
+};
+const withoutJournal = Layer.effect(
+  EventSink.FeatureCommitHooks,
+  Effect.map(
+    EventSink.FeatureCommitHooks,
+    ({ eraseProjectSource: _eraseProjectSource, ...hooks }) => hooks,
+  ),
+).pipe(Layer.provideMerge(FeatureHostLayers.layerEvents));
+
+it.effect.each([
+  { journal: "available", events: FeatureHostLayers.layerEvents, refusal: undefined },
+  { journal: "missing", events: withoutJournal, refusal: "unavailable" },
+  { journal: "failing", events: FeatureHostLayers.layerEvents, refusal: "internal" },
+] as const)(
+  "erases a record, its receipt and its delivered context together ($journal journal)",
+  ({ journal, events, refusal }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const commits = yield* DomainCommit.DomainCommit;
+      const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+      const storage = yield* FeatureProjectStorageStore.FeatureProjectStorageStore;
+      const { pluginId, releaseId } = release;
+      const generation = "erasure-generation";
+      yield* (yield* DomainRegistry.DomainRegistry).register({
+        pluginId,
+        releaseId,
+        generation,
+        domain: erasable,
+        projectStorage: storage.bind({
+          pluginId,
+          environmentId,
+          isCurrent: () => true,
+          collections: [
+            {
+              declaration: {
+                localId: "facts",
+                schemaVersion: 1,
+                minimumReaderVersion: 1,
+                migrations: [],
+              },
+              schema: Schema.Struct({ text: Schema.String }),
+              migrations: [],
+            },
+          ],
+        }),
+      });
+      yield* seed;
+      const command = (
+        commandName: string,
+        input: PluginCommandInput["input"],
+      ): PluginCommandInput => ({
+        pluginId,
+        releaseId,
+        generation,
+        domainId: "facts",
+        commandName,
+        commandVersion: "1",
+        commandId: CommandId.make(`command:${commandName}`),
+        requestId: `request:${commandName}`,
+        scope: request.scope,
+        input,
+      });
+      const execute = (input: PluginCommandInput) =>
+        commits.execute(input, {
+          sessionId: "session:erasure",
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        });
+      const save = command("save", { text: "private fact" });
+      const erase = command("erase", {});
+      yield* execute(save);
+      yield* projectContextTurn(request);
+      yield* deliveries.begin(request, [
+        {
+          pluginId,
+          releaseId,
+          generation,
+          contributorId: "recall",
+          contributorVersion: 1,
+          items: [
+            { localId: "fact", sourceId: "facts/1", sourceRevision: "1", text: "private fact" },
+          ],
+        },
+      ]);
+      const durable = Effect.all({
+        records: sql`SELECT * FROM plugin_project_records`,
+        collections: sql`SELECT * FROM plugin_project_collections`,
+        commits: sql`SELECT * FROM plugin_project_commits ORDER BY revision`,
+        aggregates: sql`SELECT * FROM plugin_domain_aggregates`,
+        receipts: sql`SELECT * FROM plugin_domain_commands ORDER BY command_id`,
+        deliveries: sql`SELECT * FROM plugin_context_deliveries`,
+        tombstones: sql`SELECT * FROM plugin_context_source_tombstones`,
+      });
+      const before = yield* durable;
+      assert.include(JSON.stringify(before.records), "private fact");
+      assert.include(JSON.stringify(before.receipts), "private fact");
+      assert.include(JSON.stringify(before.deliveries), "private fact");
+
+      if (journal === "failing")
+        yield* sql`CREATE TRIGGER fail_erasure BEFORE INSERT ON plugin_context_source_tombstones
+          BEGIN SELECT RAISE(ABORT, 'erasure fixture failure'); END`;
+      if (refusal !== undefined) {
+        assert.strictEqual((yield* Effect.flip(execute(erase))).code, refusal);
+        assert.deepEqual(yield* durable, before);
+        assert.deepEqual((yield* execute(save)).value, { text: "private fact" });
+        return;
+      }
+      yield* execute(erase);
+      const after = yield* durable;
+      assert.isEmpty(after.records);
+      assert.lengthOf(after.tombstones, 1);
+      assert.notInclude(JSON.stringify(after), "private fact");
+      assert.strictEqual((yield* Effect.flip(execute(save))).code, "erased");
+    }).pipe(Effect.scoped, Effect.provide(makeLayer(events))),
 );

@@ -251,7 +251,15 @@ describe("verified project worker resources", () => {
           path.join(active, ".t3-stage-owner.json"),
           JSON.stringify({ pid: activePid }),
         );
-        yield* prepare([yield* add("echo", "echo.mjs", echo)]);
+        const resource = yield* add("echo", "echo.mjs", echo);
+        if (!(yield* HostProcess.isWindows)) {
+          // Other users could replace an executable staged under a shared root.
+          yield* fs.chmod(staging, 0o777);
+          expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("unavailable");
+          expect(yield* fs.exists(dead)).toBe(true);
+          yield* fs.chmod(staging, 0o700);
+        }
+        yield* prepare([resource]);
         expect(yield* fs.exists(dead)).toBe(false);
         expect(yield* fs.exists(active)).toBe(true);
         expect(yield* fs.exists(unknown)).toBe(true);
