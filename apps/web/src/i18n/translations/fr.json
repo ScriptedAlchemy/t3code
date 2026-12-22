@@ -24268,6 +24268,37 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "L’analyse du code de cet espace de travail a échoué.",
   "496fc9e4772e4714": "La recherche de code n’est pas disponible sur ce serveur.",
+  "3e1749a1f67076a5": [
+    "La recherche de code avec ",
+    ["plugin"],
+    " a pris trop de temps. Essayez une recherche plus précise."
+  ],
+  "5b0c76b51989d46e": [
+    "La recherche de code avec ",
+    ["plugin"],
+    " a trouvé trop de résultats pour une seule réponse. Essayez une recherche plus précise."
+  ],
+  "52877b48fe2ae5ff": [
+    "Ce serveur est configuré pour rechercher du code avec ",
+    ["plugin"],
+    ", qui n’est pas installé."
+  ],
+  "c07746aecd121e8b": [
+    "Ce serveur est configuré pour rechercher du code avec ",
+    ["plugin"],
+    ", qui n’est pas en cours d’exécution. Il est peut-être désactivé."
+  ],
+  "c1942b196a7371d2": [
+    "Ce serveur est configuré pour rechercher du code avec ",
+    ["plugin"],
+    ", qui ne prend pas en charge la recherche de code."
+  ],
+  "394cfc05f613bb47": [
+    "La recherche de code avec ",
+    ["plugin"],
+    " ne peut pas lire ce fil. Il est peut-être archivé."
+  ],
+  "6125e4b7ccabf199": ["La recherche de code avec ", ["plugin"], " a échoué."],
   "73f1387f3b44fd6c": "Cette connexion ne peut pas lire les fichiers du projet.",
   "0d63e08e57084f71": "L’index du code de ce projet n’est pas encore prêt.",
   "05553073ce882da5": ["Explore ", ["name"]],

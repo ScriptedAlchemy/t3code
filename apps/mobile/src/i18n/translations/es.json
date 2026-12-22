@@ -7475,6 +7475,37 @@
   "92e9afbfdc86045e": "El host de este servidor bloquea el sandbox en el que se ejecuta su navegador. Ejecuta esto una vez en el host y vuelve a intentarlo:",
   "edb75d060a9d1e01": "Al host de este servidor le faltan bibliotecas que necesita su navegador. Ejecuta esto una vez en el host y vuelve a intentarlo:",
   "496fc9e4772e4714": "La búsqueda de código no está disponible en este servidor.",
+  "3e1749a1f67076a5": [
+    "La búsqueda de código con ",
+    ["plugin"],
+    " tardó demasiado. Prueba con una búsqueda más específica."
+  ],
+  "5b0c76b51989d46e": [
+    "La búsqueda de código con ",
+    ["plugin"],
+    " encontró demasiados resultados para una sola respuesta. Prueba con una búsqueda más específica."
+  ],
+  "52877b48fe2ae5ff": [
+    "Este servidor está configurado para buscar código con ",
+    ["plugin"],
+    ", que no está instalado."
+  ],
+  "c07746aecd121e8b": [
+    "Este servidor está configurado para buscar código con ",
+    ["plugin"],
+    ", que no se está ejecutando. Puede que esté desactivado."
+  ],
+  "c1942b196a7371d2": [
+    "Este servidor está configurado para buscar código con ",
+    ["plugin"],
+    ", que no admite la búsqueda de código."
+  ],
+  "394cfc05f613bb47": [
+    "La búsqueda de código con ",
+    ["plugin"],
+    " no puede leer este hilo. Puede que esté archivado."
+  ],
+  "6125e4b7ccabf199": ["La búsqueda de código con ", ["plugin"], " falló."],
   "ced6b5dc74e91b82": "El relay devolvió el estado de otro entorno.",
   "283d4534fc9560c4": "El relay devolvió el estado de otro endpoint de entorno.",
   "5363258747067212": "El relay devolvió un descriptor de otro entorno.",

@@ -23844,6 +23844,33 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "Code analysis failed for this workspace.",
   "496fc9e4772e4714": "Code search is not available on this server.",
+  "3e1749a1f67076a5": ["Code search with ", ["plugin"], " took too long. Try a narrower search."],
+  "5b0c76b51989d46e": [
+    "Code search with ",
+    ["plugin"],
+    " found too much to return at once. Try a narrower search."
+  ],
+  "52877b48fe2ae5ff": [
+    "This server is set to search code with ",
+    ["plugin"],
+    ", which is not installed."
+  ],
+  "c07746aecd121e8b": [
+    "This server is set to search code with ",
+    ["plugin"],
+    ", which is not running. It may be disabled."
+  ],
+  "c1942b196a7371d2": [
+    "This server is set to search code with ",
+    ["plugin"],
+    ", which does not support code search."
+  ],
+  "394cfc05f613bb47": [
+    "Code search with ",
+    ["plugin"],
+    " cannot read this thread. It may be archived."
+  ],
+  "6125e4b7ccabf199": ["Code search with ", ["plugin"], " failed."],
   "73f1387f3b44fd6c": "This connection cannot read project files.",
   "0d63e08e57084f71": "The code index is not ready for this project.",
   "05553073ce882da5": ["Explore ", ["name"]],
