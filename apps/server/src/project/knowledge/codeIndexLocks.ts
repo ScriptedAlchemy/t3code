@@ -8,6 +8,7 @@ import {
   PUBLISHED_FILE,
   clearCheckoutSources,
   generationDirectory,
+  generationsIn,
   listGenerations,
   readPublishedGeneration,
 } from "./codeIndexLayout.ts";
@@ -244,13 +245,8 @@ const LEGACY_INDEX_FILES = [
   "writer.pid",
 ];
 
-const isRealDirectory = (path: string): boolean => {
-  try {
-    return NodeFS.lstatSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-};
+const isRealDirectory = (path: string): boolean =>
+  NodeFS.lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 
 /** Legacy lock paths are checkout-controlled, so none may follow a link or share an outside inode. */
 function isT3Directory(
@@ -259,21 +255,17 @@ function isT3Directory(
   allowed?: ReadonlyArray<string>,
 ): boolean {
   if (!isRealDirectory(path)) return false;
-  try {
-    const entries = NodeFS.readdirSync(path);
-    return (
-      entries.some((name) => names.includes(name)) &&
-      (allowed === undefined || entries.every((name) => allowed.includes(name))) &&
-      (allowed !== undefined ||
-        LEGACY_INDEX_FILES.every((file) => !isRealDirectory(NodePath.join(path, file)))) &&
-      entries.every((name) => {
-        const entry = NodeFS.lstatSync(NodePath.join(path, name));
-        return entry.isDirectory() ? allowed === undefined : entry.isFile() && entry.nlink === 1;
-      })
-    );
-  } catch {
-    return false;
-  }
+  const entries = NodeFS.readdirSync(path);
+  return (
+    entries.some((name) => names.includes(name)) &&
+    (allowed === undefined || entries.every((name) => allowed.includes(name))) &&
+    (allowed !== undefined ||
+      LEGACY_INDEX_FILES.every((file) => !isRealDirectory(NodePath.join(path, file)))) &&
+    entries.every((name) => {
+      const entry = NodeFS.lstatSync(NodePath.join(path, name));
+      return entry.isDirectory() ? allowed === undefined : entry.isFile() && entry.nlink === 1;
+    })
+  );
 }
 
 /**
@@ -284,14 +276,17 @@ function legacyIndexFolders(
   checkoutPath: string,
 ): { readonly generations: ReadonlyArray<number> } | null {
   const control = NodePath.join(checkoutPath, INDEX_DIRECTORY);
-  let exists: boolean;
+  // A failed read must reach the worker so the next build retries this checkout.
+  let names: string[];
   try {
-    exists = NodeFS.lstatSync(control, { throwIfNoEntry: false }) !== undefined;
-  } catch {
-    return null;
+    names = NodeFS.readdirSync(checkoutPath);
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw cause;
   }
+  const exists = NodeFS.lstatSync(control, { throwIfNoEntry: false }) !== undefined;
   if (exists && !isT3Directory(control, LEGACY_CONTROL_MARKERS)) return null;
-  const generations = listGenerations(checkoutPath).filter((generation) =>
+  const generations = generationsIn(names).filter((generation) =>
     isT3Directory(
       NodePath.join(checkoutPath, generationDirectory(generation)),
       LEGACY_GENERATION_MARKERS,
@@ -301,13 +296,9 @@ function legacyIndexFolders(
   return exists || generations.length > 0 ? { generations } : null;
 }
 
-/** Whether a checkout still holds the folders an older T3 kept inside it, without throwing. */
+/** Whether a checkout still holds the folders an older T3 kept inside it. */
 export function hasLegacyIndexFiles(checkoutPath: string): boolean {
-  try {
-    return legacyIndexFolders(checkoutPath) !== null;
-  } catch {
-    return false;
-  }
+  return legacyIndexFolders(checkoutPath) !== null;
 }
 
 /** Removes the index folders an older T3 left inside a checkout, and nothing else there. */
