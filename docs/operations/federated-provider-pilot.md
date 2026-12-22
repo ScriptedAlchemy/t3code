@@ -711,6 +711,21 @@ capability and separate verification.
 LastPass and Chrome extension compatibility are outside the pilot. Verify compatibility against
 the exact packaged browser and extension before claiming support.
 
+## Export the feature build inputs
+
+A plugin author can build a feature release without a T3 Code checkout. Give them the feature SDK, which holds the public contracts, the plugin API and the exact installed versions of the build tools. It has no running host, native addon or credentials, and it does not cover provider or secret-provider development.
+
+After a full `pnpm install`, run these at the repository root on the same platform the author builds on. `$OUTPUT` must be outside the checkout, and `sdk-archive` must not exist yet.
+
+```sh
+node scripts/pack-feature-sdk.ts "$OUTPUT/sdk-archive" --revision "$(git rev-parse HEAD)"
+node scripts/check-feature-sdk-archive.ts "$OUTPUT"/sdk-archive/*.tgz
+```
+
+The first command writes a tarball and `SHA256SUMS`. The second extracts the tarball, builds a remote from two different locations and fails if the results differ or an import reaches outside the SDK. CI does not run either command, so run both before you share an archive.
+
+The author checks the hash and extracts the tarball with `tar -xzf`. `npm install` drops the links it needs. For a plain directory instead of a tarball, use `node scripts/export-feature-sdk.ts "$OUTPUT/feature-sdk"`. Make a new export when the host API, runtime versions, patches or target platform change.
+
 ## Native mobile UI releases
 
 The React Native app (`apps/mobile`) accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` selection at build or Metro startup. Without it, the app keeps its normal Expo entry and bundling path. The Nitro client (`apps/mobile-nitro`) has no compatible federation runtime and ignores native releases.
