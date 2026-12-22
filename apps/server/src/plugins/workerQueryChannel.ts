@@ -45,7 +45,7 @@ type Session = {
   readonly resourceId: string;
   readonly lines: Queue.Queue<string>;
   readonly fiber: Fiber.Fiber<void, FeatureResourceError>;
-  readonly state: { pending: Pending | undefined; ready: boolean; closing: boolean };
+  readonly state: { pending: Pending | undefined; closing: boolean };
 };
 
 export const makeWorkerQueryChannel = ({
@@ -69,7 +69,7 @@ export const makeWorkerQueryChannel = ({
 
   const launch = Effect.fn("WorkerQueryChannel.launch")(function* (resourceId: string) {
     const lines = yield* Queue.bounded<string>(1);
-    const state: Session["state"] = { pending: undefined, ready: false, closing: false };
+    const state: Session["state"] = { pending: undefined, closing: false };
     const fiber = yield* Stream.suspend(() => start(resourceId, Stream.fromQueue(lines))).pipe(
       Stream.timeout(idleTimeout),
       Stream.runForEach((frame) =>
@@ -79,7 +79,6 @@ export const makeWorkerQueryChannel = ({
             const pending = state.pending;
             if (pending?.id !== id) throw new FeatureResourceError({ code: "invalid-output" });
             state.pending = undefined;
-            state.ready = true;
             Deferred.doneUnsafe(pending.reply, Effect.succeed(value));
           },
           catch: () => {
@@ -119,12 +118,6 @@ export const makeWorkerQueryChannel = ({
     }
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const abandoned = session?.resourceId === resourceId && session.state.pending;
-        if (session && abandoned) {
-          yield* restore(
-            Effect.raceFirst(Deferred.await(abandoned.reply), Fiber.await(session.fiber)),
-          );
-        }
         if (session && (session.state.closing || session.fiber.pollUnsafe())) {
           yield* Fiber.await(session.fiber);
           session = undefined;
@@ -164,9 +157,6 @@ export const makeWorkerQueryChannel = ({
           }),
         ).pipe(
           Effect.onInterrupt(() => {
-            // Killing a worker before its first reply would make every impatient caller start cold.
-            // Its request stays pending for the next caller, and `idleTimeout` still bounds it.
-            if (!current.state.ready) return Effect.void;
             current.state.closing = true;
             current.state.pending = undefined;
             return Fiber.interrupt(current.fiber);
