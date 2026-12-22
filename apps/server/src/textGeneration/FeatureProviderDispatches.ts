@@ -64,6 +64,7 @@ const dispatchKey = (taskId: string, commandId: string, step: DispatchStep | und
   );
 
 const internal = () => new FeatureGenerationError({ code: "internal", retryable: false });
+const stale = () => new FeatureGenerationError({ code: "stale", retryable: false });
 const alreadyClaimed = () =>
   new FeatureGenerationError({ code: "dispatch-already-claimed", retryable: false });
 
@@ -92,15 +93,21 @@ export const make = Effect.gen(function* () {
     }
     const started = DateTime.formatIso(yield* DateTime.now);
     const { taskId, commandId, attempt, pluginId, domainId, scope } = claim;
+    // Checked with the insert: the project's data may be purged right after the preflight.
+    const deletedProject = sql`SELECT 1 FROM projection_projects
+      WHERE project_id = ${scope.projectId} AND deleted_at IS NOT NULL`;
     const inserted = yield* sql`INSERT INTO t3_feature_provider_dispatches (
         dispatch_id, task_id, command_id, attempt_count, plugin_id, domain_id,
         environment_id, project_id, thread_id, instance_id, model, route_revision, started_at, outcome
-      ) VALUES (${id}, ${taskId}, ${commandId}, ${attempt}, ${pluginId}, ${domainId},
+      ) SELECT ${id}, ${taskId}, ${commandId}, ${attempt}, ${pluginId}, ${domainId},
         ${scope.environmentId}, ${scope.projectId}, ${scope.threadId}, ${route.instanceId},
-        ${route.model}, ${route.revision}, ${started}, 'unknown')
+        ${route.model}, ${route.revision}, ${started}, 'unknown'
+      WHERE NOT EXISTS (${deletedProject})
       ON CONFLICT (dispatch_id) DO NOTHING
       RETURNING dispatch_id`.pipe(Effect.mapError(internal));
-    if (inserted.length === 0) return yield* alreadyClaimed();
+    if (inserted.length > 0) return;
+    const deleted = yield* deletedProject.pipe(Effect.mapError(internal));
+    return yield* deleted.length > 0 ? stale() : alreadyClaimed();
   });
 
   const settle = Effect.fn("FeatureProviderDispatches.settle")(

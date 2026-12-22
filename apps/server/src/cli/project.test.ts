@@ -326,6 +326,7 @@ it.effect("tells the user to pass --force when a live server refuses a nonempty 
 
     assert.include(error.message, "not empty");
     assert.include(error.message, "--force");
+    assert.include(error.message, "data plugins saved");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

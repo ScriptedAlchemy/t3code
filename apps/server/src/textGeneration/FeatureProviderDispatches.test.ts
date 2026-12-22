@@ -129,3 +129,23 @@ it.effect("keeps provider-reported usage when the response is interrupted", () =
     assert.deepStrictEqual(row?.usage_json, usage);
   }).pipe(Effect.scoped),
 );
+
+it.effect("a project deleted after the preflight gets no dispatch", () =>
+  Effect.gen(function* () {
+    const db = yield* makeScratchLedgerDatabase;
+    const fake = yield* makeFakeProvider;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* Dispatches.make;
+      const deleteProject = sql`INSERT INTO projection_projects
+        VALUES (${claim.scope.projectId}, '2026-12-01T00:00:00.000Z')
+        ON CONFLICT DO NOTHING`.pipe(Effect.orDie, Effect.asVoid);
+      const refused = yield* Effect.flip(
+        ledger.run(claim, route, deleteProject, fake.returns("reply")),
+      );
+      assert.strictEqual(refused.code, "stale");
+      assert.lengthOf(yield* ledger.listForTask(claim.taskId, claim.commandId), 0);
+      assert.strictEqual(yield* fake.calls, 0);
+    }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open), Effect.scoped);
+  }).pipe(Effect.scoped),
+);

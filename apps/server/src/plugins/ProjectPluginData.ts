@@ -1,7 +1,10 @@
 import { CommandId, type ProjectId, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import type * as Statement from "effect/sql/Statement";
 
 import type { PendingOrchestrationEffectV2 } from "../orchestration-v2/EffectOutbox.ts";
 
@@ -31,44 +34,76 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
   const sql = yield* SqlClient.SqlClient;
   const projects = sql`SELECT project_id FROM projection_projects WHERE deleted_at IS NOT NULL
     AND ${projectId === undefined ? sql`1 = 1` : sql`project_id = ${projectId}`}`;
-  const threads = sql`SELECT thread_id FROM orchestration_v2_projection_threads
-    WHERE project_id IN (${projects})`;
-  const ofProject = sql`project_id IN (${projects})`;
-  const ofThread = sql`thread_id IN (${threads})`;
-  const owned = [
-    ["plugin_project_records", ofProject],
-    ["plugin_project_commits", ofProject],
+  // A thread can move, and its rows keep the project they were written under. The project it is in
+  // now decides; the recorded one only counts for a thread the host does not know.
+  const owned = (thread: Statement.Fragment, recorded: Statement.Fragment = sql`NULL`) =>
+    sql`COALESCE(
+      (SELECT owner.project_id FROM orchestration_v2_projection_threads AS owner
+        WHERE owner.thread_id = ${thread}),
+      ${recorded}
+    ) IN (${projects})`;
+  const ofProject = () => sql`project_id IN (${projects})`;
+  const ofThread = (table: string) => owned(sql`${sql(`${table}.thread_id`)}`);
+  const ofScope = (table: string) =>
+    owned(sql`${sql(`${table}.thread_id`)}`, sql`${sql(`${table}.project_id`)}`);
+  // Matched by delivery, so each delete looks up its own rows instead of reading every delivery.
+  const delivered = (table: string) =>
+    sql`EXISTS (SELECT 1 FROM ${sql(table)}
+      WHERE ${sql(`${table}.delivery_id`)} = plugin_context_sources.delivery_id
+        AND ${ofScope(table)})`;
+  const receipt = sql`CASE WHEN json_valid(receipt_json) THEN receipt_json END`;
+  const tables: ReadonlyArray<{
+    readonly name: string;
+    readonly owner: (table: string) => Statement.Fragment;
+    /** Rows whose owner cannot be read. They stay, and the log says so. */
+    readonly unreadable?: Statement.Fragment;
+    /** Runs in the transaction that deletes these rows. */
+    readonly beforeDelete?: (rows: Statement.Fragment) => Effect.Effect<unknown, SqlError>;
+  }> = [
+    { name: "plugin_project_records", owner: ofProject },
+    { name: "plugin_project_commits", owner: ofProject },
     // Last of the three, because the others reference it.
-    ["plugin_project_collections", ofProject],
-    // Only the history still names the project once a thread's deliveries are purged.
-    [
-      "plugin_context_sources",
-      sql`delivery_id IN (
-        SELECT delivery_id FROM plugin_context_history WHERE ${ofProject}
-        UNION SELECT delivery_id FROM plugin_context_deliveries WHERE ${ofProject}
-      )`,
-    ],
-    ["plugin_context_history", ofProject],
-    ["plugin_context_deliveries", ofProject],
-    ["plugin_context_native_sessions", ofProject],
-    ["plugin_context_source_tombstones", ofProject],
-    ["plugin_domain_aggregates", ofThread],
-    ["plugin_domain_events", ofThread],
-    ["plugin_domain_relations", ofThread],
-    ["plugin_domain_migrations", ofThread],
-    ["plugin_domain_commands", sql`json_extract(receipt_json, '$.scope.threadId') IN (${threads})`],
-    ["plugin_finalization_receipts", ofThread],
-    ["plugin_thread_policy_observations", ofThread],
-    ["plugin_thread_policy_work_keys", sql`parent_thread_id IN (${threads})`],
-    ["plugin_thread_policy_approvals", ofProject],
-    ["plugin_thread_policy_approval_receipts", ofThread],
-    ["orchestration_v2_thread_policy_commands", ofThread],
-    ["t3_feature_provider_dispatches", ofProject],
-    [
-      "orchestration_v2_effect_outbox",
-      sql`effect_type = 'plugin.task' AND status IN ('succeeded', 'cancelled') AND ${ofThread}`,
-    ],
-  ] as const;
+    { name: "plugin_project_collections", owner: ofProject },
+    {
+      // Only the history still names the thread once its deliveries are purged.
+      name: "plugin_context_sources",
+      owner: () => sql`(${delivered("plugin_context_history")}
+        OR ${delivered("plugin_context_deliveries")})`,
+    },
+    { name: "plugin_context_history", owner: ofScope },
+    { name: "plugin_context_deliveries", owner: ofScope },
+    { name: "plugin_context_native_sessions", owner: ofScope },
+    { name: "plugin_context_source_tombstones", owner: ofScope },
+    { name: "plugin_domain_aggregates", owner: ofThread },
+    { name: "plugin_domain_events", owner: ofThread },
+    { name: "plugin_domain_relations", owner: ofThread },
+    { name: "plugin_domain_migrations", owner: ofThread },
+    {
+      name: "plugin_domain_commands",
+      owner: () =>
+        owned(
+          sql`json_extract(${receipt}, '$.scope.threadId')`,
+          sql`json_extract(${receipt}, '$.scope.projectId')`,
+        ),
+      unreadable: sql`NOT json_valid(receipt_json)`,
+    },
+    { name: "plugin_finalization_receipts", owner: ofThread },
+    { name: "plugin_thread_policy_observations", owner: ofThread },
+    { name: "plugin_thread_policy_work_keys", owner: () => owned(sql`parent_thread_id`) },
+    {
+      name: "plugin_thread_policy_approvals",
+      owner: ofScope,
+      beforeDelete: (rows) => queueUploadCleanup(sql, rows),
+    },
+    { name: "plugin_thread_policy_approval_receipts", owner: ofThread },
+    { name: "orchestration_v2_thread_policy_commands", owner: ofThread },
+    { name: "t3_feature_provider_dispatches", owner: ofScope },
+    {
+      name: "orchestration_v2_effect_outbox",
+      owner: (table) => sql`effect_type = 'plugin.task' AND status IN ('succeeded', 'cancelled')
+        AND ${ofThread(table)}`,
+    },
+  ];
   // Offline repair can open a database before the federation migrations run.
   const present = new Set(
     (yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'`).map(
@@ -76,19 +111,29 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
     ),
   );
   let purged = 0;
-  for (const [table, condition] of owned) {
-    if (!present.has(table)) continue;
+  for (const { name, owner, unreadable = sql`0`, beforeDelete } of tables) {
+    if (!present.has(name)) continue;
+    const condition = owner(name);
     // One scan finds the rows: these keys start with the plugin, so a scan per batch would not scale.
-    const rows = yield* sql<{ id: number }>`
-      SELECT rowid AS id FROM ${sql(table)} WHERE ${condition}
+    const found = yield* sql<{ id: number; unreadable: number }>`
+      SELECT rowid AS id, ${unreadable} AS unreadable FROM ${sql(name)}
+      WHERE ${unreadable} OR ${condition}
     `.pipe(NodeSqliteClient.readOnly);
+    const rows = found.filter((row) => row.unreadable === 0);
+    if (rows.length < found.length) {
+      yield* Effect.logWarning("Skipped plugin rows whose project cannot be read", {
+        table: name,
+        rows: found.length - rows.length,
+      });
+    }
     for (let start = 0; start < rows.length; start += BATCH_SIZE) {
       const batch = rows.slice(start, start + BATCH_SIZE).map(({ id }) => id);
       // SQLite can reuse a freed rowid for another project's row, so each statement checks again.
-      const deleted = yield* sql`
-        DELETE FROM ${sql(table)} WHERE rowid IN ${sql.in(batch)} AND ${condition}
-        RETURNING 1 AS purged
-      `;
+      const selected = sql`${sql(`${name}.rowid`)} IN ${sql.in(batch)} AND ${condition}`;
+      const remove = sql`DELETE FROM ${sql(name)} WHERE ${selected} RETURNING 1 AS purged`;
+      const deleted = yield* beforeDelete === undefined
+        ? remove
+        : sql.withTransaction(Effect.andThen(beforeDelete(selected), remove));
       purged += deleted.length;
       yield* Effect.yieldNow;
       yield* betweenBatches;
@@ -97,10 +142,39 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
   // A failed task's row keeps its thread's worktree from being cleaned up, so only its text goes.
   const cleared = yield* sql`
     UPDATE orchestration_v2_effect_outbox
-    SET payload_json = json_set(payload_json, '$.task.payload', json('null')), last_error = NULL
-    WHERE effect_type = 'plugin.task' AND status = 'failed' AND ${ofThread}
-      AND (json_type(payload_json, '$.task.payload') <> 'null' OR last_error IS NOT NULL)
+    SET last_error = NULL, payload_json = CASE WHEN json_valid(payload_json)
+      THEN json_set(payload_json, '$.task.payload', json('null')) ELSE '{}' END
+    WHERE effect_type = 'plugin.task' AND status = 'failed'
+      AND ${ofThread("orchestration_v2_effect_outbox")}
+      AND (last_error IS NOT NULL OR CASE WHEN json_valid(payload_json)
+        THEN json_type(payload_json, '$.task.payload') <> 'null' ELSE 1 END)
     RETURNING 1 AS cleared
   `;
   return purged + cleared.length;
+});
+
+/** An approval can hold the only link to its uploads, so their removal is queued before it goes. */
+const queueUploadCleanup = Effect.fn("ProjectPluginData.queueUploadCleanup")(function* (
+  sql: SqlClient.SqlClient,
+  approvals: Statement.Fragment,
+) {
+  const now = DateTime.formatIso(yield* DateTime.now);
+  const record = sql`CASE WHEN json_valid(record_json) THEN record_json ELSE '{}' END`;
+  // `skipReferenced` keeps a file that a live fork still shows.
+  yield* sql`
+    INSERT INTO orchestration_v2_effect_outbox (effect_id, command_id, thread_id, effect_type,
+      payload_json, status, attempt_count, available_at, created_at, updated_at)
+    SELECT 'effect:plugin-data.purge:uploads:' || MIN(proposal_id),
+      'effect:plugin-data.purge:uploads:' || MIN(proposal_id), thread_id, 'attachment.cleanup',
+      json_object('type', 'attachment.cleanup', 'skipReferenced', json('true'),
+        'attachmentIds', json_group_array(DISTINCT json_extract(upload.value, '$.id'))),
+      'pending', 0, ${now}, ${now}, ${now}
+    FROM plugin_thread_policy_approvals,
+      json_each(${record}, '$.payload.command.attachments') AS upload
+    WHERE ${approvals}
+      AND json_extract(${record}, '$.payload.command.type') = 'message.dispatch'
+      AND json_type(upload.value, '$.id') = 'text'
+    GROUP BY thread_id
+    ON CONFLICT (effect_id) DO NOTHING
+  `;
 });

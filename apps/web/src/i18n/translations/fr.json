@@ -3462,7 +3462,8 @@
   "d4c2ae84e841347e": ["Cela retire ", ["count"], " entrées de projet regroupées."],
   "883dcb0264d65bf1": "Ces fils et tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
   "f8991a490732b907": "Tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
-  "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
+  "f0f93e6377406b2d": "Les données enregistrées par les extensions pour ce projet sont aussi supprimées. Les fichiers sur le disque sont conservés.",
+  "4fa595c89e45eb46": "Les données enregistrées par les extensions pour ce checkout sont aussi supprimées. Les fichiers sur le disque sont conservés.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
   "fc2ffe5f298d89fa": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez T3 Code.",
@@ -18162,22 +18163,22 @@
   "49acdb7e15af8e7b": "Zone dangereuse",
   "a7e28cc09bb85621": "Supprimer le checkout",
   "728196a992e71c49": "Supprimer ce projet partout",
-  "d58cd2a76b084587": "Supprime les entrées de checkout de la machine sélectionnée et leurs fils. Les autres machines et les fichiers sur le disque ne sont pas touchés.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Supprime les entrées de checkout de la machine sélectionnée, leurs fils et les données enregistrées par les extensions. Les autres machines et les fichiers sur le disque ne sont pas touchés.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
       {
-        "one": "Supprime l’entrée de checkout et ses fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés.",
+        "one": "Supprime l’entrée de checkout, ses fils et les données enregistrées par les extensions sur chaque machine. Les fichiers sur le disque ne sont pas touchés.",
         "other": [
           "Supprime les ",
           ["count"],
-          " entrées de checkout et leurs fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés."
+          " entrées de checkout, leurs fils et les données enregistrées par les extensions sur chaque machine. Les fichiers sur le disque ne sont pas touchés."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Supprime l’entrée du projet et ses fils. Les fichiers sur le disque ne sont pas touchés.",
+  "e02c97ba72a92cc5": "Supprime l’entrée du projet, ses fils et les données enregistrées par les extensions. Les fichiers sur le disque ne sont pas touchés.",
   "c10045b02d70533f": "Supprimer toutes les entrées",
   "49336f518559291d": "Utiliser la valeur globale par défaut",
   "fc1af5f5b59bca35": "Ce checkout n’est plus disponible dans le projet et l’environnement sélectionnés.",

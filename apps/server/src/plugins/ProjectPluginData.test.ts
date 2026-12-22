@@ -9,10 +9,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
@@ -406,6 +408,196 @@ it.effect.each([false, true])(
       });
       assert.deepEqual(rowsOf(contents, kept), keptRows);
     }).pipe(Effect.provide(layerFor())),
+);
+
+/** As promoting a scratch project does: the thread moves, its stored rows keep the old project. */
+const moveThread = ({ threadId }: Project, to: Project) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`UPDATE orchestration_v2_projection_threads SET project_id = ${to.projectId}
+      WHERE thread_id = ${threadId}`,
+  );
+/** Counts the rows of a thread, leaving out what a project keeps for itself. */
+const threadRows = ({ threadId }: Project) =>
+  Effect.map(readTables, (contents) =>
+    Object.fromEntries(
+      Object.entries(contents)
+        .filter(([table]) => !table.startsWith("plugin_project_"))
+        .map(([table, rows]) => [table, rows.filter((row) => row.includes(threadId)).length])
+        .filter(([, count]) => count !== 0),
+    ),
+  );
+
+it.effect("a moved thread's data follows the project it is in now", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* installPlugins;
+    const scratch = yield* createProject("scratch", "/work/scratch");
+    const promoted = yield* createProject("promoted", "/work/promoted");
+    yield* writeRows(scratch);
+    yield* moveThread(scratch, promoted);
+    const before = yield* threadRows(scratch);
+
+    yield* deleteProject(scratch);
+    yield* maintenance.purgeProjectPluginData(scratch.projectId);
+    yield* maintenance.pruneEventStore(Effect.void);
+    assert.deepEqual(yield* threadRows(scratch), before);
+    assert.lengthOf((yield* readTables).plugin_project_records!, 0);
+
+    yield* deleteProject(promoted);
+    yield* maintenance.purgeProjectPluginData(promoted.projectId);
+    assert.deepEqual(yield* threadRows(scratch), {
+      orchestration_v2_effect_outbox: 2,
+      plugin_domain_core_revisions: 1,
+    });
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("queues the removal of uploads that only a purged approval still names", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* installPlugins;
+    const gone = yield* createProject("uploads", "/work/uploads");
+    const kept = yield* createProject("uploads-kept", "/work/uploads-kept");
+    for (const project of [gone, kept]) {
+      yield* writeRows(project);
+      const record = JSON.stringify({
+        payload: {
+          command: {
+            type: "message.dispatch",
+            attachments: [{ id: `upload:${project.projectId}` }],
+          },
+        },
+      });
+      yield* sql`UPDATE plugin_thread_policy_approvals SET record_json = ${record}
+        WHERE thread_id = ${project.threadId}`;
+    }
+    yield* sql`UPDATE plugin_thread_policy_approvals SET record_json = '{broken'
+      WHERE proposal_id = ${`${plugins[1]}:${gone.threadId}`}`;
+    yield* sql`UPDATE projection_projects SET deleted_at = ${at} WHERE project_id = ${gone.projectId}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${at}
+      WHERE thread_id = ${gone.threadId}`;
+
+    yield* maintenance.pruneEventStore(Effect.void);
+    assert.deepEqual(yield* sql`SELECT DISTINCT thread_id FROM plugin_thread_policy_approvals`, [
+      { thread_id: kept.threadId },
+    ]);
+    const cleanup = yield* outbox
+      .claimNext({ workerId: "worker", lane: "housekeeping" })
+      .pipe(Effect.map(Option.getOrThrow));
+    assert.equal(cleanup.threadId, gone.threadId);
+    assert.deepEqual(cleanup.request, {
+      type: "attachment.cleanup",
+      attachmentIds: [`upload:${gone.projectId}`],
+      skipReferenced: true,
+    });
+    assert.isTrue(
+      Option.isNone(yield* outbox.claimNext({ workerId: "worker", lane: "housekeeping" })),
+    );
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("an unreadable row does not stop the purge", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* installPlugins;
+    const gone = yield* createProject("readable", "/work/readable");
+    const kept = yield* createProject("unreadable", "/work/unreadable");
+    yield* writeRows(gone);
+    yield* writeRows(kept);
+    yield* sql`UPDATE plugin_domain_commands SET receipt_json = '{broken'
+      WHERE command_id LIKE ${`%${kept.threadId}`}`;
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json = '{broken'
+      WHERE thread_id = ${gone.threadId} AND status = 'failed'`;
+    const keptRows = rowsOf(yield* readTables, kept);
+    yield* deleteProject(gone);
+
+    const logged: Array<unknown> = [];
+    yield* maintenance
+      .pruneEventStore(Effect.void)
+      .pipe(
+        Effect.provide(Logger.layer([Logger.make(({ message }) => void logged.push(message))])),
+      );
+    const contents = yield* readTables;
+    assert.deepEqual(rowsOf(contents, kept), keptRows);
+    assert.deepEqual(yield* threadRows(gone), {
+      orchestration_v2_effect_outbox: 2,
+      plugin_domain_core_revisions: 1,
+    });
+    assert.notInclude(contents.orchestration_v2_effect_outbox!.join(), "{broken");
+    assert.include(
+      JSON.stringify(logged),
+      JSON.stringify({ table: "plugin_domain_commands", rows: plugins.length }),
+    );
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("keeps another project's row that takes over a purged row's place", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const gone = yield* createProject("reused", "/work/reused");
+    const live = yield* createProject("reusing", "/work/reusing");
+    for (const { projectId } of [gone, live]) {
+      yield* sql`INSERT INTO plugin_project_collections
+        VALUES ('test/maps', 'map', ${projectId}, 1, 1, 1, '[]')`;
+    }
+    yield* sql`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120)
+      INSERT INTO plugin_project_records
+      SELECT 'test/maps', 'map', ${gone.projectId}, 'key-' || i, 1, '{}' FROM n`;
+    yield* deleteProject(gone);
+
+    // Between two batches, the last row goes and a live project's row is stored in its place.
+    const reuse = Effect.gen(function* () {
+      const [last] = yield* sql<{ id: number }>`
+        DELETE FROM plugin_project_records
+        WHERE project_id = ${gone.projectId}
+          AND rowid = (SELECT MAX(rowid) FROM plugin_project_records)
+        RETURNING rowid AS id`;
+      if (last === undefined) return;
+      yield* sql`INSERT INTO plugin_project_records
+        (rowid, plugin_id, collection_id, project_id, record_key, schema_version, value_json)
+        VALUES (${last.id}, 'test/maps', 'map', ${live.projectId}, 'home', 1, '{}')`;
+    }).pipe(Effect.orDie);
+    yield* purgeDeletedProjects(gone.projectId, reuse);
+    assert.deepEqual(yield* sql`SELECT project_id, record_key FROM plugin_project_records`, [
+      { project_id: live.projectId, record_key: "home" },
+    ]);
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("each delete looks its rows up instead of reading a whole table", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* installPlugins;
+    const gone = yield* createProject("plan", "/work/plan");
+    yield* writeRows(gone);
+    yield* deleteProject(gone);
+    const statements: Array<Statement.Statement<unknown>> = [];
+    const recording = new Proxy(sql, {
+      apply: (target, self, args) => {
+        const statement = Reflect.apply(target, self, args);
+        if (String(args[0]).startsWith("DELETE FROM")) statements.push(statement);
+        return statement;
+      },
+    });
+    yield* purgeDeletedProjects(gone.projectId).pipe(
+      Effect.provideService(SqlClient.SqlClient, recording),
+    );
+    assert.isAbove(statements.length, 15);
+    for (const statement of statements) {
+      const [text, params] = statement.compile();
+      const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${text}`, params);
+      assert.deepEqual(
+        plan.filter(({ detail }) => detail.startsWith("SCAN")),
+        [],
+        text,
+      );
+    }
+  }).pipe(Effect.provide(layerFor())),
 );
 
 it.live("finishes after the server stops halfway through", () =>
