@@ -140,6 +140,33 @@ describe("verified project worker resources", () => {
     ),
   );
 
+  it.live("stages a large engine without handing it to the system in one write", () =>
+    live(
+      Effect.gen(function* () {
+        const { fs, sha, worker, add, prepare } = yield* setup();
+        const bytes = new Uint8Array(3 * 1024 * 1024 + 7).map((_, index) => index % 251);
+        const gzip = yield* add("addon", "engine.node.gz", NodeZlib.gzipSync(bytes), {
+          kind: "data",
+          gzip: { size: bytes.length, sha256: yield* sha(bytes) },
+        });
+        const whole: number[] = [];
+        const prepared = yield* prepare([gzip]).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFile: (filename, contents, options) => {
+              whole.push(contents.length);
+              return fs.writeFile(filename, contents, options);
+            },
+          }),
+        );
+        const resources = prepared.bind(worker, () => true, yield* Effect.scope);
+        const staged = yield* fs.readFile(yield* resources.dataPath("addon"));
+        expect(yield* sha(staged)).toBe(yield* sha(bytes));
+        expect(Math.max(0, ...whole)).toBeLessThan(1024 * 1024);
+      }),
+    ),
+  );
+
   it.live("rejects wrong size, digest, expansion size, and expansion digest", () =>
     live(
       Effect.gen(function* () {
