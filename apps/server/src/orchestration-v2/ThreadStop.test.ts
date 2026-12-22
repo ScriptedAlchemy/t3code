@@ -28,6 +28,7 @@ import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -63,6 +64,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { pendingStoppedDelegatedTasks } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -738,7 +740,7 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
 );
 
 it.effect.each(["captured", "legacy"] as const)(
-  "delayed %s Stop cannot reach later work in an ordinary child",
+  "delayed %s Stop leaves later work in an ordinary child running",
   (scope) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -772,7 +774,10 @@ it.effect.each(["captured", "legacy"] as const)(
       yield* worker.drain();
 
       assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
-      assert.deepEqual(yield* threadState(childThreadId), before);
+      assert.deepEqual(
+        yield* threadState(childThreadId),
+        scope === "legacy" ? before : { ...before, runs: ["interrupted", "starting"] },
+      );
       if (scope === "captured") {
         const refusal = yield* orchestrator
           .dispatch({
@@ -794,6 +799,133 @@ it.effect.each(["captured", "legacy"] as const)(
         assert.isEmpty((yield* orchestrator.getThreadProjection(childThreadId)).subagents);
       }
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a parent Stop interrupts its child's run and then starts the user's later message", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("thread-stop-child-later-message");
+    const provider = yield* makeControlledProvider(instanceId);
+    const layerLive = ThreadManagementService.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          layerDatabase,
+          ProjectionStore.layer.pipe(
+            Layer.provide(NodeCrypto.layerDigest),
+            Layer.provide(layerDatabase),
+          ),
+          EventStore.layer.pipe(Layer.provide(layerDatabase)),
+          EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "thread-stop-child-later-message" },
+            provider.layer,
+            { databaseLayer: layerDatabase, runEffectWorker: false },
+          ),
+        ),
+      ),
+      Layer.provideMerge(ServerSettings.layerTest()),
+      Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    );
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const awaitEvent = (matches: (event: OrchestrationV2DomainEvent) => boolean) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(matches),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      const awaitRunning = (threadId: ThreadId) =>
+        awaitEvent(
+          (event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running" &&
+            event.threadId === threadId,
+        );
+      const parentThreadId = ThreadId.make("thread:stop-child-later-message");
+      const parentRunning = yield* awaitRunning(parentThreadId);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:stop-child-later-message"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:thread-stop"),
+        title: "Stop child with a later message",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* send(parentThreadId, "parent", "start_immediately");
+      yield* worker.drain();
+      yield* Fiber.join(parentRunning);
+      const childThreadId = yield* delegate(parentThreadId, "child work");
+      const childRunning = yield* awaitRunning(childThreadId);
+      yield* worker.drain();
+      yield* Fiber.join(childRunning);
+      const source = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      assert.equal(source.status, "running");
+
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        threadId: parentThreadId,
+        commandId: CommandId.make("stop:child-later-message"),
+      });
+      yield* send(childThreadId, "later user work", "queue_after_active");
+      const laterRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[1]!;
+      assert.equal(laterRun.status, "queued");
+      const sourceEnded = yield* awaitEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === source.id &&
+          event.payload.status === "interrupted",
+      );
+      const laterStarted = yield* awaitEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === laterRun.id &&
+          event.payload.status === "starting",
+      );
+      const laterRunning = yield* awaitRunning(childThreadId);
+      yield* worker.drain();
+
+      const childTurns = (yield* orchestrator.getThreadProjection(childThreadId)).providerTurns;
+      assert.deepEqual(
+        (yield* Ref.get(provider.genericCalls))
+          .map((call) => call.providerTurnId)
+          .filter((turnId) => childTurns.some((turn) => turn.id === turnId)),
+        [childTurns.find((turn) => turn.runAttemptId === source.activeAttemptId)!.id],
+        "Stop marked the child's run without interrupting its provider turn",
+      );
+      yield* Fiber.join(sourceEnded);
+      yield* Fiber.join(laterStarted);
+      yield* worker.drain();
+      yield* Fiber.join(laterRunning);
+
+      const laterEnded = yield* awaitEvent(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === laterRun.id &&
+          event.payload.status === "completed",
+      );
+      yield* provider.finish(laterRun.id, "completed");
+      yield* Fiber.join(laterEnded);
+      const child = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.deepEqual(
+        child.runs.map((run) => run.status),
+        ["interrupted", "completed"],
+      );
+      assert.deepEqual(
+        child.turnItems.flatMap((item) =>
+          item.type === "run_interrupt_request" ? [item.runId] : [],
+        ),
+        [source.id],
+      );
+    }).pipe(Effect.provide(layerLive));
+  }),
 );
 
 it.effect("a completed descendant stays closed to remote follow-ups after cleanup", () =>
