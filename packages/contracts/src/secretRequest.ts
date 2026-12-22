@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { BrowserCredentialBinding } from "./browserCredential.ts";
 import { SecretReference } from "./secretReference.ts";
 
 /**
@@ -33,6 +34,11 @@ export const SecretDestination = Schema.Union([
     kind: Schema.Literal("secret-file"),
     threadId: ThreadId,
     turnItemId: TurnItemId,
+  }),
+  /** The one input the browser host captured; the card shows the user this same binding. */
+  Schema.Struct({
+    kind: Schema.Literal("browser-field"),
+    binding: BrowserCredentialBinding,
   }),
 ]);
 export type SecretDestination = typeof SecretDestination.Type;

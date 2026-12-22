@@ -7,6 +7,8 @@ import {
   AuthProvidersManageScope,
   AuthSessionId,
   McpServerName,
+  EnvironmentId,
+  type BrowserCredentialBinding,
   ProviderInstanceId,
   ProjectId,
   type OrchestrationV2ServerCommand,
@@ -37,6 +39,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SecretRequests from "./SecretRequests.ts";
 import * as ApprovedSecretUse from "./ApprovedSecretUse.ts";
+import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
 import * as Settings from "../serverSettings.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
@@ -47,6 +50,26 @@ const turnItemId = TurnItemId.make("turn-item:secret-request:1");
 const projectId = ProjectId.make("project-1");
 const agentInstanceId = ProviderInstanceId.make("codex");
 const caller = { threadId, providerInstanceId: agentInstanceId, providerSessionId: "session-a" };
+const browserUse: BrowserCredentialBinding = {
+  version: 1,
+  useId: "browser-use",
+  environmentId: EnvironmentId.make("browser-environment"),
+  threadId,
+  executionHostId: "browser-host",
+  adapterId: "server-browser",
+  browserSessionId: "browser-session",
+  sessionGeneration: 1,
+  profileId: "browser-profile",
+  tabId: "tab",
+  tabIncarnation: "tab-incarnation",
+  frameId: "frame",
+  documentId: "document",
+  fieldId: "field",
+  origin: "https://login.example.test",
+  formActionOrigin: "https://login.example.test",
+  fieldName: "Password",
+  fieldType: "password",
+};
 const principal: AuthenticatedSession = {
   sessionId: AuthSessionId.make("secret-grantor"),
   subject: "owner",
@@ -111,6 +134,7 @@ const withService = <A, E>(
     readonly stored?: Map<string, Uint8Array>;
     readonly initialStatus?: "pending" | "saved";
     readonly afterCreate?: Effect.Effect<void>;
+    readonly browserUse?: BrowserCredentialBinding;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -122,6 +146,20 @@ const withService = <A, E>(
     const requestThreadId = options.threadId ?? threadId;
     const vaultProvider = options.vault ?? fakeVault();
     const layerDependencies = Layer.mergeAll(
+      Layer.effect(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+        Effect.map(
+          BrowserCredentialTargets.make(EnvironmentId.make("browser-environment")),
+          (real) => ({
+            ...real,
+            validateRequest: (binding, requestId) =>
+              Effect.sync(() => {
+                assert.deepEqual(binding, options.browserUse);
+                assert.equal(requestId, turnItemId);
+              }),
+          }),
+        ),
+      ).pipe(Layer.provide(NodeCrypto.layer)),
       NodeCrypto.layer,
       options.fileSystem === undefined
         ? NodeServices.layer
@@ -218,6 +256,7 @@ const withService = <A, E>(
                   url: "https://github.com/settings/tokens",
                   ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
                   ...(options.fields === undefined ? {} : { fields: options.fields }),
+                  ...(options.browserUse === undefined ? {} : { browserUse: options.browserUse }),
                   secretStatus,
                   ...(secretEnd === undefined ? {} : { secretEnd }),
                 },
@@ -273,10 +312,24 @@ const fileDestination = (threadId: ThreadId, turnItemId: TurnItemId) =>
 
 const consumeApproved = (
   service: SecretRequests.SecretRequests["Service"],
-  input: Parameters<SecretRequests.SecretRequests["Service"]["consume"]>[0],
+  {
+    browserUse,
+    ...input
+  }: Parameters<SecretRequests.SecretRequests["Service"]["consume"]>[0] & {
+    readonly browserUse?: BrowserCredentialBinding;
+  },
 ) =>
-  service.withConsumed([{ ...input, destination: approvedDestination }], (values, validate) =>
-    validate.pipe(Effect.as(values[0]!)),
+  service.withConsumed(
+    [
+      {
+        ...input,
+        destination:
+          browserUse === undefined
+            ? approvedDestination
+            : { kind: "browser-field", binding: browserUse },
+      },
+    ],
+    (values, validate) => validate.pipe(Effect.as(values[0]!)),
   );
 
 const singleFile = (saved: { readonly file: string } | { readonly files: unknown }) =>
@@ -1144,3 +1197,159 @@ it.effect("a repeated reference in one sink is claimed once and preserves input 
     { vault: provider },
   );
 });
+
+it.effect("a typed browser answer stays in memory and is bound to one approved field", () => {
+  const provider = fakeVault();
+  return withService(
+    ({ service, stored, dispatched }) =>
+      Effect.gen(function* () {
+        const secret = "  browser-password\t ";
+        const answer = {
+          threadId,
+          turnItemId,
+          answer: { type: "save" as const, secret },
+        };
+        assert.equal((yield* service.answer(answer).pipe(Effect.flip)).reason, "fields_mismatch");
+        assert.deepEqual(valuesOf(stored), []);
+        yield* service.answer(answer, principal);
+        assert.equal(dispatched.length, 1);
+        assert.deepEqual(
+          (dispatched[0] as { readonly browserUse?: BrowserCredentialBinding }).browserUse,
+          browserUse,
+        );
+        assert.notInclude(JSON.stringify(dispatched), secret);
+        assert.isFalse(valuesOf(stored).some((value) => value.includes("browser-password")));
+        assert.isTrue(
+          valuesOf(stored).every((value) => JSON.parse(value).approvalId !== undefined),
+        );
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        assert.equal(
+          (yield* service.consume({ ref, projectId, caller }).pipe(Effect.flip)).reason,
+          "ref_unavailable",
+        );
+        assert.equal(
+          (yield* service
+            .saveToFile({
+              threadId,
+              turnItemId,
+              caller,
+              destination: fileDestination(threadId, turnItemId),
+            })
+            .pipe(Effect.flip)).reason,
+          "not_a_file_request",
+        );
+        for (const destination of [
+          undefined,
+          { ...browserUse, origin: "https://other.example.test" },
+          { ...browserUse, fieldId: "other-field" },
+        ]) {
+          assert.equal(
+            (yield* consumeApproved(service, {
+              ref,
+              projectId,
+              caller,
+              ...(destination === undefined ? {} : { browserUse: destination }),
+            }).pipe(Effect.flip)).reason,
+            "ref_unavailable",
+          );
+        }
+        let sinkCalled = false;
+        assert.equal(
+          (yield* service
+            .withConsumed(
+              [
+                {
+                  ref,
+                  projectId,
+                  caller,
+                  destination: { kind: "browser-field", binding: browserUse },
+                },
+                {
+                  ref,
+                  projectId,
+                  caller,
+                  destination: {
+                    kind: "browser-field",
+                    binding: { ...browserUse, formActionOrigin: "https://other.example.test" },
+                  },
+                },
+              ],
+              () =>
+                Effect.sync(() => {
+                  sinkCalled = true;
+                }),
+            )
+            .pipe(Effect.flip)).reason,
+          "ref_unavailable",
+        );
+        assert.isFalse(sinkCalled);
+        assert.equal(
+          yield* consumeApproved(service, { ref, projectId, caller, browserUse }),
+          secret,
+        );
+        assert.equal(provider.state.reads, 0);
+        assert.equal(
+          (yield* consumeApproved(service, { ref, projectId, caller, browserUse }).pipe(
+            Effect.flip,
+          )).reason,
+          "ref_unavailable",
+        );
+      }),
+    { vault: provider, browserUse },
+  );
+});
+
+it.effect("browser fill cannot claim an unrelated legacy typed reference", () =>
+  withService(({ service, stored }) =>
+    Effect.gen(function* () {
+      const ref = SecretRef.make("secret-ref:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+      stored.set(
+        "secret-request-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        new TextEncoder().encode(
+          '{"projectId":"project-1","value":"legacy-typed-value","savedAt":0}',
+        ),
+      );
+      assert.equal(
+        (yield* consumeApproved(service, { ref, projectId, caller, browserUse }).pipe(Effect.flip))
+          .reason,
+        "ref_unavailable",
+      );
+      // A refused destination does not consume the existing non-browser request.
+      assert.equal(yield* service.consume({ ref, projectId }), "legacy-typed-value");
+    }),
+  ),
+);
+
+it.effect("browser approval metadata cannot restore a typed value after host restart", () =>
+  Effect.gen(function* () {
+    const stored = new Map<string, Uint8Array>();
+    const ref = yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.answer(
+            {
+              threadId,
+              turnItemId,
+              answer: { type: "save", secret: "ephemeral-browser-password" },
+            },
+            principal,
+          );
+          return Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        }),
+      { stored, browserUse },
+    );
+    assert.isFalse(valuesOf(stored).some((value) => value.includes("ephemeral-browser-password")));
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          assert.equal(
+            (yield* consumeApproved(service, { ref, projectId, caller, browserUse }).pipe(
+              Effect.flip,
+            )).reason,
+            "ref_unavailable",
+          );
+        }),
+      { stored, browserUse, initialStatus: "saved" },
+    );
+  }),
+);

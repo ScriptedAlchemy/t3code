@@ -268,6 +268,7 @@ const make = Effect.gen(function* () {
           ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
           ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
           ...(item.fields === undefined ? {} : { fields: item.fields }),
+          ...(item.browserUse === undefined ? {} : { browserUse: item.browserUse }),
           secretStatus,
         })
         .pipe(
@@ -302,6 +303,23 @@ const make = Effect.gen(function* () {
             turnItemId: input.turnItemId,
             reference: input.answer.reference,
             ref,
+            principal,
+          },
+          (approvalId) => complete(undefined, approvalId),
+        )
+        .pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+    }
+    // A value typed for a browser field is never stored: it lives in the approval until its one fill.
+    if (item.browserUse !== undefined && input.answer.type === "save") {
+      if (principal === undefined || !("secret" in input.answer) || item.fields !== undefined)
+        return yield* new SecretRequestError({ reason: "fields_mismatch" });
+      return yield* approvals
+        .approve(
+          {
+            threadId: input.threadId,
+            turnItemId: input.turnItemId,
+            value: input.answer.secret,
+            ref: yield* refFor(input.threadId, item.id),
             principal,
           },
           (approvalId) => complete(undefined, approvalId),
@@ -388,6 +406,7 @@ const make = Effect.gen(function* () {
             ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
             ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
             ...(item.fields === undefined ? {} : { fields: item.fields }),
+            ...(item.browserUse === undefined ? {} : { browserUse: item.browserUse }),
             secretStatus: "cancelled",
             secretEnd: end,
           })
@@ -518,6 +537,9 @@ const make = Effect.gen(function* () {
                   ),
                 );
             }
+            // A browser field needs an approval bound to that exact field.
+            if (input.destination.kind === "browser-field")
+              return Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }));
             return consume(input).pipe(
               Effect.flatMap((value) => {
                 claimed.set(input.ref, { value, destination: input.destination });

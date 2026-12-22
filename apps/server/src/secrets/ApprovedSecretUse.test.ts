@@ -8,6 +8,8 @@ import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
+  EnvironmentId,
+  type BrowserCredentialBinding,
   McpServerName,
   MessageId,
   ProjectId,
@@ -53,6 +55,7 @@ import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
 import * as Approved from "./ApprovedSecretUse.ts";
+import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
 
 const threadId = ThreadId.make("approval-thread");
 const turnItemId = TurnItemId.make("approval-item");
@@ -62,6 +65,26 @@ const vault = SecretProviderId.make("vault");
 const kind = SecretProviderKind.make("test_vault");
 const ref = SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef");
 const caller = { threadId, providerInstanceId: instanceId, providerSessionId: "provider-session" };
+const browserUse: BrowserCredentialBinding = {
+  version: 1,
+  useId: "browser-use",
+  environmentId: EnvironmentId.make("browser-environment"),
+  threadId,
+  executionHostId: "browser-host",
+  adapterId: "server-browser",
+  browserSessionId: "browser-session",
+  sessionGeneration: 1,
+  profileId: "browser-profile",
+  tabId: "tab",
+  tabIncarnation: "tab-incarnation",
+  frameId: "frame",
+  documentId: "document",
+  fieldId: "field",
+  origin: "https://login.example.test",
+  formActionOrigin: "https://login.example.test",
+  fieldName: "Password",
+  fieldType: "password",
+};
 const principal: AuthenticatedSession = {
   sessionId: AuthSessionId.make("grantor"),
   subject: "owner",
@@ -110,7 +133,12 @@ interface Harness {
 
 const withBroker = <A, E, R>(
   body: (harness: Harness) => Effect.Effect<A, E, R>,
-  options: { readonly realSettings?: boolean } = {},
+  options: {
+    readonly realSettings?: boolean;
+    readonly browserUse?: BrowserCredentialBinding;
+    readonly typedValue?: string;
+    readonly principal?: AuthenticatedSession;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const state: State = {
@@ -204,6 +232,20 @@ const withBroker = <A, E, R>(
           })),
         ).pipe(Layer.provide(Settings.layerTest()));
     const dependencies = Layer.mergeAll(
+      Layer.effect(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+        Effect.map(
+          BrowserCredentialTargets.make(EnvironmentId.make("browser-environment")),
+          (real) => ({
+            ...real,
+            validateRequest: (binding, requestId) =>
+              Effect.sync(() => {
+                assert.deepEqual(binding, options.browserUse);
+                assert.equal(requestId, turnItemId);
+              }),
+          }),
+        ),
+      ).pipe(Layer.provide(NodeCrypto.layer)),
       settings,
       catalogLayer,
       layerGrantor(principal, {
@@ -242,6 +284,7 @@ const withBroker = <A, E, R>(
                     secretStatus: state.status,
                     label: state.label,
                     reason: "Configure an integration.",
+                    ...(options.browserUse === undefined ? {} : { browserUse: options.browserUse }),
                   },
                 ],
               }) as never,
@@ -257,17 +300,37 @@ const withBroker = <A, E, R>(
         });
       const approve = Effect.gen(function* () {
         let id = "";
-        yield* service.approve(input, (approvalId) =>
-          Effect.sync(() => {
-            id = approvalId;
-            state.status = "saved";
-          }),
+        yield* service.approve(
+          {
+            threadId,
+            turnItemId,
+            ref,
+            principal: options.principal ?? principal,
+            ...(options.typedValue === undefined
+              ? { reference: input.reference }
+              : { value: options.typedValue }),
+          },
+          (approvalId) =>
+            Effect.sync(() => {
+              id = approvalId;
+              state.status = "saved";
+            }),
         );
         return id;
       });
       const deliver = (approvalId: string) =>
         service.deliver(
-          { approvalId, ref, projectId, delivery: "secretRef", caller, destination },
+          {
+            approvalId,
+            ref,
+            projectId,
+            delivery: "secretRef",
+            caller,
+            destination:
+              options.browserUse === undefined
+                ? destination
+                : { kind: "browser-field", binding: options.browserUse },
+          },
           (value) =>
             Effect.sync(() => {
               state.delivered.push(value);
@@ -797,5 +860,79 @@ it.effect("real Settings account replacement and restoration revoke an idle appr
         assert.equal(state.reads, 0);
       }),
     { realSettings: true },
+  ),
+);
+
+it.effect(
+  "typed browser approval authorizes one exact destination without external-vault scope",
+  () =>
+    withBroker(
+      ({ service, approve, deliver, state }) =>
+        Effect.gen(function* () {
+          const id = yield* approve;
+          for (const other of [
+            destination,
+            {
+              kind: "browser-field",
+              binding: { ...browserUse, fieldId: "different-field" },
+            } as const,
+          ]) {
+            const denied = yield* service
+              .deliver(
+                {
+                  approvalId: id,
+                  ref,
+                  projectId,
+                  delivery: "secretRef",
+                  caller,
+                  destination: other,
+                },
+                () => Effect.die("A different destination received the typed value"),
+              )
+              .pipe(Effect.flip);
+            assert.equal(denied.reason, "ref_unavailable");
+          }
+          assert.equal(yield* deliver(id), "delivered");
+          assert.deepEqual(state.delivered, ["synthetic-browser-password"]);
+          assert.equal(state.reads, 0);
+          assert.equal((yield* deliver(id).pipe(Effect.flip)).reason, "ref_unavailable");
+        }),
+      {
+        browserUse,
+        typedValue: "synthetic-browser-password",
+        principal: { ...principal, scopes: [AuthOrchestrationOperateScope] },
+      },
+    ),
+);
+
+it.effect(
+  "typed values cannot use the approval broker without an authoritative browser target",
+  () =>
+    withBroker(
+      ({ approve, state }) =>
+        Effect.gen(function* () {
+          assert.equal((yield* approve.pipe(Effect.flip)).reason, "reference_unreadable");
+          assert.deepEqual(state.delivered, []);
+        }),
+      { typedValue: "synthetic-browser-password" },
+    ),
+);
+
+it.effect("typed browser approval cannot survive requester disable followed by restoration", () =>
+  withBroker(
+    ({ approve, deliver, settings, state }) =>
+      Effect.gen(function* () {
+        const id = yield* approve;
+        for (const enabled of [false, true])
+          yield* settings.updateSettings({
+            projectSettingsOverrides: {
+              [projectId]: { providerInstances: { [instanceId]: { enabled } } },
+            },
+          });
+        assert.equal((yield* deliver(id).pipe(Effect.result))._tag, "Failure");
+        assert.equal(state.reads, 0);
+        assert.deepEqual(state.delivered, []);
+      }),
+    { realSettings: true, browserUse, typedValue: "synthetic-browser-password" },
   ),
 );

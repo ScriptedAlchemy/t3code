@@ -47,17 +47,16 @@ if it is later changed back.
 
 Browser extensions get a [controller](../../packages/plugin-api/src/browser.ts) scoped to the
 current preview tab. The browser host owns the isolated guest and its browser APIs. The controller
-exposes a display URL and a tab lifetime for preview controls. Credential delivery would require
-the host to observe the actual origin,
-profile, tab incarnation, frame, document, and destination field. Bind permission to fill once to
-that target, the environment, and the current control owner. Revalidate after approval or vault
-unlock and again when the browser host executes the fill. Invalidate pending fill on navigation,
-target replacement, revocation, or stale plugin activation.
+exposes a display URL and a tab lifetime for preview controls. It cannot name a credential
+destination: the host observes the actual origin, profile, tab incarnation, frame, document, and
+field itself. Permission to fill once is bound to that target, the environment, and the current
+control owner. It is checked after approval or vault unlock and again when the browser host executes
+the fill. Navigation, target replacement, a control change, or revocation ends a pending fill.
 
-Approval to fill authorizes only the fill. Require separate consent to submit. If the browser
-loses the fill acknowledgement, report an uncertain outcome and require a new explicit approval
-before retrying. Return status without the credential. The destination page can read a filled
-value. Any guarantee against agent readback would also require redaction in browser observations.
+Approval to fill authorizes only the fill, and the fill never submits. If the browser loses the
+acknowledgement, the outcome is uncertain and another attempt needs a new approval. The agent gets
+status without the credential. The destination page can read a filled value, and so can an agent that
+reads the page: a guarantee against readback would also require redaction in browser observations.
 The broker assumes trusted vault drivers.
 
 See the [pilot limits](../operations/federated-provider-pilot.md#preview-browser-extensions) and

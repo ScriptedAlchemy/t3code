@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
+import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
@@ -50,7 +51,9 @@ interface ApprovalInput {
   readonly threadId: ThreadId;
   readonly turnItemId: TurnItemId;
   readonly ref: SecretRef;
-  readonly reference: SecretReference;
+  /** Exactly one of these: a vault reference, or a value typed for a captured browser field. */
+  readonly reference?: SecretReference;
+  readonly value?: string;
   readonly principal: AuthenticatedSession;
 }
 
@@ -84,6 +87,9 @@ export class ApprovedSecretUse extends Context.Service<
   }
 >()("t3/secrets/ApprovedSecretUse") {}
 
+const isDeliverable = (value: string | undefined): value is string =>
+  typeof value === "string" && value.trim() !== "" && value.length <= 1024 * 1024;
+
 const requestDescriptor = (item: RequestItem) =>
   encodeSnapshot([
     item.id,
@@ -96,6 +102,7 @@ const requestDescriptor = (item: RequestItem) =>
     item.placeholder,
     item.delivery,
     item.fields,
+    item.browserUse,
   ]);
 
 const make = Effect.gen(function* () {
@@ -103,6 +110,9 @@ const make = Effect.gen(function* () {
   const settings = yield* Settings.ServerSettingsService;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const sessions = yield* SessionStore.SessionStore;
+  const browserTargets = yield* Effect.serviceOption(
+    BrowserCredentialTargets.BrowserCredentialTargets,
+  );
   const random = yield* SecureRandom.SecureRandom;
   const driverContext = yield* Effect.context<SecretProviderDriverServices>();
   const drivers = new Map(
@@ -182,6 +192,9 @@ const make = Effect.gen(function* () {
   const grants = new Map<string, Grant>();
   const requests = new Map<string, number>();
 
+  const requesterEnabled = (current: ServerSettings, request: Request) =>
+    resolveProjectProviderInstanceEnabled(current, request.projectId, request.providerInstanceId);
+
   const configuredProvider = (
     current: ServerSettings,
     reference: SecretReference,
@@ -193,16 +206,16 @@ const make = Effect.gen(function* () {
     if (
       provider === undefined ||
       !catalog.isAvailable(provider.kind) ||
-      !resolveProjectProviderInstanceEnabled(current, request.projectId, request.providerInstanceId)
+      !requesterEnabled(current, request)
     )
       return undefined;
     return provider;
   };
 
-  const configurationSnapshot = (reference: SecretReference, request: Request) =>
+  const configurationSnapshot = (reference: SecretReference | undefined, request: Request) =>
     settings
       .getSecretUseSnapshot({
-        secretProviderId: reference.provider,
+        ...(reference === undefined ? {} : { secretProviderId: reference.provider }),
         providerInstanceId: request.providerInstanceId,
         projectId: request.projectId,
       })
@@ -211,13 +224,16 @@ const make = Effect.gen(function* () {
   type ConfigurationSnapshot = Effect.Success<ReturnType<typeof configurationSnapshot>>;
   const configurationMatches = (snapshot: ConfigurationSnapshot, grant: Grant) =>
     snapshot.revision === grant.revision &&
-    configuredProvider(snapshot.settings, grant.input.reference, grant.request) !== undefined;
+    (grant.input.reference === undefined
+      ? requesterEnabled(snapshot.settings, grant.request)
+      : configuredProvider(snapshot.settings, grant.input.reference, grant.request) !== undefined);
 
   const checkPrincipal = Effect.fn("ApprovedSecretUse.checkPrincipal")(function* (
     principal: AuthenticatedSession,
+    external: boolean,
   ) {
-    if (!requiredScopes.every((scope) => principal.scopes.includes(scope)))
-      return yield* unavailable();
+    const scopes = external ? requiredScopes : [AuthOrchestrationOperateScope];
+    if (!scopes.every((scope) => principal.scopes.includes(scope))) return yield* unavailable();
     const now = yield* Clock.currentTimeMillis;
     const active = yield* sessions.listActive().pipe(Effect.mapError(() => unavailable()));
     const session = active.find((candidate) => candidate.sessionId === principal.sessionId);
@@ -226,7 +242,7 @@ const make = Effect.gen(function* () {
       session.subject !== principal.subject ||
       session.method !== principal.method ||
       session.expiresAt.epochMilliseconds <= now ||
-      !requiredScopes.every((scope) => session.scopes.includes(scope))
+      !scopes.every((scope) => session.scopes.includes(scope))
     )
       return yield* unavailable();
   });
@@ -322,7 +338,7 @@ const make = Effect.gen(function* () {
     if (!open || grant.invalid) return yield* unavailable();
     if ((yield* Clock.currentTimeMillis) >= grant.deadline)
       return yield* new SecretRequestError({ reason: "ref_expired" });
-    yield* checkPrincipal(grant.input.principal);
+    yield* checkPrincipal(grant.input.principal, grant.input.reference !== undefined);
     const current = yield* readRequest(grant.input);
     if (
       current.projectId !== grant.request.projectId ||
@@ -338,6 +354,12 @@ const make = Effect.gen(function* () {
       return yield* stopped();
     const snapshot = yield* configurationSnapshot(grant.input.reference, grant.request);
     if (!configurationMatches(snapshot, grant)) return yield* unavailable();
+    if (current.item.browserUse !== undefined) {
+      if (Option.isNone(browserTargets)) return yield* unavailable();
+      yield* browserTargets.value
+        .validateRequest(current.item.browserUse, current.item.id)
+        .pipe(Effect.mapError(() => unavailable()));
+    }
   });
 
   const guarded = Effect.fn("ApprovedSecretUse.guarded")(function* <A, E, R>(
@@ -419,7 +441,7 @@ const make = Effect.gen(function* () {
       requests.set(key, deadline);
       let approvalId: string | undefined;
       return yield* Effect.gen(function* () {
-        yield* checkPrincipal(input.principal);
+        yield* checkPrincipal(input.principal, input.reference !== undefined);
         const sequence = yield* threads
           .getThreadEventSequence(input.threadId)
           .pipe(Effect.mapError(() => stopped()));
@@ -428,23 +450,31 @@ const make = Effect.gen(function* () {
           return yield* new SecretRequestError({ reason: "already_answered" });
         if (request.item.fields !== undefined)
           return yield* new SecretRequestError({ reason: "fields_mismatch" });
-        const snapshot = yield* configurationSnapshot(input.reference, request);
-        const provider = configuredProvider(snapshot.settings, input.reference, request);
-        const entry = provider === undefined ? undefined : drivers.get(provider.kind);
-        const valid = yield* Effect.try({
-          try: () =>
-            provider !== undefined &&
-            entry !== undefined &&
-            entry.driver.definition.isReference(input.reference.reference) &&
-            Option.isSome(entry.decodeConfig(provider?.config)),
-          catch: () => unreadable(),
-        });
-        if (!valid) return yield* unreadable();
+        const { reference, value } = input;
+        const snapshot = yield* configurationSnapshot(reference, request);
+        if (reference !== undefined) {
+          const provider = configuredProvider(snapshot.settings, reference, request);
+          const entry = provider === undefined ? undefined : drivers.get(provider.kind);
+          const valid = yield* Effect.try({
+            try: () =>
+              value === undefined &&
+              provider !== undefined &&
+              entry !== undefined &&
+              entry.driver.definition.isReference(reference.reference) &&
+              Option.isSome(entry.decodeConfig(provider.config)),
+            catch: () => unreadable(),
+          });
+          if (!valid) return yield* unreadable();
+        } else if (!isDeliverable(value) || request.item.browserUse === undefined) {
+          return yield* unreadable();
+        } else if (!requesterEnabled(snapshot.settings, request)) {
+          return yield* unavailable();
+        }
         approvalId = yield* random.uuidV4();
         const grant: Grant = {
           input: {
             ...input,
-            reference: { ...input.reference },
+            ...(reference === undefined ? {} : { reference: { ...reference } }),
             principal: { ...input.principal, scopes: [...input.principal.scopes] },
           },
           request,
@@ -485,6 +515,32 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const readReference = Effect.fn("ApprovedSecretUse.readReference")(function* (
+    grant: Grant,
+    reference: SecretReference,
+  ) {
+    const snapshot = yield* configurationSnapshot(reference, grant.request);
+    const provider = configuredProvider(snapshot.settings, reference, grant.request);
+    const entry = provider === undefined ? undefined : drivers.get(provider.kind);
+    if (entry === undefined || !configurationMatches(snapshot, grant)) return yield* unreadable();
+    const decoded = yield* Effect.try({
+      try: () => entry.decodeConfig(provider?.config),
+      catch: () => unreadable(),
+    });
+    if (Option.isNone(decoded)) return yield* unreadable();
+    const values = yield* Effect.suspend(() =>
+      entry.driver.read(decoded.value, [reference.reference]),
+    ).pipe(
+      Effect.provideContext(driverContext),
+      Effect.timeoutOption("45 seconds"),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterrupts(cause),
+        () => Effect.fail(unreadable()),
+      ),
+    );
+    return Option.isSome(values) && values.value.length === 1 ? values.value[0] : undefined;
+  });
+
   const deliver: ApprovedSecretUse["Service"]["deliver"] = Effect.fn("ApprovedSecretUse.deliver")(
     function* (input, sink) {
       const grant = grants.get(input.approvalId);
@@ -506,7 +562,12 @@ const make = Effect.gen(function* () {
             destination.threadId !== grant.input.threadId ||
             destination.turnItemId !== grant.input.turnItemId
           : input.delivery !== "secretRef" ||
-            (destination.projectId !== null && destination.projectId !== grant.request.projectId))
+            (destination.kind !== "browser-field" &&
+              destination.projectId !== null &&
+              destination.projectId !== grant.request.projectId)) ||
+        // A card for a captured field pays out to that field only, and no other card pays out to one.
+        encodeSnapshot(destination.kind === "browser-field" ? destination.binding : null) !==
+          encodeSnapshot(grant.request.item.browserUse ?? null)
       )
         return yield* unavailable();
       // Recording "saved" can wake the requesting tool before approval's final live checks finish.
@@ -520,34 +581,10 @@ const make = Effect.gen(function* () {
         grant,
         Effect.gen(function* () {
           yield* validate(grant, ["saved"]);
-          const snapshot = yield* configurationSnapshot(grant.input.reference, grant.request);
-          const provider = configuredProvider(
-            snapshot.settings,
-            grant.input.reference,
-            grant.request,
-          );
-          const entry = provider === undefined ? undefined : drivers.get(provider.kind);
-          if (entry === undefined || !configurationMatches(snapshot, grant))
-            return yield* unreadable();
-          const decoded = yield* Effect.try({
-            try: () => entry.decodeConfig(provider?.config),
-            catch: () => unreadable(),
-          });
-          if (Option.isNone(decoded)) return yield* unreadable();
-          const values = yield* Effect.suspend(() =>
-            entry.driver.read(decoded.value, [grant.input.reference.reference]),
-          ).pipe(
-            Effect.provideContext(driverContext),
-            Effect.timeoutOption("45 seconds"),
-            Effect.catchCauseIf(
-              (cause) => !Cause.hasInterrupts(cause),
-              () => Effect.fail(unreadable()),
-            ),
-          );
+          const { reference } = grant.input;
           const value =
-            Option.isSome(values) && values.value.length === 1 ? values.value[0] : undefined;
-          if (typeof value !== "string" || value.trim() === "" || value.length > 1024 * 1024)
-            return yield* unreadable();
+            reference === undefined ? grant.input.value : yield* readReference(grant, reference);
+          if (!isDeliverable(value)) return yield* unreadable();
           yield* validate(grant, ["saved"]);
           const result = yield* sink(value, validate(grant, ["saved"]), destination);
           yield* validate(grant, ["saved"]);

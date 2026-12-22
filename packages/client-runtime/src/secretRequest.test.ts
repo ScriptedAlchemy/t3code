@@ -12,12 +12,15 @@ import {
   configuredSecretSources,
   secretProviderCatalog,
   secretRequestAnswerInput,
+  secretRequestBrowserTarget,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
   secretRequestReasonParts,
+  secretRequestSaveLabel,
   secretRequestSources,
 } from "./secretRequest.ts";
 
@@ -206,6 +209,34 @@ describe("secretRequestFailureMessage", () => {
       "Could not answer the request. Try again.",
     );
     expect(secretRequestFailureMessage(undefined)).toBe("Could not answer the request. Try again.");
+  });
+});
+
+describe("browser fill cards", () => {
+  const item = {
+    url: "https://account.example.test",
+    reason: "Sign in at https://unrelated.example.test",
+    browserUse: { origin: "https://account.example.test", fieldName: "Password" } as never,
+  };
+
+  it("shows what the host observed instead of what the agent wrote", () => {
+    expect(secretRequestBrowserTarget(item)).toEqual([
+      { label: "Website", value: "https://account.example.test" },
+      { label: "Field", value: "Password" },
+    ]);
+    expect(secretRequestLink(item)?.host).toBe("account.example.test");
+    expect(secretRequestReasonParts(item).link?.host).toBe("account.example.test");
+  });
+
+  it("asks for approval of one fill and never claims the value is stored", () => {
+    expect(secretRequestSaveLabel(item)).toBe("Approve fill");
+    expect(secretRequestPrivacyNote(item)).toContain("The website receives the value");
+    expect(secretRequestPrivacyLabel(item)).toBe("Sent to the website");
+    expect(secretRequestDisplay({ ...item, secretStatus: "saved" }, "local")).toMatchObject({
+      label: "Approved for one browser fill",
+    });
+    expect(secretRequestSaveLabel({})).toBe("Save securely");
+    expect(secretRequestBrowserTarget({})).toEqual([]);
   });
 });
 

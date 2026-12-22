@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/feedback-request";
 import {
   secretRequestAnswerInput,
+  secretRequestBrowserTarget,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
@@ -18,6 +19,7 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
+  secretRequestSaveLabel,
   secretRequestSources,
   type SecretRequestItem,
   type SecretRequestReply,
@@ -195,6 +197,7 @@ function PendingSecretRequest(props: {
   const privacyLabel = secretRequestPrivacyLabel(item, m);
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
+  const browserTarget = secretRequestBrowserTarget(item, m);
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
@@ -239,7 +242,7 @@ function PendingSecretRequest(props: {
               : input.label,
           secure: input.secret,
         })),
-        confirmText: mNow(msg("Save securely")),
+        confirmText: secretRequestSaveLabel(item, mNow),
       });
       if (typed === undefined) return;
       await send({
@@ -260,6 +263,14 @@ function PendingSecretRequest(props: {
   return (
     <Card>
       <RequestTitle title={item.label} detail={item.reason} singleLine />
+      {browserTarget.map(({ label, value }) => (
+        <View key={label} layout={{ gap: 2 }}>
+          <Text fontSize={12} color={theme.muted}>
+            {label}
+          </Text>
+          <Text fontSize={14}>{value}</Text>
+        </View>
+      ))}
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
@@ -324,7 +335,7 @@ function PendingSecretRequest(props: {
         />
       ) : (
         <Button
-          label={m(msg("Save securely"))}
+          label={secretRequestSaveLabel(item, m)}
           tone="primary"
           fullWidth
           disabled={submitting || reference.trim().length === 0}

@@ -28,6 +28,7 @@ on:
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
       - apps/server/scripts/check-federated-onepassword.ts
+      - apps/server/scripts/check-browser-credential.ts
       - apps/server/src/binCli.ts
       - apps/server/src/cli/plugins.ts
       - apps/server/src/feedback/FeedbackReport*
@@ -328,6 +329,7 @@ jobs:
           src/secrets/SecretProviderCatalog.test.ts
           src/secrets/ApprovedSecretUse.test.ts
           src/secrets/SecretRequests.test.ts
+          src/preview/BrowserCredentialTargets.test.ts
           src/mcp/toolkits/environment/handlers.test.ts
           src/mcp/toolkits/features/toolkit.test.ts
           src/mcp/toolkits/features/peerReads.test.ts
@@ -423,6 +425,13 @@ jobs:
 
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Fill one approved browser field without submitting or replaying it
+        timeout-minutes: 3
+        run: |
+          node apps/server/scripts/check-browser-credential.ts
+          cd apps/server
+          vp test run --maxWorkers=1 src/preview/ServerBrowser.test.ts -t "fills only the field"
 
       - name: Verify provider settings and discovery against connected environments
         working-directory: apps/web

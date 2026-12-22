@@ -23,27 +23,60 @@ export type SecretRequestItem = Extract<
 >;
 
 export const secretRequestPrivacyLabel = (
-  item: Pick<SecretRequestItem, "delivery">,
+  item: Pick<SecretRequestItem, "delivery" | "browserUse">,
   resolve: M = mSource,
 ) =>
-  item.delivery === "file"
-    ? resolve(msg("Agent access for 24h"))
-    : resolve(msg("Hidden from agent"));
+  // An agent that inspects the page can read a filled field back.
+  item.browserUse !== undefined
+    ? resolve(msg("Sent to the website"))
+    : item.delivery === "file"
+      ? resolve(msg("Agent access for 24h"))
+      : resolve(msg("Hidden from agent"));
 
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
 export const secretRequestPrivacyNote = (
-  item: Pick<SecretRequestItem, "delivery" | "fields">,
+  item: Pick<SecretRequestItem, "delivery" | "fields" | "browserUse">,
   resolve: M = mSource,
 ) =>
-  item.delivery !== "file"
-    ? resolve(msg("Stored securely, never shown to the agent"))
-    : item.fields === undefined
-      ? resolve(
-          msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
-        )
-      : resolve(
-          msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
-        );
+  item.browserUse !== undefined
+    ? resolve(
+        msg(
+          "Approves one fill into the selected field without submitting. The website receives the value.",
+        ),
+      )
+    : item.delivery !== "file"
+      ? resolve(msg("Stored securely, never shown to the agent"))
+      : item.fields === undefined
+        ? resolve(
+            msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
+          )
+        : resolve(
+            msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
+          );
+
+/**
+ * What a browser fill card approves, as the browser host saw it. Empty for every other card.
+ * The field's name comes from the page, so it stays apart from the website it is on.
+ */
+export const secretRequestBrowserTarget = (
+  item: Pick<SecretRequestItem, "browserUse">,
+  resolve: M = mSource,
+): ReadonlyArray<{ readonly label: string; readonly value: string }> =>
+  item.browserUse === undefined
+    ? []
+    : [
+        { label: resolve(msg("Website")), value: item.browserUse.origin },
+        {
+          label: resolve(msg({ context: "an input on a web page" })`Field`),
+          value: item.browserUse.fieldName,
+        },
+      ];
+
+export const secretRequestSaveLabel = (
+  item: Pick<SecretRequestItem, "browserUse">,
+  resolve: M = mSource,
+) => (item.browserUse === undefined ? resolve(msg("Save securely")) : resolve(msg("Approve fill")));
+
 const SECRET_REQUEST_DEFAULT_PLACEHOLDER = msg("Paste the secret");
 
 export interface SecretRequestInput {
@@ -195,7 +228,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus" | "secretEnd">,
+  item: Pick<SecretRequestItem, "secretStatus" | "secretEnd" | "browserUse">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
 ): SecretRequestDisplay {
@@ -211,7 +244,10 @@ export function secretRequestDisplay(
       return {
         kind: "answered",
         outcome: "saved",
-        label: resolve(msg("Saved securely and kept private")),
+        label:
+          item.browserUse === undefined
+            ? resolve(msg("Saved securely and kept private"))
+            : resolve(msg("Approved for one browser fill")),
       };
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };

@@ -38,3 +38,9 @@ cancels the approval, and the agent has to ask again.
 
 A tool that receives the secret can still save it in its own settings, and file delivery still
 creates the private temporary file the card describes.
+
+An agent can also ask to fill one field in its browser. That card shows the website and the field,
+and **Approve fill** fills it once without submitting the form. The website receives the value, and an
+agent that inspects the page can read it. If the page changes or you take control of the browser, the
+approval ends. This works in the browser T3 Code runs on the server, not in tabs the desktop app
+draws.
