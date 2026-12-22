@@ -23,6 +23,7 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -96,22 +97,13 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
   const statePath = NodePath.join(directory, "server-runtime.json");
   const logPath = NodePath.join(baseDir, "server.log");
   const origin = `http://127.0.0.1:${port}`;
-  const published = Effect.callback<void, EnvironmentError>((resume) => {
-    let finished = false;
-    let watcher: NodeFS.FSWatcher | undefined;
-    const cleanup = () => {
-      finished = true;
-      watcher?.close();
-    };
-    const finish = (result: Effect.Effect<void, EnvironmentError>) => {
-      if (finished) return;
-      cleanup();
-      resume(result);
-    };
+  const published = Effect.gen(function* () {
+    const ready = yield* Deferred.make<void, EnvironmentError>();
+    const finish = (result: Effect.Effect<void, EnvironmentError>) =>
+      Deferred.doneUnsafe(ready, result);
     const fail = (message: string) =>
       finish(Effect.fail(new EnvironmentError({ message: `${message} See ${logPath}.` })));
     const check = () => {
-      if (finished) return;
       try {
         const state = decodeServerIdentity(NodeFS.readFileSync(statePath, "utf8"));
         if (state.pid !== child.pid || state.port !== port || state.origin !== origin) {
@@ -124,18 +116,28 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
         fail(`Reading the server readiness record failed: ${cause}.`);
       }
     };
-    try {
-      // Watch the directory before checking, including the server's atomic rename publication.
-      watcher = NodeFS.watch(directory, (_event, filename) => {
-        if (filename === null || filename === "server-runtime.json") check();
-      });
-      watcher.once("error", (cause) => fail(`Watching server readiness failed: ${cause.message}.`));
-      check();
-    } catch (cause) {
-      fail(`Watching server readiness failed: ${cause}.`);
-    }
-    return Effect.sync(cleanup);
-  });
+    // Watch before the first read so publication cannot race registration.
+    yield* Effect.acquireRelease(
+      Effect.try({
+        try: () =>
+          NodeFS.watch(directory, (_event, filename) => {
+            if (filename === null || filename === "server-runtime.json") check();
+          }).once("error", (cause) => fail(`Watching server readiness failed: ${cause.message}.`)),
+        catch: (cause) =>
+          new EnvironmentError({
+            message: `Watching server readiness failed: ${cause}. See ${logPath}.`,
+          }),
+      }),
+      (watcher) => Effect.sync(() => watcher.close()),
+    );
+    check();
+    // Directory events can be coalesced when the server atomically publishes its record.
+    const recheck = Effect.sleep("1 second").pipe(
+      Effect.andThen(Effect.sync(check)),
+      Effect.forever,
+    );
+    yield* Deferred.await(ready).pipe(Effect.raceFirst(recheck));
+  }).pipe(Effect.scoped);
   const stopped = child.exitStatus.pipe(
     Effect.flatMap((status) =>
       Effect.fail(

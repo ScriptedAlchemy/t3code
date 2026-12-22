@@ -1,5 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Loses a real fs.watch event to exercise the readiness recheck.
 import * as Deferred from "effect/Deferred";
 import { ChildProcessSpawner } from "effect/process";
+import type * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -7,6 +10,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import { waitForServerReady } from "./environment.ts";
 
@@ -94,6 +99,35 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
           expect(ready).toBe(true);
         }),
       ),
+  );
+
+  it.effect("rechecks the owned record after a lost rename event", () =>
+    Effect.gen(function* () {
+      const state = yield* fixture();
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const fs: typeof NodeFS = NodeModule.createRequire(import.meta.url)("node:fs");
+          const { watch } = fs;
+          const spy = vi
+            .spyOn(fs, "watch")
+            .mockImplementation((...args) => watch(...args).removeAllListeners("change"));
+          NodeModule.syncBuiltinESMExports();
+          return spy;
+        }),
+        (spy) =>
+          Effect.sync(() => {
+            spy.mockRestore();
+            NodeModule.syncBuiltinESMExports();
+          }),
+      );
+      const waiting = yield* waitForServerReady(state.child, state.baseDir, state.port).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* state.publish();
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(waiting);
+    }),
   );
 
   it.effect("accepts the owned runtime record when publication precedes the watcher", () =>
