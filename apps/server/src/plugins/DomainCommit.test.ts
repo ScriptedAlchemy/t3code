@@ -663,6 +663,28 @@ describe("domain command transactions", () => {
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
+  it.effect("refuses another session's receipt for the same command", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      yield* seedThreads;
+      yield* register();
+      const request = command("session-bound");
+      expect(yield* commits.execute(request, principal)).toMatchObject({
+        revision: 1,
+        replayed: false,
+      });
+      expect(
+        yield* commits
+          .execute(request, { ...principal, sessionId: "session:other" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "command-conflict" });
+      expect(yield* commits.execute(request, principal)).toMatchObject({
+        revision: 1,
+        replayed: true,
+      });
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
   it.effect("validates again after a concurrent command advances the domain revision", () =>
     Effect.gen(function* () {
       const commits = yield* DomainCommit.DomainCommit;

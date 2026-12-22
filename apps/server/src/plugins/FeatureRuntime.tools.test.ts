@@ -10,6 +10,7 @@ import {
   EventId,
   PluginOperationJson,
   ProjectId,
+  ProviderInstanceId,
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -45,12 +46,15 @@ import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { McpSchema, McpServer } from "effect/ai";
+import { HttpServer } from "effect/http";
+import * as NetAddress from "effect/net/NetAddress";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import { liveThreadShell, liveThreadsLayer } from "../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
@@ -136,14 +140,16 @@ const domain = validateFeatureDomainImplementation(
         input: Schema.Struct({ queue: Schema.Boolean }),
         output: Schema.Int,
         error: Schema.Never,
-        decide: ({ command, principal }) => {
+        decide: ({ command, principal, allocatedIds }) => {
           decisions.push(principal?.sessionId);
+          // Like a real plugin's, the job's key differs per command.
+          const key = allocatedIds[0]!;
           return Result.succeed({
             state: 1,
             events: [{ localId: "saved", version: 1, payload: 1 }],
             intents: [],
             jobs: command.queue
-              ? [{ localId: "record", version: 1, key: "one", serializationKey: "one", payload: 1 }]
+              ? [{ localId: "record", version: 1, key, serializationKey: key, payload: 1 }]
               : [],
             result: 1,
           });
@@ -946,7 +952,10 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
   const projection = yield* ProjectionStore.ProjectionStoreV2;
   const sql = yield* SqlClient.SqlClient;
   const empty = yield* FeatureRuntime.pipe(Effect.provide(layerEmpty));
-  const hooks = { afterAccessCheck: Effect.void as Effect.Effect<void> };
+  const hooks = {
+    afterAccessCheck: Effect.void as Effect.Effect<void>,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  };
   const context = yield* Layer.build(
     McpHttpServer.layerFeatureToolkit.pipe(
       Layer.provide(Layer.succeed(FeatureRuntime, { ...empty, ...runtime })),
@@ -959,8 +968,9 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
           projection.findThread(id).pipe(
             Effect.orDie,
             Effect.map((thread) => ({
-              ...liveThreadShell(id, { runtimeMode: thread!.runtimeMode, activeRunId: null }),
+              ...liveThreadShell(id, { runtimeMode: thread!.runtimeMode }),
               projectId,
+              providerInstanceId: hooks.providerInstanceId,
             })),
             Effect.tap(() => {
               const hook = hooks.afterAccessCheck;
@@ -980,14 +990,18 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
   /** Calls a command tool and returns its JSON result or failure, or the protocol error. */
   const call = (
     localId: "save" | "queue",
-    args: { readonly commandId?: string; readonly input?: { readonly queue: boolean } } = {},
+    args: {
+      readonly commandId?: string;
+      readonly input?: { readonly queue: boolean };
+      readonly threadId?: ThreadId;
+    } = {},
     scope = agent,
   ) =>
     server
       .callTool({
         name: nameOf(localId),
         arguments: {
-          threadId,
+          threadId: args.threadId ?? threadId,
           commandId: args.commandId ?? "remember",
           input: args.input ?? { queue: localId === "queue" },
         },
@@ -1011,18 +1025,20 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
     sql<{ readonly n: number }>`SELECT COUNT(*) AS n FROM ${sql(table)}`.pipe(
       Effect.map((rows) => rows[0]!.n),
     );
-  const revision = commits
-    .snapshot({
-      pluginId: release.pluginId,
-      domainId: "ledger",
-      scope: { environmentId, projectId, threadId },
-    })
-    .pipe(Effect.map((snapshot) => snapshot.revision));
+  const revisionOf = (target: ThreadId) =>
+    commits
+      .snapshot({
+        pluginId: release.pluginId,
+        domainId: "ledger",
+        scope: { environmentId, projectId, threadId: target },
+      })
+      .pipe(Effect.map((snapshot) => snapshot.revision));
+  const revision = revisionOf(threadId);
   const setRuntimeMode = (mode: RuntimeMode) =>
     sql`UPDATE orchestration_v2_projection_threads
       SET runtime_mode = ${mode}, payload_json = json_set(payload_json, '$.runtimeMode', ${mode})
       WHERE thread_id = ${threadId}`.pipe(Effect.orDie, Effect.asVoid);
-  return { call, visible, nameOf, count, revision, setRuntimeMode, hooks, state };
+  return { call, visible, nameOf, count, revision, revisionOf, setRuntimeMode, hooks, state };
 });
 
 describe("feature command tools over MCP", () => {
@@ -1157,6 +1173,184 @@ describe("feature command tools over MCP", () => {
       expect(yield* call("save")).toHaveProperty("protocolError");
       expect(decisions).toEqual([]);
       expect(yield* count("plugin_domain_commands")).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+});
+
+const makeRegistry = McpSessionRegistry.__testing.make().pipe(
+  Effect.provideService(
+    HttpServer.HttpServer,
+    HttpServer.HttpServer.of({
+      address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 43123),
+      serve: (() => Effect.void) as HttpServer.HttpServer["Service"]["serve"],
+    }),
+  ),
+  Effect.provideService(
+    ServerEnvironment.ServerEnvironment,
+    ServerEnvironment.ServerEnvironment.of({
+      getEnvironmentId: Effect.succeed(environmentId),
+      getDescriptor: Effect.die("unused"),
+    }),
+  ),
+  Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+/**
+ * Issues a thread's credential as a provider start does and returns the scope `/mcp` resolves
+ * for it, with the same session currency check as `McpHttpServer`.
+ */
+const threadAgent = (
+  registry: Effect.Success<typeof makeRegistry>,
+  caller = threadId,
+  providerInstanceId = ProviderInstanceId.make("codex"),
+  subagent = false,
+) =>
+  Effect.gen(function* () {
+    const { config } = yield* registry.issue({ threadId: caller, providerInstanceId, subagent });
+    const token = config.authorizationHeader.replace(/^Bearer /, "");
+    const scope = (yield* registry.resolve(token))!;
+    const isSessionCurrent = registry
+      .resolve(token)
+      .pipe(
+        Effect.map(
+          (current) =>
+            current?.thread.providerSessionId === scope.thread.providerSessionId &&
+            current.thread.threadId === scope.thread.threadId,
+        ),
+      );
+    return { ...scope, isSessionCurrent } satisfies McpInvocationContext.McpInvocationScope;
+  });
+
+describe("feature command retries from a T3 thread", () => {
+  it.effect("replays a thread agent's retry after its credential is reissued", () =>
+    Effect.gen(function* () {
+      const { call, count, revision, hooks } = yield* serveCommandTools();
+      const registry = yield* makeRegistry;
+      const first = yield* threadAgent(registry);
+      expect(yield* call("queue", { commandId: "deploy" }, first)).toMatchObject({
+        revision: 1,
+        replayed: false,
+      });
+      expect(yield* call("save", { commandId: "note" }, first)).toMatchObject({
+        revision: 2,
+        replayed: false,
+      });
+      // A provider restart revokes the thread's credential and issues a new session.
+      yield* registry.revokeThread(threadId);
+      const restarted = yield* threadAgent(registry);
+      expect(restarted.thread.providerSessionId).not.toBe(first.thread.providerSessionId);
+      expect(yield* call("queue", { commandId: "deploy" }, first)).toMatchObject({
+        code: "capability_denied",
+      });
+      expect(yield* call("queue", { commandId: "deploy" }, restarted)).toMatchObject({
+        revision: 1,
+        replayed: true,
+      });
+      expect(yield* call("save", { commandId: "note" }, restarted)).toMatchObject({
+        revision: 2,
+        replayed: true,
+      });
+      expect(
+        yield* call("save", { commandId: "note", input: { queue: true } }, restarted),
+      ).toMatchObject({ code: "command-conflict" });
+      // Switching the thread's provider issues another session for the same thread.
+      yield* registry.revokeThread(threadId);
+      hooks.providerInstanceId = ProviderInstanceId.make("claude");
+      const switched = yield* threadAgent(registry, threadId, hooks.providerInstanceId);
+      expect(yield* call("queue", { commandId: "deploy" }, switched)).toMatchObject({
+        revision: 1,
+        replayed: true,
+      });
+      expect(decisions).toEqual([`thread:${threadId}`, `thread:${threadId}`]);
+      expect(yield* count("orchestration_v2_effect_outbox")).toBe(1);
+      expect(yield* revision).toBe(2);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("checks access again before replaying a thread agent's retry", () =>
+    Effect.gen(function* () {
+      const { call, setRuntimeMode } = yield* serveCommandTools();
+      const registry = yield* makeRegistry;
+      const agent = yield* threadAgent(registry);
+      yield* call("queue", { commandId: "deploy" }, agent);
+      yield* setRuntimeMode("approval-required");
+      expect(yield* call("queue", { commandId: "deploy" }, agent)).toMatchObject({
+        code: "capability_denied",
+      });
+      yield* setRuntimeMode("full-access");
+      yield* registry.revokeThread(threadId);
+      expect(yield* call("queue", { commandId: "deploy" }, agent)).toMatchObject({
+        code: "capability_denied",
+      });
+      expect(decisions).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("gives overlapping provider sessions on one thread one command", () =>
+    Effect.gen(function* () {
+      const { call, count, revision } = yield* serveCommandTools();
+      const registry = yield* makeRegistry;
+      // A replacement session is issued before the old one is revoked.
+      const outgoing = yield* threadAgent(registry);
+      const incoming = yield* threadAgent(registry);
+      const results = yield* Effect.forEach(
+        [outgoing, incoming],
+        (scope) => call("queue", { commandId: "deploy" }, scope),
+        { concurrency: "unbounded" },
+      );
+      expect(results).toHaveLength(2);
+      expect(results).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ revision: 1, replayed: false }),
+          expect.objectContaining({ revision: 1, replayed: true }),
+        ]),
+      );
+      expect(yield* count("plugin_domain_commands")).toBe(1);
+      expect(yield* count("orchestration_v2_effect_outbox")).toBe(1);
+      expect(yield* revision).toBe(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("keeps a thread agent's commands apart from every other caller", () =>
+    Effect.gen(function* () {
+      const { call, revision, revisionOf } = yield* serveCommandTools();
+      const registry = yield* makeRegistry;
+      const owner = yield* threadAgent(registry);
+      const subagent = yield* threadAgent(registry, child.id, undefined, true);
+      const other = yield* threadAgent(registry, unrelated.id);
+      // A client whose session ID reads like the owner's thread identity is still another caller.
+      const lookalike = callerWith("full-access", `thread:${threadId}`);
+      const linked = { ...lookalike, client: { ...lookalike.client!, linked: true } };
+      expect(yield* call("save", { commandId: "note" }, owner)).toMatchObject({ revision: 1 });
+      for (const [scope, next] of [
+        [subagent, 2],
+        [other, 3],
+        [lookalike, 4],
+      ] as const)
+        expect(yield* call("save", { commandId: "note" }, scope)).toMatchObject({
+          revision: next,
+          replayed: false,
+        });
+      expect(yield* call("save", { commandId: "note" }, linked)).toHaveProperty("protocolError");
+      expect(yield* call("save", { commandId: "note" }, owner)).toMatchObject({
+        revision: 1,
+        replayed: true,
+      });
+      // The owner's command on another thread belongs to the owner, not to that thread's agent.
+      const elsewhere = { commandId: "elsewhere", threadId: unrelated.id };
+      expect(yield* call("save", elsewhere, owner)).toMatchObject({ revision: 1, replayed: false });
+      expect(yield* call("save", elsewhere, other)).toMatchObject({ revision: 2, replayed: false });
+      expect(yield* call("save", elsewhere, owner)).toMatchObject({ revision: 1, replayed: true });
+      expect(decisions).toEqual([
+        `thread:${threadId}`,
+        `thread:${child.id}`,
+        `thread:${unrelated.id}`,
+        `thread:${threadId}`,
+        `thread:${threadId}`,
+        `thread:${unrelated.id}`,
+      ]);
+      expect(yield* revision).toBe(4);
+      expect(yield* revisionOf(unrelated.id)).toBe(2);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });
