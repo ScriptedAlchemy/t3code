@@ -34,7 +34,13 @@ export const layer = Layer.effect(
       environment.isDevelopment || configured !== undefined
         ? undefined
         : yield* environment.featureActivation.pipe(
-            Effect.flatMap((pin) => readFeatureInstallation(environment.stateDir, pin)),
+            Effect.flatMap((pin) =>
+              readFeatureInstallation(
+                environment.stateDir,
+                pin,
+                environment.packagedPluginDefaults,
+              ),
+            ),
           );
     return yield* Effect.try({
       try: () => browserHostOriginPolicy(configured, installed),

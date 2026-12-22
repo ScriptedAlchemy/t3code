@@ -57,6 +57,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
+import * as PeekabooAccess from "../plugins/PeekabooAccess.ts";
 import * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
@@ -1651,9 +1652,15 @@ const registerFeatures = (
   runtime: FeatureRuntime.FeatureRuntime["Service"] | undefined,
   commits: DomainCommit.DomainCommit["Service"] | undefined,
   previews: FeaturePreviews.FeaturePreviews["Service"] | undefined,
+  access: Option.Option<PeekabooAccess.PeekabooAccess["Service"]>,
 ) => {
   if (!runtime || !FeatureToolkit.servedBindings(runtime, previews).length) return Layer.empty;
-  const { toolkit, handlers, content } = FeatureToolkit.make(runtime, commits, previews);
+  const { toolkit, handlers, content } = FeatureToolkit.make(
+    runtime,
+    commits,
+    previews,
+    Option.getOrUndefined(access),
+  );
   return toolkitRegistration(toolkit, handlers, { content });
 };
 
@@ -1665,6 +1672,7 @@ export const layerFeatureToolkit = Layer.unwrap(
       Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime)),
       Option.getOrUndefined(yield* Effect.serviceOption(DomainCommit.DomainCommit)),
       Option.getOrUndefined(yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews)),
+      yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess),
     );
   }),
 );
@@ -1674,6 +1682,7 @@ export const layerInstalledFeatures = Layer.unwrap(
       yield* FeatureRuntime.FeatureRuntime,
       yield* DomainCommit.DomainCommit,
       yield* FeaturePreviews.FeaturePreviews,
+      yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess),
     );
   }),
 );

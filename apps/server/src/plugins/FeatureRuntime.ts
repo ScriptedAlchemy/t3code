@@ -3,6 +3,7 @@ import {
   AuthOrchestrationReadScope,
   PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
+  fitsPluginOperation,
   PluginCommandError,
   PluginOperationError,
   PluginOperationInput,
@@ -31,6 +32,7 @@ import {
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
   FeatureDomainReadError,
   FeatureInvocation,
@@ -109,6 +111,7 @@ import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as PeekabooAccess from "./PeekabooAccess.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
 import { authorizeWorkerRead } from "./FeatureWorkerAncestry.ts";
@@ -146,6 +149,26 @@ class FeatureActivationError extends Schema.TaggedError<FeatureActivationError>(
   "FeatureActivationError",
   { cause: Schema.Defect() },
 ) {}
+const isFeatureActivationError = Schema.is(FeatureActivationError);
+const isProjectWorkersError = Schema.is(ProjectWorkers.ProjectWorkersError);
+const isResourceError = Schema.is(FeatureResourceError);
+
+/** Only host-owned codes. A plugin's own error can carry private details. */
+function unavailableReason(cause: Cause.Cause<unknown>): string {
+  const pending: unknown[] = cause.reasons.flatMap((reason) =>
+    Cause.isFailReason(reason) ? [reason.error] : [],
+  );
+  for (const error of pending) {
+    if (Cause.isTimeoutError(error)) return "startup-timeout";
+    if (isResourceError(error)) return `worker-resource-${error.code}`;
+    if (isFeatureActivationError(error)) pending.push(error.cause);
+    else if (isProjectWorkersError(error)) {
+      if (error.cause === undefined) return `project-workers-${error.reason}`;
+      pending.push(error.cause);
+    }
+  }
+  return "activation-failed";
+}
 
 class FeatureHandlerError extends Schema.TaggedError<FeatureHandlerError>()("FeatureHandlerError", {
   cause: Schema.Defect(),
@@ -177,6 +200,7 @@ const loadRemote: FeatureRemoteLoader = async (release) => {
 };
 
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const decodeUnboundedJson = Schema.decodeUnknownEffect(Schema.Json);
 const decodeRequest = Schema.decodeUnknownEffect(PluginOperationInput);
 const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
 const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -391,6 +415,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   // Plan only from definitions that loaded and match their release. A provider that cannot
   // load is not a candidate, so it neither satisfies nor makes a dependency ambiguous.
   const notifications: Array<Effect.Effect<void>> = [];
+  const loadFailures = new Map<string, string>();
   const definitions = new Map<
     string,
     {
@@ -439,6 +464,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
     if (Exit.isSuccess(loaded)) definitions.set(release.pluginId, loaded.value);
     else if (Cause.hasInterrupts(loaded.cause)) return yield* Effect.failCause(loaded.cause);
+    else loadFailures.set(release.pluginId, unavailableReason(loaded.cause));
   }
   const plan = planFeatureDependencies(
     admitted.plugins.map(({ release }) => release),
@@ -498,7 +524,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const definition = definitions.get(release.pluginId);
     if (definition === undefined) {
       catalog.push(Object.freeze({ ...advertised, available: false }));
-      yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
+      yield* Effect.logWarning("Feature plugin is unavailable", {
+        pluginId: release.pluginId,
+        reason: loadFailures.get(release.pluginId),
+      });
       continue;
     }
     const { plugin, resources } = definition;
@@ -739,7 +768,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       }
       if (Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause);
       catalog.push(Object.freeze({ ...advertised, available: false }));
-      yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
+      yield* Effect.logWarning("Feature plugin is unavailable", {
+        pluginId: release.pluginId,
+        reason: unavailableReason(result.cause),
+      });
     }
   }
 
@@ -917,6 +949,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
   const sql = yield* SqlClient.SqlClient;
   const checkouts = yield* Effect.serviceOption(CheckoutIdentity.FeatureCheckoutIdentity);
   const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
+  const peekabooAccess = yield* Effect.serviceOption(PeekabooAccess.PeekabooAccess);
   const environmentId = yield* identity.getEnvironmentId;
   const delegationLinks = (caller: AdmissionThread) =>
     threads.readDelegationLinks({
@@ -972,6 +1005,9 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         native.sessionId !== principal.sessionId ||
         previews?.peekabooRequests(requestScope.threadId)?.get(native.request.runId) !==
           native.request ||
+        // Stop stays available after revocation. Everything else needs the saved grant.
+        (request.operationId !== "peekaboo_stop" &&
+          Option.getOrUndefined(peekabooAccess)?.current() === undefined) ||
         !(yield* native.isCurrent))
     )
       return yield* failure("forbidden");
@@ -1014,6 +1050,21 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                     ),
                   ),
                 );
+    const encodeResult = (value: unknown) =>
+      operation.encode(value).pipe(
+        Effect.flatMap(decodeUnboundedJson),
+        Effect.mapError(() => failure("internal")),
+        Effect.filterOrFail(
+          fitsPluginOperation,
+          () =>
+            new PluginOperationError({
+              requestId,
+              code: "internal",
+              retryable: false,
+              resultTooLarge: true,
+            }),
+        ),
+      );
     // A plugin may use a worker even if its operation can also answer without one.
     // Carry that dependency through result and error encoding, including delegated reads.
     let needsFiles = false;
@@ -1148,10 +1199,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
         Effect.updateContext<never, never>(hostTracingContext),
         Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyDelivery) }),
       );
-      const encoded = yield* operation.encode(value).pipe(
-        Effect.flatMap(decodeJson),
-        Effect.mapError(() => failure("internal")),
-      );
+      const encoded = yield* encodeResult(value);
       yield* verifyDelivery;
       return { requestId: request.requestId, value: encoded };
     });
@@ -1525,10 +1573,7 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
           Effect.updateContext<never, never>(hostTracingContext),
           Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyCheckout) }),
         );
-        const encoded = yield* operation.encode(value).pipe(
-          Effect.flatMap(decodeJson),
-          Effect.mapError(() => failure("internal")),
-        );
+        const encoded = yield* encodeResult(value);
         yield* verifyCheckout;
         return { requestId: request.requestId, value: encoded };
       });
@@ -1641,10 +1686,15 @@ export const layerInstalled = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
-    const { stateDir, featureActivation } = yield* ServerConfig.ServerConfig;
-    const installed = yield* readFeatureInstallation(stateDir, featureActivation).pipe(
-      Effect.catch(() =>
-        Effect.logWarning("Cannot read installed features. Run t3 plugins feature status.").pipe(
+    const { stateDir, featureActivation, packagedPluginDefaults } =
+      yield* ServerConfig.ServerConfig;
+    const installed = yield* readFeatureInstallation(
+      stateDir,
+      featureActivation,
+      packagedPluginDefaults,
+    ).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Cannot read the feature plugin selection.", error.problem).pipe(
           Effect.as(undefined),
         ),
       ),

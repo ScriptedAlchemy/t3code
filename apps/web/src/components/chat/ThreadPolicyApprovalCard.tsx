@@ -7,12 +7,13 @@ import {
   type ThreadPolicyApproval,
 } from "@t3tools/contracts";
 import { T, useMessages } from "gt-react";
-import { useState } from "react";
+import { type MouseEvent, use, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { threadPolicyApprovals } from "../../state/threadPolicyApprovals";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { OperatorActionContext } from "./useOperatorAction";
 
 export function ThreadPolicyApprovalCard(props: {
   readonly environmentId: EnvironmentId;
@@ -33,6 +34,7 @@ export function ThreadPolicyApprovalCard(props: {
   );
   const respond = useAtomCommand(threadPolicyApprovals.respond, { reportFailure: false });
   const recover = useAtomCommand(threadPolicyApprovals.recover, { reportFailure: false });
+  const captureOperatorAction = use(OperatorActionContext);
   const [failed, setFailed] = useState(false);
   const display = threadPolicyApprovalDisplay(
     {
@@ -47,8 +49,10 @@ export function ThreadPolicyApprovalCard(props: {
     },
     m,
   );
-  const answer = async (decision: "approve" | "decline") => {
+  const answer = async (decision: "approve" | "decline", event: MouseEvent) => {
     if (!display.canRespond) return;
+    const confirmApproval =
+      decision === "approve" ? captureOperatorAction("approved", event) : undefined;
     setFailed(false);
     const result = await respond({
       environmentId: props.environmentId,
@@ -60,6 +64,9 @@ export function ThreadPolicyApprovalCard(props: {
         decision,
       },
     });
+    // The server also answers a request that expired or changed first.
+    if (result._tag === "Success" && result.value.approval.status === "approved")
+      confirmApproval?.();
     setFailed(result._tag === "Failure");
   };
   const check = async () => {
@@ -117,7 +124,7 @@ export function ThreadPolicyApprovalCard(props: {
                 size="sm"
                 variant="ghost-muted"
                 disabled={!display.canRespond}
-                onClick={() => void answer("decline")}
+                onClick={(event) => void answer("decline", event)}
               >
                 <T>Decline</T>
               </Button>
@@ -125,7 +132,7 @@ export function ThreadPolicyApprovalCard(props: {
                 type="button"
                 size="sm"
                 disabled={!display.canRespond}
-                onClick={() => void answer("approve")}
+                onClick={(event) => void answer("approve", event)}
               >
                 <T>Approve</T>
               </Button>

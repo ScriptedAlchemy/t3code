@@ -2,17 +2,46 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadProjection,
+  ThreadId,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import type * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+import type * as ProjectionStore from "./ProjectionStore.ts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 
 export interface ThreadDeletionPlan {
   readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   readonly effects: ReadonlyArray<PendingOrchestrationEffectV2>;
 }
+
+/**
+ * Files to remove with a deleted thread. Committing the deletion also erases its approval
+ * proposals, so an upload only a proposal holds must be read before then or it is never removed.
+ */
+export const threadOwnedAttachmentIds = Effect.fn("ThreadDeletion.threadOwnedAttachmentIds")(
+  function* (input: {
+    readonly threadId: ThreadId;
+    readonly projections: ProjectionStore.ProjectionStoreV2["Service"];
+    readonly approvals: ThreadPolicyApprovalStore.ThreadPolicyApprovalStore["Service"] | undefined;
+  }) {
+    const { threadId, projections, approvals } = input;
+    const owned = new Set(yield* projections.getThreadAttachmentIds(threadId));
+    const captured =
+      approvals === undefined ? [] : yield* approvals.getThreadAttachmentIds(threadId);
+    if (captured.length > 0) {
+      const shown = yield* projections.getThreadAttachmentIds(threadId, {
+        includeShownByLiveFork: true,
+      });
+      // Proposals can reuse historical files that a live fork still displays.
+      const retained = new Set(shown.filter((id) => !owned.has(id)));
+      for (const id of captured) if (!retained.has(id)) owned.add(id);
+    }
+    return Array.from(owned);
+  },
+);
 
 export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")(function* (input: {
   readonly command: Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>;

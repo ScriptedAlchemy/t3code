@@ -13,12 +13,13 @@ export const PLUGIN_OPERATION_MAX_BYTES = 65_536;
 export const PLUGIN_OPERATION_MAX_DEADLINE_MS = 30_000;
 export const PLUGIN_OPERATION_DEFAULT_DEADLINE_MS = 10_000;
 
+export const fitsPluginOperation = (value: Schema.Json) =>
+  new TextEncoder().encode(JSON.stringify(value)).byteLength <= PLUGIN_OPERATION_MAX_BYTES;
+
 export const PluginOperationJson = Schema.Json.check(
-  Schema.makeFilter(
-    (value) =>
-      new TextEncoder().encode(JSON.stringify(value)).byteLength <= PLUGIN_OPERATION_MAX_BYTES,
-    { message: "Plugin operation payload exceeds the size limit." },
-  ),
+  Schema.makeFilter(fitsPluginOperation, {
+    message: "Plugin operation payload exceeds the size limit.",
+  }),
 );
 
 export const PluginOperationScope = Schema.Struct({
@@ -108,6 +109,8 @@ export class PluginOperationError extends Schema.TaggedError<PluginOperationErro
     ]),
     retryable: Schema.Boolean,
     pluginError: Schema.optionalKey(PluginOperationJson),
+    // Beside `internal`, not a new code: older clients reject codes they do not know.
+    resultTooLarge: Schema.optionalKey(Schema.Boolean),
   },
 ) {}
 

@@ -9,6 +9,7 @@ import {
   type ThreadRepositorySections as RepositorySections,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -104,6 +105,7 @@ const RepositorySection = memo(function RepositorySection(props: {
       role="group"
       aria-label={gt`Repository ${{ name: props.name }}`}
       data-thread-details-repository-overflow={props.overflow || undefined}
+      data-operator-activity="repository"
       className="flex flex-col"
     >
       <ThreadDetailsControl
@@ -362,7 +364,12 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
                 : gt`Adding a worktree of ${{ name: addingName }}...`}
             </span>
           </MenuTrigger>
-          <MenuPopup align="start">
+          <MenuPopup
+            align="start"
+            data-operator-activity="repository"
+            data-operator-owner-thread-key={scopedThreadKey(threadRef)}
+            data-operator-owner-project-id={props.projectId}
+          >
             {isPickerOpen ? (
               <OtherRepositoryItems
                 environmentId={props.environmentId}
