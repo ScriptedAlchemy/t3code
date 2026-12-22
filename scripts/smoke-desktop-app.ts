@@ -9,6 +9,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
@@ -35,11 +37,11 @@ import {
 } from "./lib/featureScoringSmokeEvidence.ts";
 import { featurePluginSmokeSelection } from "./feature-plugin-smoke-selection.ts";
 
+import { serveFixtureArtifacts } from "../examples/provider-fixture/scripts/artifacts.ts";
 import {
-  serveFixtureArtifacts,
+  packagedProviderSelection,
   stageFixtureDistribution,
-} from "../examples/provider-fixture/scripts/artifacts.ts";
-import { packagedProviderSelection } from "./provider-plugin-smoke-selection.ts";
+} from "./provider-plugin-smoke-selection.ts";
 
 import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
 
@@ -277,9 +279,10 @@ try {
       args = ["add", fixtureArtifacts.providerUrl];
       installedEntry = new URL("web/mf-manifest.json", fixtureArtifacts.providerUrl).href;
     } else {
-      const distribution = await stageFixtureDistribution(
-        NodePath.join(home, "store"),
-        "fixture-v2",
+      const distribution = await Effect.runPromise(
+        stageFixtureDistribution(NodePath.join(home, "store"), "fixture-v2").pipe(
+          Effect.provide([NodeServices.layer, NodeCrypto.layer]),
+        ),
       );
       args = ["install", distribution.store, "--lock-sha256", distribution.lockSha256];
       installedEntry = distribution.release.artifacts.web.entry;

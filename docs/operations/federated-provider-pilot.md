@@ -80,6 +80,23 @@ Before downgrading to a T3 version that only understands local installs, use `in
 
 An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when empty. Unset it to return to the installed selection. A browser build made with a nonempty pilot selection keeps using that selection. Use the stock build for installation checks.
 
+## Package a provider for offline use
+
+Use a T3 source checkout with [dependencies installed](./00_development.md) at the release you plan to support. The packer marks bundles as portable across all supported platforms. Use it for platform-independent JavaScript providers only.
+
+Put `provider.json`, `node/`, and `web/` in one directory. In the descriptor, set the entries to `./node/mf-manifest.json` and `./web/mf-manifest.json`. The packer skips `mf-stats.json` and dotfiles in both targets. Remove other private files before packaging. T3 serves the packaged contents of `web/` to clients.
+
+Run these commands from the T3 repository root to try the reference provider. For your own provider, use your build directory in the second command. Choose a new output directory.
+
+```sh
+vp run --filter @t3tools/provider-fixture build:federation
+node scripts/pack-provider-plugin.ts examples/provider-fixture/dist/federation ./store
+```
+
+The packer checks the files and manifests for both targets and prints the SHA-256 digest of `lock.json`. It does not run the plugin. Install the package in a test environment and confirm that the server and browser load the declared exports. An `enabled` status alone only confirms selection.
+
+Send the whole output directory to the operator. Share the digest through a separate trusted channel.
+
 ## Install a local distribution
 
 `t3 plugins install` replaces the provider selection, including remotes. To replace only the local distribution, pass `--keep-remotes`. T3 keeps the saved remote descriptors and their enabled or disabled states without contacting publishers. A duplicate plugin ID or unreadable selection stops the update. Use `t3 plugins rollback` to restore the previous selection.
