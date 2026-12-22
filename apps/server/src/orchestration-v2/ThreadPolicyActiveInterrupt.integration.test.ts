@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { CommandId, RunId, ThreadId } from "@t3tools/contracts";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadKindImplementation } from "@t3tools/plugin-api/feature-thread-policy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -640,4 +640,50 @@ it.effect("a format 10 plugin never sees the active identity and cannot interrup
       assert.deepEqual((yield* domains.inspect(identity(active.parentId)))?.state, { count: 2 });
     }),
   ).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run retried after Stop accepts policy work", () =>
+  withProvider("retried-policy-source", undefined, () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-retried-policy-" });
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* activate(
+        (input) =>
+          input.command.text === "create"
+            ? route(input, undefined, "initial")
+            : { type: "augment", plan: plan(1, []) },
+        undefined,
+        21,
+      );
+      yield* createProject(workspaceRoot);
+      const { initialMessage: _, ...parent } = create("retried-policy");
+      const { threadId } = parent;
+      yield* orchestrator.dispatch(parent);
+      yield* orchestrator.dispatch({
+        ...send(threadId, "retried-policy:source", "work in a worktree"),
+        dispatchMode: {
+          type: "defer_start",
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+      });
+      const { id: runId } = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      for (const type of ["run.interrupt", "prepared-run.retry", "prepared-run.release"] as const)
+        yield* orchestrator.dispatch({
+          type,
+          commandId: CommandId.make(`retried-policy:${type}`),
+          threadId,
+          runId,
+        });
+      yield* worker.drain();
+      yield* awaitProviderTurn(threadId, runId);
+      yield* orchestrator.dispatch(steer(threadId, "retried-policy:steer", "create", runId));
+      const { subagents } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        subagents.map((task) => task.runId),
+        [runId],
+      );
+    }),
+  ).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

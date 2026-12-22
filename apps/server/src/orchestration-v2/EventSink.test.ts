@@ -1669,7 +1669,10 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       const attemptId = RunAttemptId.make("run-attempt:foundation-interrupt-guard");
       const requestId = TurnItemId.make("turn-item:foundation-interrupt-guard:request");
       const resultId = TurnItemId.make("turn-item:foundation-interrupt-guard:result");
-      const run = makeRun(threadId, runId, now, { activeAttemptId: attemptId, status: "running" });
+      const run = makeRun(threadId, runId, now, {
+        activeAttemptId: attemptId,
+        status: "running",
+      });
 
       yield* eventSink.write({
         events: [
@@ -1677,8 +1680,12 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           runEvent("event:foundation-interrupt-guard:run", "run.created", run),
         ],
       });
-      const signalItem = (id: TurnItemId, type: "run_interrupt_request" | "run_interrupt_result") =>
-        turnItemUpdatedEvent(`event:${id}`, {
+      const signalItem = (
+        id: TurnItemId,
+        type: "run_interrupt_request" | "run_interrupt_result",
+        status: "completed" | "cancelled" = "completed",
+      ) =>
+        turnItemUpdatedEvent(`event:${id}:${status}`, {
           id,
           threadId,
           runId,
@@ -1688,7 +1695,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           nativeItemRef: null,
           parentItemId: null,
           ordinal: 1,
-          status: "completed",
+          status,
           title: "Interrupt",
           startedAt: now,
           completedAt: now,
@@ -1696,7 +1703,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           type,
           message: "Stopped",
         });
-      const completeRun = (suffix: string) =>
+      const completeRun = (suffix: string, status: "running" | "waiting" = "waiting") =>
         eventSink.writeIfRunCurrent({
           threadId,
           runId,
@@ -1706,7 +1713,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           events: [
             runEvent(`event:foundation-interrupt-guard:waiting:${suffix}`, "run.updated", {
               ...run,
-              status: "waiting",
+              status,
             }),
           ],
         });
@@ -1717,7 +1724,18 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       assert.deepEqual(refused.storedEvents, []);
 
       yield* eventSink.write({ events: [signalItem(resultId, "run_interrupt_result")] });
-      assert.isTrue((yield* completeRun("paired")).committed);
+      assert.isTrue((yield* completeRun("paired", "running")).committed);
+
+      yield* eventSink.write({
+        events: [signalItem(resultId, "run_interrupt_result", "cancelled")],
+      });
+      assert.isFalse((yield* completeRun("cancelled-result")).committed);
+
+      // Retry cancels the markers of an earlier Stop.
+      yield* eventSink.write({
+        events: [signalItem(requestId, "run_interrupt_request", "cancelled")],
+      });
+      assert.isTrue((yield* completeRun("retried")).committed);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

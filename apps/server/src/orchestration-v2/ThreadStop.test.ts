@@ -1187,13 +1187,72 @@ it.effect.each(["before", "after"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a parent's Stop closes a child's finished run that queued work already followed", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const parentThreadId = ThreadId.make("thread:stop-finished-source");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "ordinary child");
+    yield* send(childThreadId, "queued before Stop", "queue_after_active");
+    const child = yield* orchestrator.getThreadProjection(childThreadId);
+    const source = child.runs[0]!;
+    const now = yield* DateTime.now;
+    const updateRun = (id: string, run: OrchestrationV2Run) =>
+      projections.apply({
+        id: EventId.make(`event:stop-finished-source:${id}`),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: run,
+      });
+    yield* updateRun("finished", {
+      ...source,
+      status: "completed",
+      startedAt: now,
+      completedAt: now,
+    });
+    yield* updateRun("held", { ...child.runs[1]!, queueHeld: true });
+    // Background work lets a finished run keep delegating.
+    yield* projections.apply({
+      id: EventId.make("event:stop-finished-source:background"),
+      type: "provider-thread.updated",
+      threadId: childThreadId,
+      occurredAt: now,
+      payload: {
+        ...child.providerThreads.find((thread) => thread.id === source.providerThreadId)!,
+        pendingBackgroundTasks: [{ taskId: "native", kind: "subagent" }],
+      },
+    });
+
+    const commandId = CommandId.make("stop:finished-source");
+    yield* orchestrator.dispatch({ type: "thread.stop", threadId: parentThreadId, commandId });
+    yield* send(childThreadId, "sent after Stop", "queue_after_active");
+    const effectId = `effect:${commandId}:delegated-tasks.stop`;
+    yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id != ${effectId}`;
+    yield* worker.drain();
+
+    // With the later work held, the finished run is the child's latest again.
+    const { runs } = yield* orchestrator.getThreadProjection(childThreadId);
+    for (const run of runs.slice(1))
+      yield* updateRun(`held-again:${run.ordinal}`, { ...run, status: "queued", queueHeld: true });
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(delegateFrom(source, "late local task"))));
+    assert.isEmpty((yield* orchestrator.getThreadProjection(childThreadId)).subagents);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([
-  { failed: "before Stop", retried: "before cleanup" },
-  { failed: "after Stop", retried: "before cleanup" },
-  { failed: "after Stop", retried: "after cleanup" },
+  { failed: "before Stop", retried: "before cleanup", background: false },
+  { failed: "after Stop", retried: "before cleanup", background: false },
+  { failed: "after Stop", retried: "after cleanup", background: false },
+  { failed: "after Stop", retried: "after cleanup", background: true },
 ] as const)(
-  "a workspace retry survives its parent's Stop (failed $failed, retried $retried)",
-  ({ failed, retried }) =>
+  "a workspace retry survives its parent's Stop (failed $failed, retried $retried, background $background)",
+  ({ failed, retried, background }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1267,7 +1326,37 @@ it.effect.each([
         assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
       });
 
-      yield* send(childThreadId, "queued behind it", "queue_after_active");
+      if (background) {
+        const { providerThreads } = yield* orchestrator.getThreadProjection(childThreadId);
+        const providerThread = providerThreads.find(({ id }) => id === first.providerThreadId)!;
+        yield* projections.apply({
+          id: EventId.make("event:stop-workspace-retry:turn"),
+          type: "provider-turn.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make("provider-turn:stop-workspace-retry"),
+            providerThreadId: providerThread.id,
+            nodeId: first.rootNodeId!,
+            runAttemptId: first.activeAttemptId!,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("event:stop-workspace-retry:background"),
+          type: "provider-thread.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            ...providerThread,
+            pendingBackgroundTasks: [{ taskId: "native", kind: "subagent" }],
+          },
+        });
+      } else yield* send(childThreadId, "queued behind it", "queue_after_active");
       if (failed === "before Stop") yield* fail;
       yield* stop;
       if (failed === "after Stop") yield* fail;
@@ -1283,6 +1372,20 @@ it.effect.each([
       });
       const released = (yield* projections.getRun(childThreadId, prepared.id))!;
       assert.equal(released.status, "starting");
+      if (background) {
+        yield* projections.apply({
+          id: EventId.make("event:stop-workspace-retry:completed"),
+          type: "run.updated",
+          threadId: childThreadId,
+          runId: released.id,
+          occurredAt: now,
+          payload: { ...released, status: "completed", startedAt: now, completedAt: now },
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        const [task] = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+        assert.equal(task?.status, "completed");
+        return;
+      }
       yield* delegateFrom(released, "task from the retried run");
       assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).subagents, 1);
     }).pipe(Effect.provide(layerTest)),
