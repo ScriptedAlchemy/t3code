@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  ThreadPolicyOperationError,
   ThreadPolicyRefusal,
   CommandId,
   type ThreadId,
@@ -29,6 +30,7 @@ import {
   providerInstanceId,
   send,
 } from "../../testkit/ThreadPolicyChildWorkFixture.ts";
+import { stableId } from "../plugins/canonicalIdentity.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import { prepareRelatedWork } from "../plugins/ThreadPolicyPlanner.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -41,6 +43,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 
 const review = { type: "related-work.create", key: "review", task: "Review the patch" } as const;
 const isRefusal = Schema.is(ThreadPolicyRefusal);
+const isOperationError = Schema.is(ThreadPolicyOperationError);
 
 const checkRollback = Effect.fn("ThreadRouting.checkRollback")(function* (
   command: { threadId: ThreadId; commandId: CommandId },
@@ -355,4 +358,29 @@ it.effect("reserves a derived child ID even after the occupying thread is delete
       yield* checkRollback(parent, before);
     }
   }).pipe(Effect.provide(layerRuntime("routing-collision")), Effect.scoped),
+);
+
+it.effect("refuses a routed message whose command ID is one T3 derives for a tool caller", () =>
+  Effect.gen(function* () {
+    const api = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* activate(() => ({ type: "augment", plan: plan(1, []) }));
+    yield* createProject();
+    const derived = CommandId.make(stableId("mcp-thread", "reserved-id", "tool", "data", "guess"));
+    const { initialMessage, ...thread } = create("reserved-id");
+    const first = { ...thread, commandId: derived, initialMessage };
+    const later = send(thread.threadId, derived, "Take the ID");
+    for (const command of [first, later]) {
+      if (command === later) yield* api.dispatch(thread);
+      const before = yield* sink.latestSequence();
+      const refusal = yield* api.dispatch(command).pipe(Effect.flip);
+      assert.ok(isOperationError(refusal));
+      assert.strictEqual(refusal.code, "command-conflict");
+      yield* checkRollback(command, before);
+    }
+    yield* api.dispatch(send(thread.threadId, "ordinary-id", "Send normally"));
+    const domains = yield* DomainStore.DomainStore;
+    const { pluginId, domainId } = identity(thread.threadId);
+    assert.isNotNull(yield* domains.receipt(pluginId, domainId, "ordinary-id"));
+  }).pipe(Effect.provide(layerRuntime("routing-reserved-id")), Effect.scoped),
 );
