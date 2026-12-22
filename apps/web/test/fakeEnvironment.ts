@@ -513,6 +513,16 @@ const publishSnapshots = () => {
 export function publishFakeThreads(fixtures: ReadonlyArray<FakeThread>) {
   threads = fixtures;
   publishSnapshots();
+  for (const thread of threads) {
+    const subscriber = threadSubscribers.get(thread.id);
+    if (subscriber === undefined) continue;
+    Effect.runSync(
+      Queue.offerAll(subscriber, [
+        { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
+        { kind: "synchronized" },
+      ]),
+    );
+  }
 }
 const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
 const subscribeConfig = () =>
